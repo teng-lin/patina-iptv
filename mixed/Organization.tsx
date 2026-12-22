@@ -131,7 +131,7 @@ export function organizationChrome(read: () => OrganizationFrame, api: Organizat
   return {
     header: <View>{() => header(read(), api)}</View>,
     controls: <View>{() => controls(read(), api)}</View>,
-    modal: <View style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, pointerEvents: "box-none" }}>
+    modal: <View testID="tsx-organization-modal" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, pointerEvents: "box-none" }}>
       {() => modal().startsWith("name:") ? <NameSheet read={read} api={api} />
         : modal() ? <ChoiceSheet read={read} api={api} /> : null}
     </View>,

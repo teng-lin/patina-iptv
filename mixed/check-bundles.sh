@@ -254,3 +254,46 @@ for platform in ipad android; do
     env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" \
         PATINA_MIXED_BUNDLE="$fallback/bundle.js" "$bin" --exact --test-threads=1 "$navigation" "$playlist_navigation"
 done
+
+# Exercise the remaining reachable mobile slots through their native entry points.
+tablet_navigation=tablet_journey::touch_alone_plays_a_channel_and_a_past_program_and_returns
+favorites=cov_settings_screen::favorites_bulk_removal_keeps_other_lists
+organization=personalization_groups::guide_group_controls_and_channel_visibility_work_without_a_pin
+sync=device_sync::a_pasted_text_that_is_no_code_says_so_and_closing_returns_to_the_welcome_page
+check_workflows "$bin" "$tablet_navigation" "$favorites" "$organization" "$sync"
+while IFS='|' read -r slot workflow selector; do
+    sed "/^[[:space:]]*$slot={/d" mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
+    omitted="$editor_dir/no-parity-$slot"
+    "$cli" build "$editor_dir/ios/Screens.tsx" -o "$omitted"
+    if IPTV_TEST_PLATFORM=ipad IPTV_TEST_DEVICE_SIGNALS=1 PATINA_LAB_SLOTS=1 \
+        PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
+        echo "Missing $slot escaped mounted mobile parity verification" >&2
+        exit 1
+    fi
+    grep -Fq "\`$selector\` showing never happened" "$omitted.log"
+done <<PARITY_SLOTS
+description|$tablet_navigation|id:description-layer >> id:tsx-description-card >> text:Gala Evening
+guideHeaderDetails|$tablet_navigation|id:tsx-guide-header-details >> id:guide-header-channel
+guideRulerLabel|$tablet_navigation|id:tsx-guide-ruler-label >> id:guide-ruler-datetime
+guideEmptyState|$tablet_navigation|id:tsx-guide-empty-state >> text:/No favorite channels yet/
+chooserItems|$tablet_navigation|id:tsx-chooser-items >> role:option[/Stretch to fill/]
+favoritesHeader|$favorites|id:favorites-editor >> id:tsx-favorites-header
+favoritesMenu|$favorites|id:favorites-clear-confirmation >> id:tsx-favorites-menu
+organizationHeader|$organization|id:tsx-organization-header >> text:Show in guide
+organizationControls|$organization|id:tsx-organization-header >> text:Show in guide
+organizationModal|$organization|id:tsx-organization-header >> text:Show in guide
+deviceSync|$sync|id:device-sync-pilot >> id:sync-failure
+PARITY_SLOTS
+
+# Keep the mobile bundle mounted and verify the same routes with their Rust controls.
+sed -E '/^[[:space:]]*(description|guideHeaderDetails|guideRulerLabel|guideEmptyState|chooserItems|favoritesHeader|favoritesMenu|organizationHeader|organizationControls|organizationModal|deviceSync)=\{/d' \
+    mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
+for platform in ipad android; do
+    entry=ios/Screens.tsx
+    if [ "$platform" = android ]; then entry=android/Screens.tsx; fi
+    fallback="$editor_dir/native-parity-$platform"
+    "$cli" build "$editor_dir/$entry" -o "$fallback"
+    env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+        PATINA_MIXED_BUNDLE="$fallback/bundle.js" "$bin" --exact --test-threads=1 \
+        "$tablet_navigation" "$favorites" "$organization" "$sync"
+done

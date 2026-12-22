@@ -38,16 +38,40 @@ EDITOR_FRAME_CALLS = (
     "customGroupsFrame()", "RemoteEditorPilot.frame()",
 )
 EDITOR_PEER_MARKERS = ("guideAssignPeer", "channelPickerPeer")
-NAVIGATION_TSX = ("Menu.tsx", "Rail.tsx")
-NAVIGATION_PILOTS = ("MenuPilot", "RailPilot")
+NAVIGATION_TSX = (
+    "Menu.tsx", "Rail.tsx", "GuideHeader.tsx", "Favorites.tsx",
+    "Organization.tsx", "EditorButton.tsx", "Chooser.tsx", "DeviceSync.tsx",
+)
+NAVIGATION_PILOTS = (
+    "MenuPilot", "RailPilot", "GuideHeaderPilot", "FavoritesPilot",
+    "OrganizationPilot", "ChooserPilot", "DeviceSyncPilot",
+)
 NAVIGATION_SLOTS = {
     "menu": "tsx-menu",
     "playlistMenu": "tsx-playlist-menu",
     "rail": "tsx-navigation-rail",
+    "description": "tsx-description-card",
+    "guideHeaderDetails": "tsx-guide-header-details",
+    "guideRulerLabel": "tsx-guide-ruler-label",
+    "guideEmptyState": "tsx-guide-empty-state",
+    "favoritesHeader": "tsx-favorites-header",
+    "favoritesMenu": "tsx-favorites-menu",
+    "organizationHeader": "tsx-organization-header",
+    "organizationControls": "tsx-organization-controls",
+    "organizationModal": "tsx-organization-modal",
+    "chooserItems": "tsx-chooser-items",
+    "deviceSync": "tsx-device-sync",
 }
-NAVIGATION_FRAME_CALLS = ("railFrame(0)", "MenuPilot.menuFrame(0)", "MenuPilot.playlistMenuFrame(0)")
+NAVIGATION_FRAME_CALLS = (
+    "railFrame(0)", "MenuPilot.menuFrame(0)", "MenuPilot.playlistMenuFrame(0)",
+    "MenuPilot.descriptionFrame(0)", "GuideHeaderPilot.frame(0)",
+    "FavoritesPilot.frame(0)", "OrganizationPilot.frame(0)", "ChooserPilot.frame(0, false)",
+    "DeviceSyncPilot.frame(0)",
+)
 DESKTOP_NAVIGATION_MARKERS = (
     "peerMenu", "peerPlaylistMenu", "peerDescription", "peerRail",
+    "peerGuideHeader", "peerGuideRuler", "peerGuideEmpty", "peerFavorites",
+    "peerOrganization", "peerChooserItems", "peerLeaveItems",
     "leaveItems", "quitDialog", "recoveryDialog", "tsx-root",
 )
 MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS, **NAVIGATION_SLOTS}

@@ -320,6 +320,8 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'SettingsBridge.frame(1)',
             'railFrame(1)',
             'MenuPilot.playlistMenuFrame(2)',
+            'ChooserPilot.frame(1, false)',
+            'ChooserPilot.frame(0, true)',
             *DESKTOP_NAVIGATION_MARKERS,
         ):
             with tempfile.TemporaryDirectory() as tmp:
