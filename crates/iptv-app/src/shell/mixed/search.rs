@@ -185,3 +185,94 @@ impl SearchPilot {
         send(command);
     }
 }
+
+#[cfg(all(test, feature = "mixed-pilot"))]
+mod tests {
+    use super::*;
+    use nsh_core::element::{computed, signal};
+    #[test]
+    fn search_close_captured_before_observed_cover_cannot_close_uncovered_search() {
+        use crate::screens::search_view::model::{Affordances, HeaderLayout, HeaderModel};
+        use crate::stores::{
+            fakes::search::{FakeSearchPort, hooks},
+            ports::{BoxFuture, KeyboardPort, NoticePort, StoreNotice, TaskPort},
+            search::{SearchRegistry, SearchStore},
+            surfaces::SurfacesStore,
+        };
+
+        struct Quiet;
+        impl TaskPort for Quiet {
+            fn spawn(&self, _task: BoxFuture<()>) {}
+        }
+        impl NoticePort for Quiet {
+            fn notify(&self, _notice: StoreNotice) {}
+        }
+        impl KeyboardPort for Quiet {
+            fn dismiss_keyboard(&self) {}
+        }
+
+        let rt = nsh_core::element::Runtime::default();
+        let _guard = rt.enter();
+        let (owner, (search, covered, touches, frame)) = nsh_core::element::create_root(|| {
+            let search = SearchStore::new(
+                0,
+                SearchRegistry::new(),
+                FakeSearchPort::default(),
+                Quiet,
+                Quiet,
+                Quiet,
+                SurfacesStore::new(),
+                hooks(),
+            );
+            search.open();
+            let covered = signal(false);
+            let touches = signal(0);
+            let model = HeaderModel::new(
+                search,
+                TouchHook::new(move || touches.update(|n| *n += 1)),
+                computed(move || covered.get()),
+                Affordances {
+                    controls: computed(|| true),
+                    results: computed(|| true),
+                    back: computed(|| true),
+                },
+                computed(|| HeaderLayout {
+                    scale: 1.0,
+                    button_text_size: 16.0,
+                    caption_text_size: 15.0,
+                    title_text_size: 22.0,
+                    section_text_size: 18.0,
+                    compact: false,
+                    keys_shown: true,
+                    accent: 0,
+                }),
+            );
+            bind(0, model);
+            (search, covered, touches, Sessions::<Actions>::frame(0))
+        });
+        let stamp = || frame.get_untracked().unwrap();
+        let close = |stamp: Stamp| {
+            send(SearchCommand {
+                surface: stamp.surface,
+                mount: stamp.mount,
+                revision: stamp.version,
+                action: header_button(Control::Close, "Close").action,
+            })
+        };
+        let first = stamp();
+        nsh_core::element::batch(|| {
+            covered.set(true);
+            close(first);
+            assert!(search.is_open());
+            assert_eq!(touches.get_untracked(), 0);
+            covered.set(false);
+        });
+        close(first);
+        assert!(search.is_open(), "the pre-cover command must be retired");
+        assert_eq!(touches.get_untracked(), 0);
+        close(stamp());
+        assert!(!search.is_open());
+        assert_eq!(touches.get_untracked(), 1);
+        owner.dispose();
+    }
+}
