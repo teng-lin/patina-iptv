@@ -203,9 +203,27 @@ jobs:
     uses: ./.github/workflows/validation.yml
     with:
       tier: release
+  alpha-seal:
+    needs: [plan, package]
+    if: needs.plan.outputs.alpha == 'true' && needs.package.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify unsigned archives and seal the tag build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/release-candidate.py seal-alpha candidate-manifest.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: packages-candidate-evidence
+          path: candidate-manifest.json
+          if-no-files-found: error
   windows-sign:
-    needs: [plan, tests, package]
-    if: always() && needs.plan.result == 'success' && ((needs.plan.outputs.candidate != '' && needs.package.result == 'skipped' && needs.tests.result == 'skipped') || (needs.package.result == 'success' && (needs.tests.result == 'success' || (needs.plan.outputs.alpha == 'true' && needs.tests.result == 'skipped')))) && (github.event_name == 'push' || inputs.platforms != 'android')
+    needs: [plan, tests, package, alpha-seal]
+    if: always() && needs.plan.result == 'success' && ((needs.plan.outputs.candidate != '' && needs.package.result == 'skipped' && needs.tests.result == 'skipped') || (needs.package.result == 'success' && (needs.tests.result == 'success' || (needs.plan.outputs.alpha == 'true' && needs.tests.result == 'skipped' && needs.alpha-seal.result == 'success')))) && (github.event_name == 'push' || inputs.platforms != 'android')
     environment:
       name: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal && 'release-rehearsal' || 'release' }}
     runs-on: windows-2025
@@ -302,8 +320,8 @@ jobs:
       desktop-matrix: ${{ needs.plan.outputs.desktop_matrix }}
       windows: ${{ github.event_name == 'push' || inputs.platforms != 'android' }}
   sign:
-    needs: [plan, tests, package]
-    if: always() && needs.plan.result == 'success' && ((needs.plan.outputs.candidate != '' && needs.package.result == 'skipped' && needs.tests.result == 'skipped') || (needs.package.result == 'success' && (needs.tests.result == 'success' || (needs.plan.outputs.alpha == 'true' && needs.tests.result == 'skipped'))))
+    needs: [plan, tests, package, alpha-seal]
+    if: always() && needs.plan.result == 'success' && ((needs.plan.outputs.candidate != '' && needs.package.result == 'skipped' && needs.tests.result == 'skipped') || (needs.package.result == 'success' && (needs.tests.result == 'success' || (needs.plan.outputs.alpha == 'true' && needs.tests.result == 'skipped' && needs.alpha-seal.result == 'success'))))
     environment:
       name: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal && 'release-rehearsal' || 'release' }}
     strategy:

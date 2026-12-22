@@ -236,7 +236,7 @@ class Workflow(unittest.TestCase):
 
     def test_the_file_is_read_as_expected(self):
         self.assertEqual(set(self.jobs), {"plan", "tests", "windows-sign", "verify-windows", "verify-published", "package", "sign",
-                                          "manifest", "sign-manifest", "approve-publish", "publish"})
+                                          "alpha-seal", "manifest", "sign-manifest", "approve-publish", "publish"})
         self.assertGreaterEqual(len(SECRET_NAMES), 20)
         for name in ("ANDROID_KEYSTORE_BASE64", "ANDROID_STORE_PASSWORD", "ANDROID_KEY_PASSWORD", "ANDROID_KEY_ALIAS",
                      "MACOS_CERTIFICATE_BASE64", "APPLE_APP_PASSWORD", "AZURE_CLIENT_SECRET", "IOS_PROFILE_BASE64"):
@@ -660,11 +660,17 @@ class Workflow(unittest.TestCase):
         context = run(**TAG_PUSH)
         context["needs"].update(plan={"result": "success", "outputs": {"alpha": "true", "candidate": ""}},
                                 tests={"result": "skipped"}, package={"result": "success"})
+        context["needs"]["alpha-seal"] = {"result": "success"}
         for name, expected in (("tests", False), ("package", True)):
             condition = re.search(r'^    if: (.*)$', self.jobs[name], re.M)[1]
             self.assertEqual(truthy(evaluate(condition, context)), expected)
         for name in PACKAGE_SIGNING_JOBS:
             condition = re.search(r'^    if: (.*)$', self.jobs[name], re.M)[1]
+            context["needs"].update(package={"result": "success"}, tests={"result": "skipped"})
+            for seal in ("skipped", "failure", "cancelled"):
+                context["needs"]["alpha-seal"]["result"] = seal
+                self.assertFalse(truthy(evaluate(condition, context)))
+            context["needs"]["alpha-seal"]["result"] = "success"
             for package, tests, allowed in (("success", "skipped", True), ("skipped", "skipped", False),
                                             ("failure", "skipped", False), ("success", "failure", False)):
                 context["needs"]["package"]["result"] = package

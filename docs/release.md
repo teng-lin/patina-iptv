@@ -8,7 +8,11 @@ to the reviewed tip of `develop/0.3.0` and pushes the protected tag
 manifest signer both check that identity. Only documentation and the listed
 release tooling may differ from the [tested PR source](https://github.com/teng-lin/patina-iptv/actions/runs/51089684843).
 That PR did not seal shipping artifacts. Release skips the full Validation
-suite, builds fresh Android and desktop packages, and retains the usual
+suite and builds fresh Android and desktop packages. Before signing, the
+alpha seal checks each uploaded archive against its GitHub SHA-256 digest
+and records the artifact IDs and PR evidence in `candidate-manifest.json`.
+It explicitly records the skipped suite and cannot serve as a master seal.
+Release retains the usual
 signing, package checks and prerelease publication. Other tags and manual
 promotions retain the normal policy.
 
