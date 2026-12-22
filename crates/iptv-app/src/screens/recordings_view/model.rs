@@ -113,6 +113,7 @@ mod test_support {
                             played.played.set(played.played.get() + 1)
                         }),
                         stop_playback: Rc::new(|| {}),
+                        stop_recording_for_delete: Rc::new(|_, _| {}),
                         return_to_player: Rc::new(|| {}),
                         now_minute: Rc::new(|| 100),
                         close_description: Rc::new(|| {}),

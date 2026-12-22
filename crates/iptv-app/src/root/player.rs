@@ -195,9 +195,39 @@ pub(crate) fn has_active_playback(owner: Owner) -> bool {
     facts(owner).is_some_and(|facts| facts.has_active_playback())
 }
 
+enum ReturnSource {
+    Stream,
+    InterruptedCast,
+}
+
+// Availability callers need no subscriptions to stream identity.
+fn return_source(owner: Owner) -> Option<ReturnSource> {
+    if has_active_playback(owner) {
+        Some(ReturnSource::Stream)
+    } else {
+        crate::root::cast::store(owner)
+            .is_some_and(|cast| cast.interrupted())
+            .then_some(ReturnSource::InterruptedCast)
+    }
+}
+
 pub(crate) fn can_return(owner: Owner) -> bool {
-    has_active_playback(owner)
-        || crate::root::cast::store(owner).is_some_and(|cast| cast.interrupted())
+    return_source(owner).is_some()
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn return_target(owner: Owner) -> Option<crate::kit::play_signal::ReturnTarget> {
+    use crate::kit::play_signal::ReturnTarget;
+    match return_source(owner)? {
+        ReturnSource::Stream => {
+            let stream = try_player(owner)?.stream(surface(owner)?);
+            Some(ReturnTarget::Stream {
+                session: stream.health.try_get()?.session(),
+                token: stream.token.try_get()?,
+            })
+        }
+        ReturnSource::InterruptedCast => Some(ReturnTarget::InterruptedCast),
+    }
 }
 
 pub(crate) fn facts(owner: Owner) -> Option<PlaybackFacts> {

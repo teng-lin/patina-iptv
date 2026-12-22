@@ -794,6 +794,7 @@ mod tests {
     fn WideSportsFixture() -> impl IntoElement {
         use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
         use crate::kit::layout::GuideHeader;
+        use crate::kit::play_signal::ReturnTarget;
         use crate::kit::scale::Scale;
         use crate::screens::sports_view::model::WideChrome;
         use crate::{Input, theme::Theme};
@@ -807,6 +808,10 @@ mod tests {
             );
             let size = Scale::new();
             let playing = signal(false);
+            let playing_target = signal(Some(ReturnTarget::Stream {
+                session: 1,
+                token: 1,
+            }));
             let playing_label = signal("Arena 1".to_owned());
             let covered_sig = signal(false);
             let covered = computed(move || covered_sig.get());
@@ -846,6 +851,7 @@ mod tests {
                         size,
                         layout: Rc::new(move || GuideHeader::side_by_side(size)),
                         playing: Rc::new(move || playing.get()),
+                        target: Rc::new(move || playing_target.get()),
                         label: Rc::new(move || playing_label.get()),
                         has_fixture: false,
                     },
@@ -908,6 +914,10 @@ mod tests {
             }));
             assert_eq!(returns.get(), 1);
 
+            playing_target.set(Some(ReturnTarget::Stream {
+                session: 2,
+                token: 2,
+            }));
             playing_label.set("Arena 2".to_owned());
             let f_swapped = frame.get();
             assert_eq!(f_swapped.preview.caption, "Current preview");
@@ -932,18 +942,122 @@ mod tests {
             }));
             assert_eq!(returns.get(), 2);
 
+            // 2b. Same display label across distinct playback streams (e.g. same-named
+            // channels across playlists) must still bump version and reject stale ReturnToPlayer.
+            playing_label.set("ESPN".to_owned());
+            playing_target.set(Some(ReturnTarget::Stream {
+                session: 3,
+                token: 3,
+            }));
+            let f_same_label_1 = frame.get();
+            playing_target.set(Some(ReturnTarget::Stream {
+                session: 4,
+                token: 4,
+            }));
+            let f_same_label_2 = frame.get();
+            assert!(
+                f_same_label_2.version > f_same_label_1.version,
+                "same-label stream swap must bump stamp version"
+            );
+            assert!(!dispatch(SportsCommand {
+                surface: f_same_label_1.surface,
+                mount: f_same_label_1.mount,
+                version: f_same_label_1.version,
+                action: f_same_label_1.preview.open_action,
+            }));
+            assert!(dispatch(SportsCommand {
+                surface: f_same_label_2.surface,
+                mount: f_same_label_2.mount,
+                version: f_same_label_2.version,
+                action: f_same_label_2.preview.open_action,
+            }));
+            assert_eq!(returns.get(), 3);
+
+            // 2c. Empty display label (VOD / recording / interrupted cast) must still distinguish
+            // underlying playback targets and reject stale ReturnToPlayer on target switch.
+            playing_label.set(String::new());
+            playing_target.set(Some(ReturnTarget::Stream {
+                session: 5,
+                token: 5,
+            }));
+            let f_vod_1 = frame.get();
+            // Preserves command when no target changes (same session/token, same caption).
+            let f_vod_1_again = frame.get();
+            assert_eq!(f_vod_1_again.version, f_vod_1.version);
+            assert!(dispatch(SportsCommand {
+                surface: f_vod_1.surface,
+                mount: f_vod_1.mount,
+                version: f_vod_1.version,
+                action: f_vod_1.preview.open_action,
+            }));
+            assert_eq!(returns.get(), 4);
+
+            playing_target.set(Some(ReturnTarget::Stream {
+                session: 6,
+                token: 6,
+            }));
+            let f_vod_2 = frame.get();
+            assert!(
+                f_vod_2.version > f_vod_1.version,
+                "empty-label VOD stream swap must bump stamp version"
+            );
+            assert!(!dispatch(SportsCommand {
+                surface: f_vod_1.surface,
+                mount: f_vod_1.mount,
+                version: f_vod_1.version,
+                action: f_vod_1.preview.open_action,
+            }));
+
+            playing_target.set(Some(ReturnTarget::InterruptedCast));
+            let f_cast = frame.get();
+            assert!(
+                f_cast.version > f_vod_2.version,
+                "Stream -> InterruptedCast swap with empty label must bump stamp version"
+            );
+            assert!(!dispatch(SportsCommand {
+                surface: f_vod_2.surface,
+                mount: f_vod_2.mount,
+                version: f_vod_2.version,
+                action: f_vod_2.preview.open_action,
+            }));
+            assert!(dispatch(SportsCommand {
+                surface: f_cast.surface,
+                mount: f_cast.mount,
+                version: f_cast.version,
+                action: f_cast.preview.open_action,
+            }));
+            assert_eq!(returns.get(), 5);
+
+            // Fail-closed when playing is true but no underlying target exists.
+            playing_target.set(None);
+            let f_no_target = frame.get();
+            assert!(!f_no_target.preview.can_open);
+            assert_eq!(f_no_target.preview.open_action, 0);
+            assert!(!dispatch(SportsCommand {
+                surface: f_cast.surface,
+                mount: f_cast.mount,
+                version: f_cast.version,
+                action: f_cast.preview.open_action,
+            }));
+            assert_eq!(returns.get(), 5);
+
+            playing_target.set(Some(ReturnTarget::Stream {
+                session: 7,
+                token: 7,
+            }));
+            let f_active = frame.get();
             playing.set(false);
             let _ = frame.get();
             assert!(
                 !dispatch(SportsCommand {
-                    surface: f_swapped.surface,
-                    mount: f_swapped.mount,
-                    version: f_swapped.version,
-                    action: f_swapped.preview.open_action,
+                    surface: f_active.surface,
+                    mount: f_active.mount,
+                    version: f_active.version,
+                    action: f_active.preview.open_action,
                 }),
                 "stale ReturnToPlayer after playback stops must be rejected"
             );
-            assert_eq!(returns.get(), 2);
+            assert_eq!(returns.get(), 5);
 
             // 3. Focusing the rail hides corner-back and expands rail; stale back is rejected.
             // Moving focus within the expanded rail updates paint WITHOUT bumping stamp version.

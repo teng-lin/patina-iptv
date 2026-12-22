@@ -1242,6 +1242,10 @@ fn ui_layers(
                                     .unwrap_or_default()
                             },
                             fixture: None,
+                            #[cfg(feature = "mixed-screens")]
+                            target: Some(std::rc::Rc::new(move || {
+                                crate::root::player::return_target(ui)
+                            })),
                         };
                         let covered = move || Overlay::Sports.accessibility_covered(ui);
                         #[cfg(feature = "mixed-screens")]

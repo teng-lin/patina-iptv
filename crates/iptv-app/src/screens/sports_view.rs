@@ -39,6 +39,8 @@ pub(crate) struct Preview<L, P, N> {
     pub playing: P,
     pub label: N,
     pub fixture: Option<ImageSrc>,
+    #[cfg(feature = "mixed-screens")]
+    pub target: Option<std::rc::Rc<dyn Fn() -> Option<crate::kit::play_signal::ReturnTarget>>>,
 }
 
 #[cfg(any(not(feature = "mixed-screens"), feature = "test-support"))]
@@ -107,7 +109,9 @@ pub(crate) fn mixed_layer(
         playing,
         label,
         fixture,
+        target,
     } = preview;
+    let preview_target = target.unwrap_or_else(|| std::rc::Rc::new(|| None));
     let adjusted_layout = move || {
         let guide = layout();
         if guide.stacked() && !playing() {
@@ -133,6 +137,7 @@ pub(crate) fn mixed_layer(
                 size,
                 layout: std::rc::Rc::new(adjusted_layout),
                 playing: std::rc::Rc::new(playing),
+                target: preview_target,
                 label: std::rc::Rc::new(label),
                 has_fixture,
             },
@@ -153,6 +158,7 @@ pub(crate) fn mixed_layer(
             playing,
             label,
             fixture,
+            target: None,
         },
         covered,
         mounted,
@@ -177,6 +183,7 @@ fn layer_with_chrome(
         playing,
         label,
         fixture,
+        ..
     } = preview;
     let preview = Preview {
         layout: move || {
@@ -190,6 +197,8 @@ fn layer_with_chrome(
         playing,
         label,
         fixture,
+        #[cfg(feature = "mixed-screens")]
+        target: None,
     };
     let modal =
         computed(move || matches!(store.pane(), Pane::StartOver(..) | Pane::FixtureConsent(_)));
@@ -533,6 +542,7 @@ fn preview_card(
         playing,
         label,
         fixture,
+        ..
     } = preview;
     let idle = move || !playing();
     let fixture_art = fixture.is_some();

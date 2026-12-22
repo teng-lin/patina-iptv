@@ -11,13 +11,14 @@ use std::rc::Rc;
 
 use crate::kit::facts::Kit;
 use crate::kit::layout::GuideHeader;
+use crate::kit::play_signal::ReturnTarget;
 use crate::kit::scale::Scale;
 use crate::stores::sports::{Pane, SportsControl, SportsStore};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     Back,
-    ReturnToPlayer(String),
+    ReturnToPlayer(ReturnTarget),
     ChooseDestination(RailItem),
     SelectGroup(GroupKey),
     OpenGroupOptions(GroupKey),
@@ -31,6 +32,7 @@ pub(crate) struct WideChrome {
     pub(crate) size: Scale,
     pub(crate) layout: Rc<dyn Fn() -> GuideHeader>,
     pub(crate) playing: Rc<dyn Fn() -> bool>,
+    pub(crate) target: Rc<dyn Fn() -> Option<ReturnTarget>>,
     pub(crate) label: Rc<dyn Fn() -> String>,
     pub(crate) has_fixture: bool,
 }
@@ -73,14 +75,16 @@ impl Model {
         }
     }
 
-    pub(super) fn preview_identity(self) -> Option<String> {
+    pub(super) fn preview_target(self) -> Option<ReturnTarget> {
         if self.agenda.get() {
             return None;
         }
         self.wide
             .and_then(|w| {
                 w.try_with(|chrome| {
-                    (!chrome.has_fixture && (chrome.playing)()).then(|| (chrome.label)())
+                    (!chrome.has_fixture && (chrome.playing)())
+                        .then(|| (chrome.target)())
+                        .flatten()
                 })
             })
             .flatten()
@@ -120,7 +124,7 @@ impl Model {
         match action {
             Action::Back => self.store.back(),
             Action::ReturnToPlayer(expected) => {
-                if self.preview_identity().as_deref() != Some(expected.as_str()) {
+                if self.preview_target() != Some(expected) {
                     return false;
                 }
                 self.store.key(iptv_nav::Action::ReturnToPlayer);

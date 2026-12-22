@@ -395,6 +395,8 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
                 )
                 .into(),
             ),
+            #[cfg(feature = "mixed-screens")]
+            target: None,
         },
         || false,
     );
