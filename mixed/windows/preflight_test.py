@@ -325,6 +325,9 @@ class WindowsPreflightTests(unittest.TestCase):
             for source in (REPO_ROOT / "mixed").glob("*.ts*"):
                 if source.is_file():
                     shutil.copy2(source, source_copy / source.name)
+            # Lab is a separate entry. Updating App.tsx cannot stale its bundle.
+            (source_copy / "App.tsx").unlink()
+            self.assertEqual(inspect(release_artifact_path=manifest, tsx_source_dir=source_copy), [])
             for name in (
                 "LibraryPanel.tsx",
                 "PickerChrome.tsx",

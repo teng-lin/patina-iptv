@@ -75,8 +75,8 @@ DESKTOP_TSX_BUNDLE_MARKERS = (
     "tsx-peer",
 )
 
-DESKTOP_TSX_SOURCES = (
-    "App.tsx",
+SHARED_TSX_SOURCES = (
+    "native.d.ts",
     "Settings.tsx",
     "SettingsPageView.tsx",
     "TextEditor.tsx",
@@ -84,8 +84,9 @@ DESKTOP_TSX_SOURCES = (
     "settingsTheme.ts",
 )
 
+DESKTOP_TSX_SOURCES = ("App.tsx", *SHARED_TSX_SOURCES)
 SCREENS_TSX_SOURCES = (
-    *DESKTOP_TSX_SOURCES,
+    *SHARED_TSX_SOURCES,
     "Lab.tsx",
     "Recordings.tsx",
     "Search.tsx",
@@ -123,7 +124,6 @@ SCREENS_TSX_SOURCES = (
     "Recovery.tsx",
     "Vod.tsx",
     "VodBrowse.tsx",
-    "native.d.ts",
 )
 
 _HEX64 = set("0123456789abcdef")
