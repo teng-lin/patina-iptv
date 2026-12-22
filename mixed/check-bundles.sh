@@ -181,8 +181,8 @@ guideSources|foundation_inspection::mixed_guide_sources_renders_tsx_header_actio
 guideSourcesModal|foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal|id:app-ui >> id:guide-sources-screen >> id:tsx-guide-sources >> id:guide-sources-title
 LIBRARY_SLOTS
 
-# Use the staged desktop contract as the set of mandatory shared bindings.
-# Boot the real entries, then remove each binding in isolation.
+# The live Screens contract requires Settings in addition to the nine
+# Screens-only bindings tracked by the desktop artifact contract.
 gate_dir="$dir/screens-gate"
 mkdir -p "$gate_dir"/{ios,android,test-fixtures}
 cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$gate_dir/"
@@ -194,7 +194,12 @@ required=$(python3 -c 'from mixed.desktop_artifact import SCREENS_REQUIRED_RENDE
 all_missing=$(paste -sd "|" - <<<"$required")
 all_missing=${all_missing//|/, }
 
-# Reject a Settings-only payload loaded into the Screens host.
+# A Settings-only payload still has renderSettings. It works in its own
+# host but must report all nine missing Screens bindings in the Screens host.
+settings_workflow=desktop_workflows::mixed_settings_reopen_after_cancel_and_save
+check_workflows "$bin" "$gate_workflow" "$settings_workflow"
+env -u PATINA_SCREENS_GATE_TEST -u IPTV_TEST_PLATFORM PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" \
+    "$bin" --exact "$settings_workflow"
 PATINA_SCREENS_GATE_TEST="missing:$all_missing" PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" \
     "$bin" --exact "$gate_workflow"
 
@@ -215,12 +220,16 @@ for platform in desktop ipad android; do
     "${device_env[@]}" PATINA_SCREENS_GATE_TEST=present \
         PATINA_MIXED_BUNDLE="$gate_dir/$platform-bundle/bundle.js" "$bin" --exact "$gate_workflow"
     while IFS= read -r slot; do
-        sed "/^[[:space:]]*$slot={/d" "mixed/$source" >"$gate_dir/$source"
+        if [ "$slot" = renderSettings ] && [ "$source" = MobileScreens.tsx ]; then
+            sed '/^        renderSettings={/,/^        }$/d' "mixed/$source" >"$gate_dir/$source"
+        else
+            sed "/^[[:space:]]*$slot={/d" "mixed/$source" >"$gate_dir/$source"
+        fi
         omitted="$gate_dir/$platform-no-$slot"
         "$cli" build "$gate_dir/$entry" -o "$omitted"
         "${device_env[@]}" PATINA_SCREENS_GATE_TEST="missing:$slot" \
             PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$gate_workflow"
-    done <<<"$required"
+    done <<<"renderSettings"$'\n'"$required"
 
     # Keep the open actions sheet usable when either live callback is removed.
     sed -e '1i\
