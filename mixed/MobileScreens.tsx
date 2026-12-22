@@ -3,6 +3,14 @@
 // no desktop-only guide or channel host slots.
 import { mount, nativeModule, View } from "nsh";
 import { Backup } from "./Backup";
+import { CastPairing } from "./CastPairing";
+import { GameCheck, gameCheckFrame } from "./GameCheck";
+import { MultiviewMenu } from "./Multiview";
+import { Toast, pictureMode } from "./Notifications";
+import { ParentalChrome } from "./Parental";
+import { PlayBar } from "./PlayBar";
+import { PlayerPanels } from "./PlayerPanels";
+import { VodDetailInfo, vodFrame } from "./Vod";
 import { CustomGroups, customGroupsFrame } from "./CustomGroups";
 import { guideInspectChrome } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
@@ -20,6 +28,8 @@ import { SettingsBridge, Settings, Pages } from "./Settings";
 
 const {
   BackupPilot, GuideRepairPilot, GuideSourcesPilot,
+  CastPairingPilot, MultiviewPilot, NativeCastPinInput, NativeParentalBody,
+  NotificationsPilot, ParentalPilot, PlayBarPilot, PlayerPanelsPilot,
   MixedRoot, PickerChrome, PlaylistsPilot, RecordingsPilot, RemoteEditorPilot, SearchPilot, WizardPilot,
 } = nativeModule<typeof import("./native")>("patina/desktop");
 
@@ -28,6 +38,7 @@ export async function mountMobileScreens() {
     backup, guideRepair, guideSources, playlists, wizard,
     sportsMain, mainRecordings, mainSettings,
     guideAssign, channelPicker, customGroups, remoteEditor,
+    playBar, playerPanel, multiview, gameCheck, toast, warning, trial, castPairing, parental, vod,
   ] = await Promise.all([
     BackupPilot.frame(0),
     GuideRepairPilot.frame(0),
@@ -41,12 +52,25 @@ export async function mountMobileScreens() {
     PickerChrome.channelFrame(0),
     customGroupsFrame(),
     RemoteEditorPilot.frame(),
+    PlayBarPilot.frame(0),
+    PlayerPanelsPilot.frame(0),
+    MultiviewPilot.frame(),
+    gameCheckFrame(),
+    NotificationsPilot.toast(0),
+    NotificationsPilot.warning(),
+    NotificationsPilot.trial(),
+    CastPairingPilot.frame(),
+    ParentalPilot.frame(),
+    vodFrame(0),
   ]);
 
   const sendSearch = (command: SearchCommand) => SearchPilot.send(command);
   const sendRemote = (command: RemoteEditorCommand) => RemoteEditorPilot.send(command);
   mount(() => {
     const search = searchChromeRenderers(sendSearch);
+    const activateToast = (frame: ReturnType<typeof toast>) =>
+      NotificationsPilot.activateToast(frame.surface, frame.mount, frame.revision);
+    const pictureTrial = pictureMode(trial, NotificationsPilot);
     const guide = pickerChrome(guideAssign, true);
     const channel = pickerChrome(channelPicker, false);
     return (
@@ -101,6 +125,31 @@ export async function mountMobileScreens() {
             {() => Recordings(mainRecordings())}
           </View>
         }
+        playBar={<View testID="tsx-play-bar-host" style={{ width: "100%" }}>{() => PlayBar(playBar())}</View>}
+        playerPanel={<View testID="tsx-player-panel-host">{() => PlayerPanels(playerPanel())}</View>}
+        multiviewMenu={<View testID="tsx-multiview-menu">{() => MultiviewMenu(multiview())}</View>}
+        gameCheck={<View testID="tsx-game-check" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, pointerEvents: "box-none" }}>{() => GameCheck(gameCheck())}</View>}
+        toast={<View testID="tsx-toast-host" style={{ maxWidth: "100%", pointerEvents: "box-none" }}>{() => Toast(toast(), activateToast)}</View>}
+        rateMatchWarning={<View testID="tsx-rate-match-warning" style={{ maxWidth: "100%", pointerEvents: "none" }}>{() => Toast(warning())}</View>}
+        pictureModeTrial={<View testID="tsx-rate-match" style={{ width: "100%", alignItems: "center", pointerEvents: "box-none" }}>{pictureTrial}</View>}
+        castPairing={
+          <View testID="tsx-cast-pairing">
+            {() => CastPairing(
+              castPairing(), <NativeCastPinInput />,
+              (mount, revision) => CastPairingPilot.cancel(mount, revision),
+              (mount, revision) => CastPairingPilot.submit(mount, revision),
+            )}
+          </View>
+        }
+        parental={
+          <View testID="tsx-parental" style={{ flex: 1 }}>
+            {() => ParentalChrome(
+              parental(), <NativeParentalBody />,
+              (mount, revision) => ParentalPilot.cancel(mount, revision),
+            )}
+          </View>
+        }
+        vodDetail={<View testID="tsx-vod-detail">{() => VodDetailInfo(vod())}</View>}
         settings={
           <View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>
             {editorFor(mainSettings, SettingsBridge, Settings, Pages)}

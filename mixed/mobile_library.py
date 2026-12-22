@@ -35,13 +35,40 @@ EDITOR_FRAME_CALLS = (
     "customGroupsFrame()", "RemoteEditorPilot.frame()",
 )
 EDITOR_PEER_MARKERS = ("guideAssignPeer", "channelPickerPeer")
-MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS}
+PLAYBACK_TSX = (
+    "PlayBar.tsx", "PlayerPanels.tsx", "Multiview.tsx", "Notifications.tsx",
+    "GameCheck.tsx", "CastPairing.tsx", "Parental.tsx", "Vod.tsx",
+)
+PLAYBACK_PILOTS = (
+    "PlayBarPilot", "PlayerPanelsPilot", "MultiviewPilot", "NotificationsPilot",
+    "GameCheckPilot", "CastPairingPilot", "ParentalPilot", "VodPilot",
+    "NativePlayBarVolume", "NativeCastPinInput", "NativeParentalBody",
+)
+PLAYBACK_SLOTS = {
+    "playBar": "tsx-play-bar-host",
+    "playerPanel": "tsx-player-panel-host",
+    "multiviewMenu": "tsx-multiview-menu",
+    "gameCheck": "tsx-game-check",
+    "toast": "tsx-toast-host",
+    "rateMatchWarning": "tsx-rate-match-warning",
+    "pictureModeTrial": "tsx-rate-match",
+    "castPairing": "tsx-cast-pairing",
+    "parental": "tsx-parental",
+    "vodDetail": "tsx-vod-detail",
+}
+PLAYBACK_FRAME_CALLS = (
+    "PlayBarPilot.frame(0)", "PlayerPanelsPilot.frame(0)", "MultiviewPilot.frame()",
+    "NotificationsPilot.toast(0)", "NotificationsPilot.warning()", "NotificationsPilot.trial()",
+    "gameCheckFrame()", "CastPairingPilot.frame()", "ParentalPilot.frame()", "vodFrame(0)",
+)
+PLAYBACK_PEER_MARKERS = ("peerPlayBar", "peerPlayerPanel", "peerToast", "peerUpdates", "UpdatesPilot")
+MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS, **PLAYBACK_SLOTS}
 LIBRARY_VIEW_SLOTS = {slot: marker for slot, marker in LIBRARY_SLOTS.items() if slot != "renderGuideInspect"}
 MOBILE_VIEW_SLOTS = {slot: marker for slot, marker in MOBILE_SLOTS.items() if slot != "renderGuideInspect"}
 LIBRARY_RENDERER_PROP = "renderGuideInspect={guideInspectChrome}"
 LIBRARY_FRAME_PILOTS = tuple(pilot for pilot in LIBRARY_PILOTS if pilot != "GuideInspectPilot")
-MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS)
-MOBILE_MARKERS = (*LIBRARY_MARKERS, *EDITOR_PILOTS, *EDITOR_SLOTS.values())
+MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS, *PLAYBACK_PILOTS)
+MOBILE_MARKERS = (*LIBRARY_MARKERS, *EDITOR_PILOTS, *EDITOR_SLOTS.values(), *PLAYBACK_PILOTS, *PLAYBACK_SLOTS.values())
 
 
 def slot_bundle_problems(source, *, screens):

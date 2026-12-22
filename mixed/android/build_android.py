@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
     EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS,
     LIBRARY_RENDERER_PROP, LIBRARY_VIEW_SLOTS, MOBILE_VIEW_SLOTS,
-    MOBILE_MARKERS, MOBILE_SLOTS, slot_bundle_problems,
+    MOBILE_MARKERS, MOBILE_SLOTS, PLAYBACK_FRAME_CALLS, PLAYBACK_PEER_MARKERS, slot_bundle_problems,
 )
 
 ANDROID_DIR = ROOT / "mixed/android"
@@ -40,6 +40,15 @@ MOBILE_SLOT_BRIDGE_DEPS = (
     "/shell/mixed/custom_groups.rs",
     "/shell/mixed/pickers.rs",
     "/shell/mixed/remote_editor.rs",
+    "/shell/mixed/play_bar.rs",
+    "/shell/mixed/player_panels.rs",
+    "/shell/mixed/multiview.rs",
+    "/shell/mixed/notifications.rs",
+    "/shell/mixed/game_check.rs",
+    "/shell/mixed/rate_match.rs",
+    "/shell/mixed/cast_pairing.rs",
+    "/shell/mixed/parental.rs",
+    "/shell/mixed/vod.rs",
 )
 SCREENS_BRIDGE_DEPS = (
     "/shell/mixed/search.rs",
@@ -130,6 +139,8 @@ def check_app_entry(
             "frame(1)",
             "frame(2)",
             "frame(3)",
+            *(f"NotificationsPilot.toast({surface})" for surface in (1, 2, 3)),
+            *(f"vodFrame({surface})" for surface in (1, 2, 3)),
             "searchStatus=",
             "SearchStatus",
             "SearchPilot.frame(",
@@ -139,7 +150,7 @@ def check_app_entry(
             "searchHistory=",
             "searchResults=",
             "guideInspect=", "GuideInspectPilot.frame(",
-            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
+            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS,
         )
         required_tokens = (
             "./Settings",
@@ -163,7 +174,7 @@ def check_app_entry(
             "renderSearchResults=",
             *LIBRARY_VIEW_SLOTS.values(), LIBRARY_RENDERER_PROP,
             *(f"{pilot}.frame(0)" for pilot in LIBRARY_FRAME_PILOTS),
-            *EDITOR_FRAME_CALLS,
+            *EDITOR_FRAME_CALLS, *PLAYBACK_FRAME_CALLS,
             *(f"{slot}=" for slot in MOBILE_VIEW_SLOTS),
         )
         label = "Android screens entry"
@@ -193,7 +204,7 @@ def check_app_entry(
             "searchStatus=",
             "searchClear=",
             *MOBILE_MARKERS,
-            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
+            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS,
             *(f"{slot}=" for slot in MOBILE_SLOTS),
         )
         required_tokens = (
@@ -258,7 +269,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "peerSearch",
             "NativeGuideGrid",
             "NativeChannelList",
-            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
+            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS,
         )
     else:
         required_tokens = ("patina/desktop", "SettingsBridge", "MixedRoot", "tsx-settings")
@@ -268,7 +279,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "peerSearch",
             "SearchPilot",
             "renderSearchTitle",
-            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
+            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS,
         )
     for required in required_tokens:
         if required not in bundle:
