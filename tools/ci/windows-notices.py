@@ -1,4 +1,5 @@
 """Notices for the direct Windows binary (there is no generated NSH runner)."""
+import argparse
 from pathlib import Path
 import hashlib
 import json
@@ -6,7 +7,12 @@ import shutil
 import subprocess
 import sys
 
-stage = Path(sys.argv[1])
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("stage", type=Path)
+parser.add_argument("--screens", action="store_true")
+args = parser.parse_args()
+stage = args.stage
+features = ["--features", "iptv-app/mixed-screens"] if args.screens else []
 runtime = Path("target/mpv")
 pin = json.loads(Path("tools/mpv-runtime/runtime.json").read_text(encoding="utf-8"))
 inventory = json.loads((runtime / "components.json").read_text(encoding="utf-8"))
@@ -65,8 +71,8 @@ tv.mkdir()
 for name in ("LICENSE", "README.md"):
     shutil.copy2(Path("vendor/nsh-tv") / name, tv / name)
 subprocess.run(["cargo", "about", "generate", "--fail", "--locked", "--target", "x86_64-pc-windows-msvc",
-                "--config", "about.toml", "--output-file", str(notices / "THIRD-PARTY.html"), "tools/ci/notices.hbs"], check=True)
-metadata = subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1"])
+                *features, "--config", "about.toml", "--output-file", str(notices / "THIRD-PARTY.html"), "tools/ci/notices.hbs"], check=True)
+metadata = subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1", *features])
 with (notices / "components.json").open("wb") as out:
     subprocess.run([sys.executable, "tools/ci/component-inventory.py", "Cargo.lock"], input=metadata, stdout=out, check=True)
 subprocess.run([sys.executable, "tools/ci/crypto-native-notices.py", str(notices / "native-crypto")], check=True)
