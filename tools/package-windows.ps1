@@ -1,5 +1,10 @@
 [CmdletBinding()]
-param([switch]$SkipBuild)
+param(
+    [switch]$SkipBuild,
+    [string]$ScreensArtifactDir,
+    [string]$ScreensDepInfo,
+    [string]$QualificationDir
+)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Push-Location $root
@@ -9,14 +14,35 @@ try {
     if ($LASTEXITCODE -ne 0 -or $version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-beta\.[1-9]\d*)?$') { throw 'Installer needs a MAJOR.MINOR.PATCH[-beta.N] workspace version.' }
     if ($env:VERSION -and $env:VERSION -ne $version) { throw 'Release VERSION differs from Cargo.toml.' }
     if (!$env:PATINA_VPN) { $env:PATINA_VPN = '1' }
-    if (!$SkipBuild) {
-        & "$PSScriptRoot/build-windows.ps1" -Release
+    $screens = [bool]($ScreensArtifactDir -or $ScreensDepInfo -or $QualificationDir)
+    if ($screens) {
+        if ($SkipBuild -or !$ScreensArtifactDir -or !$ScreensDepInfo -or !$QualificationDir) {
+            throw 'Screens qualification requires all three paths and cannot use SkipBuild.'
+        }
+        $ScreensArtifactDir = (Resolve-Path -LiteralPath $ScreensArtifactDir).Path
+        $ScreensDepInfo = (Resolve-Path -LiteralPath $ScreensDepInfo).Path
+        $QualificationDir = [IO.Path]::GetFullPath($QualificationDir)
+        if (Test-Path -LiteralPath $QualificationDir) { throw 'Qualification directory must be fresh.' }
+        $exe = Join-Path $ScreensArtifactDir 'patina.exe'
+        $bundle = Join-Path $ScreensArtifactDir 'bundle.js'
+        $artifact = Join-Path $ScreensArtifactDir 'artifact.json'
+        foreach ($path in @($exe, $bundle, $artifact, $ScreensDepInfo)) {
+            if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing screens evidence: $path" }
+        }
+        # The explicit artifact path skips build-windows.ps1, so refresh the
+        # same checksum-pinned runtime that the native build would fetch.
+        & "$PSScriptRoot/fetch-mpv-windows.ps1"
+    } else {
+        if (!$SkipBuild) {
+            & "$PSScriptRoot/build-windows.ps1" -Release
+        }
+        $exe = Join-Path $root 'target/release/iptv-app.exe'
     }
-    $exe = Join-Path $root 'target/release/iptv-app.exe'
     & python "$PSScriptRoot/ci/check-windows-icon.py" $exe
     if ($LASTEXITCODE -ne 0) { throw 'Executable icon verification failed.' }
     $compiler = & "$PSScriptRoot/ci/setup-inno.ps1"
     $stage = Join-Path $root "target/windows-package/$([guid]::NewGuid())/Patina"
+    if ($screens) { $stage = Join-Path $QualificationDir 'Patina' }
     New-Item -ItemType Directory -Force $stage | Out-Null
     [IO.File]::WriteAllText((Join-Path $stage 'patina-package'), 'exe')
     Copy-Item -LiteralPath $exe -Destination (Join-Path $stage 'Patina.exe')
@@ -74,9 +100,29 @@ try {
     foreach ($name in @('vcruntime140.dll', 'vcruntime140_1.dll')) {
         Copy-Item -LiteralPath (Join-Path $runtime.FullName $name) -Destination $stage
     }
-    & python "$PSScriptRoot/ci/windows-notices.py" $stage
+    $noticeArgs = @()
+    if ($screens) { $noticeArgs += '--screens' }
+    & python "$PSScriptRoot/ci/windows-notices.py" $stage @noticeArgs
     if ($LASTEXITCODE -ne 0) { throw 'Windows package notices failed.' }
     $out = Join-Path $root 'dist'
+    if ($screens) {
+        $preflight = "$root/mixed/windows/preflight.py"
+        $evidence = & python $preflight inspect-stage $stage --screens --release-artifact $artifact --bundle $bundle --dep-info $ScreensDepInfo --tsx-source-dir "$root/mixed" --json
+        $status = $LASTEXITCODE
+        $evidence | Set-Content (Join-Path $QualificationDir 'preflight.json')
+        if ($status -ne 0) { throw 'Mixed-screens stage preflight failed.' }
+        # This invocation must return the inspector's expected nonzero status.
+        $PSNativeCommandUseErrorActionPreference = $false
+        $negative = & python $preflight inspect-stage $stage --bundle $bundle --dep-info $ScreensDepInfo --json
+        $status = $LASTEXITCODE
+        $negative | Set-Content (Join-Path $QualificationDir 'native-negative.json')
+        $result = $negative | Out-String | ConvertFrom-Json
+        if ($status -ne 1 -or $result.ok -ne $false -or
+            $result.errors -notcontains 'Rust-native/rollback Patina.exe still embeds TSX bundle bytes') {
+            throw 'Native negative control did not reject the embedded screens bundle.'
+        }
+        $out = Join-Path $QualificationDir 'installer'
+    }
     New-Item -ItemType Directory -Force $out | Out-Null
     & $compiler "/DAppVersion=$version" "/DStageDir=$stage" "/DOutputDir=$out" "$PSScriptRoot/ci/windows-installer.iss"
     if ($LASTEXITCODE -ne 0) { throw 'Windows installer compilation failed.' }

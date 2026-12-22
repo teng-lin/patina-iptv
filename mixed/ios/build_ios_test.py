@@ -126,7 +126,7 @@ class ArtifactIdentity(unittest.TestCase):
         settings = 'nativeModule("patina/desktop").SettingsBridge; renderSettings; "tsx-settings";'
         screens = (
             settings + " SearchPilot; RecordingsPilot; SportsPilot; renderRecordings; renderGuideInspect; "
-            '"tsx-search-title"; "tsx-search-results"; "tsx-sports"; "tsx-recordings"; '
+            '"tsx-search-title"; "tsx-search-results"; "tsx-search-status"; "tsx-sports"; "tsx-recordings"; '
             "renderSearchTitle; renderSearchControls; renderSearchHint; "
             "renderSearchHistory; renderSearchResults; "
             "renderGuideAssignTitle; renderGuideAssignActions; "
