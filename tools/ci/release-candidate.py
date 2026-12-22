@@ -208,8 +208,46 @@ def artifact_inventory(base, run_id, commit):
     return artifacts
 
 
-def seal_alpha(output, environment=os.environ):
-    """Record a protected tag build separately from full master validation."""
+DEVELOPMENT = 'refs/remotes/origin/develop/0.3.0'
+
+
+def development_tag(environment):
+    tag = environment['GITHUB_REF_NAME']
+    versioning.android_version_code(tag.removeprefix('v'))
+    if (environment['GITHUB_EVENT_NAME'] != 'push' or environment['GITHUB_REF'] != f'refs/tags/{tag}'
+            or environment['GITHUB_REF_PROTECTED'] != 'true'
+            or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+-(?:alpha\.1|beta\.[1-9][0-9]*)', tag)):
+        raise ValueError('development approval requires a protected prerelease tag push')
+    return tag
+
+
+def check_development(seal=None, environment=os.environ, root=ROOT):
+    tag = development_tag(environment)
+    sha = environment['GITHUB_SHA']
+    if not re.fullmatch(r'[0-9a-f]{40}', sha) or tag_commit(tag, root) != sha:
+        raise ValueError('development prerelease tag moved or has no approved commit')
+    if seal is None:
+        tip = subprocess.check_output(['git', 'rev-parse', '--verify', DEVELOPMENT], cwd=root, text=True).strip()
+        if sha != environment.get('ALPHA_RELEASE_SHA') or sha != tip:
+            raise ValueError('initial approval requires the reviewed development tip SHA')
+        return
+    record = json.loads(seal.read_text())
+    expected = {'schema': 'development-package-seal-v1', 'repository': environment['GITHUB_REPOSITORY'],
+                'sha': sha, 'tag': tag, 'run_id': int(environment['GITHUB_RUN_ID']),
+                'full_validation': 'success', 'inputs': identity(root), 'build': build_identity(root)}
+    if (any(record.get(key) != value for key, value in expected.items())
+            or type(record.get('attempt')) is not int
+            or not 1 <= record['attempt'] <= int(environment['GITHUB_RUN_ATTEMPT'])):
+        raise ValueError('missing or mismatched approved development build seal')
+    base = f'repos/{environment["GITHUB_REPOSITORY"]}/actions/runs/{environment["GITHUB_RUN_ID"]}'
+    if record.get('artifacts') != artifact_inventory(base, environment['GITHUB_RUN_ID'], sha):
+        raise ValueError('approved development build artifacts changed or expired')
+    if subprocess.run(['git', 'merge-base', '--is-ancestor', sha, DEVELOPMENT], cwd=root).returncode:
+        raise ValueError('approved prerelease commit is no longer in development history')
+
+
+def seal_development(output, environment=os.environ):
+    """Record the verified same-run unsigned packages after full Validation."""
     repo, sha, run_id = (environment[key] for key in ('GITHUB_REPOSITORY', 'GITHUB_SHA', 'GITHUB_RUN_ID'))
     base = f'repos/{repo}/actions/runs/{run_id}'
     artifacts = artifact_inventory(base, run_id, sha)
@@ -221,11 +259,10 @@ def seal_alpha(output, environment=os.environ):
                                stdout=stream, check=True)
             if 'sha256:' + digest(archive) != item['digest']:
                 raise ValueError(f'GitHub artifact checksum mismatch for {name}')
-    record = {'schema': 'alpha-package-seal-v1', 'repository': repo, 'sha': sha,
+    record = {'schema': 'development-package-seal-v1', 'repository': repo, 'sha': sha,
               'tag': environment['GITHUB_REF_NAME'], 'run_id': int(run_id),
               'attempt': int(environment['GITHUB_RUN_ATTEMPT']), 'inputs': identity(),
-              'build': build_identity(), 'artifacts': artifacts, 'full_validation': 'skipped',
-              'pr_validation': 51089684843, 'tested_head': '0837de7237b03263e55cf7524894ded6cb18a1a0'}
+              'build': build_identity(), 'artifacts': artifacts, 'full_validation': 'success'}
     output.write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
 
 
@@ -325,15 +362,21 @@ def main():
     commands = parser.add_subparsers(dest='action', required=True)
     for action in ('seal', 'select'):
         commands.add_parser(action).add_argument('directory', type=Path)
-    commands.add_parser('seal-alpha').add_argument('output', type=Path)
+    commands.add_parser('seal-development').add_argument('output', type=Path)
+    commands.add_parser('approve-development')
+    commands.add_parser('check-development').add_argument('seal', type=Path)
     check = commands.add_parser('check-tag')
     check.add_argument('tag')
     check.add_argument('commit')
     args = parser.parse_args()
     if args.action == 'seal':
         seal(args.directory)
-    elif args.action == 'seal-alpha':
-        seal_alpha(args.output)
+    elif args.action == 'seal-development':
+        seal_development(args.output)
+    elif args.action == 'approve-development':
+        check_development()
+    elif args.action == 'check-development':
+        check_development(args.seal)
     elif args.action == 'check-tag':
         if tag_commit(args.tag) != args.commit:
             raise ValueError(f'release tag {args.tag} moved')
