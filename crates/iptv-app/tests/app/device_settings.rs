@@ -239,7 +239,12 @@ fn frame_rate_matching_is_an_android_tv_advanced_row_that_says_when_the_tv_forbi
     display(app, "seamless");
     step(app.open_guide_groups());
     step(app.press("id:navigation-rail >> role:tab[Settings]"));
-    step(app.press("role:tab[Advanced]"));
+    step(app.wait_for_settings_renderer());
+    step(app.open_settings_page("advanced", "Advanced"));
+    step(app.wait_for_within(
+        &crate::headless::settings_row_selector("playback.afr", "Match the content's frame rate"),
+        WAIT,
+    ));
     step(app.wait_for_within(ROW, WAIT));
     assert!(!app.screen().matches(NEVER).unwrap(), "seamless: no note");
     // The TV's own setting says Never: the row says why it does nothing.

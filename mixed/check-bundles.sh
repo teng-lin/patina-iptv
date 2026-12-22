@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source mixed/env.sh
-unset PATINA_LAB_SLOTS PATINA_NATIVE_PLAYER_INFO PATINA_NATIVE_CHANNEL_PREVIEW
+unset PATINA_LAB_SLOTS PATINA_NATIVE_PLAYER_INFO PATINA_NATIVE_CHANNEL_PREVIEW PATINA_NATIVE_SETTINGS
 bin=$(app_binary target/mixed/build.jsonl)
 dir="$PWD/target/pilot-results"
 mkdir -p "$dir"
@@ -81,8 +81,17 @@ fi
 grep -Fq "Property 'renderSettings' is missing" "$dir/missing-renderSettings.log"
 sed 's/renderSettings={settingsRenderer(frames)}//' mixed/App.tsx >"$dir/fallback.tsx"
 "$cli" build "$dir/fallback.tsx" -o "$dir/fallback"
-PATINA_MIXED_BUNDLE="$dir/fallback/bundle.js" "$bin" --exact \
-    cov_settings_screen::menus_favorites_and_settings
+fallback_settings=cov_settings_screen::menus_favorites_and_settings
+check_workflows "$bin" "$fallback_settings"
+if PATINA_MIXED_BUNDLE="$dir/fallback/bundle.js" "$bin" --exact "$fallback_settings" \
+    >"$dir/fallback-settings.log" 2>&1; then
+    echo "Missing renderSettings escaped mounted Settings verification" >&2
+    exit 1
+fi
+grep -Fq 'expected production mixed TSX Settings renderer' "$dir/fallback-settings.log"
+# The same omitted bundle must still complete the explicitly native journey.
+PATINA_NATIVE_SETTINGS=1 PATINA_MIXED_BUNDLE="$dir/fallback/bundle.js" \
+    "$bin" --exact "$fallback_settings"
 
 # 4. Explicit stale/misrouted command probe bundle.
 python3 mixed/probe.py "$dir/Settings.tsx"
