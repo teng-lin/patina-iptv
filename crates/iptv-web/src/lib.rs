@@ -1,13 +1,12 @@
 //! Browser runtime adapters for `iptv-app` in WebAssembly.
 //!
 //! The portable runtime runs in WebAssembly inside a Web Worker; the worker's
-//! JavaScript performs HTTP requests, IndexedDB storage, timers and package
-//! reads on behalf of the adapters here:
+//! JavaScript performs HTTP requests, IndexedDB storage and timer
+//! operations on behalf of the adapters here:
 //!
 //! - `host`: the imports the module calls (fetch, timers, storage, clocks).
-//! - `chunks`, `files`, `device`, `package`: the browser store's chunks and the
-//!   app's small files in IndexedDB, randomness, the time zone and the
-//!   package's own files.
+//! - `chunks`, `files`, `device`: the browser store's chunks and the
+//!   app's small files in IndexedDB, randomness and the time zone.
 //! - `exec`: a single-threaded executor polled after every delivery, and
 //!   the `iptv_import::Fetch` adapter over the host.
 //!
@@ -27,7 +26,6 @@ mod device;
 mod exec;
 mod files;
 mod host;
-mod package;
 
 /// The adapters an application on the real runtime builds its ports from
 /// (`iptv-app`'s web host): the host's fetch, its timer and clock, and the
@@ -49,7 +47,6 @@ pub mod adapters {
     }
 
     pub use crate::device::{fill_random, utc_offset_minutes};
-    pub use crate::package::package_file;
 
     /// Runs `task` from the executor's next poll on; outside a poll, one is
     /// asked of the host.

@@ -316,8 +316,7 @@ pub(crate) fn storage_put(key: &str, value: &[u8]) {
 /// it. Every other request follows; the final address is then checked
 /// (`deliver_redirect`): public when the request was content-supplied or
 /// the origin changed, never a downgrade. Hops before the last reach their
-/// address before Rust sees them (`docs/security.md`). The Live TV
-/// bridge's worker always follows.
+/// address before Rust sees them (`docs/security.md`).
 fn request_json(request: &HttpRequest, idle_ms: u64) -> String {
     let headers: Vec<serde_json::Value> = request
         .headers
