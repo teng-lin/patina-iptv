@@ -369,7 +369,7 @@ mod tests {
                     GuideModel::new(
                         store0,
                         computed(|| false),
-                        kit(),
+                        kit(signal(crate::Input::Keys)),
                         computed(|| 1.0),
                         computed(|| 1.0),
                     ),
@@ -382,7 +382,7 @@ mod tests {
                     GuideModel::new(
                         store1,
                         computed(|| false),
-                        kit(),
+                        kit(signal(crate::Input::Keys)),
                         computed(|| 1.0),
                         computed(|| 1.0),
                     ),
@@ -448,7 +448,7 @@ mod tests {
                     ChannelModel::new(
                         store_a,
                         computed(|| false),
-                        kit(),
+                        kit(signal(crate::Input::Keys)),
                         computed(|| 1.0),
                         computed(|| 1.0),
                     ),
@@ -464,7 +464,7 @@ mod tests {
                     ChannelModel::new(
                         store_b,
                         computed(|| false),
-                        kit(),
+                        kit(signal(crate::Input::Keys)),
                         computed(|| 1.0),
                         computed(|| 1.0),
                     ),
