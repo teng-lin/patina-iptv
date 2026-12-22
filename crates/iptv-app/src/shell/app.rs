@@ -1281,13 +1281,40 @@ fn ui_layers(
                 .pointer_events(PointerEvents::BoxNone)
                 .accessibility_elements_hidden(move || input::InputOwner::game_check(ui))
                 .child(touch_zap::layer(panels, kit))
-                .child(player_panels::status(
-                    panels,
-                    kit,
-                    touch,
-                    move || cast.interrupted() && !cast.is_busy(),
-                    move || bar_bottom(8.0),
-                ))
+                .child({
+                    #[cfg(feature = "mixed-screens")]
+                    {
+                        let status_identity = computed(move || {
+                            let stream = ui.run(use_context::<player::Player>)?.stream(surface);
+                            Some((
+                                stream.health.with(|health| health.session()),
+                                stream.token.get(),
+                            ))
+                        });
+                        player_panels::mixed_status(
+                            surface,
+                            crate::mixed::player_status_renderer(),
+                            move |model| crate::mixed::bind_player_status(surface, model, touch),
+                            panels,
+                            kit,
+                            touch,
+                            status_identity,
+                            move || input::InputOwner::game_check(ui),
+                            move || cast.interrupted() && !cast.is_busy(),
+                            move || bar_bottom(8.0),
+                        )
+                    }
+                    #[cfg(not(feature = "mixed-screens"))]
+                    {
+                        player_panels::status(
+                            panels,
+                            kit,
+                            touch,
+                            move || cast.interrupted() && !cast.is_busy(),
+                            move || bar_bottom(8.0),
+                        )
+                    }
+                })
                 .child(player_panels::layer(panels, kit, touch, panel_actions)),
         )
         .child({
