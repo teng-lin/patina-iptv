@@ -156,8 +156,8 @@ impl Default for Keymap {
 }
 
 impl Keymap {
-    /// Navigation supported by the JavaScript Tizen bridge.
-    pub fn tizen_bridge() -> Self {
+    /// Navigation supported by the JavaScript web bridge.
+    pub fn web_bridge() -> Self {
         use Action as A;
         use Context::{Controls, Guide, Player};
         use Press::{Long, Short};
@@ -505,7 +505,7 @@ mod tests {
         use Press::{Long, Short};
         use RemoteKey as K;
 
-        let bridge = Keymap::tizen_bridge();
+        let bridge = Keymap::web_bridge();
         let nsh = Keymap::for_profile(Profile::Remote);
         for map in [&bridge, &nsh] {
             assert_eq!(map.resolve(Guide, K::Left, Long), Some(ShowGroups));

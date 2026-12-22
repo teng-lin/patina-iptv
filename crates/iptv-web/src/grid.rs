@@ -50,8 +50,8 @@ pub(crate) enum GridOutcome {
     Search,
     /// OK or Right on an empty list.
     Empty,
-    /// Back on the rail: the page asks before the app leaves (Samsung's
-    /// exit confirmation on Return at the app's first screen).
+    /// Back on the rail: the page asks before the app leaves (the web host's
+    /// exit confirmation on Back at the top screen).
     Leave,
 }
 
