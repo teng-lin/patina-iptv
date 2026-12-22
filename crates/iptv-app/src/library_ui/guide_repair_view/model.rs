@@ -34,6 +34,10 @@ struct StateKey {
     preview_digest: Option<[u8; 32]>,
     request: Option<repair_model::Request>,
     generation: u64,
+    mapping_offset: usize,
+    indirect_offset: usize,
+    next_mapping: Option<usize>,
+    next_indirect: Option<usize>,
     commit_id: Option<String>,
 }
 
@@ -43,8 +47,8 @@ pub(crate) struct Projection {
     actions: Vec<Action>,
     interactive: bool,
     /// Private state key so request edits (including target/replacement/addition
-    /// changes), guide-source refreshes, or preview digest changes always bump
-    /// the session revision even if visible labels stay identical.
+    /// changes), page cursor changes, guide-source refreshes, or preview digest
+    /// changes always bump the session revision even if visible labels stay identical.
     state_key: StateKey,
 }
 
@@ -192,6 +196,10 @@ impl Model {
                 preview_digest: s.preview.as_ref().map(|p| p.digest),
                 request: Some(s.request.clone()),
                 generation: s.generation,
+                mapping_offset: s.mapping_offset,
+                indirect_offset: s.indirect_offset,
+                next_mapping: s.preview.as_ref().and_then(|p| p.next_mapping),
+                next_indirect: s.preview.as_ref().and_then(|p| p.next_indirect),
                 commit_id: s.outcome.as_ref().map(|o| o.commit.id.clone()),
             };
             (

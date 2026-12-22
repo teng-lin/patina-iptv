@@ -482,4 +482,135 @@ mod tests {
 
         owner.dispose();
     }
+
+    fn check_replayed_next_page(indirect_axis: bool) {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let state = Rc::new(FakeGuideRepairState::default());
+        let (owner, store) = create_root(|| {
+            let kit = Kit::new(
+                ThemeFacts::new(signal(crate::theme::Theme::default())),
+                InputFacts::new(signal(crate::Input::Pointer)),
+            );
+            let store = GuideRepairStore::new(
+                FakeGuideRepairPort {
+                    state: Rc::clone(&state),
+                },
+                ReadyTasks,
+                Quiet,
+                GuideRepairHooks {
+                    protected_settings_if: Rc::new(|_, then| then()),
+                    dismiss_inspection_input: Rc::new(|| {}),
+                    inspection_cancel_token: Rc::new(|| None),
+                },
+            );
+            bind(0, Model::mount(store, kit, || false), TouchHook::new(|| {}));
+            store
+        });
+        let limit = repair_model::MAX_PREVIEW_PAGE;
+        let total = repair_model::MAX_MAPPING_CHANGES;
+        // Three real-sized pages on each axis, all from one immutable plan.
+        // The mapping inputs and preview rows have the same source/content IDs.
+        let mappings: Vec<_> = (0..total)
+            .map(|i| {
+                let id = format!("generated-{i}");
+                let name = format!("Generated channel {i}");
+                *state.channel.borrow_mut() = Some(channel_info(&id, &name));
+                store.add(channel_key(&id), configured("generated.epg"), WINDOW);
+                repair_model::MappingPreview {
+                    channel: channel_key(&id),
+                    name,
+                    before: Choice::Automatic,
+                    after: configured("generated.epg"),
+                    explicit_replacement: false,
+                }
+            })
+            .collect();
+        let indirect: Vec<_> = (0..total)
+            .map(|i| repair_model::IndirectEffect {
+                channel: channel_key(&format!("generated-neighbour-{i}")),
+                name: format!("Generated neighbour {i}"),
+                before: None,
+                after: Some(configured("generated.epg")),
+                timing_changed: false,
+                availability_unknown: false,
+            })
+            .collect();
+        let page = |mapping: usize, effects: usize| {
+            let mut preview = sample_preview("generated-plan", [8; 32]);
+            preview.mapping_count = total;
+            preview.indirect_count = total;
+            preview.mappings = mappings.iter().skip(mapping).take(limit).cloned().collect();
+            preview.indirect = indirect.iter().skip(effects).take(limit).cloned().collect();
+            preview.next_mapping = (mapping + limit < total).then_some(mapping + limit);
+            preview.next_indirect = (effects + limit < total).then_some(effects + limit);
+            preview
+        };
+        *state.preview.borrow_mut() = Some(Ok(page(0, 0)));
+        store.activate(iptv_presentation::library::guide_repair_screen::Row::Preview);
+        let command = |frame: &Frame, id: &str| GuideRepairCommand {
+            surface: frame.surface,
+            mount: frame.mount,
+            version: frame.version,
+            action: frame.actions.iter().find(|a| a.id == id).unwrap().action,
+        };
+        // Put the other axis on its middle page so the expected cursor
+        // preserves a nonzero offset independently of the selected axis.
+        use iptv_presentation::library::guide_repair_screen::Row;
+        let (other_row, id, next, last) = if indirect_axis {
+            (
+                Row::MoreMappings,
+                "guide-repair-action-more-indirect",
+                (limit, limit),
+                (limit, 2 * limit),
+            )
+        } else {
+            (
+                Row::MoreIndirect,
+                "guide-repair-action-more-mappings",
+                (limit, limit),
+                (2 * limit, limit),
+            )
+        };
+        let initial = if indirect_axis {
+            (limit, 0)
+        } else {
+            (0, limit)
+        };
+        *state.page.borrow_mut() = Some(Ok(page(initial.0, initial.1)));
+        store.activate(other_row);
+        assert_eq!(*state.page_requests.borrow(), [initial]);
+        let first = current_frame(0);
+        *state.page.borrow_mut() = Some(Ok(page(next.0, next.1)));
+        // Moving the Rust focus in pointer mode changes the screen state,
+        // but not the projected buttons or the page identity.
+        let focus = store.read_screen(|s| s.focus.clone());
+        store.key(NavAction::MoveDown);
+        assert_ne!(store.read_screen(|s| s.focus.clone()), focus);
+        assert_eq!(current_frame(0).version, first.version);
+        dispatch(command(&first, id));
+        assert_eq!(*state.page_requests.borrow(), [initial, next]);
+        let second = current_frame(0);
+        *state.page.borrow_mut() = Some(Ok(page(last.0, last.1)));
+        dispatch(command(&first, id));
+        assert_eq!(
+            *state.page_requests.borrow(),
+            [initial, next],
+            "replayed Next must not request the next page again"
+        );
+        dispatch(command(&second, id));
+        assert_eq!(*state.page_requests.borrow(), [initial, next, last]);
+        assert!(!current_frame(0).actions.iter().any(|a| a.id == id));
+        owner.dispose();
+    }
+
+    #[test]
+    fn guide_repair_pilot_rejects_replayed_next_mapping_page() {
+        check_replayed_next_page(false);
+    }
+
+    #[test]
+    fn guide_repair_pilot_rejects_replayed_next_indirect_page() {
+        check_replayed_next_page(true);
+    }
 }
