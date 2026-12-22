@@ -4,7 +4,7 @@
 import { mount, nativeModule, View } from "nsh";
 import { Backup } from "./Backup";
 import { CustomGroups, customGroupsFrame } from "./CustomGroups";
-import { GuideInspect } from "./GuideInspect";
+import { guideInspectChrome } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { pickerChrome } from "./PickerChrome";
@@ -19,18 +19,17 @@ import { editorFor } from "./TextEditor";
 import { SettingsBridge, Settings, Pages } from "./Settings";
 
 const {
-  BackupPilot, GuideInspectPilot, GuideRepairPilot, GuideSourcesPilot,
+  BackupPilot, GuideRepairPilot, GuideSourcesPilot,
   MixedRoot, PickerChrome, PlaylistsPilot, RecordingsPilot, RemoteEditorPilot, SearchPilot, WizardPilot,
 } = nativeModule<typeof import("./native")>("patina/desktop");
 
 export async function mountMobileScreens() {
   const [
-    backup, guideInspect, guideRepair, guideSources, playlists, wizard,
+    backup, guideRepair, guideSources, playlists, wizard,
     sportsMain, mainRecordings, mainSettings,
     guideAssign, channelPicker, customGroups, remoteEditor,
   ] = await Promise.all([
     BackupPilot.frame(0),
-    GuideInspectPilot.frame(0),
     GuideRepairPilot.frame(0),
     GuideSourcesPilot.frame(0),
     PlaylistsPilot.frame(0),
@@ -57,9 +56,7 @@ export async function mountMobileScreens() {
             {() => Backup(backup())}
           </View>
         }
-        guideInspect={
-          <View testID="tsx-guide-inspect">{() => GuideInspect(guideInspect())}</View>
-        }
+        renderGuideInspect={guideInspectChrome}
         guideRepair={
           <View testID="tsx-guide-repair" style={{ width: "100%" }}>
             {() => GuideRepair(guideRepair())}

@@ -155,7 +155,7 @@ LIBRARY_SLOTS
 
 # The mobile entry is also valid with its optional library slots omitted.
 # Run the same journeys with the native control assertions enabled.
-sed -E '/^[[:space:]]*(backup|guideInspect|guideRepair|guideSources|guideSourcesModal|playlists|wizard)=\{$/,/^[[:space:]]*\}$/d' \
+sed -E '/^[[:space:]]*(backup|guideRepair|guideSources|guideSourcesModal|playlists|wizard)=\{$/,/^[[:space:]]*\}$/d; /renderGuideInspect=/d' \
     mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
 "$cli" build "$library_dir/ios/Screens.tsx" -o "$library_dir/native-library"
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$library_dir/native-library/bundle.js" \

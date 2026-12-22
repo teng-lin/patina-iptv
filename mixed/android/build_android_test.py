@@ -196,7 +196,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'const { MixedRoot, RecordingsPilot, SearchPilot } = nativeModule<typeof import("./native")>("patina/desktop");\n'
             'const [sportsMain, mainRecordings, main] = await Promise.all([\n'
             '  sportsFrame(0), RecordingsPilot.frame(0), SettingsBridge.frame(0),\n'
-            + "".join(f"  {pilot}.frame(0),\n" for pilot in mod.LIBRARY_PILOTS)
+            + "".join(f"  {pilot}.frame(0),\n" for pilot in mod.LIBRARY_FRAME_PILOTS)
             + "".join(f"  {call},\n" for call in mod.EDITOR_FRAME_CALLS)
             + ']);\n'
             'const sendSearch = (c) => SearchPilot.send(c);\n'
@@ -205,7 +205,8 @@ class AndroidMixedChecksTest(unittest.TestCase):
             '  return (\n'
             '    <MixedRoot\n'
             + "".join(f'      {slot}={{<View testID="{marker}" />}}\n'
-                      for slot, marker in mod.MOBILE_SLOTS.items())
+                      for slot, marker in mod.MOBILE_VIEW_SLOTS.items())
+            + f"      {mod.LIBRARY_RENDERER_PROP}\n"
             + '      renderSearchTitle={search.title}\n'
             '      renderSearchControls={search.controls}\n'
             '      renderSearchHint={search.hint}\n'
@@ -311,6 +312,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'peerRecordings={<View />}',
             'peerSearchControls={<View />}',
             'peerGuideInspect={<View />}',
+            "GuideInspectPilot.frame(0)", "guideInspect={<View />}",
             'peerGuideSourcesModal={<View />}',
             'guideAssignPeerTitle={<View />}',
             'channelPickerPeerActions={<View />}',

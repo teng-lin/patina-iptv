@@ -10,7 +10,7 @@ LIBRARY_PILOTS = (
 )
 LIBRARY_SLOTS = {
     "backup": "tsx-backup",
-    "guideInspect": "tsx-guide-inspect",
+    "renderGuideInspect": "tsx-guide-inspect",
     "guideRepair": "tsx-guide-repair",
     "guideSources": "tsx-guide-sources",
     "guideSourcesModal": "tsx-guide-sources-modal",
@@ -36,6 +36,10 @@ EDITOR_FRAME_CALLS = (
 )
 EDITOR_PEER_MARKERS = ("guideAssignPeer", "channelPickerPeer")
 MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS}
+LIBRARY_VIEW_SLOTS = {slot: marker for slot, marker in LIBRARY_SLOTS.items() if slot != "renderGuideInspect"}
+MOBILE_VIEW_SLOTS = {slot: marker for slot, marker in MOBILE_SLOTS.items() if slot != "renderGuideInspect"}
+LIBRARY_RENDERER_PROP = "renderGuideInspect={guideInspectChrome}"
+LIBRARY_FRAME_PILOTS = tuple(pilot for pilot in LIBRARY_PILOTS if pilot != "GuideInspectPilot")
 MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS)
 MOBILE_MARKERS = (*LIBRARY_MARKERS, *EDITOR_PILOTS, *EDITOR_SLOTS.values())
 
