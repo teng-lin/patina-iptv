@@ -3721,6 +3721,114 @@ fn recordings_controls_follow_the_reused_surface_and_close_only_their_own_window
 
 #[cfg(feature = "mixed-pilot")]
 #[test]
+fn recordings_replacement_window_rejects_the_retired_confirmation() {
+    if std::env::var_os("PATINA_RECORDINGS_REPLAY").is_none() {
+        return;
+    }
+    assert!(std::env::var_os("PATINA_LAB_SLOTS").is_some());
+    let Some(home) = isolated!() else { return };
+    use iptv_core::recording::{JobId, Status};
+
+    let mut fixture = start_with_store(
+        home,
+        |_| {},
+        3,
+        2,
+        |store| {
+            for job in [JobId(890), JobId(891)] {
+                assert!(
+                    store
+                        .transition_recording(job, Status::Scheduled, Status::Canceled, 0, "")
+                        .unwrap()
+                );
+            }
+        },
+    );
+    let database = fixture._home.data_dir().join("iptv.sqlite");
+    let app = &mut fixture.app;
+    open_library_peers(app);
+    let [main, retired, neighbor, _] = LIBRARY_WINDOWS;
+    let close = |window| format!("{window} >> id:tsx-recordings >> id:recordings-close");
+    let dialog =
+        |window| format!("{window} >> id:tsx-recordings >> id:recording-delete-confirmation");
+    let probe = |window| format!("{window} >> id:recordings-confirm-probe");
+    let request_delete = |app: &mut Headless, window, title| {
+        open_window_rail_item(app, window, "Recordings");
+        step(app.press(&format!("{window} >> label:/^Delete recording · {title}/")));
+        step(app.wait_for(&format!("{} >> text:{title}", dialog(window))));
+    };
+    for window in [main, neighbor] {
+        open_window_rail_item(app, window, "Recordings");
+        step(app.wait_for(&close(window)));
+    }
+    let main_close = app.screen().id(&close(main)).unwrap();
+    let neighbor_close = app.screen().id(&close(neighbor)).unwrap();
+    request_delete(app, retired, "Generated recording 01");
+    let retired_probe = probe(retired);
+    step(app.press(&format!("{retired_probe} >> id:recordings-save-confirm")));
+    step(app.wait_for(&format!("{retired_probe} >> id:recordings-confirm-saved")));
+
+    let replacement = replace_library_peer(app);
+    request_delete(app, replacement, "Generated recording 02");
+    let replacement_probe = probe(replacement);
+    let confirm = format!("{} >> role:button[Delete recording]", dialog(replacement));
+    step(app.wait_for(&confirm));
+    let confirm_id = app.screen().id(&confirm).unwrap();
+
+    // The probe offers replay only when the replacement is on the saved surface.
+    step(app.press(&format!(
+        "{replacement_probe} >> id:recordings-replay-confirm"
+    )));
+    step(app.wait_for(&format!(
+        "{replacement_probe} >> id:recordings-confirm-replayed"
+    )));
+    assert_eq!(app.screen().id(&confirm).unwrap(), confirm_id);
+    assert_eq!(app.screen().id(&close(main)).unwrap(), main_close);
+    assert_eq!(app.screen().id(&close(neighbor)).unwrap(), neighbor_close);
+
+    // The library's refresh must dismiss a prompt when its job is no longer deletable.
+    let update_replacement = |from, to| {
+        let mut store = crate::isolated::open_database(&database).unwrap();
+        assert!(
+            store
+                .transition_recording(JobId(891), from, to, 0, "")
+                .unwrap()
+        );
+    };
+    update_replacement(Status::Canceled, Status::Scheduled);
+    step(app.run_for(Duration::from_secs(1)));
+    step(app.wait_for(&format!(
+        "{replacement} >> label:/^Cancel recording · Generated recording 02/"
+    )));
+    step(app.wait_for_gone(&dialog(replacement), Duration::from_secs(5)));
+
+    update_replacement(Status::Scheduled, Status::Canceled);
+    step(app.run_for(Duration::from_secs(1)));
+    step(app.press(&format!(
+        "{replacement} >> label:/^Delete recording · Generated recording 02/"
+    )));
+    step(app.wait_for(&format!(
+        "{} >> text:Generated recording 02",
+        dialog(replacement)
+    )));
+    step(app.press(&confirm));
+    step(app.wait_for_gone(&dialog(replacement), Duration::from_secs(5)));
+    step(app.wait_outside(
+        "the replacement deletes only its current recording",
+        Duration::from_secs(10),
+        || {
+            let store = crate::isolated::open_database(&database).unwrap();
+            store.recording_job(JobId(891)).unwrap().is_none()
+                && store.recording_job(JobId(890)).unwrap().is_some()
+        },
+    ));
+    step(app.wait_for(&format!(
+        "{replacement} >> label:/^Delete recording · Generated recording 01/"
+    )));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
 fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
     if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
         return;

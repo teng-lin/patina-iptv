@@ -261,7 +261,7 @@ PATINA_LAB_SLOTS=1 PATINA_PEER_LIBRARY_REPLAY=1 PATINA_MIXED_BUNDLE="$peer_libra
     "$bin" --exact desktop_workflows::peer_wizard_renderer_is_window_local_and_rejects_a_retired_mount \
     desktop_workflows::peer_backup_renderer_is_window_local_and_rejects_a_retired_mount --test-threads=1
 
-# Capture a TSX confirmation command and replay it after Cancel and reopen.
+# Replay a captured confirmation after Cancel or a window closes and its surface is reused.
 recordings_probe="$dir/recordings-confirm-probe"
 mkdir -p "$recordings_probe/test-fixtures"
 cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$recordings_probe/"
@@ -271,10 +271,13 @@ sed -e 's|import { recordingsChrome } from "./Recordings";|import { recordingsCo
   const recordingsChrome = recordingsConfirmProbe();
 ' mixed/Lab.tsx >"$recordings_probe/Lab.tsx"
 "$cli" build "$recordings_probe/Lab.tsx" -o "$recordings_probe/bundle"
-recordings_peer=desktop_workflows::recordings_controls_follow_the_reused_surface_and_close_only_their_own_window_panel
-check_workflows "$bin" "$recordings_peer"
+recordings_peers=(
+    desktop_workflows::recordings_controls_follow_the_reused_surface_and_close_only_their_own_window_panel
+    desktop_workflows::recordings_replacement_window_rejects_the_retired_confirmation
+)
+check_workflows "$bin" "${recordings_peers[@]}"
 PATINA_LAB_SLOTS=1 PATINA_RECORDINGS_REPLAY=1 PATINA_MIXED_BUNDLE="$recordings_probe/bundle/bundle.js" \
-    "$bin" --exact "$recordings_peer"
+    "$bin" --exact --test-threads=1 "${recordings_peers[@]}"
 
 # The mobile entry is also valid with its optional library slots omitted.
 # The four-window inspection journey also proves that Settings is native in
