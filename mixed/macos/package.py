@@ -22,8 +22,8 @@ sys.path.insert(0, str(ROOT))
 from mixed.desktop_artifact import (
     SCREENS_ENTRY,
     SETTINGS_ENTRY,
-    REQUIRED_SCREENS_RENDERERS,
-    STALE_LIBRARY_SLOT_PROPS,
+    REQUIRED_SCREENS_RENDERERS as REQUIRED_SCREENS_RENDERERS,
+    STALE_LIBRARY_SLOT_PROPS as STALE_LIBRARY_SLOT_PROPS,
     sha256_file,
     verify_bundle_file,
     verify_release_inputs,

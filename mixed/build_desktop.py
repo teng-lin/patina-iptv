@@ -7,7 +7,6 @@ import mmap
 import os
 from pathlib import Path
 import platform
-import re
 import shutil
 import subprocess
 import sys
@@ -16,10 +15,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 NSH = ROOT.parent / "nsh-patina"
 try:
-    from mixed.desktop_artifact import SCREENS_REQUIRED_RENDERERS, verify_bundle_payload
+    from mixed.desktop_artifact import SCREENS_REQUIRED_RENDERERS as SCREENS_REQUIRED_RENDERERS, verify_bundle_payload
     from mixed.mobile_library import MOBILE_SLOT_BRIDGE_DEPS
 except ImportError:
-    from desktop_artifact import SCREENS_REQUIRED_RENDERERS, verify_bundle_payload
+    from desktop_artifact import SCREENS_REQUIRED_RENDERERS as SCREENS_REQUIRED_RENDERERS, verify_bundle_payload
     from mobile_library import MOBILE_SLOT_BRIDGE_DEPS
 
 PROFILES = ("debug", "release")
