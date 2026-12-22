@@ -693,8 +693,20 @@ mod tests {
                 let probe = move |phase: usize, message: &'static str| {
                     let disposing = !state.owner.is_live()
                         && notice_of(1).is_some_and(|cur| cur.id == state.id);
-                    let published = show(1, Rc::new(move || message.to_owned()), None).is_some();
-                    outcomes.update(|outcomes| outcomes[phase] = Some((disposing, published)));
+                    let evaluated = Rc::new(Cell::new(false));
+                    let evaluated_for_message = evaluated.clone();
+                    let published = show(
+                        1,
+                        Rc::new(move || {
+                            evaluated_for_message.set(true);
+                            message.to_owned()
+                        }),
+                        None,
+                    )
+                    .is_some();
+                    outcomes.update(|outcomes| {
+                        outcomes[phase] = Some((disposing, published, evaluated.get()))
+                    });
                 };
                 cleanup(move || probe(1, "During peer cleanup"));
                 effect(move || {
@@ -707,9 +719,14 @@ mod tests {
 
             view()
                 .child(text(move || match outcomes.get() {
-                    [Some((true, false)), Some((true, false))] => "Closing peer suppressed",
-                    [Some((_, true)), _] => "Child cleanup published",
-                    [_, Some((_, true))] => "Peer cleanup published",
+                    [Some((true, false, false)), Some((true, false, false))] => {
+                        "Closing peer suppressed"
+                    }
+                    [Some((_, true, _)), _] => "Child cleanup published",
+                    [_, Some((_, true, _))] => "Peer cleanup published",
+                    [Some((_, _, true)), _] | [_, Some((_, _, true))] => {
+                        "Closing peer evaluated text"
+                    }
                     [Some(_), Some(_)] => "Missed the closing peer slot",
                     _ if reached.get() => "Peer cleanup armed",
                     _ => "Preparing peer cleanup",
