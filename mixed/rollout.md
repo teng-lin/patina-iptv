@@ -98,7 +98,7 @@ NSH produces the native runner and package metadata. The builder creates the
 metadata and exact payload, and substitutes it in the NSH-generated staging tree
 before the real DEB, RPM, Arch and AppImage packaging steps. The packaged binary
 uses the current package identity, asset directory, standalone limits and login
-item options. No Settings-only pilot artifact is accepted for this build.
+item options. Only the full Screens bundle (`mixed/Lab.tsx`) is accepted for this build.
 
 In an isolated Linux packaging checkout/environment with the release tooling,
 pinned Rust/NSH and runtime prerequisites already installed, set `VERSION` as
