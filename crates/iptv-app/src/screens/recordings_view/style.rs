@@ -6,11 +6,43 @@ use super::*;
 pub(super) const PANEL: u32 = 0x2B343E;
 const FOCUS: u32 = 0x414D57;
 pub(super) const WINDOW: u32 = 0x222C36;
+pub(super) const ROW_INSET: f32 = 24.0;
+const ACTION_HEIGHT: f32 = 56.0;
+pub(super) const PLAYING_GAP: f32 = 16.0;
+pub(super) const PLAYING_ICON: f32 = 24.0;
+pub(super) const RETIRED_VERTICAL_INSET: f32 = 12.0;
+pub(super) const RETIRED_GAP: f32 = 6.0;
+
+#[cfg(feature = "mixed-screens")]
+pub(super) fn mixed_sections(size: Scale) -> model::pilot::RecordingsSectionStyle {
+    use crate::kit::{
+        fonts,
+        ui_kit::icons::{self, Icon},
+    };
+    let text_color = format!("#{:06X}", crate::theme::LIST_TEXT);
+    model::pilot::RecordingsSectionStyle {
+        action_height: size.of(ACTION_HEIGHT),
+        horizontal_inset: size.of(ROW_INSET),
+        playing_gap: size.of(PLAYING_GAP),
+        playing_icon_size: size.of(PLAYING_ICON),
+        retired_vertical_inset: size.of(RETIRED_VERTICAL_INSET),
+        retired_gap: size.of(RETIRED_GAP),
+        font_family: fonts::SANS.to_owned(),
+        body_size: size.text_px(fonts::LIST_SECONDARY).0,
+        label_size: size.text_px(fonts::LIST_ITEM).0,
+        caption_size: size.text_px(fonts::CAPTION).0,
+        panel_color: format!("#{PANEL:06X}"),
+        window_color: format!("#{WINDOW:06X}"),
+        secondary_color: format!("#{:08X}", u32::from(ui_kit::secondary())),
+        play_icon_markup: icons::markup(Icon::Play).replace("currentColor", &text_color),
+        text_color,
+    }
+}
 
 pub(super) fn row(size: Scale, height: f32, focused: impl Fn() -> bool + Copy + 'static) -> View {
     view()
         .min_h(move || size.px(height))
-        .px(move || size.px(24.0))
+        .px(move || size.px(ROW_INSET))
         .justify_center()
         .bg(move || rgb(if focused() { FOCUS } else { PANEL }))
         .role(AccessibilityRole::Button)
@@ -27,7 +59,7 @@ pub(super) fn action(
     focused: impl Fn() -> bool + Copy + 'static,
     act: impl Fn() + 'static,
 ) -> View {
-    row(size, 56.0, focused)
+    row(size, ACTION_HEIGHT, focused)
         .child(ui_kit::body(size, label).text_color(rgb(crate::theme::LIST_TEXT)))
         .on_press(move || {
             touch.notify();

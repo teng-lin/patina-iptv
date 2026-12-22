@@ -20,16 +20,29 @@ export function recordingsConfirmProbe() {
       return (
         <View>
           {recordingsChrome(frame)}
-          {() => savedReturn()
-            ? <Text testID="recordings-return-saved">Saved test return</Text>
-            : <View testID="recordings-save-return" accessible role="button"
+          {() => {
+            const previous = savedReturn();
+            if (previous) {
+              const same = previous.surface === frame.surface && previous.mount === frame.mount
+                && previous.version === frame.version && previous.action === nowPlaying.action;
+              return (
+                <View>
+                  <Text testID="recordings-return-saved">Saved test return</Text>
+                  {same ? <Text testID="recordings-return-stamp-stable">Same return command</Text> : null}
+                </View>
+              );
+            }
+            return (
+              <View testID="recordings-save-return" accessible role="button"
                 accessibilityLabel="Save test return"
                 onPress={() => savedReturn.set({
                   surface: frame.surface, mount: frame.mount, version: frame.version,
                   action: nowPlaying.action,
                 })}>
                 <Text>Save test return</Text>
-              </View>}
+              </View>
+            );
+          }}
         </View>
       );
     }

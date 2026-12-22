@@ -217,9 +217,9 @@ fn library_content(store: RecordingsStore, kit: Kit, touch: TouchHook, size: Sca
 fn retired_schedules(store: RecordingsStore, size: Scale) -> View {
     view()
         .test_id("retired-schedules")
-        .px(move || size.px(24.0))
-        .py(move || size.px(12.0))
-        .gap(move || size.px(6.0))
+        .px(move || size.px(style::ROW_INSET))
+        .py(move || size.px(style::RETIRED_VERTICAL_INSET))
+        .gap(move || size.px(style::RETIRED_GAP))
         .child(ui_kit::label(size, tr("Scheduled recording was removed")))
         .child(ui_kit::caption(
             size,
@@ -334,7 +334,8 @@ pub(crate) fn mixed_layer(
             move || {
                 let confirming =
                     computed(move || store.read_screen(|s| s.delete_choice().is_some()));
-                let frame = bind(model::Model::mount(store, computed(covered)));
+                let section_style = computed(move || style::mixed_sections(size));
+                let frame = bind(model::Model::mount(store, computed(covered), section_style));
                 let render_chrome = move || {
                     dynamic(move || {
                         let render = render.get()?;

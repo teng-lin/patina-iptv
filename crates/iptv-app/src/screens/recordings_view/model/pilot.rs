@@ -9,7 +9,6 @@ use nsh_core::prelude::*;
 use super::super::{action_label, action_selected, retired_lines, status, translated_reason};
 use super::{Action, Model};
 use crate::kit::i18n::tr;
-use crate::kit::ui_kit::icons::{self, Icon};
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Projection {
@@ -50,7 +49,6 @@ pub struct RecordingsDeleteConfirm {
 pub struct RecordingsNowPlaying {
     pub title: String,
     pub return_label: String,
-    pub icon_markup: String,
     pub action: u32,
 }
 
@@ -59,6 +57,27 @@ pub struct RecordingsRetiredNotice {
     pub title: String,
     pub description: String,
     pub lines: String,
+}
+
+/// Visual facts for the two native-equivalent library sections. Only the
+/// paint pass reads them, independently of semantic command identity.
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct RecordingsSectionStyle {
+    pub action_height: f32,
+    pub horizontal_inset: f32,
+    pub playing_gap: f32,
+    pub playing_icon_size: f32,
+    pub retired_vertical_inset: f32,
+    pub retired_gap: f32,
+    pub font_family: String,
+    pub body_size: f32,
+    pub label_size: f32,
+    pub caption_size: f32,
+    pub panel_color: String,
+    pub window_color: String,
+    pub text_color: String,
+    pub secondary_color: String,
+    pub play_icon_markup: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
@@ -80,6 +99,7 @@ pub struct RecordingsFrame {
     pub confirm: Option<RecordingsDeleteConfirm>,
     pub now_playing: Option<RecordingsNowPlaying>,
     pub retired_notice: Option<RecordingsRetiredNotice>,
+    pub section_style: RecordingsSectionStyle,
 }
 
 impl Model {
@@ -97,6 +117,9 @@ impl Model {
                     .to_owned(),
                 lines: retired_lines(self.store),
             });
+        }
+        if frame.now_playing.is_some() || frame.retired_notice.is_some() {
+            frame.section_style = self.section_style.get();
         }
         for (index, action) in frame.actions.iter_mut().enumerate() {
             action.selected = action_selected(selected_action, index);
@@ -216,8 +239,6 @@ impl Model {
             frame.now_playing = Some(RecordingsNowPlaying {
                 title,
                 return_label: tr("Return to playback").to_owned(),
-                icon_markup: icons::markup(Icon::Play)
-                    .replace("currentColor", &format!("#{:06X}", crate::theme::LIST_TEXT)),
                 action: register(Action::ReturnToPlayer(id)),
             });
         }

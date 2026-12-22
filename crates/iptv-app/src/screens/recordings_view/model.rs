@@ -25,11 +25,20 @@ pub(crate) enum Action {
 pub(crate) struct Model {
     pub(super) store: RecordingsStore,
     covered: Memo<bool>,
+    pub(super) section_style: Memo<pilot::RecordingsSectionStyle>,
 }
 
 impl Model {
-    pub(crate) fn mount(store: RecordingsStore, covered: Memo<bool>) -> Self {
-        Self { store, covered }
+    pub(crate) fn mount(
+        store: RecordingsStore,
+        covered: Memo<bool>,
+        section_style: Memo<pilot::RecordingsSectionStyle>,
+    ) -> Self {
+        Self {
+            store,
+            covered,
+            section_style,
+        }
     }
 
     pub(crate) fn visible(self) -> bool {
@@ -132,7 +141,11 @@ mod test_support {
                 );
                 let covered = signal(false);
                 (
-                    Model::mount(store, computed(move || covered.get())),
+                    Model::mount(
+                        store,
+                        computed(move || covered.get()),
+                        computed(Default::default),
+                    ),
                     covered,
                 )
             });

@@ -452,7 +452,11 @@ mod tests {
                 .with(store)
                 .with(parental)
                 .provide();
-            bind(0, super::Model::mount(store, computed(covered)), touch);
+            bind(
+                0,
+                super::Model::mount(store, computed(covered), computed(Default::default)),
+                touch,
+            );
             parental
         });
         harness.open_actions();

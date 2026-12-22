@@ -110,66 +110,89 @@ export function Recordings(panel: RecordingsFrame) {
 
   const nowPlaying = panel.nowPlaying;
   const retiredNotice = panel.retiredNotice;
+  const section = panel.sectionStyle;
 
   return (
-    <View
-      testID="recordings-pilot-header"
-      style={{
-        gap: 10,
-        padding: 16,
-        backgroundColor: "#141D26",
-        borderBottomWidth: 1,
-        borderColor: "#243240",
-      }}
-    >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-        {button("recordings-close", panel.closeLabel, panel.close)}
-        <Text testID="recordings-status-summary" style={{ fontSize: 17, color: "#E8EDF0" }}>
-          {panel.statusSummary}
-        </Text>
-      </View>
-
-      {panel.error ? (
-        <Text testID="recordings-error" style={{ fontSize: 15, color: "#F28B82" }}>
-          {panel.error}
-        </Text>
-      ) : null}
-
-      {panel.focusedTitle ? (
-        <View testID="recordings-pilot-focused" style={{ gap: 8 }}>
-          <Text style={{ fontSize: 16, color: "#E8EDF0" }}>
-            {panel.focusedTitle} · {panel.focusedStatus}
+    <>
+      <View
+        testID="recordings-pilot-header"
+        style={{
+          gap: 10,
+          padding: 16,
+          backgroundColor: "#141D26",
+          borderBottomWidth: 1,
+          borderColor: "#243240",
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          {button("recordings-close", panel.closeLabel, panel.close)}
+          <Text testID="recordings-status-summary" style={{ fontSize: 17, color: "#E8EDF0" }}>
+            {panel.statusSummary}
           </Text>
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            {panel.actions.map(actionButton)}
-          </View>
         </View>
-      ) : null}
 
+        {panel.error ? (
+          <Text testID="recordings-error" style={{ fontSize: 15, color: "#F28B82" }}>
+            {panel.error}
+          </Text>
+        ) : null}
+
+        {panel.focusedTitle ? (
+          <View testID="recordings-pilot-focused" style={{ gap: 8 }}>
+            <Text style={{ fontSize: 16, color: "#E8EDF0" }}>
+              {panel.focusedTitle} · {panel.focusedStatus}
+            </Text>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              {panel.actions.map(actionButton)}
+            </View>
+          </View>
+        ) : null}
+      </View>
       {nowPlaying ? (
         <View testID="recording-return-to-player" accessible role="button"
           accessibilityLabel={nowPlaying.returnLabel}
           onPress={() => send(nowPlaying.action)}
-          style={{ backgroundColor: "#2B343E", minHeight: 56, padding: 12,
-            flexDirection: "row", alignItems: "center", gap: 16 }}>
-          <Text style={{ fontSize: 15, color: "#E8EDF0" }}>{nowPlaying.returnLabel}</Text>
-          <Image accessible={false}
-            src={`data:image/svg+xml,${encodeURIComponent(nowPlaying.iconMarkup)}`}
-            style={{ width: 24, height: 24 }} />
-          <Text style={{ fontSize: 15, color: "#E8EDF0", flex: 1, numberOfLines: 1 }}>
+          style={{
+            backgroundColor: section.panelColor,
+            minHeight: section.actionHeight,
+            paddingHorizontal: section.horizontalInset,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: section.playingGap,
+          }}>
+          <Text style={{ fontFamily: section.fontFamily, fontSize: section.bodySize, color: section.textColor }}>
+            {nowPlaying.returnLabel}
+          </Text>
+          <Image testID="recording-return-icon" accessible={false}
+            src={`data:image/svg+xml,${encodeURIComponent(section.playIconMarkup)}`}
+            style={{ width: section.playingIconSize, height: section.playingIconSize, flexShrink: 0 }} />
+          <Text style={{ fontFamily: section.fontFamily, fontSize: section.bodySize, color: section.secondaryColor,
+            flexShrink: 1, numberOfLines: 1 }}>
             {nowPlaying.title}
           </Text>
         </View>
       ) : null}
 
       {retiredNotice ? (
-        <View testID="retired-schedules" style={{ padding: 8, gap: 6 }}>
-          <Text style={{ fontSize: 16, color: "#E8EDF0" }}>{retiredNotice.title}</Text>
-          <Text style={{ fontSize: 14, color: "#94A3B8" }}>{retiredNotice.description}</Text>
-          <Text style={{ fontSize: 14, color: "#94A3B8" }}>{retiredNotice.lines}</Text>
+        <View testID="retired-schedules" style={{
+          backgroundColor: section.windowColor,
+          paddingHorizontal: section.horizontalInset,
+          paddingVertical: section.retiredVerticalInset,
+          gap: section.retiredGap,
+        }}>
+          <Text testID="retired-schedules-title" style={{ fontFamily: section.fontFamily, fontSize: section.labelSize, color: section.textColor, numberOfLines: 1 }}>
+            {retiredNotice.title}
+          </Text>
+          <Text testID="retired-schedules-description" style={{ fontFamily: section.fontFamily, fontSize: section.captionSize, color: section.secondaryColor }}>
+            {retiredNotice.description}
+          </Text>
+          <Text style={{ fontFamily: section.fontFamily, fontSize: section.captionSize, color: section.secondaryColor }}>
+            {retiredNotice.lines}
+          </Text>
         </View>
       ) : null}
-    </View>
+    </>
   );
 }
 

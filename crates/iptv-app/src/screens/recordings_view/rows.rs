@@ -280,10 +280,10 @@ pub(super) fn now_playing(
             .label(tr("Return to playback"))
             .flex_row()
             .items_center()
-            .gap(move || size.px(16.0))
+            .gap(move || size.px(style::PLAYING_GAP))
             .child(
                 svg(icons::src(Icon::Play))
-                    .size(move || size.px(24.0))
+                    .size(move || size.px(style::PLAYING_ICON))
                     .text_color(rgb(crate::theme::LIST_TEXT)),
             )
             .child(
