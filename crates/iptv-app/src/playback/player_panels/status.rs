@@ -3,6 +3,9 @@
 //! again once retries stopped (OK retries too). Compact in the guide's
 //! preview.
 
+#[cfg(feature = "mixed-screens")]
+use std::rc::Rc;
+
 use nsh_core::prelude::*;
 
 use super::{PANEL_ALPHA, WHITE};
@@ -158,6 +161,40 @@ pub fn status(
     let status = computed(move || status_of(store));
     let cast_mode = hooks.mode.clone();
     let cast_visible = move || cast_mode() != ViewMode::Overlay && cast_ended();
+    let any_overlay_hidden = hooks.any_overlay_open.clone();
+    let rect_x = hooks.video_rect.clone();
+    let rect_y = hooks.video_rect.clone();
+    let rect_w = hooks.video_rect.clone();
+    let rect_h = hooks.video_rect.clone();
+    view()
+        .accessibility_elements_hidden(move || any_overlay_hidden())
+        .absolute()
+        .left(move || px(rect_x().0))
+        .top(move || px(rect_y().1))
+        .w(move || px(rect_w().2))
+        .h(move || px(rect_h().3))
+        .items_center()
+        .justify_center()
+        .pointer_events(PointerEvents::BoxNone)
+        .child(native_status_children(
+            store,
+            kit,
+            touch,
+            status,
+            cast_visible,
+            cast_inset,
+        ))
+}
+
+fn native_status_children(
+    store: PanelsStore,
+    kit: Kit,
+    touch: TouchHook,
+    status: Memo<Status>,
+    cast_visible: impl Fn() -> bool + 'static,
+    cast_inset: impl Fn() -> f32 + Copy + 'static,
+) -> impl IntoElement {
+    let hooks = store.hooks();
     let mode = hooks.mode.clone();
     let compact = move || mode() == ViewMode::Guide;
     let panel = move || kit.with_theme(|t| tint(t.background.panel, PANEL_ALPHA));
@@ -173,11 +210,6 @@ pub fn status(
     let keys_shown = hooks.keys_shown.clone();
     let retry_active_keys = retry_active.clone();
     let retry_keys = move || keys_shown() && retry_active_keys();
-    let any_overlay_hidden = hooks.any_overlay_open.clone();
-    let rect_x = hooks.video_rect.clone();
-    let rect_y = hooks.video_rect.clone();
-    let rect_w = hooks.video_rect.clone();
-    let rect_h = hooks.video_rect.clone();
     let on_demand_full = hooks.playing_kind.clone();
     let on_demand_title = hooks.playing_kind.clone();
     let on_demand_msg = hooks.playing_kind.clone();
@@ -190,12 +222,8 @@ pub fn status(
     let cast_compact = compact.clone();
     let size_card = size;
     view()
-        .accessibility_elements_hidden(move || any_overlay_hidden())
         .absolute()
-        .left(move || px(rect_x().0))
-        .top(move || px(rect_y().1))
-        .w(move || px(rect_w().2))
-        .h(move || px(rect_h().3))
+        .inset_0()
         .items_center()
         .justify_center()
         .pointer_events(PointerEvents::BoxNone)
@@ -372,4 +400,384 @@ pub fn status(
                     })
                 }))
         }))
+}
+
+#[cfg(feature = "mixed-screens")]
+fn css(color: Rgba) -> String {
+    format!("#{:08X}", u32::from(color))
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct PlayerStatusFrame {
+    pub open: bool,
+    pub surface: u32,
+    pub mount: u32,
+    pub version: u32,
+    pub compact: bool,
+    pub panel_bg: String,
+    pub text_color: String,
+    pub secondary_color: String,
+    pub cast_ended: Option<String>,
+    pub cast_bottom: f32,
+    pub cast_px: f32,
+    pub cast_py: f32,
+    pub cast_font_size: f32,
+    pub waiting: Option<String>,
+    pub waiting_px: f32,
+    pub waiting_py: f32,
+    pub waiting_font_size: f32,
+    pub card_title: Option<String>,
+    pub card_message: String,
+    pub card_detail: Option<String>,
+    pub card_gap: f32,
+    pub card_px: f32,
+    pub card_py: f32,
+    pub card_title_size: f32,
+    pub card_message_size: f32,
+    pub card_detail_size: f32,
+    pub action_label: Option<String>,
+    pub action_selected: bool,
+    pub action_disabled: bool,
+    pub action_bg: String,
+    pub action_border: String,
+    pub action_font_size: f32,
+    pub radius: f32,
+    pub radius_large: f32,
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum StatusActionKind {
+    Retry {
+        allow_downgrade: bool,
+        try_channel: Option<String>,
+    },
+    PlayAgainOnDemand,
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StatusActionIdentity {
+    player: Option<(u64, u64)>,
+    kind: StatusActionKind,
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StatusActionStamp {
+    pub(crate) surface: u32,
+    pub(crate) mount: u32,
+    pub(crate) version: u32,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl StatusActionIdentity {
+    pub(crate) fn resolve(&self) -> Option<impl FnOnce(StatusModel) -> bool + use<>> {
+        let is_play_again = matches!(self.kind, StatusActionKind::PlayAgainOnDemand);
+        let expected = self.clone();
+        Some(move |model: StatusModel| {
+            // Re-verify live eligibility and live (session, token, action_kind)
+            // before invoking retry_playback() or toggle_pause().
+            if model.action_identity() != Some(expected) {
+                return false;
+            }
+            let hooks = model.store.hooks();
+            if is_play_again {
+                (hooks.toggle_pause)();
+            } else {
+                (hooks.retry_playback)();
+            }
+            true
+        })
+    }
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy)]
+pub(crate) struct StatusModel {
+    surface: u32,
+    store: PanelsStore,
+    kit: Kit,
+    status: Memo<Status>,
+    player: Memo<Option<(u64, u64)>>,
+    covered: Memo<bool>,
+    cast_visible: Memo<bool>,
+    cast_inset: Memo<f32>,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl StatusModel {
+    /// Action eligibility & identity for `Sessions`: completely decoupled from
+    /// visual-only repaints (`cast_ended`, `cast_inset`, `keys_shown`) so
+    /// pointer-down focus changes or Cast pills never retire a valid retry stamp.
+    pub(crate) fn action_identity(self) -> Option<StatusActionIdentity> {
+        let hooks = self.store.hooks();
+        if (hooks.mode)() != ViewMode::Fullscreen
+            || (hooks.multiview_open)()
+            || (hooks.any_overlay_open)()
+            || (hooks.play_bar_captures)()
+            || self.store.captures_input()
+            || self.covered.get()
+        {
+            return None;
+        }
+        let kind = match self.status.get() {
+            Status::Failed {
+                allow_downgrade,
+                try_channel,
+                ..
+            } => StatusActionKind::Retry {
+                allow_downgrade,
+                try_channel,
+            },
+            Status::Over { .. } if (hooks.playing_kind)().is_on_demand() => {
+                StatusActionKind::PlayAgainOnDemand
+            }
+            Status::Hidden | Status::Waiting(_) | Status::Over { .. } => return None,
+        };
+        Some(StatusActionIdentity {
+            player: self.player.get(),
+            kind,
+        })
+    }
+
+    pub(crate) fn action_visible(self) -> bool {
+        self.action_identity().is_some()
+    }
+
+    pub(crate) fn project_action(self) -> Option<StatusActionIdentity> {
+        self.action_identity()
+    }
+
+    pub(crate) fn visual_frame(self, stamp: StatusActionStamp) -> PlayerStatusFrame {
+        let hooks = self.store.hooks();
+        let current = self.status.get();
+        let cast_visible = self.cast_visible.get();
+        let compact = (hooks.mode)() == ViewMode::Guide;
+        let scale = |full: f32| if compact { full * 0.6 } else { full };
+        let panel_bg = css(self
+            .kit
+            .with_theme(|t| tint(t.background.panel, PANEL_ALPHA)));
+        let text_color = css(rgb(WHITE));
+        let secondary_color = css(tint(WHITE, TEXT_SECONDARY_ALPHA));
+        let covered = (hooks.any_overlay_open)() || self.covered.get();
+        let retry_active = stamp.mount != 0
+            && !covered
+            && !(hooks.play_bar_captures)()
+            && !self.store.captures_input();
+        let retry_keys = (hooks.keys_shown)() && retry_active;
+        let on_demand = (hooks.playing_kind)().is_on_demand();
+
+        let cast_ended = cast_visible.then(|| tr("Casting ended.").to_owned());
+        let waiting = match &current {
+            Status::Waiting(label) => Some(label.clone()),
+            _ => None,
+        };
+
+        let (card_title, card_message, card_detail, action_label) = match &current {
+            Status::Failed {
+                title,
+                message,
+                detail,
+                allow_downgrade,
+                try_channel,
+            } => {
+                let full = !compact;
+                let detail_out = full.then(|| detail.clone());
+                let label = full.then(|| {
+                    if *allow_downgrade {
+                        if retry_keys {
+                            tr("OK  Allow HTTPS to HTTP redirects").to_owned()
+                        } else {
+                            tr("Allow HTTPS to HTTP redirects").to_owned()
+                        }
+                    } else if let Some(channel) = try_channel {
+                        trf("Try {channel}", &[("channel", channel.as_str().into())])
+                    } else if retry_keys {
+                        tr("OK  Try again").to_owned()
+                    } else {
+                        tr("Try again").to_owned()
+                    }
+                });
+                (Some(title.clone()), message.clone(), detail_out, label)
+            }
+            Status::Over { fixture_replay } => {
+                let title = if *fixture_replay {
+                    tr("The replay has ended").to_owned()
+                } else if on_demand {
+                    tr("Playback finished").to_owned()
+                } else {
+                    tr("The program has ended").to_owned()
+                };
+                let message = if *fixture_replay || on_demand {
+                    String::new()
+                } else {
+                    tr("Next (⏭) returns to live.").to_owned()
+                };
+                let full = on_demand && !compact;
+                let label = full.then(|| tr("Play again").to_owned());
+                (Some(title), message, full.then(String::new), label)
+            }
+            Status::Hidden | Status::Waiting(_) => (None, String::new(), None, None),
+        };
+
+        let action_bg = css(self.kit.with_theme(|t| {
+            tint(
+                t.accent.main,
+                if retry_active {
+                    FOCUS_ALPHA
+                } else {
+                    crate::theme::RESTING_ALPHA
+                },
+            )
+        }));
+        let action_border = css(self
+            .kit
+            .with_theme(|t| tint(t.accent.light, if retry_active { 255 } else { 0 })));
+
+        PlayerStatusFrame {
+            open: cast_visible || !matches!(current, Status::Hidden),
+            surface: self.surface,
+            mount: stamp.mount,
+            version: stamp.version,
+            compact,
+            panel_bg,
+            text_color,
+            secondary_color,
+            cast_ended,
+            cast_bottom: if compact { 8.0 } else { self.cast_inset.get() },
+            cast_px: scale(14.0),
+            cast_py: scale(8.0),
+            cast_font_size: scale(OSD_TEXT),
+            waiting,
+            waiting_px: scale(18.0),
+            waiting_py: scale(8.0),
+            waiting_font_size: scale(OSD_TEXT),
+            card_title,
+            card_message,
+            card_detail,
+            card_gap: scale(10.0),
+            card_px: scale(28.0),
+            card_py: scale(20.0),
+            card_title_size: scale(OSD_TITLE),
+            card_message_size: scale(OSD_TEXT),
+            card_detail_size: OSD_BADGE,
+            action_label,
+            action_selected: retry_keys,
+            action_disabled: stamp.mount == 0,
+            action_bg,
+            action_border,
+            action_font_size: OSD_TEXT,
+            radius: RADIUS,
+            radius_large: RADIUS_LARGE,
+        }
+    }
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) type PlayerStatusRenderer = Prop<Option<Renderer<PlayerStatusFrame>>>;
+
+#[cfg(feature = "mixed-screens")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mixed_status(
+    surface: usize,
+    render: Option<PlayerStatusRenderer>,
+    bind: impl Fn(StatusModel) -> Memo<StatusActionStamp> + Copy + 'static,
+    store: PanelsStore,
+    kit: Kit,
+    touch: TouchHook,
+    player: Memo<Option<(u64, u64)>>,
+    covered: impl Fn() -> bool + 'static,
+    cast_ended: impl Fn() -> bool + 'static,
+    cast_inset: impl Fn() -> f32 + Copy + 'static,
+) -> AnyElement {
+    let Some(render) = render else {
+        return status(store, kit, touch, cast_ended, cast_inset).into_element();
+    };
+    let hooks = store.hooks();
+    let current_status = computed(move || status_of(store));
+    let cast_mode = hooks.mode.clone();
+    let cast_ended = Rc::new(cast_ended);
+    let cast_visible_memo = computed({
+        let cast_ended = Rc::clone(&cast_ended);
+        move || cast_mode() != ViewMode::Overlay && cast_ended()
+    });
+    let cast_inset_memo = computed(cast_inset);
+    let covered_memo = computed(covered);
+    let any_overlay_hidden = hooks.any_overlay_open.clone();
+    let rect_x = hooks.video_rect.clone();
+    let rect_y = hooks.video_rect.clone();
+    let rect_w = hooks.video_rect.clone();
+    let rect_h = hooks.video_rect.clone();
+    let model = StatusModel {
+        surface: surface as u32,
+        store,
+        kit,
+        status: current_status,
+        player,
+        covered: covered_memo,
+        cast_visible: cast_visible_memo,
+        cast_inset: cast_inset_memo,
+    };
+
+    view()
+        .accessibility_elements_hidden(move || any_overlay_hidden())
+        .absolute()
+        .left(move || px(rect_x().0))
+        .top(move || px(rect_y().1))
+        .w(move || px(rect_w().2))
+        .h(move || px(rect_h().3))
+        .items_center()
+        .justify_center()
+        .pointer_events(PointerEvents::BoxNone)
+        .child(
+            when(
+                move || render.get().is_some(),
+                move || {
+                    let was_cast = std::cell::Cell::new(false);
+                    effect(move || {
+                        let visible = cast_visible_memo.get();
+                        if visible && !was_cast.replace(true) {
+                            announce_for_accessibility(tr("Casting ended."));
+                        } else if !visible {
+                            was_cast.set(false);
+                        }
+                    });
+                    let stamp = bind(model);
+                    let frame = computed(move || model.visual_frame(stamp.get()));
+                    dynamic(move || {
+                        let render = render.get()?;
+                        let frame = frame.get();
+                        frame.open.then(|| {
+                            let key = format!("player-status:{}", frame.surface);
+                            let interactive = frame.card_title.is_some();
+                            let pe = if interactive {
+                                PointerEvents::BoxNone
+                            } else {
+                                PointerEvents::None
+                            };
+                            view().absolute().inset_0().pointer_events(pe).child(
+                                render
+                                    .render(key, frame)
+                                    .absolute()
+                                    .inset_0()
+                                    .pointer_events(pe),
+                            )
+                        })
+                    })
+                },
+            )
+            .otherwise(move || {
+                native_status_children(
+                    store,
+                    kit,
+                    touch,
+                    current_status,
+                    move || cast_visible_memo.get(),
+                    cast_inset,
+                )
+            }),
+        )
+        .into_element()
 }

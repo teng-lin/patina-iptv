@@ -132,7 +132,7 @@ class ArtifactIdentity(unittest.TestCase):
             '"tsx-search-title"; "tsx-search-results"; "tsx-search-status"; "tsx-sports"; "tsx-recordings"; '
             "renderSearchTitle; renderSearchControls; renderSearchHint; "
             "renderSearchHistory; renderSearchResults; renderGuideInspect; "
-            "renderMissingFavoritesBanner; "
+            "renderMissingFavoritesBanner; renderPlayerStatus; "
             '"missing-favorites-review"; "missing-favorites-dismiss"; '
             "renderGuideAssignTitle; renderGuideAssignActions; "
             "renderChannelPickerTitle; renderChannelPickerActions; "

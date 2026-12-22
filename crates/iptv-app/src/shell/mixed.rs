@@ -129,6 +129,8 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub render_exit_confirmation: Prop<Option<Renderer<crate::kit::toast::PassiveToastFrame>>>,
     #[cfg(feature = "mixed-screens")]
+    pub render_player_status: Prop<Option<Renderer<player_panels::PlayerStatusFrame>>>,
+    #[cfg(feature = "mixed-screens")]
     pub guide_sources: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub guide_sources_modal: Prop<Option<Slot>>,
@@ -729,6 +731,20 @@ pub(crate) fn play_bar_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) use player_panels::actions as player_panel_actions;
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) use player_panels::bind_status as bind_player_status;
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn player_status_renderer(
+    surface: usize,
+) -> Option<crate::playback::player_panels::PlayerStatusRenderer> {
+    global::<Option<MixedRootProps>>().with_untracked(|config| {
+        let props = config.as_ref()?;
+        (surface == 0 || props.primary_settings_only.get_untracked() != Some(true))
+            .then_some(props.render_player_status)
+    })
+}
 #[cfg(feature = "mixed-screens")]
 pub(crate) use search::{SearchRenderers, bind as bind_search};
 pub(crate) use settings::{bind, forward_text_ok};

@@ -18,7 +18,7 @@ from mixed.mobile_library import (
     EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, EDITOR_RENDERER_PROPS, LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS,
     LIBRARY_RENDERER_PROPS, MOBILE_SLOT_BRIDGE_DEPS, LIBRARY_VIEW_SLOTS, MOBILE_VIEW_SLOTS,
     DESKTOP_NAVIGATION_MARKERS, MOBILE_MARKERS, MOBILE_SLOTS, NAVIGATION_FRAME_CALLS,
-    PLAYBACK_FRAME_CALLS, PLAYBACK_PEER_MARKERS, RECOVERY_SOURCE_TOKENS, slot_bundle_problems,
+    PLAYBACK_FRAME_CALLS, PLAYBACK_PEER_MARKERS, PLAYBACK_RENDERER_PROPS, RECOVERY_SOURCE_TOKENS, slot_bundle_problems,
     SCREENS_BUNDLE_MARKERS, DESKTOP_BUNDLE_MARKERS, MOBILE_SOURCE_FORBIDDEN,
     primary_settings_only_source_problems,
 )
@@ -125,6 +125,8 @@ def check_app_entry(
             "./Recordings",
             "./Sports",
             "./VodBrowse",
+            "./PlayerStatus",
+            "renderPlayerStatus={playerStatusChrome}",
             "renderVodBrowse={vodBrowseText}",
             "SettingsBridge.frame(0)",
             "recordingsChrome",
@@ -151,6 +153,7 @@ def check_app_entry(
             *RECOVERY_SOURCE_TOKENS,
             *(f"{slot}=" for slot in MOBILE_VIEW_SLOTS),
             *(f"{prop}=" for prop in EDITOR_RENDERER_PROPS),
+            *(f"{prop}=" for prop in PLAYBACK_RENDERER_PROPS),
         )
         label = "Android screens entry"
         checked_source = combined

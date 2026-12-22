@@ -283,6 +283,7 @@ while IFS='|' read -r slot workflow selector; do
 done <<'RENDERERS'
 renderGuideInspect|foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount|id:guide-inspection-screen >> id:tsx-guide-inspect >> id:guide-inspect-title
 renderMissingFavoritesBanner|combined_playlists::mixed_missing_favorites_banner_renders_tsx_and_removes_or_falls_back|id:tsx-missing-favorites-banner >> id:missing-favorites-banner
+renderPlayerStatus|play_bar_controls::mixed_mobile_player_status_mounts_fences_and_falls_back|id:tsx-player-status >> id:player-retry
 renderSearchControls|search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer|id:search-screen >> id:tsx-search-clear
 RENDERERS
 
@@ -458,6 +459,7 @@ fi
 grep -Fq '`id:exit-confirmation >> id:tsx-exit-confirmation` showing never happened' "$omitted.log"
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$exit_workflow"
 IPTV_TEST_PLATFORM=android PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
+
 # Omitting Cast Pairing or Parental chrome from Lab.tsx must fail the mounted TSX
 # assertions and fall back cleanly to the native sensitive PIN/pairing flows.
 pinpair_dir="$dir/pinpair-slots"

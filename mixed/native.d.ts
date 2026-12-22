@@ -801,6 +801,49 @@ export interface PlayerPanelFrame {
   focusFill: string;
 }
 
+export interface PlayerStatusCommand {
+  surface: number;
+  mount: number;
+  version: number;
+}
+
+export interface PlayerStatusFrame {
+  open: boolean;
+  surface: number;
+  mount: number;
+  version: number;
+  compact: boolean;
+  panelBg: string;
+  textColor: string;
+  secondaryColor: string;
+  castEnded?: string | null;
+  castBottom: number;
+  castPx: number;
+  castPy: number;
+  castFontSize: number;
+  waiting?: string | null;
+  waitingPx: number;
+  waitingPy: number;
+  waitingFontSize: number;
+  cardTitle?: string | null;
+  cardMessage: string;
+  cardDetail?: string | null;
+  cardGap: number;
+  cardPx: number;
+  cardPy: number;
+  cardTitleSize: number;
+  cardMessageSize: number;
+  cardDetailSize: number;
+  actionLabel?: string | null;
+  actionSelected: boolean;
+  actionDisabled: boolean;
+  actionBg: string;
+  actionBorder: string;
+  actionFontSize: number;
+  radius: number;
+  radiusLarge: number;
+}
+
 export interface PlaylistsActionItem {
   id: string;
   title: string;
@@ -1251,6 +1294,7 @@ export interface MixedRootProps extends ComponentHostProps {
   renderGuideInspect?: (value: GuideInspectFrame) => JSX.Element;
   renderMissingFavoritesBanner?: (value: MissingFavoritesBannerFrame) => JSX.Element;
   renderExitConfirmation?: (value: PassiveToastFrame) => JSX.Element;
+  renderPlayerStatus?: (value: PlayerStatusFrame) => JSX.Element;
   guideSources?: JSX.Element;
   guideSourcesModal?: JSX.Element;
   peerGuideSources?: JSX.Element;
@@ -1535,6 +1579,7 @@ export declare const PlayBarPilot: PlayBarPilotModule;
 export interface PlayerPanelsPilotModule {
   frame(surface: number): Promise<Accessor<PlayerPanelFrame>>;
   send(command: PlayerPanelCommand): Promise<boolean>;
+  sendStatus(command: PlayerStatusCommand): Promise<boolean>;
 }
 
 export declare const PlayerPanelsPilot: PlayerPanelsPilotModule;
