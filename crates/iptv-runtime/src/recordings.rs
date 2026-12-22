@@ -1645,13 +1645,33 @@ impl Runtime {
         self.require_recording_playback(&target)?;
         Ok((file, target))
     }
-    pub async fn delete_recording(&self, id: JobId) -> Result<(), Error> {
+    pub async fn delete_recording(
+        &self,
+        expected: Job,
+        before_delete: impl FnOnce() -> bool,
+    ) -> Result<(), Error> {
         if self.recordings.is_detached() {
             return Err(Error::unavailable("Recording unavailable"));
         }
         // Admission and deletion stay mutually exclusive across store/file awaits.
         // Cancellation drops this guard too, so a failed operation cannot strand it.
         let _operation = self.recordings.shared().media_ops.lock().await;
+        let id = expected.id;
+        let job = self
+            .services()
+            .read(move |store| store.recording_job(id))
+            .await?
+            .ok_or_else(|| Error::unavailable("Recording unavailable"))?;
+        if self.recordings.is_detached() || !job.matches_delete_target(&expected) {
+            return Err(Error::unavailable("Recording unavailable"));
+        }
+        if job.status.active() {
+            return Err(Error::unavailable("Stop or cancel this recording first"));
+        }
+        // A window may stop its own playback only after this target is validated.
+        if !before_delete() {
+            return Err(Error::unavailable("Recording unavailable"));
+        }
         if self
             .recordings
             .shared()
@@ -1663,14 +1683,6 @@ impl Runtime {
             return Err(Error::unavailable(
                 "Stop playback before deleting this recording",
             ));
-        }
-        let job = self
-            .services()
-            .read(move |store| store.recording_job(id))
-            .await?
-            .ok_or_else(|| Error::unavailable("Recording unavailable"))?;
-        if job.status.active() {
-            return Err(Error::unavailable("Stop or cancel this recording first"));
         }
         let services = self.services();
         self.services()

@@ -66,6 +66,17 @@ pub struct RecordingsFrame {
 }
 
 impl Model {
+    pub(crate) fn paint_focus(self, frame: &mut RecordingsFrame) {
+        let (selected_action, confirm_selected) =
+            self.store.read_screen(|s| (s.action, s.delete_selected));
+        if let Some(confirm) = &mut frame.confirm {
+            confirm.confirm_selected = confirm_selected;
+        }
+        for (index, action) in frame.actions.iter_mut().enumerate() {
+            action.selected = action_selected(selected_action, index);
+        }
+    }
+
     pub(crate) fn project(self) -> Projection {
         let store = self.store;
         if !self.visible() {
@@ -79,12 +90,12 @@ impl Model {
 
         let delete_choice = store.read_screen(|s| s.delete_choice());
         if let Some(choice) = delete_choice {
-            let (recording_title, confirm_selected, focused_id) = store.read_screen(|s| {
+            let (recording_title, focused_id) = store.read_screen(|s| {
                 let title = s
                     .focused()
                     .map(|j| j.request.title.clone())
                     .unwrap_or_default();
-                (title, s.delete_selected, s.focus)
+                (title, s.focus)
             });
             let playing_warning = if store
                 .playing_recorded()
@@ -106,7 +117,7 @@ impl Model {
                     confirm_label: tr("Delete recording").to_owned(),
                     cancel_action,
                     confirm_action,
-                    confirm_selected,
+                    confirm_selected: false,
                 }),
                 ..RecordingsFrame::default()
             };
@@ -114,21 +125,20 @@ impl Model {
         }
 
         let close = register(Action::Close);
-        let (total, active, error, focused, actions_open, selected_action) =
-            store.read_screen(|s| {
-                let total = s.visible().count() as u32;
-                let active = s
-                    .visible()
-                    .filter(|job| job.status == Status::Recording)
-                    .count() as u32;
-                let error = s
-                    .error
-                    .as_ref()
-                    .map(|message| translated_reason(message).to_owned())
-                    .unwrap_or_default();
-                let focused = s.focused().map(|job| (job.clone(), s.row_busy(job.id)));
-                (total, active, error, focused, s.actions, s.action)
-            });
+        let (total, active, error, focused, actions_open) = store.read_screen(|s| {
+            let total = s.visible().count() as u32;
+            let active = s
+                .visible()
+                .filter(|job| job.status == Status::Recording)
+                .count() as u32;
+            let error = s
+                .error
+                .as_ref()
+                .map(|message| translated_reason(message).to_owned())
+                .unwrap_or_default();
+            let focused = s.focused().map(|job| (job.clone(), s.row_busy(job.id)));
+            (total, active, error, focused, s.actions)
+        });
 
         let status_summary = if active > 0 {
             format!(
@@ -156,7 +166,7 @@ impl Model {
             frame.focused_status = status(store, &job).to_owned();
             frame.focused_busy = busy;
             if actions_open {
-                for (index, recording_action) in store.actions_for(&job).into_iter().enumerate() {
+                for recording_action in store.actions_for(&job) {
                     let action_id = register(Action::Row(job.id, recording_action));
                     let destructive = matches!(
                         recording_action,
@@ -169,7 +179,7 @@ impl Model {
                         title: action_label(recording_action).to_owned(),
                         disabled: busy,
                         destructive,
-                        selected: action_selected(selected_action, index),
+                        selected: false,
                         action: action_id,
                     });
                 }

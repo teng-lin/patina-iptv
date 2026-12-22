@@ -91,7 +91,11 @@ pub(crate) trait RecordingsPort {
         selection: CaptureSelection,
     ) -> BoxFuture<Result<(), Option<&'static str>>>;
     fn prepare_recording(&self, id: JobId) -> BoxFuture<Result<RecordingStart, ()>>;
-    fn delete_recording(&self, id: JobId) -> BoxFuture<Result<(), ()>>;
+    fn delete_recording(
+        &self,
+        expected: Job,
+        before_delete: Box<dyn FnOnce() -> bool>,
+    ) -> BoxFuture<Result<(), ()>>;
     fn stop_recording(
         &self,
         id: JobId,
@@ -224,8 +228,12 @@ impl RecordingsStore {
     }
 
     pub(crate) fn back(&self) -> bool {
-        self.cancel_play();
-        self.screen.update(Screen::back);
+        if let Some(choice) = self.screen.with_untracked(Screen::delete_choice) {
+            self.cancel_delete(choice);
+        } else {
+            self.cancel_play();
+            self.screen.update(Screen::back);
+        }
         true
     }
 
@@ -673,8 +681,17 @@ impl RecordingsStore {
         }
     }
 
-    pub(crate) fn request_delete(&self, id: JobId) {
+    fn request_delete(&self, id: JobId) {
         self.screen.update(|s| s.request_delete(id));
+    }
+
+    /// Dismiss only the chosen prompt. Another row may still be opening for playback.
+    pub(crate) fn cancel_delete(&self, choice: iptv_presentation::recording::DeleteChoice) {
+        self.screen.update(|s| {
+            if s.delete_choice() == Some(choice) {
+                s.back();
+            }
+        });
     }
 
     pub(crate) fn confirm_delete(&self, choice: iptv_presentation::recording::DeleteChoice) {
@@ -737,12 +754,21 @@ impl RecordingsStore {
                 if !store.owner.is_live() {
                     return;
                 }
-                if untracked(|| (hooks.playing_recorded)())
-                    .is_some_and(|(playing_id, _)| playing_id == id)
-                {
-                    (hooks.stop_playback)();
-                }
-                port.delete_recording(id).await
+                port.delete_recording(
+                    job,
+                    Box::new(move || {
+                        if !store.owner.is_live() {
+                            return false;
+                        }
+                        if untracked(|| (hooks.playing_recorded)())
+                            .is_some_and(|(playing_id, _)| playing_id == id)
+                        {
+                            (hooks.stop_playback)();
+                        }
+                        true
+                    }),
+                )
+                .await
             } else {
                 port.stop_recording(id, change).await
             };
@@ -871,20 +897,15 @@ impl RecordingsStore {
             self.back();
             return;
         }
-        if self.screen.with_untracked(|s| s.delete_choice().is_some()) {
+        if let Some(choice) = self.screen.with_untracked(Screen::delete_choice) {
             match action {
                 Action::MoveLeft | Action::MoveRight | Action::MoveUp | Action::MoveDown => {
                     self.screen.update(Screen::toggle_delete_choice);
                 }
-                Action::Select => {
-                    if self.screen.with_untracked(|s| s.delete_selected) {
-                        if let Some(choice) = self.screen.with_untracked(Screen::delete_choice) {
-                            self.confirm_delete(choice);
-                        }
-                    } else {
-                        self.back();
-                    }
+                Action::Select if self.screen.with_untracked(|s| s.delete_selected) => {
+                    self.confirm_delete(choice);
                 }
+                Action::Select => self.cancel_delete(choice),
                 _ => {}
             }
             return;
@@ -1189,7 +1210,15 @@ mod tests {
                 Ok(start)
             })
         }
-        fn delete_recording(&self, id: JobId) -> BoxFuture<Result<(), ()>> {
+        fn delete_recording(
+            &self,
+            expected: Job,
+            before_delete: Box<dyn FnOnce() -> bool>,
+        ) -> BoxFuture<Result<(), ()>> {
+            if !before_delete() {
+                return Box::pin(async { Err(()) });
+            }
+            let id = expected.id;
             self.0.deleted.borrow_mut().push(id);
             let state = Rc::clone(&self.0);
             let reply = state.delete_replies.borrow_mut().remove(&id);
@@ -1658,6 +1687,55 @@ mod tests {
             assert_eq!(state.played.get(), 0);
         });
         root.dispose();
+    }
+
+    #[test]
+    fn canceling_delete_keeps_another_recording_opening() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let cancel_actions: [fn(&RecordingsStore, iptv_presentation::recording::DeleteChoice); 3] = [
+            RecordingsStore::cancel_delete,
+            |store, _| store.key(Action::Select),
+            |store, _| {
+                assert!(store.back());
+            },
+        ];
+        for cancel in cancel_actions {
+            let (root, ()) = create_root(|| {
+                let state = Rc::new(FakeState::default());
+                let playing = JobId(1);
+                let deleting = JobId(2);
+                state
+                    .jobs
+                    .borrow_mut()
+                    .extend([sample_recording(playing.0), sample_recording(deleting.0)]);
+                let store = fake_store(&state);
+                store.open();
+                state.drain();
+
+                let (release, reply) = oneshot::channel();
+                *state.open_reply.borrow_mut() = Some(reply);
+                store.row_action(playing, RecordingAction::Play);
+                let mut task = state.tasks.borrow_mut().pop().unwrap();
+                let mut cx = Context::from_waker(Waker::noop());
+                assert!(task.as_mut().poll(&mut cx).is_pending());
+                assert_eq!(store.read_screen(|s| s.pending_play), Some(playing));
+                store.row_action(deleting, RecordingAction::Delete);
+                let choice = store.read_screen(Screen::delete_choice).unwrap();
+                assert_eq!(choice.0, deleting);
+
+                cancel(&store, choice);
+                assert_eq!(store.read_screen(Screen::delete_choice), None);
+                assert_eq!(store.read_screen(|s| s.pending_play), Some(playing));
+
+                release.send(()).unwrap();
+                assert!(task.as_mut().poll(&mut cx).is_ready());
+                assert_eq!(state.played_job.get(), Some(playing));
+                assert_eq!(state.activated.get(), 1);
+                assert!(state.deleted.borrow().is_empty());
+            });
+            root.dispose();
+        }
     }
 
     #[test]

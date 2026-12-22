@@ -2,9 +2,9 @@
 import re
 
 if __package__:
-    from .desktop_artifact import required_screens_renderer_problems
+    from .desktop_artifact import RECORDINGS_RENDERER, required_screens_renderer_problems
 else:
-    from desktop_artifact import required_screens_renderer_problems
+    from desktop_artifact import RECORDINGS_RENDERER, required_screens_renderer_problems
 
 SPORTS_STALE_MARKERS = ("sportsFrame", "SportsPilot.frame", "peerSports", "tsx-peer-sports")
 
@@ -248,7 +248,7 @@ SCREENS_BUNDLE_MARKERS = (
     "tsx-search-results", "tsx-search-status", "tsx-sports", "tsx-recordings",
     "renderSearchTitle", "renderSearchControls", "renderSearchHint",
     "renderSearchHistory", "renderSearchResults", "renderGuideInspect",
-    "renderRecordings", "renderSports", *EDITOR_RENDERER_PROPS,
+    *RECORDINGS_RENDERER, "renderSports", *EDITOR_RENDERER_PROPS,
     *NAVIGATION_RENDERER_PROPS, *PLAYBACK_RENDERER_PROPS, *MOBILE_CONTENT_MARKERS,
 )
 DESKTOP_BUNDLE_MARKERS = (

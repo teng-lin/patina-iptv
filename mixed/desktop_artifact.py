@@ -20,8 +20,11 @@ REQUIRED_LIBRARY_RENDERERS = (
     ("renderWizard", "tsx-wizard"),
 )
 
+RECORDINGS_RENDERER = ("renderRecordings", "recording-delete-confirmation")
+
 REQUIRED_SCREENS_ONLY_RENDERERS = (
     ("renderPlayerStatus", "tsx-player-status"),
+    RECORDINGS_RENDERER,
     ("renderStartupRecovery", "tsx-startup-recovery"),
     ("renderVodBrowse", "tsx-vod-browse-nav"),
     ("renderVodDetail", "tsx-vod-detail"),

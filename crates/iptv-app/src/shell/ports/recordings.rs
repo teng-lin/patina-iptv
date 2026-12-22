@@ -155,9 +155,17 @@ impl RecordingsPort for LiveRecordingsPort {
         })
     }
 
-    fn delete_recording(&self, id: JobId) -> BoxFuture<Result<(), ()>> {
+    fn delete_recording(
+        &self,
+        expected: Job,
+        before_delete: Box<dyn FnOnce() -> bool>,
+    ) -> BoxFuture<Result<(), ()>> {
         let rt = Rc::clone(&self.runtime);
-        Box::pin(async move { rt.delete_recording(id).await.map_err(|_| ()) })
+        Box::pin(async move {
+            rt.delete_recording(expected, before_delete)
+                .await
+                .map_err(|_| ())
+        })
     }
 
     fn stop_recording(

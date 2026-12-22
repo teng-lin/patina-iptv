@@ -295,7 +295,11 @@ impl Runtime {
     pub async fn recording_file(&self, _id: JobId) -> Result<PathBuf, Error> {
         Err(unavailable())
     }
-    pub async fn delete_recording(&self, _id: JobId) -> Result<(), Error> {
+    pub async fn delete_recording(
+        &self,
+        _expected: Job,
+        _before_delete: impl FnOnce() -> bool,
+    ) -> Result<(), Error> {
         Err(unavailable())
     }
     /// No shared input outlives a viewer.

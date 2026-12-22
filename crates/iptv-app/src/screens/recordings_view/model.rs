@@ -39,14 +39,7 @@ impl Model {
         match action {
             Action::Close => self.store.close(),
             Action::Row(id, action) => self.store.perform(id, action),
-            Action::CancelDelete(choice) => {
-                if self
-                    .store
-                    .read_screen(|s| s.delete_choice() == Some(choice))
-                {
-                    self.store.back();
-                }
-            }
+            Action::CancelDelete(choice) => self.store.cancel_delete(choice),
             Action::ConfirmDelete(choice) => self.store.confirm_delete(choice),
         }
     }

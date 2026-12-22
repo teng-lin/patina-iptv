@@ -3526,6 +3526,71 @@ fn mixed_settings_pages_route_other_and_cancel_vpn_import() {
     step(app.wait_for("id:tsx-settings >> id:row-vpn.enter_link"));
 }
 
+/// The higher quit confirmation must remove the Recordings scrim as well as the card.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn quit_confirmation_covers_the_recording_delete_backdrop() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        return;
+    }
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_CLOSE_ASKS", "1")],
+    ) else {
+        return;
+    };
+    let mut fixture = start_with_store(
+        home,
+        |_| {},
+        3,
+        2,
+        |store| {
+            assert!(
+                store
+                    .transition_recording(
+                        iptv_core::recording::JobId(891),
+                        iptv_core::recording::Status::Scheduled,
+                        iptv_core::recording::Status::Canceled,
+                        0,
+                        "",
+                    )
+                    .unwrap()
+            );
+        },
+    );
+    let app = &mut fixture.app;
+    open_window_rail_item(app, "id:app-ui", "Recordings");
+    let row = "id:recordings-screen >> label:/^Delete recording · Generated recording 02/";
+    let confirm =
+        "id:recording-delete-backdrop >> id:tsx-recordings >> id:recording-delete-confirmation";
+    let cancel = format!("{confirm} >> role:button[Cancel]");
+    step(app.press(row));
+    step(app.wait_for(&cancel));
+
+    step(app.press_window_close("main"));
+    let keep = "id:quit-confirm >> id:quit-confirm-keep";
+    step(app.wait_for(keep));
+    // Inspect layout because covered accessibility can hide a still-mounted scrim.
+    step(app.wait_until(
+        "quit confirmation removes the Recordings delete backdrop",
+        Duration::from_secs(5),
+        |screen| {
+            screen.matches(keep).unwrap()
+                && screen
+                    .layout_nodes()
+                    .iter()
+                    .all(|node| node.test_id.as_deref() != Some("recording-delete-backdrop"))
+        },
+    ));
+    step(app.press(keep));
+    step(app.wait_for_gone("id:quit-confirm", Duration::from_secs(5)));
+    step(app.wait_for(&format!("{confirm} >> text:Generated recording 02")));
+    step(app.press(&cancel));
+    step(app.wait_for_gone(confirm, Duration::from_secs(5)));
+    step(app.wait_for(row));
+}
+
 /// A replacement window gets a fresh Recordings control bar in the freed
 /// surface. Closing that bar must leave the other window's controls mounted.
 #[cfg(feature = "mixed-pilot")]
@@ -3555,7 +3620,11 @@ fn recordings_controls_follow_the_reused_surface_and_close_only_their_own_window
     let peer = "id:auxiliary-player-3 >> id:recordings-screen";
     let more = format!("{peer} >> role:button[/^More options for Generated recording 02/]");
     let header = format!("{peer} >> id:recordings-pilot-header");
-    let dialog = format!("{peer} >> id:recording-delete-confirmation");
+    let dialog = format!("{peer} >> id:tsx-recordings >> id:recording-delete-confirmation");
+    let cancel = format!("{dialog} >> role:button[Cancel]");
+    let confirm = format!("{dialog} >> role:button[Delete recording]");
+    let replay = std::env::var_os("PATINA_RECORDINGS_REPLAY").is_some();
+    let probe = format!("{peer} >> id:recordings-confirm-probe");
     step(app.press(&more));
     step(app.press(&format!("{header} >> role:button[Cancel recording]")));
     step(app.wait_for(&format!(
@@ -3563,19 +3632,17 @@ fn recordings_controls_follow_the_reused_surface_and_close_only_their_own_window
     )));
     step(app.press(&more));
     step(app.press(&format!("{header} >> role:button[Delete recording]")));
-    step(app.wait_until(
-        "delete confirmation is mounted",
-        Duration::from_secs(5),
-        |screen| {
-            screen.matches(&dialog).unwrap()
-                || screen
-                    .matches(&format!("{peer} >> id:recordings-pilot-confirm"))
-                    .unwrap()
-        },
-    ));
-    assert!(
-        app.screen().matches(&dialog).unwrap(),
-        "confirmation must use the native modal"
+    step(app.wait_for(&format!(
+        "{dialog} >> text:Delete this recording permanently?"
+    )));
+    step(app.wait_for(&format!("{dialog} >> text:Generated recording 02")));
+    step(app.wait_for(&cancel));
+    step(app.wait_for(&confirm));
+    assert_eq!(
+        app.screen()
+            .count(&format!("{peer} >> id:recording-delete-confirmation"))
+            .unwrap(),
+        1
     );
     assert!(
         app.screen()
@@ -3585,9 +3652,11 @@ fn recordings_controls_follow_the_reused_surface_and_close_only_their_own_window
     );
     assert!(!app.screen().matches(&controls(3)).unwrap());
     assert!(app.screen().matches(&controls(1)).unwrap());
-    // Keyboard Select initially chooses Cancel, as in the native renderer.
-    let confirm_delete_btn = format!("{dialog} >> role:button[Delete recording]");
-    step(app.press_key("enter"));
+    if replay {
+        step(app.press(&format!("{probe} >> id:recordings-save-confirm")));
+        step(app.wait_for(&format!("{probe} >> id:recordings-confirm-saved")));
+    }
+    step(app.press(&cancel));
     step(app.wait_for_gone(&dialog, Duration::from_secs(5)));
     step(app.wait_for(&header));
     // Reopening delete confirmation on the same row proves Cancel kept the job
@@ -3597,7 +3666,11 @@ fn recordings_controls_follow_the_reused_surface_and_close_only_their_own_window
     step(app.press(&delete_row));
     step(app.wait_for(&dialog));
     step(app.wait_for(&format!("{dialog} >> text:Generated recording 02")));
-    step(app.press(&confirm_delete_btn));
+    if replay {
+        step(app.press(&format!("{probe} >> id:recordings-replay-confirm")));
+        step(app.wait_for(&format!("{probe} >> id:recordings-confirm-replayed")));
+    }
+    step(app.press(&confirm));
     step(app.wait_for_gone(&dialog, Duration::from_secs(5)));
     step(app.wait_outside(
         "only the confirmed recording is deleted",
@@ -3648,6 +3721,124 @@ fn recordings_controls_follow_the_reused_surface_and_close_only_their_own_window
 
 #[cfg(feature = "mixed-pilot")]
 #[test]
+fn recordings_replacement_window_rejects_the_retired_confirmation() {
+    if std::env::var_os("PATINA_RECORDINGS_REPLAY").is_none() {
+        return;
+    }
+    assert!(std::env::var_os("PATINA_LAB_SLOTS").is_some());
+    let Some(home) = isolated!() else { return };
+    use iptv_core::recording::{JobId, Status};
+
+    let mut fixture = start_with_store(
+        home,
+        |_| {},
+        3,
+        2,
+        |store| {
+            for job in [JobId(890), JobId(891)] {
+                assert!(
+                    store
+                        .transition_recording(job, Status::Scheduled, Status::Canceled, 0, "")
+                        .unwrap()
+                );
+            }
+        },
+    );
+    let database = fixture._home.data_dir().join("iptv.sqlite");
+    let app = &mut fixture.app;
+    open_library_peers(app);
+    let [main, retired, neighbor, _] = LIBRARY_WINDOWS;
+    let close = |window| format!("{window} >> id:tsx-recordings >> id:recordings-close");
+    let dialog =
+        |window| format!("{window} >> id:tsx-recordings >> id:recording-delete-confirmation");
+    let probe = |window| format!("{window} >> id:recordings-confirm-probe");
+    let request_delete = |app: &mut Headless, window, title| {
+        open_window_rail_item(app, window, "Recordings");
+        step(app.press(&format!("{window} >> label:/^Delete recording · {title}/")));
+        step(app.wait_for(&format!("{} >> text:{title}", dialog(window))));
+    };
+    for window in [main, neighbor] {
+        open_window_rail_item(app, window, "Recordings");
+        step(app.wait_for(&close(window)));
+    }
+    let main_close = app.screen().id(&close(main)).unwrap();
+    let neighbor_close = app.screen().id(&close(neighbor)).unwrap();
+    request_delete(app, retired, "Generated recording 01");
+    let retired_probe = probe(retired);
+    step(app.press(&format!("{retired_probe} >> id:recordings-save-confirm")));
+    step(app.wait_for(&format!("{retired_probe} >> id:recordings-confirm-saved")));
+
+    let replacement = replace_library_peer(app);
+    request_delete(app, replacement, "Generated recording 02");
+    let replacement_probe = probe(replacement);
+    let confirm = format!("{} >> role:button[Delete recording]", dialog(replacement));
+    step(app.wait_for(&confirm));
+    let confirm_id = app.screen().id(&confirm).unwrap();
+
+    // The probe offers replay only when the replacement is on the saved surface.
+    step(app.press(&format!(
+        "{replacement_probe} >> id:recordings-replay-confirm"
+    )));
+    step(app.wait_for(&format!(
+        "{replacement_probe} >> id:recordings-confirm-replayed"
+    )));
+    assert_eq!(app.screen().id(&confirm).unwrap(), confirm_id);
+    assert_eq!(app.screen().id(&close(main)).unwrap(), main_close);
+    assert_eq!(app.screen().id(&close(neighbor)).unwrap(), neighbor_close);
+
+    // The library's refresh must dismiss a prompt when its job is no longer deletable.
+    let update_replacement = |from, to, bytes| {
+        let mut store = crate::isolated::open_database(&database).unwrap();
+        assert!(
+            store
+                .transition_recording(JobId(891), from, to, bytes, "")
+                .unwrap()
+        );
+    };
+    update_replacement(Status::Canceled, Status::Scheduled, 0);
+    step(app.run_for(Duration::from_secs(1)));
+    step(app.wait_for(&format!(
+        "{replacement} >> label:/^Cancel recording · Generated recording 02/"
+    )));
+    step(app.wait_for_gone(&dialog(replacement), Duration::from_secs(5)));
+
+    update_replacement(Status::Scheduled, Status::Canceled, 0);
+    step(app.run_for(Duration::from_secs(1)));
+    step(app.press(&format!(
+        "{replacement} >> label:/^Delete recording · Generated recording 02/"
+    )));
+    step(app.wait_for(&format!(
+        "{} >> text:Generated recording 02",
+        dialog(replacement)
+    )));
+    update_replacement(Status::Canceled, Status::Canceled, 188);
+    step(app.run_for(Duration::from_secs(1)));
+    step(app.wait_for_gone(&dialog(replacement), Duration::from_secs(5)));
+    step(app.press(&format!(
+        "{replacement} >> label:/^Delete recording · Generated recording 02/"
+    )));
+    step(app.wait_for(&format!(
+        "{} >> text:Generated recording 02",
+        dialog(replacement)
+    )));
+    step(app.press(&confirm));
+    step(app.wait_for_gone(&dialog(replacement), Duration::from_secs(5)));
+    step(app.wait_outside(
+        "the replacement deletes only its current recording",
+        Duration::from_secs(10),
+        || {
+            let store = crate::isolated::open_database(&database).unwrap();
+            store.recording_job(JobId(891)).unwrap().is_none()
+                && store.recording_job(JobId(890)).unwrap().is_some()
+        },
+    ));
+    step(app.wait_for(&format!(
+        "{replacement} >> label:/^Delete recording · Generated recording 01/"
+    )));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
 fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
     if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
         return;
@@ -3682,7 +3873,8 @@ fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
     open_window_rail_item(app, "id:auxiliary-player-1", "Recordings");
     let peer = "id:auxiliary-player-1 >> id:recordings-screen";
     let header = format!("{peer} >> id:recordings-pilot-header");
-    let dialog = format!("{peer} >> id:recording-delete-confirmation");
+    let dialog = format!("{peer} >> id:tsx-recordings >> id:recording-delete-confirmation");
+    let cancel_btn = format!("{dialog} >> role:button[Cancel]");
     step(app.wait_for(&format!("{peer} >> id:recordings-close")));
 
     // Open the action strip for the completed recording in the peer window.
@@ -3753,9 +3945,9 @@ fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
     );
 
     // Pressing Enter invokes the visibly highlighted Delete recording action and
-    // opens the native confirmation dialog only in the peer window.
+    // opens the typed confirmation dialog only in the peer window.
     step(app.press_key("enter"));
-    step(app.wait_for(&dialog));
+    wait_selected(app, &cancel_btn);
     assert!(!app.screen().matches(&header).unwrap());
     assert!(
         app.screen()
@@ -3763,7 +3955,7 @@ fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
             .unwrap()
     );
 
-    // Native modal defaults to Cancel on Enter; dismissing restores TSX actions.
+    // Enter selects Cancel, restoring the Recordings header.
     // Re-opening actions via keyboard ("m") resets cursor to Play recording, and
     // pointer click on unselected Delete recording still opens confirmation.
     step(app.press_key("enter"));
