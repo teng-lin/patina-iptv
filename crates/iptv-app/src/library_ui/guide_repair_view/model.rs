@@ -141,12 +141,20 @@ impl Model {
         self.store.is_open()
     }
 
+    pub(crate) fn paint_focus(self, frame: &mut GuideRepairFrame) {
+        if self.kit.keys_shown()
+            && let Some(focused) = self.store.read_screen(|screen| action_id(&screen.focus))
+            && let Some(button) = frame.actions.iter_mut().find(|button| button.id == focused)
+        {
+            button.focused = true;
+        }
+    }
+
     pub(crate) fn project(self) -> Projection {
         if !self.visible() {
             return Projection::default();
         }
         let store = self.store;
-        let keys_shown = self.kit.keys_shown();
         let covered = self.covered.get();
 
         let Some(snapshot) = store.read_screen(|s| {
@@ -210,7 +218,6 @@ impl Model {
                 preview_summary,
                 incomplete_warning,
                 verification_text,
-                s.focus.clone(),
                 s.rows(),
                 state_key,
             )
@@ -226,7 +233,6 @@ impl Model {
             preview_summary,
             incomplete_warning,
             verification_text,
-            focus,
             all_rows,
             state_key,
         ) = snapshot;
@@ -296,7 +302,7 @@ impl Model {
                 id: action_id(&row).to_owned(),
                 title: button_title,
                 primary: is_primary_action(&row),
-                focused: keys_shown && focus == row,
+                focused: false,
                 disabled: covered,
                 action: register(Action::Row(row)),
             });

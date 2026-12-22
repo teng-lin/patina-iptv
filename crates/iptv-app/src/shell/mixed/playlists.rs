@@ -28,6 +28,9 @@ impl Panel for Model {
     fn project(self) -> Self::Projection {
         Model::project(self)
     }
+    fn paint(self, frame: &mut Frame) {
+        self.paint_focus(frame);
+    }
     fn frame(p: &Self::Projection, stamp: Stamp) -> Self::Frame {
         Frame {
             surface: stamp.surface,

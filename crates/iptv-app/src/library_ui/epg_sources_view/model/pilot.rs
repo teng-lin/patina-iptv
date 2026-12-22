@@ -62,6 +62,17 @@ pub struct GuideSourcesFrame {
 }
 
 impl Model {
+    pub(crate) fn paint_focus(self, frame: &mut GuideSourcesFrame) {
+        if !frame.open || self.keys_shown.get() {
+            return;
+        }
+        // Pointer help is common to all layers.
+        frame.hint = hint_for(false, Layer::List).to_owned();
+        for item in &mut frame.actions {
+            item.focused = false;
+        }
+    }
+
     pub(crate) fn project(self) -> Projection {
         if !self.visible() {
             return Projection::default();
@@ -72,7 +83,6 @@ impl Model {
         };
         let interactive = self.interactive();
         let back_controls = self.back_controls.get();
-        let keys_shown = self.keys_shown.get();
 
         let mut actions = Vec::new();
         let mut register = |action: Action| {
@@ -91,7 +101,7 @@ impl Model {
             || tr("Guide data").to_owned(),
             |name| trf("Guide data · {playlist}", &[("playlist", name.into())]),
         );
-        let hint = hint_for(keys_shown, view.layer).to_owned();
+        let hint = hint_for(true, view.layer).to_owned();
         let notice = view
             .notice
             .map(|n| words::notice(n).to_owned())
@@ -139,7 +149,7 @@ impl Model {
                         frame.actions.push(GuideSourcesActionItem {
                             id: format!("guide-source-act-{action}"),
                             title: words::act(act, &line.source),
-                            focused: keys_shown && act == focus,
+                            focused: act == focus,
                             destructive: act == Act::Remove,
                             action,
                             step_down,
@@ -164,7 +174,7 @@ impl Model {
                     frame.actions.push(GuideSourcesActionItem {
                         id: "guide-source-confirm-keep".to_owned(),
                         title: tr("Keep it").to_owned(),
-                        focused: keys_shown && !remove,
+                        focused: !remove,
                         destructive: false,
                         action: keep_action,
                         step_down: 0,
@@ -174,7 +184,7 @@ impl Model {
                     frame.actions.push(GuideSourcesActionItem {
                         id: "guide-source-confirm-remove".to_owned(),
                         title: tr("Remove").to_owned(),
-                        focused: keys_shown && remove,
+                        focused: remove,
                         destructive: true,
                         action: remove_action,
                         step_down: 0,
@@ -195,7 +205,7 @@ impl Model {
                 frame.actions.push(GuideSourcesActionItem {
                     id: "guide-source-clear-cancel".to_owned(),
                     title: tr("Cancel").to_owned(),
-                    focused: keys_shown && !confirm,
+                    focused: !confirm,
                     destructive: false,
                     action: cancel_action,
                     step_down: 0,
@@ -205,7 +215,7 @@ impl Model {
                 frame.actions.push(GuideSourcesActionItem {
                     id: "guide-source-clear-delete".to_owned(),
                     title: tr("Delete").to_owned(),
-                    focused: keys_shown && confirm,
+                    focused: confirm,
                     destructive: true,
                     action: delete_action,
                     step_down: 0,

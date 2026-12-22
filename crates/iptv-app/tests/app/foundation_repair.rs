@@ -406,11 +406,25 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
     t.wait("text:/Synthetic Unmatched Program/", 10);
     t.press("text:Add this guide choice");
     repair_mounted(&mut t, mixed);
-    t.press(&repair_action(
-        mixed,
-        "select-more",
-        "Keep selecting channels",
-    ));
+    let select_more = repair_action(mixed, "select-more", "Keep selecting channels");
+    #[cfg(feature = "mixed-pilot")]
+    if mixed {
+        t.key("up");
+        let preview = repair_action(true, "preview", "Preview guide changes");
+        let keyboard_paint =
+            t.app
+                .wait_until(&preview, std::time::Duration::from_secs(5), |screen| {
+                    screen
+                        .accessibility_state(&preview)
+                        .is_ok_and(|state| state.selected)
+                });
+        t.ok("repair preview has keyboard focus paint", keyboard_paint);
+        crate::headless::press_with_queued_mouse_move(&mut t.app, &select_more);
+    } else {
+        t.press(&select_more);
+    }
+    #[cfg(not(feature = "mixed-pilot"))]
+    t.press(&select_more);
     t.gone("id:guide-repair-screen", 5);
     t.key("backspace");
     t.key("backspace");

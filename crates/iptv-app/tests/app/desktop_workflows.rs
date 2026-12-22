@@ -4391,8 +4391,12 @@ fn mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet() {
     // 4. Back dismisses the contextual sheet; then TSX header actions and Close work cleanly.
     step(app.back());
     step(app.wait_for_gone("id:playlist-actions-card", Duration::from_secs(5)));
-    step(app.wait_for("id:tsx-playlists >> id:playlists-action-add"));
-    step(app.press("id:tsx-playlists >> id:playlists-action-add"));
+    step(app.press_key("down"));
+    step(app.wait_for("text:/OK actions   Back close/"));
+    crate::headless::press_with_queued_mouse_move(
+        app,
+        "id:tsx-playlists >> id:playlists-action-add",
+    );
     step(app.wait_for("text:Library setup"));
     step(app.back());
     step(app.wait_for_gone("text:Library setup", Duration::from_secs(5)));
