@@ -922,6 +922,8 @@ export interface MixedRootProps extends ComponentHostProps {
   renderChannelPickerTitle?: (value: PickerChromeFrame) => JSX.Element;
   renderChannelPickerActions?: (value: PickerChromeFrame) => JSX.Element;
   renderSettings?: (value: SettingsSurface) => JSX.Element;
+  /** Mobile entries only acquire a Settings frame for the primary surface. */
+  primarySettingsOnly?: boolean | null;
   backup?: JSX.Element;
   deviceSync?: JSX.Element;
   favoritesHeader?: JSX.Element;

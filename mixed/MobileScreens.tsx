@@ -110,6 +110,7 @@ export async function mountMobileScreens() {
           </View>
         }
         renderRecordings={recordingsChrome}
+        primarySettingsOnly={true}
         renderSettings={({ surface }) =>
           surface === 0 ? (
             <View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>
