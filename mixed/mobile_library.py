@@ -120,6 +120,7 @@ LIBRARY_FRAME_PILOTS = tuple(
 )
 MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS, *PLAYBACK_PILOTS, *NAVIGATION_PILOTS)
 MOBILE_MARKERS = (*MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS, *MOBILE_SLOTS.values())
+MISSING_FAVORITES_CONTROL_IDS = ("missing-favorites-review", "missing-favorites-dismiss")
 # JSX prop keys that survive minification; deleted slot props must never reappear.
 # Call-site expressions like GuideInspectPilot.frame(0) are mangled to alias.frame(0)
 # under --release and are enforced on TSX source instead.
@@ -169,12 +170,13 @@ def slot_bundle_problems(source, *, screens):
         if re.search(rf"\b{re.escape(marker)}\b", source)
     )
     present.update(
-        name for name in MOBILE_SLOTS.values()
+        name for name in (*MOBILE_SLOTS.values(), *MISSING_FAVORITES_CONTROL_IDS)
         if any(f"{quote}{name}{quote}" in source for quote in ('"', "'", "`"))
     )
     problems = [
         (f"missing {name}" if screens else f"unexpected {name}")
-        for name in MOBILE_MARKERS if (name in present) != screens
+        for name in (*MOBILE_MARKERS, *MISSING_FAVORITES_CONTROL_IDS)
+        if (name in present) != screens
     ]
     problems.extend(
         f"stale renderer prop {prop}"

@@ -222,6 +222,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             '"tsx-search-results"; "tsx-search-status"; renderSearchTitle; renderSearchControls; '
             'renderSearchHint; renderSearchHistory; renderSearchResults; renderGuideInspect; '
             'renderMissingFavoritesBanner; '
+            '"missing-favorites-review"; "missing-favorites-dismiss"; '
             'renderGuideAssignTitle; renderGuideAssignActions; renderChannelPickerTitle; renderChannelPickerActions; '
             + "; ".join((*MOBILE_PILOTS, *(json.dumps(id_) for id_ in mod.MOBILE_SLOTS.values()))),
             encoding="utf-8",
@@ -394,6 +395,14 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 with self.subTest(marker=marker):
                     bundle.write_text(original.replace(json.dumps(marker), ""), encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, f"missing {marker}"):
+                        mod.check_bundle_stage(stage, screens=True)
+            for control in ("missing-favorites-review", "missing-favorites-dismiss"):
+                with self.subTest(control=control):
+                    bundle.write_text(
+                        original.replace(json.dumps(control), json.dumps(f"{control}-placeholder")),
+                        encoding="utf-8",
+                    )
+                    with self.assertRaisesRegex(ValueError, f"missing {control}"):
                         mod.check_bundle_stage(stage, screens=True)
 
             bundle.write_text(original.replace("renderGuideInspect", ""), encoding="utf-8")

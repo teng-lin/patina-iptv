@@ -145,7 +145,6 @@ lab=(
     app_updates::compact_large_text_update_panel_keeps_actions_reachable_and_notes_scrollable
     app_updates::closing_a_joined_manual_check_keeps_the_unseen_result_and_notice_remote_focus
     app_updates::a_signed_manifest_supplies_the_release_summary_and_a_forged_one_is_an_error
-    app_updates::copying_a_verified_linux_install_command_leaves_the_download_action_open
     app_updates::default_launch_notice_physical_right_selects_no_without_opening_or_downloading
     app_updates::default_launch_notice_yes_triggers_update_and_about_hides_frequency_picker
     app_updates::update_notice_accept_requires_the_settings_pin_and_cancellation_keeps_the_notice
@@ -162,11 +161,15 @@ lab=(
     "$inspect"
     foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse
 )
+if [ "$(uname -s)" = Linux ]; then
+    lab+=(app_updates::copying_a_verified_linux_install_command_leaves_the_download_action_open)
+fi
 mobile_shared=("${library[@]}" search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer)
 navigation=tablet_journey::tablet_welcome_rail_and_menu_route_through_the_primary_surface
 mobile_parity=(
     tablet_journey::touch_alone_plays_a_channel_and_a_past_program_and_returns
     cov_settings_screen::favorites_bulk_removal_keeps_other_lists
+    combined_playlists::mixed_missing_favorites_banner_renders_tsx_and_removes_or_falls_back
     personalization_groups::guide_group_controls_and_channel_visibility_work_without_a_pin
     device_sync::a_pasted_text_that_is_no_code_says_so_and_closing_returns_to_the_welcome_page
 )
