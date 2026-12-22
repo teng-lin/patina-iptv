@@ -63,11 +63,11 @@ def _is_nullish_expr(expr):
     return _NULLISH_VALUE.match(cleaned) is not None
 
 
-def has_renderer_binding(text, prop):
+def _renderer_binding(text, prop) -> bool | None:
     """Verify compiled JSX property binding (`prop: fn`, `get prop(){...}`, or `{prop}`),
-    and reject any nullish/falsy binding for `prop` anywhere in the bundle."""
+    returning None for an absent property and False for a nullish binding."""
     key = rf"""(?:{re.escape(prop)}|"{re.escape(prop)}"|'{re.escape(prop)}')"""
-    found_valid = False
+    found_valid = None
 
     # 1. Key-value property bindings: `prop: expr` / `"prop": expr` / `'prop': expr`
     for match in re.finditer(rf"(?<![\w$]){key}\s*:\s*([^,}}]+)", text):
@@ -101,12 +101,12 @@ def verify_bundle_payload(text, *, screens=False, subject="desktop"):
 
     if screens:
         for prop, marker in REQUIRED_SCREENS_RENDERERS:
-            if not has_renderer_binding(text, prop):
+            if not _renderer_binding(text, prop):
                 raise ValueError(f"Missing screens renderer binding: {prop}")
             if not _has_quoted_literal(text, marker):
                 raise ValueError(f"Missing screens renderer marker: {marker} ({prop})")
         for stale in STALE_LIBRARY_SLOT_PROPS:
-            if _has_identifier(text, stale):
+            if _renderer_binding(text, stale) is not None:
                 raise ValueError(
                     f"{subject} screens bundle contains stale Library slot prop {stale!r}"
                 )

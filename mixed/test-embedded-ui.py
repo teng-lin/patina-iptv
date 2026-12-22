@@ -181,6 +181,13 @@ fn main() {
                 mutated.write_bytes(screens + injection)
                 self.assert_rejected("screens", mutated)
 
+    def test_local_variable_named_like_retired_slot_is_allowed(self):
+        bundle = self.stage / "local-variable.js"
+        bundle.write_bytes(self.bundles["screens", False].read_bytes()
+                           + b"\nfunction count(playlists) { return playlists.length }")
+        result = self.run_guard("screens", bundle)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_stale_library_slot_props_are_rejected_in_screens_bundle(self):
         screens = self.bundles["screens", True].read_bytes()
         stale_bundle = self.stage / "stale-library.js"
@@ -189,6 +196,9 @@ fn main() {
             b"get missingFavoritesBanner(){}",
             b"get guideRepair(){}",
             b"get playlists(){}",
+            b"const stale = { playlists: null };",
+            b"const stale = { playlists };",
+            b'const stale = { "guideInspect": renderer };',
             b"get playlistsModal(){}",
         ):
             with self.subTest(stale=stale):
