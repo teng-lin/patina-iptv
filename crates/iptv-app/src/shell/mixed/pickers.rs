@@ -29,6 +29,9 @@ impl PickerChromeCommand {
 impl Panel for GuideModel {
     type Projection = Projection;
     type Frame = PickerChromeFrame;
+    fn paint(self, frame: &mut Self::Frame) {
+        self.paint_focus(frame);
+    }
     fn visible(self) -> bool {
         self.open()
     }
@@ -85,6 +88,9 @@ fn guide_send(command: PickerChromeCommand) {
 impl Panel for ChannelModel {
     type Projection = Projection;
     type Frame = PickerChromeFrame;
+    fn paint(self, frame: &mut Self::Frame) {
+        self.paint_focus(frame);
+    }
     fn visible(self) -> bool {
         self.open()
     }
@@ -239,6 +245,7 @@ mod tests {
             input.set(crate::Input::Pointer);
             let painted = frame.get();
             assert!(painted.actions.iter().all(|action| !action.focused));
+            assert_ne!(painted.hint, replacement.hint);
             guide_send(command(&replacement, 3));
             let chosen = port.chosen.borrow();
             assert_eq!(

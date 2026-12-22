@@ -46,6 +46,11 @@ impl Model {
         self.store.is_open() && !self.covered.get()
     }
 
+    pub(crate) fn paint_focus(self, frame: &mut PickerChromeFrame) {
+        frame.paint_key_focus(self.kit.keys_shown());
+        frame.hint = super::hint(self.store, self.kit).to_owned();
+    }
+
     pub(crate) fn project(self) -> Projection {
         let store = self.store;
         let actions = (1..FIXED.len())
@@ -54,7 +59,7 @@ impl Model {
                 title: super::format_row_title(store.row_fact(index)),
                 detail: super::format_row_detail(store.row_fact(index)),
                 current: store.row_is_current(index),
-                focused: self.kit.keys_shown() && store.focus_index() == Some(index),
+                focused: store.focus_index() == Some(index),
                 disabled: store.is_busy(),
             })
             .collect();
@@ -70,7 +75,6 @@ impl Model {
                     .with_theme(|theme| format!("#{:06X}", theme.accent.light)),
                 title: super::title(store),
                 info: super::format_now(store.now_fact()),
-                hint: super::hint(store, self.kit).to_owned(),
                 current_label: tr("Current").to_owned(),
                 actions,
                 ..Default::default()

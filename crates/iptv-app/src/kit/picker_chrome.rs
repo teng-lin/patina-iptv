@@ -27,6 +27,16 @@ pub struct PickerChromeFrame {
     pub actions: Vec<PickerAction>,
 }
 
+impl PickerChromeFrame {
+    pub(crate) fn paint_key_focus(&mut self, keys_shown: bool) {
+        if !keys_shown {
+            for action in &mut self.actions {
+                action.focused = false;
+            }
+        }
+    }
+}
+
 // Identity and query remain private to Rust, even when their display labels
 // are identical. Neither arbitrary row indices nor channel ids cross JS.
 #[derive(Clone, PartialEq)]
