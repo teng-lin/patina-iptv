@@ -1521,6 +1521,7 @@ shell/app.rs	stores::window::WindowSet.search
 shell/app.rs	stores::window::WindowStores
 shell/app.rs	stores::wizard::WizardHooks
 shell/app.rs	stores::wizard::WizardStore
+shell/app/settings_route.rs	stores::settings_screen::SettingsStore
 shell/back.rs	root::cast::close_pairing
 shell/back.rs	root::channels_list::back
 shell/back.rs	root::channels_list::is_open

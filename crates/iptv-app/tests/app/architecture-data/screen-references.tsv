@@ -173,6 +173,7 @@ screens::recordings_view	shell/mixed/recordings.rs	1
 screens::search_view	shell/app.rs	1
 screens::search_view	shell/mixed/search.rs	1
 screens::settings_view	shell/app.rs	1
+screens::settings_view	shell/app/settings_route.rs	1
 screens::settings_view	shell/mixed.rs	1
 screens::settings_view	shell/mixed/settings.rs	1
 screens::sports_view	shell/app.rs	1

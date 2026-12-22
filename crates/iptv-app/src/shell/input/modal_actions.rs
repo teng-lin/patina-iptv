@@ -122,6 +122,9 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
         Some(Overlay::AppUpdateNotice) => crate::root::updates::notice_key(ui, action),
         Some(Overlay::AppUpdate) => crate::root::updates::key(ui, action),
         Some(Overlay::Settings) => {
+            if crate::shell::app::settings_input_blocked(ui) {
+                return true;
+            }
             #[cfg(feature = "mixed-ui")]
             if action == Action::Select
                 && ui
@@ -156,6 +159,9 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
         Some(Overlay::Description) => description(ui, action),
         Some(Overlay::Menu | Overlay::PlaylistMenu) => menu(ui, action),
         None => {
+            if fullscreen && crate::shell::app::settings_input_blocked(ui) {
+                return true;
+            }
             return fullscreen && crate::root::settings_screen::key(ui, action);
         }
     }

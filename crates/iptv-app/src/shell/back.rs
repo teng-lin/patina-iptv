@@ -271,7 +271,10 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
                 .run(crate::stores::window::WindowSet::lookup)
                 .regular(|main| main.playlists)
                 .is_some_and(|store| store.back()),
-            _ if top == Some(Overlay::Settings) => crate::root::settings_screen::back(ui),
+            _ if top == Some(Overlay::Settings) => {
+                crate::shell::app::close_blocked_settings(ui)
+                    || crate::root::settings_screen::back(ui)
+            }
             _ if top == Some(Overlay::GuideAssign) => ui
                 .run(crate::stores::window::WindowSet::lookup)
                 .regular(|main| main.guide_assign)

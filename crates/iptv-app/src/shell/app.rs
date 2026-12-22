@@ -1515,22 +1515,7 @@ fn ui_layers(
             let covered = move || crate::kit::overlay::Overlay::Settings.accessibility_covered(ui);
             #[cfg(feature = "mixed-ui")]
             {
-                settings_route::mixed_settings_layer(
-                    surface,
-                    covered,
-                    move || settings.is_open(),
-                    move |render| {
-                        settings_view::mixed_layer(
-                            surface,
-                            render,
-                            move |model| crate::mixed::bind(surface, model, touch),
-                            covered,
-                            settings,
-                            kit,
-                            touch,
-                        )
-                    },
-                )
+                settings_route::mixed_settings_layer(surface, covered, settings, kit, touch)
             }
             #[cfg(not(feature = "mixed-ui"))]
             {
@@ -2355,6 +2340,34 @@ mod window_test {
             probe(local);
         }
     }
+}
+
+/// Whether Settings keyboard/remote input on `ui`'s surface is gated because
+/// an embedded Settings surface is currently showing the missing-renderer alert.
+pub(crate) fn settings_input_blocked(ui: Owner) -> bool {
+    #[cfg(feature = "mixed-ui")]
+    {
+        ui.run(crate::stores::window::WindowSet::lookup)
+            .regular(|main| settings_route::input_blocked(main.player.surface(), &main.settings))
+            .unwrap_or(false)
+    }
+    #[cfg(not(feature = "mixed-ui"))]
+    {
+        let _ = ui;
+        false
+    }
+}
+
+/// Closes Settings immediately when its embedded renderer is unavailable so
+/// Back/Escape always exits safely even if a hidden sub-editor was open.
+pub(crate) fn close_blocked_settings(ui: Owner) -> bool {
+    if settings_input_blocked(ui) {
+        if crate::root::settings_screen::is_open(ui) {
+            crate::root::settings_screen::close(ui);
+        }
+        return true;
+    }
+    false
 }
 
 #[cfg(feature = "mixed-ui")]
