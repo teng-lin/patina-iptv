@@ -200,6 +200,54 @@ class ReleaseHost(unittest.TestCase):
         self.assertIn('.with_main_window(Some(&window_json))', main)
         self.assertIn('"defaultSize"', main)
 
+    def test_notices_pass_exact_feature_and_audit_arguments(self):
+        # Run the real shell entry against synthetic commands. On macOS,
+        # /bin/bash is 3.2, whose nounset rejects empty array expansion.
+        ci = self.root / "tools/ci"
+        ci.mkdir(parents=True)
+        shutil.copyfile(ROOT / "tools/ci/notices.sh", ci / "notices.sh")
+        (ci / "component-inventory.py").write_text("import sys\nsys.stdin.read()\nprint('{}')\n")
+        (ci / "crypto-native-notices.py").write_text("pass\n")
+        (ci / "audit-runners.sh").write_text('printf "%s\\n" "$@" > audit-args.txt\n')
+        for name in ("LICENSE", "crates/iptv-app/fonts/OFL.txt", "crates/iptv-cast/NOTICE-pyatv.md",
+                     "vendor/nsh-tv/LICENSE", "vendor/nsh-tv/README.md"):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("synthetic\n")
+        runner = "crates/iptv-app/.nsh/rust-describe"
+        (self.root / runner).mkdir(parents=True)
+        (self.root / runner / "Cargo.toml").touch()
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        cargo = bin_dir / "cargo"
+        cargo.write_text(
+            "#!/usr/bin/env python3\nimport json, sys\n"
+            "with open('cargo-args.jsonl', 'a') as log:\n"
+            "    log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+            "print('{}')\n"
+        )
+        cargo.chmod(0o755)
+        env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        for profile, flags in (([], []), (["--linux-mixed-screens"], ["--features", "iptv-app/mixed-screens"])):
+            with self.subTest(profile=profile):
+                log = self.root / "cargo-args.jsonl"
+                log.unlink(missing_ok=True)
+                result = subprocess.run(
+                    ["/bin/bash", str(ci / "notices.sh"), *profile],
+                    env=env, capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                calls = [json.loads(line) for line in log.read_text().splitlines()]
+                self.assertEqual(calls, [
+                    ["about", "generate", "--fail", "--locked", "--config", "about.toml",
+                     "tools/ci/notices.hbs", *flags],
+                    ["metadata", "--locked", "--format-version", "1", *flags],
+                    ["about", "generate", "--fail", "--locked", "--config", "about.toml",
+                     "--manifest-path", f"{runner}/Cargo.toml", "tools/ci/notices.hbs"],
+                    ["metadata", "--locked", "--manifest-path", f"{runner}/Cargo.toml", "--format-version", "1"],
+                ])
+                self.assertEqual((self.root / "audit-args.txt").read_text().splitlines(), [runner, *profile])
+
     def test_candidate_preflight_rejects_dirty_or_unpinned_nsh(self):
         revision = (ROOT / "nsh.rev").read_text().strip()
         with mock.patch.object(HOST.platform, "system", return_value="Linux"), \

@@ -13,8 +13,9 @@ case ${1:-} in
     ;;
   *) echo "Unknown notices profile: $1" >&2; exit 1 ;;
 esac
-cargo about generate --fail --locked --config about.toml tools/ci/notices.hbs "${feature_args[@]}" > target/notices/THIRD-PARTY.html
-cargo metadata --locked --format-version 1 "${feature_args[@]}" | python3 tools/ci/component-inventory.py Cargo.lock > target/notices/components.json
+# Bash 3.2 treats an empty array as unset with nounset.
+cargo about generate --fail --locked --config about.toml tools/ci/notices.hbs ${feature_args[@]+"${feature_args[@]}"} > target/notices/THIRD-PARTY.html
+cargo metadata --locked --format-version 1 ${feature_args[@]+"${feature_args[@]}"} | python3 tools/ci/component-inventory.py Cargo.lock > target/notices/components.json
 cp LICENSE crates/iptv-app/fonts/OFL.txt crates/iptv-cast/NOTICE-pyatv.md target/notices/
 cp vendor/nsh-tv/LICENSE vendor/nsh-tv/README.md target/notices/nsh-tv/
 python3 tools/ci/crypto-native-notices.py target/notices/native-crypto
@@ -33,7 +34,7 @@ elif [ -f crates/iptv-app/.nsh/rust/Cargo.toml ]; then
   runner_workspace="crates/iptv-app/.nsh/rust"
 fi
 if [ -n "$runner_workspace" ]; then
-  bash tools/ci/audit-runners.sh "$runner_workspace" "${audit_args[@]}"
+  bash tools/ci/audit-runners.sh "$runner_workspace" ${audit_args[@]+"${audit_args[@]}"}
   cargo about generate --fail --locked --config about.toml --manifest-path "$runner_workspace/Cargo.toml" tools/ci/notices.hbs > target/notices/NSH-RUNNERS.html
   cargo metadata --locked --manifest-path "$runner_workspace/Cargo.toml" --format-version 1 | python3 tools/ci/component-inventory.py tools/ci/package.Cargo.lock > target/notices/runner-components.json
 fi
