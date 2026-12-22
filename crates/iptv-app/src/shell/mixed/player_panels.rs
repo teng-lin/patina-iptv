@@ -546,20 +546,14 @@ mod tests {
         app.press("id:player-retry").unwrap();
         app.wait_for("text:native-retries:1").unwrap();
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::kit::facts::{Kit, SettingsFacts, ThemeFacts};
-    use crate::stores::chrome::{ChromeCommand, ChromeHooks, ChromeStore};
-    use crate::stores::fakes::panels::{FakePanelsPort, FakePanelsState, hooks};
-    use crate::stores::panels::{PanelCommand, PanelsHooks, PanelsStore};
-    use std::cell::Cell;
-    use std::rc::Rc;
 
     #[test]
     fn queued_press_survives_pointer_repaint_but_rejects_retune_and_cover() {
+        use crate::kit::facts::SettingsFacts;
+        use crate::stores::chrome::{ChromeCommand, ChromeHooks, ChromeStore};
+        use crate::stores::panels::{PanelCommand, PanelsHooks};
+        use std::cell::Cell;
+
         #[component]
         fn Probe() -> impl IntoElement {
             let presses = Rc::new(Cell::new(0));
@@ -573,7 +567,7 @@ mod tests {
                 PanelsHooks {
                     keys_shown: Rc::new(move || chrome.keys_shown()),
                     press_quick: Rc::new(move |_| log.set(log.get() + 1)),
-                    ..hooks()
+                    ..fake_hooks()
                 },
             );
             panels.command(PanelCommand::ShowCard);
