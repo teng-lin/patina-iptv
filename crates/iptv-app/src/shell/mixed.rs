@@ -331,8 +331,15 @@ mod screens_renderers;
 mod screens {
     use super::*;
 
-    #[component]
-    pub(super) fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
+    const REQUIRE_DESKTOP_PIP: bool = cfg!(all(
+        patina_embedded_ui,
+        any(target_os = "linux", target_os = "macos", windows)
+    ));
+
+    pub(super) fn missing_bindings(
+        props: &MixedRootProps,
+        require_desktop_pip: bool,
+    ) -> Vec<&'static str> {
         macro_rules! collect_missing {
             ($( $group:ident { $( $field:ident => ($prop:literal, $marker:literal), )* })*) => {
                 [
@@ -345,7 +352,21 @@ mod screens {
             };
         }
 
-        let missing = screens_renderers::required_screens_renderers!(collect_missing);
+        let mut missing = screens_renderers::required_screens_renderers!(collect_missing);
+        if require_desktop_pip {
+            if props.render_pip_controls.get_untracked().is_none() {
+                missing.push("renderPipControls");
+            }
+            if props.supports_pip_sound_badge.get_untracked() != Some(true) {
+                missing.push("supportsPipSoundBadge");
+            }
+        }
+        missing
+    }
+
+    #[component]
+    pub(super) fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
+        let missing = missing_bindings(&props, REQUIRE_DESKTOP_PIP);
         if missing.is_empty() {
             return mount_root(props).into_element();
         }
@@ -1254,5 +1275,45 @@ mod tests {
                 ]
             );
         }
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn desktop_pip_gate_requires_renderer_and_sound_badge_only_when_strict_desktop() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (owner, ()) = nsh_core::element::create_root(|| {
+            let empty = MixedRootProps::default();
+            let optional_missing = screens::missing_bindings(&empty, false);
+            assert!(
+                !optional_missing.contains(&"renderPipControls"),
+                "mobile/optional hosts must not require renderPipControls"
+            );
+            assert!(
+                !optional_missing.contains(&"supportsPipSoundBadge"),
+                "mobile/optional hosts must not require supportsPipSoundBadge"
+            );
+
+            let strict_missing = screens::missing_bindings(&empty, true);
+            assert!(strict_missing.contains(&"renderPipControls"));
+            assert!(strict_missing.contains(&"supportsPipSoundBadge"));
+
+            let badge_false = MixedRootProps {
+                supports_pip_sound_badge: Prop::from(Some(false)),
+                ..Default::default()
+            };
+            let false_missing = screens::missing_bindings(&badge_false, true);
+            assert!(false_missing.contains(&"renderPipControls"));
+            assert!(false_missing.contains(&"supportsPipSoundBadge"));
+
+            let badge_true = MixedRootProps {
+                supports_pip_sound_badge: Prop::from(Some(true)),
+                ..Default::default()
+            };
+            let only_renderer_missing = screens::missing_bindings(&badge_true, true);
+            assert!(only_renderer_missing.contains(&"renderPipControls"));
+            assert!(!only_renderer_missing.contains(&"supportsPipSoundBadge"));
+        });
+        owner.dispose();
     }
 }
