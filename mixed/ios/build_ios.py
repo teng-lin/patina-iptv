@@ -10,10 +10,14 @@ import plistlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 
 from preflight import NSH, ROOT, SHIPPED_FEATURES, app_feature_problems, fixture_problems, pinned_revision
+
+sys.path.insert(0, str(ROOT))
+from mixed.mobile_library import LIBRARY_PEER_MARKERS, LIBRARY_TSX, library_bundle_problems
 
 
 TARGET = "aarch64-apple-ios-sim"
@@ -25,13 +29,13 @@ SHARED_TSX = (
     "Settings.tsx", "SettingsPageView.tsx", "TextEditor.tsx", "Vpn.tsx",
     "settingsTheme.ts", "native.d.ts",
 )
-SCREENS_TSX = ("MobileScreens.tsx", "Search.tsx", "Sports.tsx", "Recordings.tsx")
+SCREENS_TSX = ("MobileScreens.tsx", "Search.tsx", "Sports.tsx", "Recordings.tsx", *LIBRARY_TSX)
 SCREENS_MARKERS = (
     "SearchPilot", "RecordingsPilot", "SportsPilot", "tsx-search-title",
     "tsx-search-results", "tsx-sports", "tsx-recordings",
 )
 DESKTOP_MARKERS = ("nsh/desktop", "peerSettings", "peerRecordings", "peerSearch", "NativeGuideGrid",
-                   "NativeChannelList", "UpdatesPilot", "tsx-root")
+                   "NativeChannelList", "UpdatesPilot", "tsx-root", *LIBRARY_PEER_MARKERS)
 CARGO_PROFILE = {"opt_level": "0", "debug_assertions": True, "test": False}
 
 
@@ -83,6 +87,7 @@ def check_bundle(bundle, *, screens=False):
         forbidden += SCREENS_MARKERS
     problems = [f"missing {marker}" for marker in required if marker not in js]
     problems += [f"unexpected {marker}" for marker in forbidden if marker in js]
+    problems += library_bundle_problems(js, screens=screens)
     if problems:
         raise ValueError("Unexpected iOS TSX bundle. " + ", ".join(problems))
     if not (bundle / "bundle.nshc").stat().st_size:

@@ -171,6 +171,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             "/screens/recordings_view/model/pilot.rs",
             "/screens/sports_view/model.rs",
             "/screens/sports_view/model/pilot.rs",
+            "/shell/mixed/backup.rs",
         ):
             with tempfile.TemporaryDirectory() as tmp:
                 _, _, _, _, _, dep, jsonl = write_valid_fixture(Path(tmp))
@@ -194,13 +195,16 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'const { MixedRoot, RecordingsPilot, SearchPilot } = nativeModule<typeof import("./native")>("patina/desktop");\n'
             'const [searchMain, sportsMain, mainRecordings, main] = await Promise.all([\n'
             '  SearchPilot.frame(0), sportsFrame(0), RecordingsPilot.frame(0), SettingsBridge.frame(0),\n'
-            ']);\n'
+            + "".join(f"  {pilot}.frame(0),\n" for pilot in mod.LIBRARY_PILOTS)
+            + ']);\n'
             'const sendSearch = (c) => SearchPilot.send(c);\n'
             'mount(() => {\n'
             '  const search = searchChrome(searchMain, sendSearch);\n'
             '  return (\n'
             '    <MixedRoot\n'
-            '      searchTitle={search.title}\n'
+            + "".join(f'      {slot}={{<View testID="{marker}" />}}\n'
+                      for slot, marker in mod.LIBRARY_SLOTS.items())
+            + '      searchTitle={search.title}\n'
             '      searchControls={search.controls}\n'
             '      searchHint={search.hint}\n'
             '      searchHistory={search.history}\n'
@@ -215,7 +219,8 @@ class AndroidMixedChecksTest(unittest.TestCase):
         )
         (stage / "bundle.js").write_text(
             'nativeModule("patina/desktop"); SettingsBridge; RecordingsPilot; SearchPilot; SportsPilot; '
-            'MixedRoot; "tsx-settings"; "tsx-sports"; "tsx-recordings"; "tsx-search-results"; "tsx-search-status";',
+            'MixedRoot; "tsx-settings"; "tsx-sports"; "tsx-recordings"; "tsx-search-results"; "tsx-search-status"; '
+            + "; ".join((*mod.LIBRARY_PILOTS, *(json.dumps(id_) for id_ in mod.LIBRARY_SLOTS.values()))),
             encoding="utf-8",
         )
         dep.write_text(
@@ -230,6 +235,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                     "/screens/search_view/model.rs",
                     "/screens/recordings_view/model.rs",
                     "/screens/sports_view/model.rs",
+                    *mod.LIBRARY_BRIDGE_DEPS,
                 )
             )
             + "\n",
@@ -289,6 +295,8 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'peerSettings={<View />}',
             'peerRecordings={<View />}',
             'peerSearchControls={<View />}',
+            'peerGuideInspect={<View />}',
+            'peerGuideSourcesModal={<View />}',
             'searchStatus={<View />}',
             'SettingsBridge.frame(1)',
         ):
@@ -301,6 +309,17 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "must not include"):
                     mod.check_app_entry(screens_tsx, manifest, shipping, screens=True)
 
+    def test_mobile_guide_sources_modal_must_be_wired_on_surface_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            screens, manifest, shipping, _, _, _, _ = self._write_screens_fixture(Path(tmp))
+            source = screens.read_text(encoding="utf-8")
+            screens.write_text(source.replace("guideSourcesModal=", "otherSlot="), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "guideSourcesModal="):
+                mod.check_app_entry(screens, manifest, shipping, screens=True)
+            screens.write_text(source.replace("GuideSourcesPilot.frame(0)", "GuideSourcesPilot.frame(1)"))
+            with self.assertRaisesRegex(ValueError, r"frame\(1\)"):
+                mod.check_app_entry(screens, manifest, shipping, screens=True)
+
     def test_negative_screens_bundle_rejects_missing_screen_or_desktop_leak(self):
         with tempfile.TemporaryDirectory() as tmp:
             _, _, _, stage, _, _, _ = self._write_screens_fixture(Path(tmp))
@@ -308,6 +327,10 @@ class AndroidMixedChecksTest(unittest.TestCase):
             original = bundle.read_text(encoding="utf-8")
             bundle.write_text(original.replace("SportsPilot", ""), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "SportsPilot"):
+                mod.check_bundle_stage(stage, screens=True)
+
+            bundle.write_text(original.replace("tsx-guide-sources-modal", ""), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "tsx-guide-sources-modal"):
                 mod.check_bundle_stage(stage, screens=True)
 
             bundle.write_text(original + " NativeGuideGrid;", encoding="utf-8")
@@ -343,6 +366,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 "/screens/search_view/model.rs",
                 "/screens/recordings_view/model.rs",
                 "/screens/sports_view/model.rs",
+                "/shell/mixed/guide_repair.rs",
             ):
                 dep.write_text(full_dep.replace(required, "/removed.rs"), encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "screens bridge dependency"):

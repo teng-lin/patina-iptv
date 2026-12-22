@@ -381,8 +381,11 @@ fn mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount() {
 
     // Covering overlay (GuideRepair history) hides TSX panel; closing it uncovers with fresh version.
     t.press("id:guide-inspection-screen >> text:Recent guide repairs");
+    let repair_close = "id:tsx-guide-repair >> id:guide-repair-close";
+    t.wait(repair_close, 5);
     t.gone("id:tsx-guide-inspect >> id:guide-inspect-pilot-header", 5);
-    t.key("backspace");
+    t.press(repair_close);
+    t.gone(repair_close, 5);
     t.wait("id:tsx-guide-inspect >> id:guide-inspect-pilot-header", 5);
 
     // Close via TSX Close affordance and remount cleanly.

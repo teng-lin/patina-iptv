@@ -17,6 +17,7 @@ check_workflows "$bin" desktop_workflows::mixed_settings_types_follow_registry
 "$cli" check mixed/App.tsx
 "$cli" check mixed/Lab.tsx
 "$cli" build mixed/Lab.tsx -o target/mixed/lab
+"$cli" build mixed/ios/Screens.tsx -o target/mixed/mobile
 settings=(
     desktop_workflows::number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx
     keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings
@@ -65,6 +66,15 @@ desktop=(
     desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows
     desktop_workflows::secondary_window_opens_settings_and_syncs_preferences_independently
 )
+library=(
+    backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library
+    desktop_workflows::wizard_entry_add_back_and_cancellation
+    desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet
+    foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount
+    foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal
+    foundation_repair::inspected_candidate_applies_verifies_and_undoes_during_uninterrupted_viewer_playback
+    foundation_repair::protected_repair_apply_and_history_undo_recheck_pin_after_preview
+)
 lab=(
     desktop_workflows::recordings_keyboard_action_cursor_highlights_target_and_isolates_windows
     desktop_workflows::search_chrome_is_independent_across_desktop_windows_and_surface_reuse
@@ -77,16 +87,11 @@ lab=(
     sports_watch::mixed_sports_renders_events_and_routes_score_visibility
     sports_watch::mixed_sports_renders_header_status_and_routes_hub_controls
     search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer
-    backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library
-    desktop_workflows::wizard_entry_add_back_and_cancellation
-    desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet
-    foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount
-    foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal
-    foundation_repair::inspected_candidate_applies_verifies_and_undoes_during_uninterrupted_viewer_playback
-    foundation_repair::protected_repair_apply_and_history_undo_recheck_pin_after_preview
+    "${library[@]}"
 )
 check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}"
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"
 PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
+PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/mobile/bundle.js" "$bin" --test-threads=1 --exact "${library[@]}"
 python3 mixed/compare.py "$bin" "$PWD/target/mixed/bundle.js" "${1:-1}"

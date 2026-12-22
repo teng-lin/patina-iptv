@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 import build_ios
+from mixed.mobile_library import LIBRARY_MARKERS, LIBRARY_PILOTS, LIBRARY_SLOTS
 
 
 class ArtifactIdentity(unittest.TestCase):
@@ -124,6 +125,7 @@ class ArtifactIdentity(unittest.TestCase):
         screens = (
             settings + " SearchPilot; RecordingsPilot; SportsPilot; "
             '"tsx-search-title"; "tsx-search-results"; "tsx-sports"; "tsx-recordings";'
+            + "; ".join((*LIBRARY_PILOTS, *(f"`{id_}`" for id_ in LIBRARY_SLOTS.values())))
         )
         with tempfile.TemporaryDirectory() as scratch:
             bundle = Path(scratch)
@@ -137,10 +139,19 @@ class ArtifactIdentity(unittest.TestCase):
             build_ios.check_bundle(bundle, screens=True)
             with self.assertRaisesRegex(ValueError, "unexpected SearchPilot"):
                 build_ios.check_bundle(bundle)
-            for token in ("nsh/desktop", "peerSettings", "NativeGuideGrid", "UpdatesPilot"):
+            for token in (
+                "nsh/desktop", "peerSettings", "NativeGuideGrid", "UpdatesPilot",
+                "peerGuideInspect", "peerGuideSources",
+            ):
                 with self.subTest(token=token):
                     js.write_text(f'{screens} "{token}";')
                     with self.assertRaisesRegex(ValueError, token):
+                        build_ios.check_bundle(bundle, screens=True)
+            for marker in LIBRARY_MARKERS:
+                with self.subTest(marker=marker):
+                    literal = f"`{marker}`" if marker in LIBRARY_SLOTS.values() else marker
+                    js.write_text(screens.replace(literal, ""))
+                    with self.assertRaisesRegex(ValueError, f"missing {marker}"):
                         build_ios.check_bundle(bundle, screens=True)
 
     def test_requires_the_selected_runner_manifest(self):
