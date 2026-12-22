@@ -135,6 +135,26 @@ class Workflows(unittest.TestCase):
         self.assertLess(run.index("-notmatch"), run.index("./tools/package-windows.ps1"))
         self.assertIn("./tools/ci/check-windows-package.ps1", run)
 
+    def test_windows_screens_qualification_is_opt_in_and_uses_actual_installer(self):
+        text = (ROOT / ".github/workflows/windows-package-check.yml").read_text()
+        triggers = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertEqual(triggers.count("default: native"), 2)
+        self.assertIn("          - mixed-screens", triggers)
+        run = text.split("      - name: Build and exercise the installer\n", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("UI_MODE: ${{ inputs.ui_mode }}", run)
+        self.assertLess(run.index("$env:UI_MODE -cnotin @('native', 'mixed-screens')"),
+                        run.index("mixed/build_desktop.py"))
+        self.assertIn("Windows installer renderer: $env:UI_MODE at $env:GITHUB_SHA", run)
+        self.assertNotIn("${{", run.split("        run: |", 1)[1])
+        self.assertIn("mixed/build_desktop.py --release --screens", run)
+        self.assertIn("fetch-cli $env:NSH_CLI --platform Windows-X64", run)
+        self.assertIn("mixed/check-features.py --target x86_64-pc-windows-msvc --tier mixed-screens --online", run)
+        self.assertLess(run.index("mixed/build_desktop.py"), run.index("-ScreensArtifactDir"))
+        self.assertIn("-InstallerPath $installer -ScreensArtifact", run)
+        self.assertIn("installer-screens", text)
+        for name in ("release.yml", "unsigned-candidate.yml", "validation.yml"):
+            self.assertNotIn("ui_mode:", (ROOT / ".github/workflows" / name).read_text())
+
     def test_standalone_lanes_do_not_emit_legacy_required_names(self):
         host = (ROOT / ".github/workflows/ci.yml").read_text()
         android = (ROOT / ".github/workflows/android.yml").read_text()
