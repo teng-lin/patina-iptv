@@ -14,7 +14,8 @@ export function PlayerPanels(panel: PlayerPanelFrame) {
           role="button"
           accessibilityLabel={action.label}
           accessibilityDescription={action.description ?? undefined}
-          accessibilityState={{ selected: action.focused, disabled: action.disabled }}
+          // Like the native pill, a dimmed Multiview action can be pressed to explain why.
+          accessibilityState={{ selected: action.focused }}
           onPress={() => PlayerPanelsPilot.send({
             surface: panel.surface,
             mount: panel.mount,

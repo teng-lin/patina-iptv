@@ -66,7 +66,7 @@ function Updates(props: { read: () => UpdatesFrame }) {
         {() => {
           const p = read();
           return p.buttons.map((button) => (
-            <View testID={`app-update-action-${button.action}`} accessible role="button" accessibilityLabel={button.label} disabled={!button.enabled}
+            <View testID={`app-update-action-${button.action}`} accessible role="button" accessibilityLabel={button.label} accessibilityState={{ disabled: !button.enabled, selected: button.focused }} disabled={!button.enabled}
               onPress={() => UpdatesPilot.send({ surface: p.surface, mount: p.mount, actionVersion: button.actionVersion, action: button.action })}
               style={{
                 maxWidth: "100%", minHeight: p.layout.buttonHeight,

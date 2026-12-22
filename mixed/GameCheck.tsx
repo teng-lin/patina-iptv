@@ -1,6 +1,7 @@
 import { nativeModule, Text, View } from "nsh";
 
 import type { GameCheckFrame } from "./native";
+import { PATINA_THEME } from "./settingsTheme";
 
 const { GameCheckPilot } =
   nativeModule<typeof import("./native")>("patina/desktop");
@@ -24,6 +25,7 @@ export function GameCheck(panel: GameCheckFrame) {
     label: string,
   ) => {
     const selected = panel.focus === answer;
+    const highlighted = panel.showFocus && selected;
     return (
       <View
         testID={id}
@@ -34,7 +36,9 @@ export function GameCheck(panel: GameCheckFrame) {
         onPress={() => send(answer)}
         style={{
           flexShrink: 1,
-          backgroundColor: selected ? "#C8DDEB" : "#1B2631",
+          backgroundColor: highlighted
+            ? PATINA_THEME.focusedCell
+            : PATINA_THEME.restingBg,
           paddingHorizontal: 14,
           paddingVertical: 10,
           borderRadius: 6,
@@ -43,7 +47,9 @@ export function GameCheck(panel: GameCheckFrame) {
         <Text
           style={{
             fontSize: 16,
-            color: selected ? "#171C20" : "#E8EDF0",
+            color: highlighted
+              ? PATINA_THEME.focusedText
+              : PATINA_THEME.listText,
           }}
         >
           {label}
@@ -71,17 +77,17 @@ export function GameCheck(panel: GameCheckFrame) {
         pointerEvents: "auto",
       }}
     >
-      <Text style={{ fontSize: 16, color: "#A0B0C0" }}>{panel.caption}</Text>
-      <Text style={{ fontSize: 22, color: "#F5F3EE" }}>{panel.question}</Text>
-      <Text testID="game-check-explanation" style={{ fontSize: 18, color: "#D6DEE5" }}>
+      <Text style={{ fontSize: 16, color: PATINA_THEME.secondaryText }}>{panel.caption}</Text>
+      <Text style={{ fontSize: 22, color: PATINA_THEME.brightText }}>{panel.question}</Text>
+      <Text testID="game-check-explanation" style={{ fontSize: 18, color: PATINA_THEME.listText }}>
         {panel.explanation}
       </Text>
       {panel.listing ? (
-        <Text testID="game-check-listing" style={{ fontSize: 16, color: "#A0B0C0" }}>
+        <Text testID="game-check-listing" style={{ fontSize: 16, color: PATINA_THEME.secondaryText }}>
           {panel.listing}
         </Text>
       ) : null}
-      <Text style={{ fontSize: 18, color: "#D6DEE5" }}>{panel.saveNote}</Text>
+      <Text style={{ fontSize: 18, color: PATINA_THEME.listText }}>{panel.saveNote}</Text>
       <View
         testID="game-check-buttons"
         style={{

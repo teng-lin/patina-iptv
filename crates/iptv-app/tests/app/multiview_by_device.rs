@@ -446,6 +446,72 @@ fn a_tv_at_the_accounts_limit_shows_multiview_disabled_with_its_reason() {
 }
 
 #[test]
+fn a_dimmed_info_multiview_action_explains_the_limit_and_opens_when_available() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_DEVICE_SIGNALS", "1")],
+    ) else {
+        return;
+    };
+    let mut fixture = start_controlled(home, 3, crate::browse_fixture::bind_ok_to_info_card);
+    let app = &mut fixture.app;
+    report(app, "tv", false, true);
+    resize(app, (1280.0, 720.0));
+    full_screen(app);
+    step(app.wait_for("id:player-banner"));
+    step(app.set_environment("a TV", |e| e.idiom = nsh_core::platform::Idiom::Tv));
+    account_streams(app, Some(1));
+    step(app.press_key("enter"));
+
+    let quick = if cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        "id:tsx-player-panel >> role:button[Multiview]"
+    } else {
+        "id:player-actions >> text:Multiview"
+    };
+    let reason = "Your provider allows one stream at a time";
+    let notice = format!("id:app-notice >> text:/^{reason}$/");
+    let label = "id:player-actions >> text:Multiview";
+    step(app.wait_until(
+        "the Info pill reflects the account limit",
+        Duration::from_secs(2),
+        |screen| {
+            screen
+                .accessibility_description(quick)
+                .is_ok_and(|description| description.as_deref() == Some(reason))
+                && screen
+                    .span_style(label)
+                    .is_ok_and(|style| style.color == nsh_core::Color(0xffffff60))
+        },
+    ));
+    assert_eq!(app.screen().count(&notice).unwrap(), 0);
+    let opens = iptv_app::player_opens(0);
+    // A dimmed pill must accept a press immediately so it can explain why.
+    step(app.press_now(quick));
+    step(app.wait_for(&notice));
+    assert_eq!(app.screen().count(PICKER).unwrap(), 0);
+    assert_eq!(app.screen().count(TILE).unwrap(), 0);
+    assert_eq!(iptv_app::player_opens(0), opens);
+
+    account_streams(app, Some(2));
+    step(app.wait_until(
+        "the Info pill reflects available Multiview",
+        Duration::from_secs(2),
+        |screen| {
+            screen
+                .accessibility_description(quick)
+                .is_ok_and(|description| description.is_none())
+                && screen.enabled(quick).unwrap_or(false)
+                && screen
+                    .span_style(label)
+                    .is_ok_and(|style| style.color == nsh_core::Color(0xffffffff))
+        },
+    ));
+    step(app.press(quick));
+    step(app.wait_for(PICKER));
+}
+
+#[test]
 fn a_decoder_budget_drop_collapses_four_tiles_even_while_multiview_stays_offered() {
     fn here() {}
     let Some(home) = crate::isolated::run_with_env(

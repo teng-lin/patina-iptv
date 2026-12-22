@@ -83,6 +83,8 @@ mod tests {
     use crate::stores::chrome::{ChromeCommand, ChromeHooks, ChromeStore};
     use crate::stores::fakes::panels::{FakePanelsPort, FakePanelsState, hooks};
     use crate::stores::panels::{PanelCommand, PanelsHooks, PanelsStore};
+    use iptv_presentation::capabilities::{MultiviewOffer, Reason};
+    use iptv_presentation::panels::{CONTROLS, Control, QUICK_ACTIONS, QuickAction};
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -92,6 +94,9 @@ mod tests {
         fn Probe() -> impl IntoElement {
             let presses = Rc::new(Cell::new(0));
             let log = Rc::clone(&presses);
+            let last_action = Rc::new(Cell::new(None));
+            let last = Rc::clone(&last_action);
+            let available = signal(true);
             let chrome = ChromeStore::new(SettingsFacts::new(signal(0)), ChromeHooks::default());
             chrome.apply(ChromeCommand::SetInput(crate::Input::Keys));
             let panels = PanelsStore::new(
@@ -100,7 +105,18 @@ mod tests {
                 },
                 PanelsHooks {
                     keys_shown: Rc::new(move || chrome.keys_shown()),
-                    press_quick: Rc::new(move |_| log.set(log.get() + 1)),
+                    press_quick: Rc::new(move |action| {
+                        last.set(Some(action));
+                        log.set(log.get() + 1);
+                    }),
+                    multiview_available: Rc::new(move || available.get()),
+                    multiview_offer: Rc::new(move || {
+                        if available.get() {
+                            MultiviewOffer::Tiles(2)
+                        } else {
+                            MultiviewOffer::Disabled(Reason::ConnectionLimit)
+                        }
+                    }),
                     ..hooks()
                 },
             );
@@ -116,23 +132,26 @@ mod tests {
                 covered.get()
             });
             Sessions::bind(0, model, None);
-            let frame = Sessions::<Model>::frame(0);
+            let frame = PlayerPanelsPilot::frame(0, &mut ModuleCx::default());
             let keyboard = frame.get_untracked();
             let first = keyboard
                 .actions
                 .iter()
                 .find(|action| action.focused)
                 .unwrap();
-            let send = |old: &PlayerPanelFrame| {
-                Sessions::<Model>::send(
-                    Stamp {
+            let send_action = |old: &PlayerPanelFrame, action| {
+                PlayerPanelsPilot::send(
+                    PlayerPanelCommand {
                         surface: old.surface,
                         mount: old.mount,
                         version: old.version,
+                        action,
                     },
-                    |projection| projection.resolve(first.action),
+                    &mut ModuleCx::default(),
                 )
             };
+
+            let send = |old: &PlayerPanelFrame| send_action(old, first.action);
 
             chrome.apply(ChromeCommand::PointerInput);
             let pointer = frame.get_untracked();
@@ -164,6 +183,62 @@ mod tests {
             assert!(!send(&retuned), "uncovered card revived its retired stamp");
             assert!(send(&uncovered));
             assert_eq!(presses.get(), 3);
+
+            let multiview = QUICK_ACTIONS
+                .iter()
+                .position(|action| *action == QuickAction::Multiview)
+                .unwrap();
+            panels.command(PanelCommand::FocusQuick(multiview));
+            let previously_enabled = frame.get_untracked();
+            available.set(false);
+            let dimmed = frame.get_untracked();
+            let action = dimmed
+                .actions
+                .iter()
+                .find(|a| a.action == multiview as u32)
+                .unwrap();
+            assert!(action.disabled);
+            assert_eq!(
+                action.description.as_deref(),
+                Some("Your provider allows one stream at a time")
+            );
+            assert!(!send_action(&previously_enabled, action.action));
+            assert_eq!(presses.get(), 3);
+            assert!(
+                send_action(&dimmed, action.action),
+                "denial intent must reach the live hook"
+            );
+            assert_eq!(last_action.get(), Some(QuickAction::Multiview));
+            assert_eq!(presses.get(), 4);
+
+            available.set(true);
+            let enabled = frame.get_untracked();
+            assert!(
+                !enabled
+                    .actions
+                    .iter()
+                    .find(|a| a.action == action.action)
+                    .unwrap()
+                    .disabled
+            );
+            assert!(
+                !send_action(&dimmed, action.action),
+                "stale availability stamp"
+            );
+            assert_eq!(presses.get(), 4);
+            assert!(send_action(&enabled, action.action));
+            assert_eq!(last_action.get(), Some(QuickAction::Multiview));
+            assert_eq!(presses.get(), 5);
+
+            let offered: Vec<_> = CONTROLS
+                .into_iter()
+                .filter(|control| *control != Control::Multiview)
+                .collect();
+            panels.offer_controls(&offered);
+            let omitted = frame.get_untracked();
+            assert!(!omitted.actions.iter().any(|a| a.action == action.action));
+            assert!(!send_action(&omitted, action.action));
+            assert_eq!(presses.get(), 5);
 
             view().child(text("checked panel commands"))
         }
