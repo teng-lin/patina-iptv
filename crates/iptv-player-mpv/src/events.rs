@@ -125,7 +125,8 @@ pub enum PlayerEvent {
     /// ready/size events must never stand in for this evidence.
     FirstRender { token: u64 },
     /// The renderer released the current source's picture, for example when
-    /// Tizen closed AVPlay on hide and will reopen it with the same token.
+    /// a host closes its video surface on hide and will reopen it with the same
+    /// token.
     PictureLost { token: u64 },
     /// `error` {code, http?}: Media3's code name (`?` when the host gave
     /// none) and the HTTP status behind it.

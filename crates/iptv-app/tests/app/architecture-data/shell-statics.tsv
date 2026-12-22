@@ -70,7 +70,7 @@ playback/seek.rs	HOLD	Held-key gesture state.
 playback/video.rs	OPENS	Native player open instrumentation.
 playback/video.rs	SOURCED	Native player source projection.
 shell/app.rs	MAIN_WINDOWS	test-only window-test registry: the main windows a test thread installed, disposed by its one-main-window lock.
-shell/back.rs	LEAVE	Host hook: Back at the top level asks first, and Yes leaves (Tizen).
+shell/back.rs	LEAVE	Host hook: Back at the top level asks first, and Yes leaves.
 shell/desktop.rs	LAST_MOVE	Pointer gesture clock.
 shell/desktop.rs	POINTER	Pointer position within the window.
 shell/desktop.rs	QUITTING	Stop and quit in progress (no second ask).

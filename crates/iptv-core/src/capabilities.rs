@@ -15,7 +15,7 @@ impl Platform {
     /// The form factor a build of this platform starts with, before its
     /// host reports one: an Android build cannot tell a phone from a TV
     /// until its activity says which, and counts as a tablet until then.
-    /// A build without a native platform is a browser TV package (Tizen).
+    /// A build without a native platform is a browser TV host.
     pub const fn form_factor(self) -> FormFactor {
         match self {
             Platform::Android | Platform::Ipad => FormFactor::Tablet,
