@@ -67,8 +67,8 @@ playback/pip.rs	PIP_SUPPORTED	The host's picture-in-picture report, for the sett
 playback/player_windows.rs	FOCUSED	The focused player window, for the macOS app menu.
 playback/player_windows.rs	MAIN	The main window's playback handle, for its multiview session.
 playback/player_windows.rs	WINDOWS	Player window handles, for a new window's size.
+playback/seek.rs	DRAFTS	Seek draft serials for window-local debounce timers.
 playback/seek.rs	HOLD	Held-key gesture state.
-playback/seek.rs	PRESSES	Key gesture state.
 playback/video.rs	OPENS	Native player open instrumentation.
 playback/video.rs	SOURCED	Native player source projection.
 shell/app.rs	MAIN_WINDOWS	test-only window-test registry: the main windows a test thread installed, disposed by its one-main-window lock.

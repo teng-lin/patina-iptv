@@ -55,6 +55,8 @@
         "mixed/build_desktop.py",
         "mixed/build-desktop.sh",
         "mixed/preview-linux.py",
+        "tools/ci/package-linux.sh",
+        "tools/ci/check-linux-packages.sh",
         "tools/ci/linux-release-host.py",
         "crates/iptv-app/build.rs"
       ],
@@ -272,6 +274,7 @@
       "id": "ios-host",
       "kind": "platform-release",
       "entry_paths": [
+        "tools/ci/package-ios.sh",
         ".github/workflows/ios.yml",
         "tools/ci/package-ios.sh",
         "tools/check-ios-simulator-entitlements.sh",

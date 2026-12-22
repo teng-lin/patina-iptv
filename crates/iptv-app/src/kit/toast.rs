@@ -607,12 +607,14 @@ fn perform(notice: Notice) {
 }
 
 fn show(surface: usize, text: Message, action: Option<Action>) -> Option<Dismissal> {
-    announce_for_accessibility(untracked(|| text()));
     // A closing window still owns its registered slot. Fall back to the
     // main window only once the slot has been unregistered.
-    let notice = notice_of(surface)
-        .or_else(|| notice_of(0))
-        .filter(|notice| notice.owner.is_live())?;
+    let notice = notice_of(surface).or_else(|| notice_of(0));
+    if notice.is_some_and(|notice| !notice.owner.is_live()) {
+        return None;
+    }
+    announce_for_accessibility(untracked(|| text()));
+    let notice = notice?;
     let duration = if action.is_some() {
         ACTION_FOR
     } else {
@@ -693,8 +695,20 @@ mod tests {
                 let probe = move |phase: usize, message: &'static str| {
                     let disposing = !state.owner.is_live()
                         && notice_of(1).is_some_and(|cur| cur.id == state.id);
-                    let published = show(1, Rc::new(move || message.to_owned()), None).is_some();
-                    outcomes.update(|outcomes| outcomes[phase] = Some((disposing, published)));
+                    let evaluated = Rc::new(Cell::new(false));
+                    let evaluated_for_message = evaluated.clone();
+                    let published = show(
+                        1,
+                        Rc::new(move || {
+                            evaluated_for_message.set(true);
+                            message.to_owned()
+                        }),
+                        None,
+                    )
+                    .is_some();
+                    outcomes.update(|outcomes| {
+                        outcomes[phase] = Some((disposing, published, evaluated.get()))
+                    });
                 };
                 cleanup(move || probe(1, "During peer cleanup"));
                 effect(move || {
@@ -707,9 +721,14 @@ mod tests {
 
             view()
                 .child(text(move || match outcomes.get() {
-                    [Some((true, false)), Some((true, false))] => "Closing peer suppressed",
-                    [Some((_, true)), _] => "Child cleanup published",
-                    [_, Some((_, true))] => "Peer cleanup published",
+                    [Some((true, false, false)), Some((true, false, false))] => {
+                        "Closing peer suppressed"
+                    }
+                    [Some((_, true, _)), _] => "Child cleanup published",
+                    [_, Some((_, true, _))] => "Peer cleanup published",
+                    [Some((_, _, true)), _] | [_, Some((_, _, true))] => {
+                        "Closing peer evaluated text"
+                    }
                     [Some(_), Some(_)] => "Missed the closing peer slot",
                     _ if reached.get() => "Peer cleanup armed",
                     _ => "Preparing peer cleanup",

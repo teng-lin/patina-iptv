@@ -165,9 +165,7 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
                 }),
                 seek_elapsed: Rc::new(move || crate::playback::seek::elapsed(owner)),
                 seek_span: Rc::new(move || crate::playback::seek::span(owner)),
-                seek_to: Rc::new(move |target, done| {
-                    crate::playback::seek::to(owner, target, done)
-                }),
+                seek_to: Rc::new(move |action| crate::playback::seek::timeline(owner, action)),
                 seek_timeline: Rc::new(move |forward| coord.seek_timeline(forward)),
                 guide_data: Rc::new(move || crate::root::shared::guide_data(owner)),
                 focus_now: Rc::new(move || crate::root::guide::focus_now(owner)),
