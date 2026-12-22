@@ -44,6 +44,7 @@ pub(crate) struct Snapshot {
     pub(crate) yes_label: String,
     pub(crate) no_label: String,
     pub(crate) focus: Answer,
+    pub(crate) show_focus: bool,
     pub(crate) width: f32,
     pub(crate) max_width: f32,
     pub(crate) margin_right: f32,
@@ -54,14 +55,20 @@ pub(crate) struct Snapshot {
 #[derive(Clone, Copy)]
 pub(crate) struct Model {
     ui: Owner,
+    kit: Kit,
     touch: TouchHook,
     size: Scale,
 }
 
 #[cfg(feature = "mixed-screens")]
 impl Model {
-    pub(crate) fn new(ui: Owner, touch: TouchHook, size: Scale) -> Self {
-        Self { ui, touch, size }
+    pub(crate) fn new(ui: Owner, kit: Kit, touch: TouchHook, size: Scale) -> Self {
+        Self {
+            ui,
+            kit,
+            touch,
+            size,
+        }
     }
 
     pub(crate) fn visible(self) -> bool {
@@ -92,6 +99,7 @@ impl Model {
             yes_label: q.button(Answer::Yes),
             no_label: q.button(Answer::No),
             focus: q.focus,
+            show_focus: self.kit.keys_shown(),
             width: self.size.text_scaled(CARD_WIDTH),
             max_width: available_width(scale),
             margin_right: safe.right.0 + self.size.of(MARGIN),
@@ -146,7 +154,7 @@ pub(crate) fn mixed_layer(
         return when(
             move || slot.get().is_some(),
             move || {
-                bind(Model::new(ui, touch, size));
+                bind(Model::new(ui, kit, touch, size));
                 slot.place(|s| {
                     s.absolute()
                         .inset_0()

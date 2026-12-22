@@ -73,7 +73,7 @@ impl Notice {
         self.text.get().map(|message| message())
     }
 
-    fn has_action(self, allowed: impl Fn(bool) -> bool) -> bool {
+    pub(crate) fn has_action(self, allowed: impl Fn(bool) -> bool) -> bool {
         self.shown.get();
         self.action
             .with(|action| action.as_ref().is_some_and(|a| allowed(a.sports_watch)))

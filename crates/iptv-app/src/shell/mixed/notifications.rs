@@ -127,6 +127,29 @@ impl Panel for Toast {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ToastActions(Toast);
+
+impl Panel for ToastActions {
+    type Projection = Option<u64>;
+    type Frame = Option<Stamp>;
+
+    fn visible(self) -> bool {
+        self.0.visible()
+    }
+
+    fn project(self) -> Self::Projection {
+        self.0
+            .state
+            .has_action(&*self.0.allowed())
+            .then(|| self.0.state.generation())
+    }
+
+    fn frame(_: &Self::Projection, stamp: Stamp) -> Self::Frame {
+        Some(stamp)
+    }
+}
+
 pub(super) fn toast(
     slot: Prop<Option<Slot>>,
     surface: usize,
@@ -140,6 +163,7 @@ pub(super) fn toast(
         size: Scale::new(),
     };
     Sessions::bind(surface, model, None);
+    Sessions::bind(surface, ToastActions(model), None);
     let id = if surface == 0 {
         "app-notice"
     } else {
@@ -306,10 +330,40 @@ pub(super) fn trial(
 #[module]
 pub struct NotificationsPilot;
 
+fn toast_frame(surface: u32) -> Memo<NotificationFrame> {
+    let visual = Sessions::<Toast>::frame(surface);
+    let stamp = Sessions::<ToastActions>::frame(surface);
+    computed(move || {
+        let mut frame = visual.get();
+        if let Some(stamp) = stamp.get() {
+            frame.surface = stamp.surface;
+            frame.mount = stamp.mount;
+            frame.revision = stamp.version;
+        }
+        frame
+    })
+}
+
+fn dispatch_toast(surface: u32, mount: u32, revision: u32) {
+    Sessions::<ToastActions>::send(
+        Stamp {
+            surface,
+            mount,
+            version: revision,
+        },
+        |generation| {
+            let generation = (*generation)?;
+            Some(move |actions: ToastActions| {
+                actions.0.state.invoke(generation, &*actions.0.allowed())
+            })
+        },
+    );
+}
+
 #[module]
 impl NotificationsPilot {
     pub fn toast(surface: u32, _cx: &mut ModuleCx) -> Memo<NotificationFrame> {
-        Sessions::<Toast>::frame(surface)
+        toast_frame(surface)
     }
 
     pub fn warning(_cx: &mut ModuleCx) -> Memo<NotificationFrame> {
@@ -332,18 +386,7 @@ impl NotificationsPilot {
     }
 
     pub fn activate_toast(surface: u32, mount: u32, revision: u32, _cx: &mut ModuleCx) {
-        Sessions::<Toast>::send(
-            Stamp {
-                surface,
-                mount,
-                version: revision,
-            },
-            |(generation, frame)| {
-                let generation = *generation;
-                frame.button.as_ref()?;
-                Some(move |model: Toast| model.state.invoke(generation, &*model.allowed()))
-            },
-        );
+        dispatch_toast(surface, mount, revision);
     }
 
     pub fn revert_picture_mode(mount: u32, revision: u32, _cx: &mut ModuleCx) {
@@ -352,5 +395,124 @@ impl NotificationsPilot {
 
     pub fn keep_picture_mode(mount: u32, revision: u32, _cx: &mut ModuleCx) {
         super::rate_match::choose(mount, revision, Answer::Keep);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iptv_nav::Action as NavAction;
+    use nsh_core::element::create_root;
+    use std::cell::Cell;
+
+    fn bind_toast(surface: usize, allowed: Signal<bool>) -> (Owner, Notice) {
+        create_root(move || {
+            let n = toast::mount(surface);
+            let model = Toast {
+                state: n,
+                allowed: stored(Rc::new(move |_| allowed.get()) as ActionAllowed),
+                size: Scale::new(),
+            };
+            Sessions::bind(surface, model, None);
+            Sessions::bind(surface, ToastActions(model), None);
+            n
+        })
+    }
+
+    #[component]
+    fn ToastActionFixture() -> impl IntoElement {
+        let allowed_0 = signal(true);
+        let allowed_1 = signal(true);
+        let hits_0 = Rc::new(Cell::new(0u32));
+        let hits_1 = Rc::new(Cell::new(0u32));
+
+        let (owner_0, _notice_0) = bind_toast(0, allowed_0);
+        let (owner_1, _notice_1) = bind_toast(1, allowed_1);
+
+        toast::set_active(0);
+        let h0 = Rc::clone(&hits_0);
+        let _d0 = toast::notify_sports_watch(
+            || "Game started".to_owned(),
+            move || {
+                h0.set(h0.get() + 1);
+            },
+        );
+        let h1 = Rc::clone(&hits_1);
+        let _d1 = toast::notify_action_on(1, "Game started", "Watch", move || {
+            h1.set(h1.get() + 1);
+        });
+
+        let frame_0 = toast_frame(0);
+        let frame_1 = toast_frame(1);
+        let f0 = frame_0.get();
+        let f1 = frame_1.get();
+        assert_ne!(f0.mount, f1.mount);
+        assert!(f0.button.as_ref().is_some_and(|b| !b.selected));
+
+        // Paint-only focus change on surface 0 must NOT invalidate the action stamp.
+        assert!(toast::sports_key(NavAction::MoveDown));
+        let f0_focused = frame_0.get();
+        assert!(f0_focused.button.as_ref().is_some_and(|b| b.selected));
+        assert_eq!(
+            (f0_focused.mount, f0_focused.revision),
+            (f0.mount, f0.revision),
+            "focus paint change must keep toast action revision stable"
+        );
+
+        // Cross-surface stamp (surface 0 with surface 1 mount/revision) is rejected.
+        dispatch_toast(0, f1.mount, f1.revision);
+        assert_eq!(hits_0.get(), 0);
+        assert_eq!(hits_1.get(), 0);
+
+        // Pre-focus stamp still invokes surface 0's live action.
+        dispatch_toast(0, f0.mount, f0.revision);
+        assert_eq!(hits_0.get(), 1);
+        assert_eq!(hits_1.get(), 0);
+
+        // Replacement toast mints a new revision; old stamp is rejected.
+        let h0_next = Rc::clone(&hits_0);
+        let _d0_next = toast::notify_sports_watch(
+            || "Next game".to_owned(),
+            move || {
+                h0_next.set(h0_next.get() + 1);
+            },
+        );
+        let f0_replaced = frame_0.get();
+        assert_ne!(f0_replaced.revision, f0.revision);
+        dispatch_toast(0, f0.mount, f0.revision);
+        assert_eq!(hits_0.get(), 1);
+
+        // Covering surface 0 rejects both old and pre-cover stamps without affecting surface 1.
+        allowed_0.set(false);
+        assert!(frame_0.get().button.is_none());
+        dispatch_toast(0, f0_replaced.mount, f0_replaced.revision);
+        assert_eq!(hits_0.get(), 1);
+
+        // Uncovering surface 0 mints a fresh revision; pre-cover revision stays rejected.
+        allowed_0.set(true);
+        let f0_uncovered = frame_0.get();
+        assert!(f0_uncovered.button.is_some());
+        assert_ne!(f0_uncovered.revision, f0_replaced.revision);
+        dispatch_toast(0, f0_replaced.mount, f0_replaced.revision);
+        assert_eq!(hits_0.get(), 1);
+        dispatch_toast(0, f0_uncovered.mount, f0_uncovered.revision);
+        assert_eq!(hits_0.get(), 2);
+
+        // Surface 1 remained isolated and still invokes cleanly.
+        dispatch_toast(1, f1.mount, f1.revision);
+        assert_eq!(hits_1.get(), 1);
+
+        owner_1.dispose();
+        owner_0.dispose();
+        view().child(text("Toast actions checked"))
+    }
+
+    #[test]
+    fn toast_action_survives_focus_paint_and_fences_stale_generation_cover_and_cross_surface() {
+        let mut app = crate::test_support::headless::Headless::start_controlled(
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<ToastActionFixture>()),
+        )
+        .unwrap();
+        app.wait_for("text:Toast actions checked").unwrap();
     }
 }
