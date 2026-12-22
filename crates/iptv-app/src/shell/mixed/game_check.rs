@@ -162,11 +162,13 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
+    type Answers = Rc<RefCell<Vec<(u64, Answer)>>>;
+
     #[derive(Clone, Copy)]
     struct FakeGameCheck {
         serial: Signal<Option<u64>>,
         focus: Signal<Answer>,
-        answers: Stored<Rc<RefCell<Vec<(u64, Answer)>>>>,
+        answers: Stored<Answers>,
         touches: Stored<Rc<RefCell<u32>>>,
     }
 

@@ -613,6 +613,48 @@ pub(crate) fn updates_slot(surface: usize) -> Option<crate::screens::updates_vie
     })
 }
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn toast(
+    surface: usize,
+    state: crate::kit::toast::Notice,
+    placement: impl Fn() -> crate::kit::toast::Placement + Copy + 'static,
+    allowed: impl Fn(bool) -> bool + Copy + 'static,
+) -> Option<AnyElement> {
+    let props = global::<Option<MixedRootProps>>().get_untracked()?;
+    let slot = match surface {
+        0 => props.toast,
+        1 => props.peer_toast,
+        2 => props.peer_toast_2,
+        3 => props.peer_toast_3,
+        _ => return None,
+    };
+    slot.get_untracked()?;
+    Some(notifications::toast(
+        slot, surface, state, placement, allowed,
+    ))
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn rate_match(
+    messages: crate::playback::rate_match::Messages,
+    kit: crate::kit::facts::Kit,
+    touch: crate::kit::facts::TouchHook,
+    shown: Memo<bool>,
+) -> (Option<AnyElement>, Option<AnyElement>) {
+    let Some(props) = global::<Option<MixedRootProps>>().get_untracked() else {
+        return (None, None);
+    };
+    let warning = props
+        .rate_match_warning
+        .get_untracked()
+        .map(|_| notifications::warning(props.rate_match_warning, messages));
+    let trial = props
+        .picture_mode_trial
+        .get_untracked()
+        .map(|_| notifications::trial(props.picture_mode_trial, messages, kit, touch, shown));
+    (warning, trial)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -682,46 +724,4 @@ mod tests {
             );
         }
     }
-}
-
-#[cfg(feature = "mixed-screens")]
-pub(crate) fn toast(
-    surface: usize,
-    state: crate::kit::toast::Notice,
-    placement: impl Fn() -> crate::kit::toast::Placement + Copy + 'static,
-    allowed: impl Fn(bool) -> bool + Copy + 'static,
-) -> Option<AnyElement> {
-    let props = global::<Option<MixedRootProps>>().get_untracked()?;
-    let slot = match surface {
-        0 => props.toast,
-        1 => props.peer_toast,
-        2 => props.peer_toast_2,
-        3 => props.peer_toast_3,
-        _ => return None,
-    };
-    slot.get_untracked()?;
-    Some(notifications::toast(
-        slot, surface, state, placement, allowed,
-    ))
-}
-
-#[cfg(feature = "mixed-screens")]
-pub(crate) fn rate_match(
-    messages: crate::playback::rate_match::Messages,
-    kit: crate::kit::facts::Kit,
-    touch: crate::kit::facts::TouchHook,
-    shown: Memo<bool>,
-) -> (Option<AnyElement>, Option<AnyElement>) {
-    let Some(props) = global::<Option<MixedRootProps>>().get_untracked() else {
-        return (None, None);
-    };
-    let warning = props
-        .rate_match_warning
-        .get_untracked()
-        .map(|_| notifications::warning(props.rate_match_warning, messages));
-    let trial = props
-        .picture_mode_trial
-        .get_untracked()
-        .map(|_| notifications::trial(props.picture_mode_trial, messages, kit, touch, shown));
-    (warning, trial)
 }
