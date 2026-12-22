@@ -575,7 +575,12 @@ def inspect_stage(
                         bundle_mtime = bundle_path.stat().st_mtime
                         sources = DESKTOP_TSX_SOURCES
                         if screens:
-                            sources += ("Lab.tsx", "Recordings.tsx", "Search.tsx", "Sports.tsx", "Updates.tsx")
+                            sources += (
+                                "Lab.tsx", "Recordings.tsx", "Search.tsx", "Sports.tsx", "Updates.tsx",
+                                "Backup.tsx", "GuideInspect.tsx", "GuideRepair.tsx", "GuideSources.tsx",
+                                "LibraryPanel.tsx", "Playlists.tsx", "Wizard.tsx", "CustomGroups.tsx",
+                                "PickerChrome.tsx", "RemoteEditor.tsx",
+                            )
                         for src_name in sources:
                             src_path = tsx_source_dir / src_name
                             if not src_path.is_file():

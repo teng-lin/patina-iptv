@@ -305,6 +305,18 @@ class WindowsPreflightTests(unittest.TestCase):
             # synthetic directory invented by the inspector's source list.
             self.assertEqual(inspect(release_artifact_path=manifest,
                                      tsx_source_dir=REPO_ROOT / "mixed"), [])
+            source_copy = root / "sources"
+            source_copy.mkdir()
+            for source in (REPO_ROOT / "mixed").glob("*.ts*"):
+                if source.is_file():
+                    shutil.copy2(source, source_copy / source.name)
+            for name in ("LibraryPanel.tsx", "PickerChrome.tsx"):
+                with self.subTest(missing_source=name):
+                    (source_copy / name).unlink()
+                    self.assertIn(f"missing desktop TSX source file: {name}", inspect(
+                        release_artifact_path=manifest, tsx_source_dir=source_copy,
+                    ))
+                    shutil.copy2(REPO_ROOT / "mixed" / name, source_copy / name)
             self.assertTrue(inspect())
             full_deps = dep.read_text()
             dep.write_text(full_deps.replace("C:/src/crates/iptv-app/src/shell/mixed/updates.rs", ""))
