@@ -10,7 +10,6 @@ private D-Bus session, disposable Secret Service, and disposable HOME.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import mmap
 import os
@@ -24,6 +23,9 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from mixed.desktop_artifact import sha256_file, verify_release_inputs
+
 RUNTIME_PIN = ROOT / "tools/mpv-runtime-unix/runtime-linux.json"
 STARTUP_TIMEOUT_MS = 15000
 APP_ID = "com.hantekllc.iptvrs"
@@ -117,6 +119,15 @@ def build_tsx_bundle(nsh_cli: Path, stage: Path) -> Path:
     return bundle
 
 
+def snapshot_release_binary(binary: Path, bundle: Path, snapshot: Path) -> Path:
+    """Check builder evidence against a private copy of the exact input bytes."""
+    # The builder can replace the published executable while verification runs.
+    # Verify the private copy and use that same copy for the package.
+    shutil.copy2(binary, snapshot)
+    verify_release_inputs(binary, snapshot, bundle)
+    return snapshot
+
+
 def verify_embedded_binary(binary: Path, bundle: Path) -> list[str]:
     """Verify ELF executable embeds the exact bundle and leaks no build RUNPATH."""
     if not binary.is_file():
@@ -147,8 +158,7 @@ def verify_pinned_mpv(library: Path) -> None:
     if not library.is_file():
         raise ValueError(f"Pinned libmpv.so.2 not found at {library}")
     manifest = json.loads(RUNTIME_PIN.read_text(encoding="utf-8"))
-    with library.open("rb") as source:
-        digest = hashlib.file_digest(source, "sha256").hexdigest()
+    digest = sha256_file(library)
     if digest != manifest["library_sha256"]:
         raise ValueError(f"Pinned libmpv.so.2 checksum mismatch: {library}")
 
@@ -225,7 +235,7 @@ def verify_extracted_package(extract_root: Path) -> dict[str, str]:
     if shutil.which("desktop-file-validate"):
         subprocess.run(["desktop-file-validate", str(desktop)], check=True)
 
-    env = dict(os.environ, LD_LIBRARY_PATH=str(lib_dir))
+    env = dict(os.environ, LD_LIBRARY_PATH=str(lib_dir.resolve()))
     ldd_out = subprocess.check_output(["ldd", str(binary)], env=env, text=True)
     mpv_line = next((line.strip() for line in ldd_out.splitlines() if "libmpv.so.2" in line), "")
     expected_resolved = str(libmpv.resolve())
@@ -317,8 +327,12 @@ def main() -> int:
     parser.add_argument(
         "--binary",
         type=Path,
-        default=Path(os.environ.get("PATINA_LINUX_MIXED_BINARY", ROOT / "target/mixed-desktop/patina")),
+        default=None,
         help="Path to the opt-in embedded Settings Linux binary (read-only).",
+    )
+    parser.add_argument(
+        "--profile", choices=("debug", "release"), default="debug",
+        help="Release requires an explicit --binary and matching builder artifact.json.",
     )
     parser.add_argument(
         "--mpv-lib",
@@ -341,6 +355,10 @@ def main() -> int:
     parser.add_argument("--run-ms", type=int, default=3500, help="Post-startup isolated launch dwell time in ms.")
     parser.add_argument("--skip-launch", action="store_true", help="Verify package/extract only.")
     args = parser.parse_args()
+    if args.profile == "release" and args.binary is None:
+        parser.error("--profile release requires explicit --binary")
+    if args.binary is None:
+        args.binary = Path(os.environ.get("PATINA_LINUX_MIXED_BINARY", ROOT / "target/mixed-desktop/patina"))
     if not args.skip_launch and args.run_ms <= 0:
         parser.error("--run-ms must be positive")
 
@@ -348,19 +366,31 @@ def main() -> int:
         tsx_dir = work / "tsx"
         stage_dir = work / "stage"
         extract_dir = work / "extract"
-        archive_path = work / "Patina-mixed-linux-x86_64.tar.gz"
+        archive_name = (
+            "Patina-mixed-release-linux-x86_64.tar.gz"
+            if args.profile == "release" else "Patina-mixed-linux-x86_64.tar.gz"
+        )
+        archive_path = work / archive_name
         tsx_dir.mkdir(parents=True, exist_ok=True)
         extract_dir.mkdir(parents=True, exist_ok=True)
 
         bundle = build_tsx_bundle(args.nsh_cli, tsx_dir)
-        needed = verify_embedded_binary(args.binary, bundle)
-        stage_package(args.binary, args.mpv_lib, stage_dir, archive_path)
+        binary = args.binary
+        if args.profile == "release":
+            binary = snapshot_release_binary(binary, bundle, work / "release-input")
+        needed = verify_embedded_binary(binary, bundle)
+        stage_package(binary, args.mpv_lib, stage_dir, archive_path)
         archive_bytes = archive_path.stat().st_size
 
         with tarfile.open(archive_path, "r:gz") as tar:
             tar.extractall(extract_dir, filter="data")
 
+        if args.profile == "release":
+            verify_embedded_binary(extract_dir / "opt/patina/patina", bundle)
         extracted = verify_extracted_package(extract_dir)
+        if args.profile == "release":
+            print("VERIFIED_PROFILE=release")
+            print(f"ARCHIVE_PATH={archive_path}")
         print(f"EMBEDDED_BUNDLE_BYTES={bundle.stat().st_size}")
         print(f"NEEDED_COUNT={len(needed)}")
         print(f"ARCHIVE_BYTES={archive_bytes}")
@@ -377,6 +407,9 @@ def main() -> int:
 
     if args.work_dir:
         args.work_dir.mkdir(parents=True, exist_ok=True)
+        if args.profile == "release":
+            # Never reuse a previous verification's stage, bundle or extraction.
+            return run_in(Path(tempfile.mkdtemp(prefix="release-", dir=args.work_dir)))
         return run_in(args.work_dir)
     with tempfile.TemporaryDirectory(prefix="patina-linux-pkg-") as tmp:
         return run_in(Path(tmp))

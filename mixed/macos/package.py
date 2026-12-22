@@ -1,10 +1,9 @@
 """Stage and inspect a local, ad hoc signed Settings pilot. Never launch it."""
 
 import argparse
-import hashlib
-import os
 import json
 import mmap
+import os
 from pathlib import Path
 import platform
 import plistlib
@@ -16,6 +15,9 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from mixed.desktop_artifact import sha256_file, verify_release_inputs
+
 APP_SOURCE = ROOT / "crates/iptv-app"
 TITLE = "Patina Settings Pilot"
 ICON = "AppIcon.icns"
@@ -78,6 +80,14 @@ def version(value):
     return tuple(int(part) for part in value.split("."))
 
 
+def verify_input(binary, bundle, runtime, library):
+    expect_bundle(binary, bundle)
+    _, paths = macho(binary)
+    if paths not in ([], [str(runtime / "lib")]):
+        raise ValueError("Input must be linked with the selected pinned libmpv runtime")
+    macho(library)
+
+
 def verify(app, bundle, runtime, expected, floor):
     contents = app / "Contents"
     info = plistlib.loads((contents / "Info.plist").read_bytes())
@@ -133,11 +143,24 @@ def verify(app, bundle, runtime, expected, floor):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime", type=Path, required=True, help="unpacked pinned macOS runtime")
-    parser.add_argument("--binary", type=Path, default=ROOT / "target/mixed-desktop/patina")
-    parser.add_argument("--bundle", type=Path, default=ROOT / "target/mixed-desktop/bundle.js")
+    parser.add_argument("--binary", type=Path)
+    parser.add_argument("--bundle", type=Path)
+    parser.add_argument(
+        "--profile", choices=("debug", "release"), default="debug",
+        help="Default: debug. Release staging requires explicit --binary and --bundle "
+             "and a matching artifact.json beside the binary.",
+    )
     parser.add_argument("--output", type=Path, default=ROOT / "target/mixed-macos" / f"{TITLE}.app")
     parser.add_argument("--verify-only", action="store_true", help="inspect the existing output")
     args = parser.parse_args()
+    release = args.profile == "release"
+    if release:
+        if args.verify_only:
+            parser.error("--profile release cannot be used with --verify-only")
+        if args.binary is None or args.bundle is None:
+            parser.error("--profile release requires explicit --binary and --bundle")
+    binary = args.binary or ROOT / "target/mixed-desktop/patina"
+    bundle = args.bundle or ROOT / "target/mixed-desktop/bundle.js"
     if platform.system() != "Darwin":
         parser.error("requires macOS")
     if args.output.suffix != ".app" or args.output.is_symlink():
@@ -148,12 +171,7 @@ def main():
     if json.loads((runtime / "runtime.json").read_text(encoding="utf-8")) != pin:
         raise ValueError("Runtime manifest does not match the repository pin")
     library = runtime / "lib" / LIBRARY
-    # The system Python on macOS can predate hashlib.file_digest (3.11).
-    digest = hashlib.sha256()
-    with library.open("rb") as source:
-        for block in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(block)
-    if digest.hexdigest() != pin["library_sha256"]:
+    if sha256_file(library) != pin["library_sha256"]:
         raise ValueError("Runtime library does not match the repository pin")
     floor = version(pin["macos_minimum"])
     config = json.loads((APP_SOURCE / "nsh.json").read_text(encoding="utf-8"))
@@ -170,11 +188,8 @@ def main():
     if not args.verify_only:
         if args.output.exists():
             parser.error("output already exists; choose a fresh --output")
-        expect_bundle(args.binary, args.bundle)
-        _, paths = macho(args.binary)
-        if paths not in ([], [str(runtime / "lib")]):
-            raise ValueError("Input must be linked with the selected pinned libmpv runtime")
-        macho(library)
+        if not release:
+            verify_input(binary, bundle, runtime, library)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=args.output.parent) as temporary:
             scratch = Path(temporary)
@@ -182,19 +197,28 @@ def main():
             contents = staged / "Contents"
             resources = contents / "Resources"
             resources.mkdir(parents=True)
-            (contents / "MacOS").mkdir()
+            exe = contents / "MacOS" / EXE
+            exe.parent.mkdir()
+            shutil.copyfile(binary, exe)
+            exe.chmod(0o755)
+            if release:
+                # The builder can replace its outputs. Verify the private copies
+                # before the bundler rewrites and signs the staged executable.
+                staged_bundle = scratch / "bundle.js"
+                shutil.copyfile(bundle, staged_bundle)
+                verify_release_inputs(binary, exe, staged_bundle)
+                verify_input(exe, staged_bundle, runtime, library)
+                bundle = staged_bundle
             (contents / "Info.plist").write_bytes(plistlib.dumps(dict(info, LSMinimumSystemVersion=pin["macos_minimum"])))
-            shutil.copyfile(args.binary, contents / "MacOS" / EXE)
-            (contents / "MacOS" / EXE).chmod(0o755)
             make_icon(APP_SOURCE / config["icon"]["macos"], resources / ICON, scratch)
             for name, resource in NOTICES.items():
                 shutil.copyfile(resource, resources / name)
             run(sys.executable, "-IB", ROOT / "tools/bundle-macos.py",
                 "--runtime", runtime, staged)
-            verify(staged, args.bundle, runtime, info, floor)
+            verify(staged, bundle, runtime, info, floor)
             staged.rename(args.output)
     else:
-        verify(args.output, args.bundle, runtime, info, floor)
+        verify(args.output, bundle, runtime, info, floor)
     print(f"Verified {args.output}")
 
 

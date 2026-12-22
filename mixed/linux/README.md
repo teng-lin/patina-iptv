@@ -12,6 +12,41 @@ PATINA_MPV_LIB="$HOME/src/patina-iptv/target/mpv-runtime-linux/lib" \
 python3 mixed/linux/package_check.py --binary target/mixed-desktop/patina
 ```
 
+## Opt-in release profile
+
+Build the Settings-only release artifact with the desktop builder:
+
+```sh
+python3 mixed/build_desktop.py --profile release
+```
+
+Verify the published release executable explicitly:
+
+```sh
+NSH_CLI="$HOME/src/nsh-patina/target/release/nsh" \
+PATINA_MPV_LIB="$HOME/src/patina-iptv/target/mpv-runtime-linux/lib" \
+python3 mixed/linux/package_check.py --profile release \
+  --binary target/mixed-desktop-release/patina \
+  --work-dir target/mixed-linux-release-check --skip-launch
+```
+
+The release check requires the builder's sibling `artifact.json` with
+`profile: release`, a nonzero Cargo optimization level, disabled debug
+assertions, the Settings-only `mixed-ui` feature set without `test-support`,
+the executable filename, and SHA-256 digests of the executable and bundle.
+Keep the binary and manifest together when copying the artifact. The checker
+compiles the current Settings bundle, verifies both digests against the
+builder evidence, and packages a private verified copy of the executable.
+Missing or stale evidence fails the check before archiving.
+
+Each release invocation with `--work-dir` creates a fresh run directory and
+reports `VERIFIED_PROFILE=release` and `ARCHIVE_PATH` on successful extraction
+and dependency verification. The archive is named
+`Patina-mixed-release-linux-x86_64.tar.gz`. Without `--work-dir`, temporary
+files are removed when the check ends. Omit `--skip-launch` for the isolated
+launch check. The original debug command and native rollback rehearsal
+remain available as before.
+
 Run negative-control unit tests:
 
 ```sh

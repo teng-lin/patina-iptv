@@ -18,6 +18,9 @@ import struct
 import sys
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT))
+from mixed.desktop_artifact import verify_metadata
+
 REQUIRED_ICON_SIZES = {16, 24, 32, 48, 64, 128, 256}
 
 UNVERIFIED_WINDOWS_NATIVE_CHECKS = [
@@ -368,6 +371,22 @@ def verify_contracts(repo_root: Path) -> list[str]:
     return errors
 
 
+def _check_release_artifact(
+    manifest_path: Path, exe_bytes: bytes, bundle_bytes: bytes, errors: list[str]
+) -> None:
+    manifest = _load_json_object(manifest_path, "release artifact manifest", errors)
+    if manifest is None:
+        return
+    try:
+        verify_metadata(manifest, "patina.exe")
+    except ValueError as exc:
+        errors.append(str(exc))
+    if hashlib.sha256(exe_bytes).hexdigest() != manifest.get("binary_sha256"):
+        errors.append("staged Patina.exe SHA-256 does not match release artifact manifest")
+    if hashlib.sha256(bundle_bytes).hexdigest() != manifest.get("bundle_sha256"):
+        errors.append("compiled bundle.js SHA-256 does not match release artifact manifest")
+
+
 def inspect_stage(
     stage_dir: Path,
     runtime_pin_path: Path,
@@ -379,6 +398,7 @@ def inspect_stage(
     dep_info_path: Path | None = None,
     tsx_source_dir: Path | None = None,
     expected_package_marker: str = "exe",
+    release_artifact_path: Path | None = None,
 ) -> list[str]:
     """Inspect a staged Windows package directory (portable across OSes)."""
     errors: list[str] = []
@@ -515,7 +535,7 @@ def inspect_stage(
         errors.append("unexpected iptv_tunnel.dll in stage built with --no-vpn")
 
     # TSX mixed-ui vs Rust-native rollback verification.
-    if expect_mixed_ui:
+    if expect_mixed_ui or release_artifact_path is not None:
         bundle_bytes: bytes | None = None
         if not bundle_path or not bundle_path.is_file():
             errors.append("mixed-ui inspection requires --bundle pointing to compiled bundle.js")
@@ -548,6 +568,8 @@ def inspect_stage(
                                 errors.append(
                                     f"stale TSX bundle: {src_name} is newer than {bundle_path.name}"
                                 )
+        if release_artifact_path is not None and bundle_bytes is not None:
+            _check_release_artifact(release_artifact_path, exe_bytes, bundle_bytes, errors)
         if not dep_info_path or not dep_info_path.is_file():
             errors.append("mixed-ui inspection requires --dep-info pointing to Cargo .d file")
         else:
@@ -644,6 +666,11 @@ def main(argv: list[str] | None = None) -> int:
     p_stage.add_argument("--expected-icon", type=Path, default=REPO_ROOT / "crates/iptv-app/icon.ico")
     p_stage.add_argument("--no-vpn", action="store_true", help="Expect PATINA_VPN=0 layout without iptv_tunnel.dll")
     p_stage.add_argument("--expect-mixed-ui", action="store_true", help="Require embedded TSX bundle and no Rust renderer deps")
+    p_stage.add_argument(
+        "--release-artifact",
+        type=Path,
+        help="Require mixed-ui checks and match Patina.exe and bundle.js to the builder's release artifact.json",
+    )
     p_stage.add_argument("--bundle", type=Path, default=None, help="Compiled bundle.js (embedded for mixed-ui; forbidden for rollback)")
     p_stage.add_argument("--dep-info", type=Path, default=None, help="Cargo .d dep-info for renderer/rollback verification")
     p_stage.add_argument("--tsx-source-dir", type=Path, default=None, help="Optional mixed/ source dir for stale-TSX mtime check")
@@ -664,6 +691,7 @@ def main(argv: list[str] | None = None) -> int:
             "windows_native_unverified": UNVERIFIED_WINDOWS_NATIVE_CHECKS,
         }
     else:
+        expect_mixed_ui = args.expect_mixed_ui or args.release_artifact is not None
         errors = inspect_stage(
             args.stage_dir,
             args.runtime_pin,
@@ -674,17 +702,20 @@ def main(argv: list[str] | None = None) -> int:
             dep_info_path=args.dep_info,
             tsx_source_dir=args.tsx_source_dir,
             expected_package_marker=args.package_marker,
+            release_artifact_path=args.release_artifact,
         )
         payload = {
             "mode": "inspect-stage",
             "evidence_class": "portable-artifact-inspection",
             "stage_dir": str(args.stage_dir),
             "expect_vpn": not args.no_vpn,
-            "expect_mixed_ui": args.expect_mixed_ui,
+            "expect_mixed_ui": expect_mixed_ui,
             "ok": len(errors) == 0,
             "errors": errors,
             "windows_native_unverified": UNVERIFIED_WINDOWS_NATIVE_CHECKS,
         }
+        if args.release_artifact is not None:
+            payload["expected_profile"] = "release"
 
     if as_json:
         print(json.dumps(payload, indent=2))

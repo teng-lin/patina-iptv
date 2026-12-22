@@ -1085,6 +1085,31 @@ class Selection(unittest.TestCase):
         self.assertTrue(v.select([], "release")["actionlint"])
         self.assertFalse(v.select(["tools/ci/test-validation-plan.py"])["actionlint"])
 
+    def test_mixed_changes_add_portable_qualification_while_retaining_host_selection(self):
+        for path in (
+            "mixed/Vpn.tsx",
+            "mixed/qualify.py",
+            "mixed/retirement-inventory.json",
+            "mixed/linux/package_check.py",
+            "mixed/android/vpn_check.py",
+        ):
+            with self.subTest(path=path):
+                plan = v.select([path])
+                self.assertTrue(plan["mixed_qualify"], path)
+                self.assertTrue(plan["helpers_full"], path)
+                self.assertTrue(plan["host"], path)
+                self.assertEqual(plan["macos_host"], "host", path)
+        for doc in ("mixed/README.md", "mixed/rollout.md"):
+            with self.subTest(doc=doc):
+                plan = v.select([doc])
+                self.assertTrue(plan["mixed_qualify"], doc)
+                self.assertFalse(plan["host"], doc)
+        self.assertTrue(v.select([], "full")["mixed_qualify"])
+        self.assertTrue(v.select([], "release")["mixed_qualify"])
+        for unrelated in ("docs/release.md", "crates/iptv-core/src/lib.rs", "tools/ci/test-validation-plan.py"):
+            with self.subTest(unrelated=unrelated):
+                self.assertFalse(v.select([unrelated])["mixed_qualify"], unrelated)
+
     def assert_embedded_markdown_classified(self, root):
         found = set()
         for tree in ("crates", "hosts", "fuzz", "vendor"):
