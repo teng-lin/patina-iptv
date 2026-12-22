@@ -46,6 +46,7 @@ fn fixture(here: &str, settings: Settings) -> Option<personalization::Fixture> {
 fn open_settings(app: &mut Headless) {
     step(app.open_guide_groups());
     step(app.press("id:navigation-rail >> role:tab[Settings]"));
+    step(app.wait_for_settings_renderer());
     step(app.wait_for_within("role:tab[General]", WAIT));
 }
 
@@ -82,9 +83,21 @@ fn page_node(app: &Headless, name: &str) -> nsh_core::NodeId {
 /// The keys' page, tapped: its rows, and the bindings editor's row with
 /// the changed keys summed up (no row of their own).
 fn keys_page(app: &mut Headless, page: &str, edit: &str) {
+    let tab = if crate::headless::mixed_settings_active() {
+        "id:tsx-settings >> id:page-remote"
+    } else {
+        page
+    };
     step(app.wait_for_within(page, WAIT));
-    step(app.press(page));
-    step(app.wait_for_within(&format!("text:{edit}"), WAIT));
+    step(app.wait_for_within(tab, WAIT));
+    step(app.press(tab));
+    if crate::headless::mixed_settings_active() {
+        step(app.wait_for_within("id:tsx-settings >> id:active-page-remote", WAIT));
+    }
+    step(app.wait_for_within(
+        &crate::headless::settings_row_selector("remote.customize", edit),
+        WAIT,
+    ));
     assert!(shows(app, SEEK_KEYS), "the seek keys are here");
     assert!(shows(app, "text:Channel number pause"));
     assert!(!shows(app, "text:Changed keys"), "summed up by the editor");
@@ -168,8 +181,11 @@ fn a_touch_only_phone_has_no_keys_page() {
     assert!(!shows(app, KEYBOARD) && !shows(app, REMOTE), "{listed:?}");
     // Replay jumps remain available under Advanced without connected keys.
     assert!(shows(app, ADVANCED), "{listed:?}");
-    step(app.press(ADVANCED));
-    step(app.wait_for("text:Fast-forward jumps"));
+    step(app.open_settings_page("advanced", "Advanced"));
+    step(app.wait_for(&crate::headless::settings_row_selector(
+        "catchup.forward_step",
+        "Fast-forward jumps",
+    )));
     assert!(!shows(app, AUTOPLAY));
     assert!(!shows(app, "text:Wait before tuning"));
 }
@@ -182,6 +198,9 @@ fn handheld_replay_jumps_are_editable_in_advanced_without_connected_keys() {
     };
     let path = fixture.path.with_file_name("settings.json");
     let app = &mut fixture.app;
+    let editor = crate::headless::settings_editor_selector();
+    let plus = crate::headless::settings_editor_button_selector("plus", "+");
+    let keep = crate::headless::settings_editor_button_selector("save", "Keep");
     device_signals::report(app, "phone", false, false);
     open_settings(app);
     for (form, size, forward_ms, rewind_ms) in [
@@ -190,22 +209,31 @@ fn handheld_replay_jumps_are_editable_in_advanced_without_connected_keys() {
     ] {
         device_signals::report(app, form, false, false);
         step(app.set_viewport(Size::new(px(size.0), px(size.1))));
-        step(app.press("role:tab[Playback]"));
+        step(app.open_settings_page("playback", "Playback"));
         step(app.wait_for("text:Time bar jumps"));
         for label in ["Fast-forward jumps", "Rewind jumps"] {
             assert!(!shows(app, &format!("text:{label}")), "{form}: {label}");
         }
-        step(app.press(ADVANCED));
-        step(app.wait_for("text:Fast-forward jumps"));
-        step(app.wait_for("text:Rewind jumps"));
+        step(app.open_settings_page("advanced", "Advanced"));
+        step(app.wait_for(&crate::headless::settings_row_selector(
+            "catchup.forward_step",
+            "Fast-forward jumps",
+        )));
+        step(app.wait_for(&crate::headless::settings_row_selector(
+            "catchup.rewind_step",
+            "Rewind jumps",
+        )));
         assert!(!shows(app, "text:Time bar jumps"), "{form}");
         assert!(!shows(app, AUTOPLAY), "{form}");
-        for label in ["Fast-forward jumps", "Rewind jumps"] {
-            step(app.press(&format!("text:{label}")));
-            step(app.wait_for("id:settings-editor"));
-            step(app.press("id:settings-editor >> role:button[+]"));
-            step(app.press("id:settings-editor >> role:button[Keep]"));
-            step(app.wait_for_gone("id:settings-editor", WAIT));
+        for (key, label) in [
+            ("catchup.forward_step", "Fast-forward jumps"),
+            ("catchup.rewind_step", "Rewind jumps"),
+        ] {
+            step(app.press(&crate::headless::settings_row_selector(key, label)));
+            step(app.wait_for(editor));
+            step(app.press(&plus));
+            step(app.press(&keep));
+            step(app.wait_for_gone(editor, WAIT));
         }
         personalization::saved_settings(app, &path, |s| {
             let at = &iptv_settings::Target::Global;
@@ -360,7 +388,7 @@ fn a_desktop_keeps_keyboard_settings_and_puts_zapping_in_advanced() {
     assert!(keys.contains(&"Key: Channel + (=)".to_owned()), "{keys:?}");
     assert!(!keys.contains(&"Key: Blue".to_owned()), "{keys:?}");
     // Autoplay and its delay are advanced settings.
-    step(app.press(ADVANCED));
+    step(app.open_settings_page("advanced", "Advanced"));
     step(app.wait_for_within(AUTOPLAY, WAIT));
     step(app.wait_for("text:Wait before tuning"));
 }
@@ -376,7 +404,7 @@ fn a_tv_keeps_remote_settings_and_puts_zapping_in_advanced() {
     open_settings(app);
     assert!(!shows(app, KEYBOARD));
     keys_page(app, REMOTE, "Edit remote bindings");
-    step(app.press(ADVANCED));
+    step(app.open_settings_page("advanced", "Advanced"));
     step(app.wait_for_within(AUTOPLAY, WAIT));
 }
 
@@ -448,7 +476,7 @@ fn tv_remote_dpad_repeat_focus_choice_and_back_in_settings() {
     ) else {
         return;
     };
-    let mixed = std::env::var_os("PATINA_MIXED_BUNDLE").is_some();
+    let mixed = crate::headless::mixed_settings_active();
     iptv_app::use_remote_key_phases();
     let mut settings = Settings::new();
     settings.set("guide.autoplay", Value::Bool(false)).unwrap();

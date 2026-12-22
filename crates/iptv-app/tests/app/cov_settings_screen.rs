@@ -308,9 +308,18 @@ const ROWS_HINT: &str = "text:▲▼ move   OK change   ◀ Back pages";
 const MENU_SETTINGS: &str = "text:Settings >> nth=0";
 
 fn settings(app: &mut Headless, home: &Path) {
+    let mixed = crate::headless::mixed_settings_active();
     open_menu(app);
     step(app.press(MENU_SETTINGS));
-    step(app.wait_for("text:Play the last channel on start"));
+    step(app.wait_for_settings_renderer());
+    step(app.wait_for(&crate::headless::settings_row_selector(
+        "general.resume_last_channel",
+        "Play the last channel on start",
+    )));
+    if mixed {
+        step(app.wait_for("id:tsx-settings >> id:active-page-general"));
+        step(app.wait_for("id:tsx-settings >> id:row-list"));
+    }
     assert!(app.screen().matches("role:tab").unwrap());
     assert!(app.screen().matches("role:switch").unwrap());
     assert!(
@@ -371,7 +380,7 @@ fn settings(app: &mut Headless, home: &Path) {
 
     // The Playlists page: each playlist with its check box, then adding,
     // refreshing and ordering them; no default User-Agent (#366).
-    step(app.press("text:Playlists >> nth=0"));
+    step(app.open_settings_page("playlists", "Playlists"));
     step(app.wait_for("text:Add a playlist"));
     assert!(!app.screen().matches("text:Default User-Agent").unwrap());
     assert!(app.screen().matches("text:Manage playlists").unwrap());
@@ -391,7 +400,7 @@ fn settings(app: &mut Headless, home: &Path) {
 
     // Back: the rows, then the pages, then the screen closes; it opens on
     // the page shown last.
-    step(app.press("text:Keyboard >> nth=0"));
+    step(app.open_settings_page("remote", "Keyboard"));
     step(app.press_key("right"));
     step(app.wait_for(ROWS_HINT));
     step(app.back());
@@ -399,28 +408,54 @@ fn settings(app: &mut Headless, home: &Path) {
     step(app.press_key("left"));
     step(app.back());
     step(app.wait_for_gone(PAGES_HINT, GONE));
+    if mixed {
+        step(app.wait_for_gone("id:tsx-settings", GONE));
+    }
     open_menu(app);
     step(app.press(MENU_SETTINGS));
-    step(app.wait_for("text:Edit keyboard shortcuts"));
+    step(app.wait_for_settings_renderer());
+    step(app.wait_for(&crate::headless::settings_row_selector(
+        "remote.customize",
+        "Edit keyboard shortcuts",
+    )));
     step(app.press_key("backspace"));
     step(app.wait_for_gone("text:Edit keyboard shortcuts", GONE));
+    if mixed {
+        step(app.wait_for_gone("id:tsx-settings", GONE));
+    }
 }
 
 fn appearance(app: &mut Headless, home: &Path) {
+    let mixed = crate::headless::mixed_settings_active();
     // A color: the choice at the right, the current one ticked, each with
     // its swatch; a tap picks.
-    step(app.press("text:Appearance >> nth=0"));
-    step(app.wait_for("text:Accent color"));
+    step(app.open_settings_page("appearance", "Appearance"));
+    let accent_row = crate::headless::settings_row_selector("appearance.accent", "Accent color");
+    step(app.wait_for(&accent_row));
     row_value(app, "Accent color", "Blue");
-    step(app.press("text:Accent color >> nth=0"));
+    step(app.press(&accent_row));
+    step(app.wait_for(crate::headless::settings_editor_selector()));
+    if mixed {
+        step(app.wait_for("id:tsx-settings >> id:swatch-option-0"));
+        step(app.wait_for("id:tsx-settings >> id:active-option-2"));
+    }
     step(app.wait_for("text:✓  Blue"));
     assert!(app.screen().matches("role:option").unwrap());
-    step(app.press("text:Red"));
+    let red = if mixed {
+        "id:tsx-settings >> role:option[Red]"
+    } else {
+        "text:Red"
+    };
+    step(app.press(red));
     step(app.wait_for_gone("text:✓  Blue", GONE));
     row_value(app, "Accent color", "Red");
     saved(app, home, "appearance.accent", Value::color("red"));
     // By keys: OK opens, Down moves, OK picks; Back cancels.
-    step(app.press("text:Background color"));
+    step(app.press(&crate::headless::settings_row_selector(
+        "appearance.background",
+        "Background color",
+    )));
+    step(app.wait_for(crate::headless::settings_editor_selector()));
     step(app.wait_for("text:✓  Dark"));
     step(app.back());
     step(app.wait_for_gone("text:✓  Dark", GONE));
@@ -439,23 +474,29 @@ fn appearance(app: &mut Headless, home: &Path) {
     // A number: the stepper with its range; − and + by taps and keys,
     // Cancel keeps the old value, Keep (or OK) the new one.
     let label = "Video showing through screens";
+    let trans_row = crate::headless::settings_row_selector("appearance.ui_transparency", label);
+    let plus = crate::headless::settings_editor_button_selector("plus", "+");
+    let minus = crate::headless::settings_editor_button_selector("minus", "−");
+    let cancel = crate::headless::settings_editor_button_selector("cancel", "Cancel");
+    let keep = crate::headless::settings_editor_button_selector("save", "Keep");
     row_value(app, label, "20 %");
-    step(app.press(&format!("text:{label}")));
+    step(app.press(&trans_row));
+    step(app.wait_for(crate::headless::settings_editor_selector()));
     step(app.wait_for("text:From 0 % to 80 %, in steps of 5 %"));
     step(app.wait_for("text:◀  20 %  ▶"));
-    step(app.press("text:+"));
+    step(app.press(&plus));
     step(app.wait_for("text:◀  25 %  ▶"));
-    step(app.press("text:Cancel"));
+    step(app.press(&cancel));
     step(app.wait_for_gone("text:◀  25 %  ▶", GONE));
     row_value(app, label, "20 %");
-    step(app.press(&format!("text:{label}")));
-    step(app.wait_for("text:−"));
-    step(app.press("text:−"));
+    step(app.press(&trans_row));
+    step(app.wait_for(&minus));
+    step(app.press(&minus));
     step(app.wait_for("text:◀  15 %  ▶"));
-    step(app.press("text:Keep"));
+    step(app.press(&keep));
     row_value(app, label, "15 %");
     saved(app, home, "appearance.ui_transparency", Value::Int(15));
-    step(app.press(&format!("text:{label}")));
+    step(app.press(&trans_row));
     step(app.press_key("right"));
     step(app.wait_for("text:◀  20 %  ▶"));
     step(app.wait_for("text:◀▶ change   OK keep   Back cancel"));
@@ -467,7 +508,7 @@ fn appearance(app: &mut Headless, home: &Path) {
 }
 
 fn guide_data(app: &mut Headless, home: &Path) {
-    step(app.press("text:TV guide data >> nth=0"));
+    step(app.open_settings_page("epg", "TV guide data"));
     row_value(app, "Update guide", "Every day");
     for retired in [
         "Update the guide now",
@@ -484,7 +525,10 @@ fn guide_data(app: &mut Headless, home: &Path) {
             "{retired}"
         );
     }
-    step(app.press("text:Guide sources"));
+    step(app.press(&crate::headless::settings_row_selector(
+        "epg.manage_sources",
+        "Guide sources",
+    )));
     let sources = "text:/^Guide data · /";
     step(app.wait_for(sources));
     step(app.press("text:Update the guide now"));
@@ -529,12 +573,12 @@ fn guide_data(app: &mut Headless, home: &Path) {
 
 fn other_pages(app: &mut Headless) {
     // Parental controls now expose working PIN and protection settings.
-    step(app.press("text:Parental control >> nth=0"));
+    step(app.open_settings_page("parental", "Parental control"));
     step(app.wait_for("text:Set the PIN"));
     step(app.wait_for("text:Protect live channels"));
     step(app.wait_for("text:Protect movies and series"));
     // About: the compiled version and source commit.
-    step(app.press("text:About >> nth=0"));
+    step(app.open_settings_page("about", "About"));
     step(app.wait_for(&format!(
         "text:v{}({})",
         env!("CARGO_PKG_VERSION"),
@@ -543,7 +587,7 @@ fn other_pages(app: &mut Headless) {
     // Playlists: a long press on a playlist opens its actions over the
     // settings; a rename there types in the wizard's text sheet. Back
     // closes them, back to the page.
-    step(app.press("text:Playlists >> nth=0"));
+    step(app.open_settings_page("playlists", "Playlists"));
     step(app.long_press("role:checkbox[/^synthetic/]"));
     step(app.press("id:playlist-menu-panel >> text:Rename"));
     let field = input(app);
@@ -563,9 +607,11 @@ fn other_pages(app: &mut Headless) {
     // The keyboard's shortcuts (a desktop's keys): their editor opens over
     // the settings (its own test, tests/app/library_management.rs, edits
     // them); Back closes it.
-    step(app.press("text:Keyboard >> nth=0"));
-    step(app.wait_for("text:Edit keyboard shortcuts"));
-    step(app.press("text:Edit keyboard shortcuts"));
+    step(app.open_settings_page("remote", "Keyboard"));
+    let edit_keys =
+        crate::headless::settings_row_selector("remote.customize", "Edit keyboard shortcuts");
+    step(app.wait_for(&edit_keys));
+    step(app.press(&edit_keys));
     step(app.wait_for("text:Keyboard shortcuts"));
     step(app.back());
     step(app.wait_for_gone("id:remote-editor-screen", GONE));
@@ -598,20 +644,21 @@ fn leaving(app: &mut Headless) {
     step(app.press_key("right"));
     open_menu(app);
     step(app.press(MENU_SETTINGS));
-    step(app.wait_for("text:General >> nth=0"));
-    step(app.press("text:General >> nth=0"));
-    step(app.wait_for("text:Play the last channel on start"));
+    step(app.wait_for_settings_renderer());
+    step(app.open_settings_page("general", "General"));
+    let label = "Play the last channel on start";
+    let resume_row = crate::headless::settings_row_selector("general.resume_last_channel", label);
+    step(app.wait_for(&resume_row));
     assert!(!app.shows("Press Back twice to leave"));
     assert!(!app.shows("Time for the second Back"));
     // A switch tells its state (`settings` above turned this one off).
-    let label = "Play the last channel on start";
     let switch = |app: &mut Headless| {
         app.screen()
             .accessibility_state(&format!("role:switch[/{label}/]"))
             .unwrap()
     };
     assert_eq!(switch(app).checked, Some(Checked::False));
-    step(app.press(&format!("text:{label}")));
+    step(app.press(&resume_row));
     row_value(app, label, "On");
     let on = switch(app);
     assert_eq!(on.checked, Some(Checked::True));
@@ -634,6 +681,37 @@ fn leaving(app: &mut Headless) {
         .expect("the dimmed guide beside the settings");
     step(app.press(&format!("view:{}", beside.id)));
     step(app.wait_for_gone(&format!("text:{label}"), GONE));
+    if crate::headless::mixed_settings_active() {
+        step(app.wait_for_gone("id:tsx-settings", GONE));
+    }
+}
+
+/// Negative control: when the native Rust `App` boots without `MixedRoot` /
+/// `renderSettings`, the TSX Settings renderer assertion must reject the
+/// native fallback while the native control assertion accepts it.
+#[test]
+fn settings_renderer_assertion_rejects_native_fallback_when_tsx_expected() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = crate::personalization::focus_guide(crate::personalization::launch(
+        home,
+        iptv_settings::Settings::default(),
+        |config| {
+            config.app = Root::of::<iptv_app::App>().into();
+            config.ui_sets.clear();
+        },
+        |_| {},
+    ));
+    let app = &mut fixture.app;
+    step(app.open_guide_groups());
+    step(app.press("id:navigation-rail >> role:tab[Settings]"));
+    step(app.wait_for_settings_renderer_mode(false));
+    let rejected = app
+        .wait_for_settings_renderer_mode(true)
+        .expect_err("TSX Settings assertion must reject native fallback");
+    assert!(
+        rejected.contains("id:tsx-settings"),
+        "expected TSX rejection diagnostic, got: {rejected}"
+    );
 }
 
 #[test]
