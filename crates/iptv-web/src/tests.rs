@@ -10,7 +10,6 @@ use serde_json::Value;
 
 use crate::host::{Host, install};
 
-#[derive(Default)]
 struct Fake {
     requests: RefCell<Vec<(u32, Value, bool)>>,
     next: RefCell<Vec<u32>>,
@@ -18,6 +17,23 @@ struct Fake {
     kv: RefCell<std::collections::HashMap<String, Vec<u8>>>,
     gets: RefCell<Vec<(u32, String)>>,
     timers: RefCell<Vec<(u32, f64)>>,
+    monotonic: std::cell::Cell<f64>,
+    wall: std::cell::Cell<f64>,
+}
+
+impl Default for Fake {
+    fn default() -> Self {
+        Self {
+            requests: RefCell::default(),
+            next: RefCell::default(),
+            closed: RefCell::default(),
+            kv: RefCell::default(),
+            gets: RefCell::default(),
+            timers: RefCell::default(),
+            monotonic: std::cell::Cell::new(0.0),
+            wall: std::cell::Cell::new(1_800_000_000_000.0),
+        }
+    }
 }
 
 impl Host for Fake {
@@ -47,10 +63,10 @@ impl Host for Fake {
         }
     }
     fn monotonic_ms(&self) -> f64 {
-        0.0
+        self.monotonic.get()
     }
     fn wall_ms(&self) -> f64 {
-        1_800_000_000_000.0
+        self.wall.get()
     }
 }
 
@@ -408,5 +424,245 @@ fn a_delivery_asks_for_no_extra_poll() {
         timers,
         "the export's own poll suffices"
     );
+    assert_eq!(crate::exec::pending_tasks(), 0);
+}
+
+#[test]
+fn adapters_wall_and_monotonic_reflect_host_clocks_and_clamp_negative_values() {
+    use std::time::Duration;
+
+    let fake = Rc::new(Fake::default());
+    install(fake.clone());
+    assert_eq!(crate::adapters::monotonic(), Duration::ZERO);
+    assert_eq!(crate::adapters::wall(), Duration::from_secs(1_800_000_000));
+
+    fake.monotonic.set(12_345.0);
+    fake.wall.set(1_800_000_005_500.0);
+    assert_eq!(crate::adapters::monotonic(), Duration::from_millis(12_345));
+    assert_eq!(
+        crate::adapters::wall(),
+        Duration::from_millis(1_800_000_005_500)
+    );
+
+    fake.monotonic.set(-500.0);
+    fake.wall.set(-1.0);
+    assert_eq!(crate::adapters::monotonic(), Duration::ZERO);
+    assert_eq!(crate::adapters::wall(), Duration::ZERO);
+}
+
+#[test]
+fn adapters_storage_put_and_get_deliver_stored_missing_and_delete() {
+    let fake = Rc::new(Fake::default());
+    install(fake.clone());
+
+    crate::adapters::storage_put("prefs", b"synthetic-v1");
+    assert_eq!(
+        fake.kv.borrow().get("prefs").map(Vec::as_slice),
+        Some(b"synthetic-v1".as_slice())
+    );
+    crate::adapters::storage_put("prefs", b"synthetic-v2");
+    assert_eq!(
+        fake.kv.borrow().get("prefs").map(Vec::as_slice),
+        Some(b"synthetic-v2".as_slice())
+    );
+    crate::adapters::storage_put("prefs", b"");
+    assert!(!fake.kv.borrow().contains_key("prefs"));
+
+    let got_present = Rc::new(RefCell::new(None::<Option<Vec<u8>>>));
+    let got_absent = Rc::new(RefCell::new(None::<Option<Vec<u8>>>));
+    let present_slot = Rc::clone(&got_present);
+    crate::adapters::spawn(async move {
+        *present_slot.borrow_mut() = Some(crate::adapters::storage_get("present").await);
+    });
+    let absent_slot = Rc::clone(&got_absent);
+    crate::adapters::spawn(async move {
+        *absent_slot.borrow_mut() = Some(crate::adapters::storage_get("absent").await);
+    });
+    crate::adapters::poll();
+
+    let gets = fake.gets.borrow().clone();
+    assert_eq!(gets.len(), 2);
+    assert_eq!(gets[0].1, "present");
+    assert_eq!(gets[1].1, "absent");
+    assert!(got_present.borrow().is_none());
+    assert!(got_absent.borrow().is_none());
+
+    crate::on_stored(gets[0].0, write_input(b"saved-bytes"));
+    assert_eq!(*got_present.borrow(), Some(Some(b"saved-bytes".to_vec())));
+    assert!(got_absent.borrow().is_none());
+
+    crate::on_missing(gets[1].0);
+    assert_eq!(*got_absent.borrow(), Some(None));
+    assert_eq!(crate::exec::pending_tasks(), 0);
+}
+
+#[test]
+fn adapters_sleep_wakes_on_host_timer_and_clamps_to_i32_max() {
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    let fake = Rc::new(Fake::default());
+    install(fake.clone());
+    crate::adapters::poll();
+    fake.timers.borrow_mut().clear();
+
+    let first_done = Rc::new(Cell::new(false));
+    let second_done = Rc::new(Cell::new(false));
+    let done1 = Rc::clone(&first_done);
+    crate::adapters::spawn(async move {
+        crate::adapters::sleep(Duration::from_millis(250)).await;
+        done1.set(true);
+    });
+    let done2 = Rc::clone(&second_done);
+    crate::adapters::spawn(async move {
+        crate::adapters::sleep(Duration::from_secs(u64::from(u32::MAX))).await;
+        done2.set(true);
+    });
+    crate::adapters::poll();
+
+    let sleep_timers: Vec<(u32, f64)> = fake
+        .timers
+        .borrow()
+        .iter()
+        .copied()
+        .filter(|(_, ms)| *ms > 0.0)
+        .collect();
+    assert_eq!(sleep_timers.len(), 2);
+    assert_eq!(sleep_timers[0].1, 250.0);
+    assert_eq!(sleep_timers[1].1, f64::from(i32::MAX));
+    assert!(!first_done.get());
+    assert!(!second_done.get());
+
+    // Out-of-order wake completes only the matching timer.
+    crate::on_wake(sleep_timers[1].0);
+    assert!(!first_done.get());
+    assert!(second_done.get());
+    assert_eq!(crate::exec::pending_tasks(), 1);
+
+    crate::on_wake(sleep_timers[0].0);
+    assert!(first_done.get());
+    assert_eq!(crate::exec::pending_tasks(), 0);
+}
+
+#[test]
+fn dropped_storage_get_and_sleep_ignore_late_and_stale_deliveries() {
+    use std::cell::Cell;
+    use std::task::Context;
+    use std::time::Duration;
+
+    let fake = Rc::new(Fake::default());
+    install(fake.clone());
+    crate::adapters::poll();
+    fake.timers.borrow_mut().clear();
+
+    let dropped_wakes = Arc::new(WakeCount::default());
+    let waker = Waker::from(Arc::clone(&dropped_wakes));
+    let mut cx = Context::from_waker(&waker);
+
+    {
+        let mut dropped_get = std::pin::pin!(crate::adapters::storage_get("dropped-key"));
+        assert!(dropped_get.as_mut().poll(&mut cx).is_pending());
+        let mut dropped_sleep = std::pin::pin!(crate::adapters::sleep(Duration::from_millis(500)));
+        assert!(dropped_sleep.as_mut().poll(&mut cx).is_pending());
+    }
+    let dropped_get_id = fake.gets.borrow_mut().remove(0).0;
+    let dropped_timer_id = fake
+        .timers
+        .borrow()
+        .iter()
+        .copied()
+        .find(|(_, ms)| *ms == 500.0)
+        .expect("dropped sleep timer")
+        .0;
+
+    let live_value = Rc::new(RefCell::new(None::<Option<Vec<u8>>>));
+    let live_woke = Rc::new(Cell::new(false));
+    let live_value_slot = Rc::clone(&live_value);
+    crate::adapters::spawn(async move {
+        *live_value_slot.borrow_mut() = Some(crate::adapters::storage_get("live-key").await);
+    });
+    let live_woke_slot = Rc::clone(&live_woke);
+    crate::adapters::spawn(async move {
+        crate::adapters::sleep(Duration::from_millis(100)).await;
+        live_woke_slot.set(true);
+    });
+    crate::adapters::poll();
+
+    let live_get_id = fake.gets.borrow_mut().remove(0).0;
+    let live_timer_id = fake
+        .timers
+        .borrow()
+        .iter()
+        .copied()
+        .find(|(_, ms)| *ms == 100.0)
+        .expect("live sleep timer")
+        .0;
+
+    // Stale deliveries for dropped and unknown IDs must neither wake dropped futures
+    // nor disturb live in-flight tasks.
+    crate::on_stored(dropped_get_id, write_input(b"late-bytes"));
+    crate::on_missing(dropped_get_id);
+    crate::on_stored(u32::MAX, write_input(b"unknown-id"));
+    crate::on_missing(u32::MAX);
+    crate::on_wake(dropped_timer_id);
+    crate::on_wake(u32::MAX);
+    assert_eq!(dropped_wakes.0.load(Ordering::SeqCst), 0);
+    assert!(live_value.borrow().is_none());
+    assert!(!live_woke.get());
+    assert_eq!(crate::exec::pending_tasks(), 2);
+
+    // Matching deliveries complete the live tasks.
+    crate::on_stored(live_get_id, write_input(b"fresh"));
+    assert_eq!(*live_value.borrow(), Some(Some(b"fresh".to_vec())));
+    assert!(!live_woke.get());
+    crate::on_wake(live_timer_id);
+    assert!(live_woke.get());
+    assert_eq!(crate::exec::pending_tasks(), 0);
+
+    // Duplicate late deliveries after completion are ignored cleanly.
+    crate::on_stored(live_get_id, write_input(b"duplicate"));
+    crate::on_missing(live_get_id);
+    crate::on_wake(live_timer_id);
+    assert_eq!(*live_value.borrow(), Some(Some(b"fresh".to_vec())));
+    assert_eq!(crate::exec::pending_tasks(), 0);
+}
+
+#[test]
+fn sleep_while_stops_early_when_predicate_turns_false_and_ignores_late_wake() {
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    let fake = Rc::new(Fake::default());
+    install(fake.clone());
+    crate::adapters::poll();
+    fake.timers.borrow_mut().clear();
+
+    let keep = Rc::new(Cell::new(true));
+    let done = Rc::new(Cell::new(false));
+    let keep_flag = Rc::clone(&keep);
+    let done_flag = Rc::clone(&done);
+    crate::adapters::spawn(async move {
+        crate::exec::sleep_while(Duration::from_secs(10), move || keep_flag.get()).await;
+        done_flag.set(true);
+    });
+    crate::adapters::poll();
+
+    let timer_id = fake
+        .timers
+        .borrow()
+        .iter()
+        .copied()
+        .find(|(_, ms)| *ms == 10_000.0)
+        .expect("sleep_while timer")
+        .0;
+    assert!(!done.get());
+
+    keep.set(false);
+    crate::adapters::poll();
+    assert!(done.get(), "sleep_while ends once keep() turns false");
+    assert_eq!(crate::exec::pending_tasks(), 0);
+
+    // Late timer firing after early stop is ignored.
+    crate::on_wake(timer_id);
     assert_eq!(crate::exec::pending_tasks(), 0);
 }
