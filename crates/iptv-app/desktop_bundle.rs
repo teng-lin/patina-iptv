@@ -154,12 +154,19 @@ fn preceded_by_get_keyword(payload: &str, key_start: usize) -> bool {
     false
 }
 
+#[derive(PartialEq)]
+enum Binding {
+    Missing,
+    Nullish,
+    Present,
+}
+
 /// Match compiled JSX property bindings (`prop: fn`, `get prop(){...}`, or
 /// `{prop}` shorthand) and reject any nullish/falsy binding for `prop`.
-fn has_renderer_binding(payload: &str, name: &str) -> bool {
+fn renderer_binding(payload: &str, name: &str) -> Binding {
     let bytes = payload.as_bytes();
     let mut offset = 0;
-    let mut found_valid = false;
+    let mut binding = Binding::Missing;
 
     while let Some(found) = payload[offset..].find(name) {
         let start = offset + found;
@@ -174,9 +181,9 @@ fn has_renderer_binding(payload: &str, name: &str) -> bool {
         if let Some(value_part) = trimmed_after.strip_prefix(':') {
             let value_end = value_part.find([',', '}']).unwrap_or(value_part.len());
             if is_nullish_expr(&value_part[..value_end]) {
-                return false;
+                return Binding::Nullish;
             }
-            found_valid = true;
+            binding = Binding::Present;
             continue;
         }
 
@@ -188,9 +195,9 @@ fn has_renderer_binding(payload: &str, name: &str) -> bool {
             && let Some(body_end) = after_brace.find('}')
         {
             if is_nullish_return_body(&after_brace[..body_end]) {
-                return false;
+                return Binding::Nullish;
             }
-            found_valid = true;
+            binding = Binding::Present;
             continue;
         }
 
@@ -206,11 +213,11 @@ fn has_renderer_binding(payload: &str, name: &str) -> bool {
                 .first()
                 .is_some_and(|b| matches!(b, b',' | b'}'))
         {
-            found_valid = true;
+            binding = Binding::Present;
         }
     }
 
-    found_valid
+    binding
 }
 
 /// Check the bundle's identity and required typed renderer slots against the
@@ -237,7 +244,9 @@ pub fn stage(input: &Path, output: &Path, screens: bool) -> io::Result<()> {
             .iter()
             .chain(REQUIRED_SCREENS_ONLY_RENDERERS.iter())
         {
-            if !has_renderer_binding(&payload, prop) || !has_quoted_literal(&payload, marker) {
+            if renderer_binding(&payload, prop) != Binding::Present
+                || !has_quoted_literal(&payload, marker)
+            {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!(
@@ -248,7 +257,7 @@ pub fn stage(input: &Path, output: &Path, screens: bool) -> io::Result<()> {
             }
         }
         for &stale in STALE_LIBRARY_SLOT_PROPS {
-            if has_identifier(&payload, stale) {
+            if renderer_binding(&payload, stale) != Binding::Missing {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!(

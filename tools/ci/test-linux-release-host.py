@@ -16,6 +16,12 @@ HOST = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(HOST)
 
 
+def screens_bundle():
+    from mixed.desktop_artifact import REQUIRED_SCREENS_RENDERERS, SCREENS_PROFILE
+    bindings = ",".join(f'{name}: () => "{marker}"' for name, marker in REQUIRED_SCREENS_RENDERERS)
+    return f'const profile="{SCREENS_PROFILE}", renderers={{{bindings}}};'.encode()
+
+
 class ReleaseHost(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -71,8 +77,14 @@ class ReleaseHost(unittest.TestCase):
         self.assertEqual(env["PATINA_LINUX_RELEASE_HOST"], "1")
         self.assertEqual(env["CARGO_TARGET_DIR"], str(self.root / "cargo"))
 
+    def test_matching_image_with_missing_renderer_is_rejected(self):
+        bundle = screens_bundle().replace(b"renderWizard", b"missing")
+        self.exe.write_bytes(b"\x7fELF " + HOST.RELEASE_MARKER + b" " + bundle)
+        with self.assertRaisesRegex(ValueError, "renderWizard"):
+            HOST.verify_image(self.exe, "mixed-screens", bundle)
+
     def fake_candidate(self):
-        bundle = b'const profile="tsx-root-mixed-screens-v1";'
+        bundle = screens_bundle()
         payload = b"\x7fELF " + HOST.RELEASE_MARKER + b" " + bundle
         self.evidence.mkdir()
         (self.evidence / "bundle.js").write_bytes(bundle)
@@ -264,7 +276,7 @@ class ReleaseHost(unittest.TestCase):
         output = cargo_target / "release" / "iptv-app"
         output.parent.mkdir(parents=True)
         calls = []
-        bundle = b'const profile="tsx-root-mixed-screens-v1";'
+        bundle = screens_bundle()
         revision = (ROOT / "nsh.rev").read_text().strip()
 
         def run(cmd, **kwargs):
