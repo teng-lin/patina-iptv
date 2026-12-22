@@ -330,6 +330,7 @@
         "crates/iptv-app/tests/app/keyboard_remote_settings.rs",
         "crates/iptv-app/tests/app/headless.rs",
         "crates/iptv-app/src/stores/settings_screen.rs",
+        "crates/iptv-app/src/shell/app/settings_route.rs",
         ".github/workflows/ci.yml"
       ],
       "marker_checks": [
@@ -346,6 +347,7 @@
       "evidence_paths": [],
       "blocking_evidence": [
         "Headless Settings suites (cov_settings_screen.rs, device_settings.rs, keyboard_remote_settings.rs) exercise the verified mixed TSX route under mixed-pilot, while explicit native control checks (non-mixed cargo test and fallback negative controls) and stores/settings_screen.rs unit tests still directly mount iptv_app::App and settings_view::layer.",
+        "The mixed Settings route mounts the native layer in tests and non-embedded builds when the TSX renderer is absent. Embedded production builds omit this fallback.",
         "build.rs explicitly excludes patina_embedded_ui when test-support is enabled, keeping native fallback compiled into test builds."
       ]
     },
@@ -379,6 +381,7 @@
         "crates/iptv-app/examples/guide_window_preview.rs",
         "crates/iptv-app/examples/page_state.rs",
         "crates/iptv-app/src/test_support/pages.rs",
+        "crates/iptv-app/src/shell/app/settings_route.rs",
         "tools/ui-shot.py"
       ],
       "marker_checks": [
