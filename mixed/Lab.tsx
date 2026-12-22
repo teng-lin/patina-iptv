@@ -2,7 +2,7 @@
 import { nativeModule } from "nsh";
 import { Backup } from "./Backup";
 import { CustomGroups, customGroupsFrame } from "./CustomGroups";
-import { GuideInspect } from "./GuideInspect";
+import { guideInspectChrome } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { pickerChrome } from "./PickerChrome";
@@ -21,7 +21,6 @@ import { MixedRoot, SettingsBridge, Settings, Pages } from "./Settings";
 
 const {
   BackupPilot,
-  GuideInspectPilot,
   GuideRepairPilot,
   GuideSourcesPilot,
   PickerChrome,
@@ -43,10 +42,6 @@ const [
   wizardMain,
   updatesNotes,
   sportsMain,
-  mainGuideInspect,
-  peerGuideInspect,
-  peerGuideInspect2,
-  peerGuideInspect3,
   mainGuideSources,
   peerGuideSources,
   peerGuideSources2,
@@ -67,10 +62,6 @@ const [
   WizardPilot.frame(0),
   UpdatesPilot.frame(),
   sportsFrame(0),
-  GuideInspectPilot.frame(0),
-  GuideInspectPilot.frame(1),
-  GuideInspectPilot.frame(2),
-  GuideInspectPilot.frame(3),
   GuideSourcesPilot.frame(0),
   GuideSourcesPilot.frame(1),
   GuideSourcesPilot.frame(2),
@@ -124,10 +115,7 @@ mount(() => {
         renderSearchHistory={search.history}
         renderSearchResults={search.results}
         sports={<View testID="tsx-sports" style={{flex:1}}>{() => Sports(sportsMain())}</View>}
-        guideInspect={<View testID="tsx-guide-inspect">{() => GuideInspect(mainGuideInspect())}</View>}
-        peerGuideInspect={<View testID="tsx-peer-guide-inspect">{() => GuideInspect(peerGuideInspect())}</View>}
-        peerGuideInspect2={<View testID="tsx-peer-guide-inspect-2">{() => GuideInspect(peerGuideInspect2())}</View>}
-        peerGuideInspect3={<View testID="tsx-peer-guide-inspect-3">{() => GuideInspect(peerGuideInspect3())}</View>}
+        renderGuideInspect={guideInspectChrome}
         guideSources={<View testID="tsx-guide-sources">{() => GuideSourcesHeader(mainGuideSources())}</View>}
         guideSourcesModal={<View testID="tsx-guide-sources-modal" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(mainGuideSources())}</View>}
         peerGuideSources={<View testID="tsx-peer-guide-sources">{() => GuideSourcesHeader(peerGuideSources())}</View>}

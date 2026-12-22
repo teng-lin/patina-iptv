@@ -134,3 +134,8 @@ export function GuideInspect(panel: GuideInspectFrame) {
     </View>
   );
 }
+
+// Rust supplies one frame from the window that places this header.
+export function guideInspectChrome(panel: GuideInspectFrame) {
+  return <View testID="tsx-guide-inspect">{GuideInspect(panel)}</View>;
+}

@@ -50,13 +50,7 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub sports: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
-    pub guide_inspect: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_guide_inspect: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_guide_inspect_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_guide_inspect_3: Prop<Option<Slot>>,
+    pub render_guide_inspect: Prop<Option<Renderer<guide_inspect::Frame>>>,
     #[cfg(feature = "mixed-screens")]
     pub guide_sources: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -332,15 +326,10 @@ pub(crate) fn playlists_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
 #[cfg(feature = "mixed-screens")]
 pub(crate) use guide_inspect::bind as bind_guide_inspect;
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn guide_inspect_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
-    surface_slot(surface, |p| {
-        [
-            p.guide_inspect,
-            p.peer_guide_inspect,
-            p.peer_guide_inspect_2,
-            p.peer_guide_inspect_3,
-        ]
-    })
+pub(crate) fn guide_inspect_renderer()
+-> Option<crate::library_ui::guide_inspect_view::GuideInspectRenderer> {
+    global::<Option<MixedRootProps>>()
+        .with_untracked(|config| config.as_ref().map(|props| props.render_guide_inspect))
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) use guide_repair::bind as bind_guide_repair;

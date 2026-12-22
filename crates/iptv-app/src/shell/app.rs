@@ -1471,7 +1471,7 @@ fn ui_layers(
             {
                 let surface = stores.player.surface();
                 guide_inspect_view::mixed_layer(
-                    crate::mixed::guide_inspect_slot(surface),
+                    crate::mixed::guide_inspect_renderer(),
                     move |model| crate::mixed::bind_guide_inspect(surface, model, touch),
                     guide_inspect,
                     kit,

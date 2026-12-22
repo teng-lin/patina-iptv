@@ -548,10 +548,7 @@ export interface MixedRootProps extends ComponentHostProps {
   guide?: JSX.Element;
   channels?: JSX.Element;
   sports?: JSX.Element;
-  guideInspect?: JSX.Element;
-  peerGuideInspect?: JSX.Element;
-  peerGuideInspect2?: JSX.Element;
-  peerGuideInspect3?: JSX.Element;
+  renderGuideInspect?: (value: GuideInspectFrame) => JSX.Element;
   guideSources?: JSX.Element;
   guideSourcesModal?: JSX.Element;
   peerGuideSources?: JSX.Element;
@@ -624,7 +621,6 @@ export interface CustomGroupsPilotModule {
 export declare const CustomGroupsPilot: CustomGroupsPilotModule;
 
 export interface GuideInspectPilotModule {
-  frame(surface: number): Promise<Accessor<GuideInspectFrame>>;
   send(command: GuideInspectCommand): void;
 }
 

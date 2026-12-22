@@ -31,6 +31,7 @@ settings=(
     cov_sources::playlists_and_their_guide_sources
     cov_sources::manage_playlists_is_offered_for_hidden_sources_and_disappears_when_empty
     cov_sources::reusing_existing_guide_source_across_playlists_shares_download
+    foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse
     cov_settings_wizard::the_wizard_and_the_choosers
     cov_settings_wizard::a_late_result_from_a_closed_wizard_cannot_complete_its_reopened_successor
     backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library
@@ -106,6 +107,7 @@ lab=(
     sports_watch::mixed_sports_renders_header_status_and_routes_hub_controls
     search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer
     "${library[@]}"
+    foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse
 )
 check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}"
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"

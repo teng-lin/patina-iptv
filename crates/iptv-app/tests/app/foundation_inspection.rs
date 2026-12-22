@@ -226,14 +226,10 @@ fn inspect_offscreen_source_and_unmatched_samples_without_changing_saved_choices
 }
 
 #[cfg(feature = "mixed-pilot")]
-#[test]
-fn mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount() {
-    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
-        return;
-    }
-    let Some(home) = isolated!() else {
-        return;
-    };
+fn guide_inspect_fixture(
+    home: &crate::isolated::Home,
+    desktop_keys: bool,
+) -> (T, Server, std::path::PathBuf, Vec<iptv_library::SourceId>) {
     let directory = crate::isolated::data_dir(home.path());
     std::fs::create_dir_all(&directory).unwrap();
     let server = Server::start(&[(
@@ -314,12 +310,29 @@ fn mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount() {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
-    assert!(
-        crate::headless::mount_mixed_bundle(&mut config),
-        "PATINA_MIXED_BUNDLE must be mounted"
-    );
+    if desktop_keys {
+        // The macOS host's New Window lives in its native menu. The headless
+        // desktop fixture exercises the window action through Linux keys.
+        config.environment.os = nsh_core::platform::Os::Linux;
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+    }
+    let _ = crate::headless::mount_mixed_bundle(&mut config);
     let mut t = T::new_controlled(config);
     t.wait("text:/Synthetic Viewer/", 10);
+
+    (t, server, directory, sources)
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else {
+        return;
+    };
+    let (mut t, _server, directory, sources) = guide_inspect_fixture(&home, false);
 
     // Inspect the offscreen source while keeping Synthetic Viewer active.
     let opened = t.app.open_playlist_actions("Synthetic inspection");
@@ -399,6 +412,196 @@ fn mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount() {
 
     let store = crate::isolated::open_database(directory.join("iptv.sqlite")).unwrap();
     assert_eq!(store.active_source().unwrap(), Some(sources[0]));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn guide_inspect_composition_is_window_local_and_survives_surface_reuse() {
+    use std::time::Duration;
+
+    let Some(home) = isolated!() else {
+        return;
+    };
+    let (mut t, server, _, _) = guide_inspect_fixture(&home, true);
+    let projected = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+
+    const MAIN: &str = "id:app-ui";
+    const WINDOWS: [&str; 4] = [
+        MAIN,
+        "id:auxiliary-player-1",
+        "id:auxiliary-player-2",
+        "id:auxiliary-player-3",
+    ];
+    let inspect =
+        |window: &str, child: &str| format!("{window} >> id:guide-inspection-screen >> {child}");
+    let title = |window: &str| {
+        if projected {
+            inspect(
+                window,
+                "id:guide-inspect-pilot-header >> id:guide-inspect-title",
+            )
+        } else {
+            inspect(window, "text:Inspect guide coverage")
+        }
+    };
+    let open = |t: &mut T, window: &str| {
+        let back = format!("{window} >> id:guide-corner-back >> label:Groups");
+        if t.shows(&back) {
+            t.press(&back);
+        }
+        t.press(&format!("{window} >> id:navigation-rail >> label:Settings"));
+        t.press(&format!(
+            "{window} >> id:settings-content >> role:tab[Playlists]"
+        ));
+        t.press(&format!(
+            "{window} >> id:settings-content >> text:Manage playlists"
+        ));
+        t.press(&format!(
+            "{window} >> id:playlists-list >> text:Synthetic inspection"
+        ));
+        t.press(&format!(
+            "{window} >> id:playlist-actions-list >> text:Guide data"
+        ));
+        t.press(&format!("{window} >> text:Inspect guide coverage"));
+        t.wait(&title(window), 10);
+        t.wait(&inspect(window, "role:button[Close]"), 5);
+    };
+
+    for window in WINDOWS.iter().skip(1) {
+        t.key("mod+n");
+        t.wait(&format!("{window} >> id:guide-ui"), 5);
+    }
+
+    let mut fields = Vec::new();
+    for (surface, window) in WINDOWS.iter().enumerate() {
+        open(&mut t, window);
+        let query = inspect(window, "id:guide-inspection-search");
+        t.wait(&query, 10);
+        let typed = t
+            .app
+            .type_text(&query, &format!("inspection-query-{surface}"));
+        t.ok("set the live native field", typed);
+        t.wait(
+            &inspect(window, &format!("text:inspection-query-{surface}")),
+            5,
+        );
+        fields.push(t.app.screen().id(&query).unwrap());
+    }
+
+    // Each matching editor remains at its original native node while peers open
+    // and publish their frames. A misplaced render key cannot satisfy all four.
+    for (surface, window) in WINDOWS.iter().enumerate() {
+        t.wait(&title(window), 5);
+        t.wait(
+            &inspect(window, &format!("text:inspection-query-{surface}")),
+            5,
+        );
+        if !projected {
+            t.gone(&inspect(window, "id:guide-inspect-pilot-header"), 5);
+        }
+        assert_eq!(
+            t.app
+                .screen()
+                .id(&inspect(window, "id:guide-inspection-search"))
+                .unwrap(),
+            fields[surface]
+        );
+        let close = inspect(window, "role:button[Close]");
+        let ready = t.app.wait_until(
+            "the window's Close button is enabled",
+            Duration::from_secs(5),
+            |screen| {
+                screen
+                    .accessibility_state(&close)
+                    .is_ok_and(|state| !state.disabled)
+            },
+        );
+        t.ok("enabled Close button", ready);
+    }
+
+    let old_close = t
+        .app
+        .screen()
+        .id(&inspect(WINDOWS[2], "role:button[Close]"))
+        .unwrap();
+    let old_host = t.app.press_window_close("player-window-2");
+    t.ok("close the window while Guide Inspect is mounted", old_host);
+    t.gone(WINDOWS[2], 5);
+    for surface in [0, 1, 3] {
+        let field = inspect(WINDOWS[surface], "id:guide-inspection-search");
+        assert_eq!(t.app.screen().id(&field).unwrap(), fields[surface]);
+    }
+
+    // Make the main Guide active, then create a new window using the freed
+    // surface under a different desktop window identity.
+    t.press(&inspect(MAIN, "role:button[Close]"));
+    t.gone(&format!("{MAIN} >> id:guide-inspection-screen"), 5);
+    let back = t
+        .app
+        .back_until("the main Guide is reachable", 6, |screen| {
+            screen.matches(&format!("{MAIN} >> id:guide-ui")) == Ok(true)
+                && screen.matches(&format!("{MAIN} >> id:settings-screen")) == Ok(false)
+        });
+    t.ok("back to the main Guide", back);
+    t.key("mod+n");
+    let replacement = "id:auxiliary-player-4";
+    t.wait(&format!("{replacement} >> id:guide-ui"), 5);
+    open(&mut t, replacement);
+
+    // Replaying a host press at the retired button cannot close the
+    // replacement. Opening its Link field acknowledges a live action.
+    t.app.engine().control().dispatch_event(
+        old_close,
+        nsh_core::EventKind::Press,
+        nsh_core::EventPayload::None,
+    );
+    t.press(&inspect(replacement, "text:Inspect a guide link"));
+    let link = inspect(replacement, "id:guide-inspection-link");
+    t.wait(&link, 5);
+    let link_node = t.app.screen().id(&link).unwrap();
+    let typed = t.app.type_text(&link, &server.url("/not-a-guide.xml"));
+    t.ok("enter the local missing guide URL", typed);
+    let submitted = t.app.submit(&link);
+    t.ok("submit the native link field", submitted);
+    let error = if projected {
+        "id:guide-inspect-error"
+    } else {
+        "text:/^(Guide inspection failed|The source is not a complete XMLTV guide)$/"
+    };
+    t.wait(&inspect(replacement, error), 10);
+    assert_eq!(t.app.screen().id(&link).unwrap(), link_node);
+    if projected {
+        t.press(&inspect(replacement, "id:guide-inspect-back"));
+    } else {
+        t.key("escape");
+    }
+    t.gone(&link, 5);
+
+    let replacement_field = inspect(replacement, "id:guide-inspection-search");
+    t.wait(&replacement_field, 5);
+    let ready = t.app.wait_until(
+        "the current replacement editor has a fresh node",
+        Duration::from_secs(5),
+        |screen| {
+            screen
+                .id(&replacement_field)
+                .is_ok_and(|node| node != fields[2])
+        },
+    );
+    t.ok("replacement editor", ready);
+    if projected {
+        let current = t.app.screen().id(&replacement_field).unwrap();
+        t.press(&inspect(replacement, "text:Recent guide repairs"));
+        t.gone(&inspect(replacement, "id:guide-inspect-pilot-header"), 5);
+        t.wait(&title(WINDOWS[3]), 5);
+        t.key("backspace");
+        t.wait(&title(replacement), 5);
+        assert_eq!(t.app.screen().id(&replacement_field).unwrap(), current);
+    }
+    t.press(&inspect(replacement, "role:button[Close]"));
+    t.gone(&format!("{replacement} >> id:guide-inspection-screen"), 5);
+    t.wait(&title(WINDOWS[1]), 5);
+    t.wait(&title(WINDOWS[3]), 5);
 }
 
 #[cfg(feature = "mixed-pilot")]
