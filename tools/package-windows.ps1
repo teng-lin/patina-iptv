@@ -51,6 +51,8 @@ try {
                 & python "$PSScriptRoot/ci/nsh-release.py" fetch-cli $env:NSH_CLI --platform Windows-X64
                 if ($LASTEXITCODE -ne 0) { throw 'Pinned Windows NSH CLI unavailable.' }
             }
+            & python "$root/mixed/check-features.py" --target x86_64-pc-windows-msvc --tier mixed-screens --online
+            if ($LASTEXITCODE -ne 0) { throw 'Mixed-screens feature graph failed.' }
             & python "$root/mixed/build_desktop.py" --release --screens
             if ($LASTEXITCODE -ne 0) { throw 'Mixed-screens release build failed.' }
             $ScreensArtifactDir = Join-Path $root 'target/mixed-desktop-screens-release'

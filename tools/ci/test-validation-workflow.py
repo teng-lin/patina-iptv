@@ -135,22 +135,25 @@ class Workflows(unittest.TestCase):
         self.assertLess(run.index("-notmatch"), run.index("./tools/package-windows.ps1"))
         self.assertIn("./tools/ci/check-windows-package.ps1", run)
 
-    def test_windows_screens_qualification_is_opt_in_and_uses_actual_installer(self):
+    def test_windows_screens_qualification_is_default_and_uses_actual_installer(self):
         text = (ROOT / ".github/workflows/windows-package-check.yml").read_text()
         triggers = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
-        self.assertEqual(triggers.count("default: native"), 2)
+        self.assertEqual(triggers.count("default: mixed-screens"), 2)
         self.assertIn("          - mixed-screens", triggers)
         run = text.split("      - name: Build and exercise the installer\n", 1)[1].split("      - name:", 1)[0]
         self.assertIn("UI_MODE: ${{ inputs.ui_mode }}", run)
         self.assertLess(run.index("$env:UI_MODE -cnotin @('native', 'mixed-screens')"),
-                        run.index("mixed/build_desktop.py"))
+                        run.index("./tools/package-windows.ps1"))
         self.assertIn("Windows installer renderer: $env:UI_MODE at $env:GITHUB_SHA", run)
         self.assertNotIn("${{", run.split("        run: |", 1)[1])
-        self.assertIn("mixed/build_desktop.py --release --screens", run)
-        self.assertIn("fetch-cli $env:NSH_CLI --platform Windows-X64", run)
-        self.assertIn("mixed/check-features.py --target x86_64-pc-windows-msvc --tier mixed-screens --online", run)
-        self.assertLess(run.index("mixed/build_desktop.py"), run.index("-ScreensArtifactDir"))
-        self.assertIn("-InstallerPath $installer -ScreensArtifact", run)
+        self.assertIn("./tools/package-windows.ps1\n", run)
+        self.assertIn("./tools/ci/check-windows-package.ps1\n", run)
+        self.assertNotIn("-ScreensArtifactDir", run)
+        package = (ROOT / "tools/package-windows.ps1").read_text()
+        self.assertIn("fetch-cli $env:NSH_CLI --platform Windows-X64", package)
+        self.assertLess(package.index("mixed/check-features.py"), package.index("mixed/build_desktop.py"))
+        self.assertIn('--tier mixed-screens --online', package)
+        self.assertIn('mixed/build_desktop.py" --release --screens', package)
         self.assertIn("installer-screens", text)
         for name in ("release.yml", "unsigned-candidate.yml", "validation.yml"):
             self.assertNotIn("ui_mode:", (ROOT / ".github/workflows" / name).read_text())

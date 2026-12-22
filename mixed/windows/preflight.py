@@ -407,7 +407,7 @@ def verify_contracts(repo_root: Path) -> list[str]:
         except ValueError as exc:
             errors.append(f"invalid crates/iptv-app/icon.ico: {exc}")
 
-    # 4. Retirement inventory keeps Windows package rust-native and pilot unverified until proven.
+    # 4. Retirement inventory tracks the embedded Windows package and pilot unverified until proven.
     inv_path = repo_root / "mixed/retirement-inventory.json"
     if not inv_path.is_file():
         errors.append("missing mixed/retirement-inventory.json")
@@ -421,8 +421,8 @@ def verify_contracts(repo_root: Path) -> list[str]:
                 by_id = {e["id"]: e for e in entries if isinstance(e, dict) and "id" in e}
                 win_pkg = by_id.get("windows-package")
                 win_pilot = by_id.get("windows-embedded-pilot")
-                if not win_pkg or win_pkg.get("settings_renderer") != "rust-native" or win_pkg.get("retirement_ready"):
-                    errors.append("windows-package must remain rust-native and retirement_ready=false")
+                if not win_pkg or win_pkg.get("settings_renderer") != "tsx-embedded" or win_pkg.get("retirement_ready"):
+                    errors.append("windows-package must select tsx-embedded and retirement_ready=false")
                 if not win_pilot or win_pilot.get("settings_renderer") != "tsx-embedded":
                     errors.append("windows-embedded-pilot missing or wrong renderer in retirement-inventory.json")
                 elif win_pilot.get("retirement_ready"):

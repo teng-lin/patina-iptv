@@ -189,11 +189,10 @@ class ToolCache(unittest.TestCase):
         preview = (ROOT / ".github/workflows/windows-package-check.yml").read_text(encoding="utf-8")
         candidate = (ROOT / ".github/workflows/unsigned-candidate.yml").read_text(encoding="utf-8")
         windows = candidate.split("  windows-package:\n", 1)[1].split("  android-native:\n", 1)[0]
-        # Manual mixed qualification has its own cache namespace. Both native
-        # preview and unsigned candidate still share the installer namespace.
+        # The preview and candidate share the Screens cache namespace.
         self.assertIn("profile: ${{ inputs.ui_mode == 'mixed-screens' && 'installer-screens' || 'installer' }}", preview)
-        self.assertEqual(preview.count("default: native"), 2)
-        self.assertIn("profile: installer", windows)
+        self.assertEqual(preview.count("default: mixed-screens"), 2)
+        self.assertIn("profile: installer-screens", windows)
         self.assertIn("cache-lookup-only: 'true'", windows)
         self.assertIn("add-job-id-key: 'false'", setup)
         self.assertIn("key: windows-${{ inputs.profile }}-v1-${{ steps.compiler.outputs.key }}-", setup)

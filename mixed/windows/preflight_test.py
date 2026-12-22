@@ -952,7 +952,7 @@ class WindowsPreflightTests(unittest.TestCase):
         self.assertIn("$env:PATINA_WINDOWS_RENDERER = 'rust'", handoff)
 
         win_wf = (REPO_ROOT / ".github/workflows/windows-package-check.yml").read_text(encoding="utf-8")
-        self.assertGreaterEqual(win_wf.count("$env:PATINA_WINDOWS_RENDERER = 'rust'"), 2)
+        self.assertIn("if ($env:UI_MODE -eq 'native') { $env:PATINA_WINDOWS_RENDERER = 'rust' }", win_wf)
 
 
 if __name__ == "__main__":

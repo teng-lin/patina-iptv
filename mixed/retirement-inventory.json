@@ -158,18 +158,18 @@
           "substring": "#[cfg(windows)]"
         },
         {
-          "path": ".github/workflows/windows-package-check.yml",
-          "substring": "ui_mode:"
+          "path": "tools/package-windows.ps1",
+          "substring": "PATINA_WINDOWS_RENDERER"
         }
       ],
-      "settings_renderer": "rust-native",
-      "compile_status": "rust-native",
-      "artifact_status": "rust-native",
-      "runtime_status": "rust-native",
+      "settings_renderer": "tsx-embedded",
+      "compile_status": "tsx-unverified",
+      "artifact_status": "tsx-unverified",
+      "runtime_status": "tsx-unverified",
       "retirement_ready": false,
       "evidence_paths": [],
       "blocking_evidence": [
-        "Default Windows builds (UI_MODE=native, windows.yml, release.yml) still ship Rust App; opt-in workflow_dispatch ui_mode=mixed-screens passed in windows-package-check.yml run 50962057240 (w49/winbase57, release patina.exe + Inno Setup 7.1.1 + synthetic first-launch/WM_CLOSE)",
+        "The Windows installer defaults to embedded Screens. Verify the release installer and same-profile native rollback separately from illustrative pilot runs.",
         "No signed release.yml Windows embedded TSX installer, upgrade/rollback, explicit DLL load probe (libmpv/ANGLE/iptv_tunnel), physical IME, or Narrator/NVDA runtime verification"
       ]
     },

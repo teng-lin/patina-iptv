@@ -62,7 +62,7 @@ jobs:
         with:
           # A trusted unsigned master build can seed the preview cache from fresh output.
           cache: ${{ github.ref == 'refs/heads/master' && 'true' || 'false' }}
-          profile: installer
+          profile: installer-screens
           cache-lookup-only: 'true'
       - name: Set release metadata
         shell: pwsh
