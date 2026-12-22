@@ -3251,13 +3251,7 @@ fn mixed_game_check_routes_typed_answers_and_replaces_candidate_safely() {
         |_| {},
     );
     let app = &mut fixture.app;
-    open_rail_item(app, "Sports hub");
-    step(app.press("id:tsx-sports >> id:sports-event-list >> role:button[/Red Valley/]"));
-    step(app.wait_for("id:tsx-sports >> id:sports-header >> text:/Red Valley/"));
-    step(app.press_key("m"));
-    wait_panel_title(app, OTHER_GAME);
-    step(app.wait_for("id:menu-panel >> role:menuitem[/^Local A/]"));
-    step(app.wait_for("id:menu-panel >> role:menuitem[/^Local C/]"));
+    open_candidate_panel(app);
     let first_row = "id:menu-panel >> role:menuitem[/^Local [AC] ·/] >> nth=0";
     let first = app
         .screen()

@@ -59,6 +59,7 @@ Overlay::GuideSources	shell/app.rs	1
 Overlay::GuideSources	shell/back.rs	1
 Overlay::GuideSources	shell/input/modal_actions.rs	3
 Overlay::GuideSources	shell/overlays.rs	2
+Overlay::KeepPictureMode	shell/app.rs	1
 Overlay::KeepPictureMode	shell/back.rs	1
 Overlay::KeepPictureMode	shell/input.rs	1
 Overlay::KeepPictureMode	shell/input/modal_actions.rs	3
