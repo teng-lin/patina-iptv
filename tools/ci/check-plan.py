@@ -63,7 +63,8 @@ MACOS_APP_PART_STEPS = ("app-tests", *APP_STACK_LINTS, "busy-guide-navigation", 
 WINDOWS_APP_PART_STEPS = (*MACOS_APP_PART_STEPS[:1], "busy-guide-navigation", "busy-store-reader", "app-build")
 # Linux, in plan order. app-build stays the last step: test-support builds must never replace the final
 # production configuration.
-APP_PART_STEPS = ("app-tests", *STORE_WASM_STEPS, *APP_STACK_LINTS, "runtime-portable-tests", "busy-guide-navigation",
+APP_PART_STEPS = ("app-tests", "preview-source-tests", *STORE_WASM_STEPS, *APP_STACK_LINTS, "runtime-portable-tests",
+                  "busy-guide-navigation",
                   "busy-store-reader", "workspace-rustdoc", "native-gtk-lifecycle", "native-gtk-back-input", "app-build")
 HARNESS_STEPS = ("workspace-tests", "app-tests")
 # Source-scanning tests inspect repository files and have no host-specific code;
@@ -254,6 +255,10 @@ def plan(root=ROOT, release=False, tier="full", host="linux", test_threads=None,
         for crate in PORTABLE if host == "linux"
     )
     if host == "linux":
+        # Both preview examples include this module. One example owns the routine test run.
+        steps.append({**step("preview-source-tests", "cargo", "test", *test_args,
+                             "--example", "guide_window_preview", "--", "--format=pretty", "preview_source::tests::"),
+                      "required_suites": ["preview_source::"]})
         # The web core crate built for WebAssembly.
         steps.append(step("web-core-wasm", "cargo", "build", "--locked", "-p", "iptv-web",
                           "--target", "wasm32-unknown-unknown"))

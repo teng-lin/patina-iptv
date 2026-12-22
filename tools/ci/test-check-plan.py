@@ -58,6 +58,22 @@ class Parts(unittest.TestCase):
                 self.assertTrue(set(checks.APP_STACK_LINTS) <= set(whole))
                 self.assertFalse(set(checks.APP_STACK_LINTS) & set(core))
 
+    def test_linux_app_lane_runs_shared_preview_source_tests_once(self):
+        for tier in ("pr", "full"):
+            for host in ("linux", "macos", "windows"):
+                for part in (None, "app", "core"):
+                    with self.subTest(tier=tier, host=host, part=part):
+                        matches = [step for step in checks.plan(tier=tier, host=host, part=part)
+                                   if "--example" in step["argv"] or "--examples" in step["argv"]]
+                        if host == "linux" and part != "core":
+                            step, = matches
+                            self.assertEqual(step["argv"][step["argv"].index("--example"):],
+                                             ["--example", "guide_window_preview", "--",
+                                              "--format=pretty", "preview_source::tests::"])
+                            self.assertEqual(step["required_suites"], ["preview_source::"])
+                        else:
+                            self.assertEqual(matches, [])
+
     def test_linux_runs_six_scenarios_at_once_in_the_app_tests_step_only(self):
         for tier in ("pr", "full"):
             with self.subTest(tier=tier):
