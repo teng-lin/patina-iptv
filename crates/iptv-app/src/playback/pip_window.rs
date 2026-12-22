@@ -740,7 +740,7 @@ fn mixed_controls(
         touch,
     };
     #[cfg(all(patina_embedded_ui, not(test)))]
-    let fallback = crate::kit::missing_renderer;
+    let fallback = || crate::kit::missing_renderer(|| false);
     #[cfg(any(test, not(patina_embedded_ui)))]
     let fallback = move || native::chrome(store, shown, touch).into_element();
     let Some(render) = render else {

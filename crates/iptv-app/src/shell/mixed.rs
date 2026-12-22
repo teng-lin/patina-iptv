@@ -184,7 +184,7 @@ pub struct MixedRootProps {
     pub render_play_bar_header:
         Prop<Option<Renderer<crate::playback::play_bar::info::PlayBarHeaderFrame>>>,
     pub render_settings: Prop<Option<Renderer<SettingsSurface>>>,
-    /// Mobile entries only acquire a Settings frame for the primary surface.
+    /// Mobile entries bind Settings and surface-indexed slots only on the primary surface.
     pub primary_settings_only: Prop<Option<bool>>,
     #[cfg(feature = "mixed-screens")]
     pub render_backup: Prop<Option<Renderer<backup_view::model::BackupFrame>>>,

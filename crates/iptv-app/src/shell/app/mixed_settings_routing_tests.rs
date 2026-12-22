@@ -143,9 +143,7 @@ fn mixed_settings_layer_routes_retires_sessions_and_handles_embedded_loss() {
         let touch = TouchHook::new(|| {});
         let text_ok = signal("unset".to_owned());
 
-        let btn = |id: &'static str, action: Box<dyn Fn()>| {
-            text(id).test_id(id).on_press(move || action())
-        };
+        let btn = |id: &'static str, action: Box<dyn Fn()>| text(id).test_id(id).on_press(action);
         view()
             .flex_1()
             .flex_col()
@@ -281,8 +279,7 @@ fn mixed_settings_layer_routes_retires_sessions_and_handles_embedded_loss() {
     // Initial missing renderer: native fallback is available only outside embedded builds.
     app.wait_for("id:s0 >> id:settings-content").unwrap();
     app.wait_for("id:s1 >> id:settings-content").unwrap();
-    app.wait_for("id:emb0 >> id:settings-renderer-unavailable")
-        .unwrap();
+    app.wait_for("id:emb0 >> id:renderer-unavailable").unwrap();
     app.press("id:btn-probe").unwrap();
     app.wait_for("id:probe >> text:ok0=false:emb_none=0")
         .unwrap();
@@ -303,8 +300,7 @@ fn mixed_settings_layer_routes_retires_sessions_and_handles_embedded_loss() {
     // Primary-only isolates peer surfaces (s1 native, emb0 surface 2 embedded alert on surface 2).
     app.press("id:btn-primary-on").unwrap();
     app.wait_for("id:s1 >> id:settings-content").unwrap();
-    app.wait_for("id:emb0 >> id:settings-renderer-unavailable")
-        .unwrap();
+    app.wait_for("id:emb0 >> id:renderer-unavailable").unwrap();
     app.wait_for("id:s0 >> id:tsx-route-a-0 >> text:tsx-a:0:mounts=1")
         .unwrap();
 
@@ -321,7 +317,7 @@ fn mixed_settings_layer_routes_retires_sessions_and_handles_embedded_loss() {
     // localized incomplete-interface alert without invoking mount(None) / expect again.
     app.press("id:btn-drop").unwrap();
     app.wait_for("id:s0 >> id:settings-editor").unwrap();
-    app.wait_for("id:emb0 >> id:settings-renderer-unavailable >> text:/interface is incomplete/")
+    app.wait_for("id:emb0 >> id:renderer-unavailable >> text:/interface is incomplete/")
         .unwrap();
     app.press("id:btn-probe").unwrap();
     app.wait_for("id:probe >> text:ok0=false:emb_none=0")
@@ -329,13 +325,12 @@ fn mixed_settings_layer_routes_retires_sessions_and_handles_embedded_loss() {
 
     // Closing embedded Settings hides the alert; reopening shows it; restoring r_b recovers.
     app.press("id:btn-close-emb").unwrap();
-    app.wait_for_gone("id:emb0 >> id:settings-renderer-unavailable", GONE)
+    app.wait_for_gone("id:emb0 >> id:renderer-unavailable", GONE)
         .unwrap();
     app.press("id:btn-open-emb").unwrap();
-    app.wait_for("id:emb0 >> id:settings-renderer-unavailable")
-        .unwrap();
+    app.wait_for("id:emb0 >> id:renderer-unavailable").unwrap();
     app.press("id:btn-b").unwrap();
     app.wait_for("id:emb0 >> id:tsx-route-b-2").unwrap();
-    app.wait_for_gone("id:emb0 >> id:settings-renderer-unavailable", GONE)
+    app.wait_for_gone("id:emb0 >> id:renderer-unavailable", GONE)
         .unwrap();
 }

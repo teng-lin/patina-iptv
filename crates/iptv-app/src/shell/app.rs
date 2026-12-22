@@ -2383,31 +2383,12 @@ fn embedded_settings_alert(
     covered: impl Fn() -> bool + Copy + 'static,
     is_open: impl Fn() -> bool + Copy + 'static,
 ) -> AnyElement {
-    let foreground = rgb(crate::theme::LIST_TEXT);
     when(is_open, move || {
         view()
             .absolute()
             .inset_0()
             .test_id("settings-screen")
-            .accessibility_elements_hidden(covered)
-            .child(
-                view()
-                    .test_id("settings-renderer-unavailable")
-                    .role(AccessibilityRole::Alert)
-                    .bg(rgb(crate::theme::Theme::default().background.window))
-                    .flex_1()
-                    .justify_center()
-                    .items_center()
-                    .px(px(24.0))
-                    .child(
-                        text(tr(
-                            "Patina’s interface is incomplete. Reinstall Patina or rebuild its Screens bundle.",
-                        ))
-                        .text_color(foreground)
-                        .max_w(percentage(100.0))
-                        .number_of_lines(0),
-                    ),
-            )
+            .child(crate::kit::missing_renderer(covered))
     })
     .into_element()
 }

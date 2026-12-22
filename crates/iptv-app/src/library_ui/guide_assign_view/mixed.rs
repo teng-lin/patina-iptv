@@ -94,7 +94,11 @@ pub(crate) fn layer(
     dynamic(move || {
         let Some(renderers) = renderers.filter(|r| r.present()) else {
             #[cfg(all(patina_embedded_ui, not(test)))]
-            return when(move || store.is_open(), crate::kit::missing_renderer).into_element();
+            return when(
+                move || store.is_open(),
+                move || crate::kit::missing_renderer(covered),
+            )
+            .into_element();
             #[cfg(any(test, not(patina_embedded_ui)))]
             return super::layer(store, kit, touch, covered).into_element();
         };
