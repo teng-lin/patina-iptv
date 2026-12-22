@@ -15,6 +15,11 @@ rustup target add aarch64-apple-ios
 bash tools/fetch-mpvkit.sh
 root=$PWD
 source "$root/tools/ci/locked-build-env.sh"
+# The generated native package does not fetch all Screens dependencies.
+# Warm the exact locked graph for the offline preflight and release runner.
+if [ "$renderer" = mixed-screens ]; then
+  cargo tree --locked -p iptv-app --features mixed-screens,nsh-platform-ios/js --target aarch64-apple-ios --edges normal,features >/dev/null
+fi
 (cd crates/iptv-app && "$NSH" package . --target ios --icon icon-ios.png -o "$root/target/ios")
 evidence="$root/target/ios-release-host"
 python3 tools/ci/ios-release-host.py prepare "$renderer" target/ios/Patina.app "$evidence" "$NSH" \

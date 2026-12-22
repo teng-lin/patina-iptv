@@ -388,6 +388,10 @@ class IosReleaseHostTests(unittest.TestCase):
     def test_ios_scripts_and_runner_contracts(self):
         prepare = (ROOT / "tools/ci/prepare-ios.sh").read_text(encoding="utf-8")
         self.assertIn("renderer=${PATINA_IOS_RENDERER-mixed-screens}", prepare)
+        # Unsigned candidates run independently of the normal host check.
+        fetch = prepare.index("cargo tree --locked -p iptv-app --features mixed-screens,nsh-platform-ios/js --target aarch64-apple-ios")
+        self.assertLess(prepare.index("ios-release-host.py validate"), fetch)
+        self.assertLess(fetch, prepare.index("ios-release-host.py prepare"))
         self.assertLess(
             prepare.index("ios-release-host.py validate"),
             prepare.index('"$NSH" package . --target ios'),
