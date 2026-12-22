@@ -21,6 +21,7 @@
       "kind": "platform-release",
       "entry_paths": [
         "crates/iptv-app/src/main.rs",
+        "tools/ci/package-linux.sh",
         ".github/workflows/release.yml",
         ".github/workflows/unsigned-candidate.yml"
       ],
@@ -48,6 +49,9 @@
         "mixed/build_desktop.py",
         "mixed/build-desktop.sh",
         "mixed/preview-linux.py",
+        "tools/ci/package-linux.sh",
+        "tools/ci/check-linux-packages.sh",
+        "tools/ci/linux-release-host.py",
         "crates/iptv-app/build.rs"
       ],
       "marker_checks": [
@@ -76,6 +80,7 @@
       "kind": "platform-release",
       "entry_paths": [
         "tools/package-macos.sh",
+        "tools/ci/package-macos.sh",
         "tools/bundle-macos.py",
         ".github/workflows/package-check.yml",
         ".github/workflows/release.yml"
@@ -180,6 +185,7 @@
       "kind": "platform-release",
       "entry_paths": [
         "hosts/android/settings.gradle.kts",
+        "tools/ci/package-android.sh",
         ".github/workflows/android.yml",
         ".github/workflows/android-smoke.yml"
       ],
@@ -237,6 +243,7 @@
       "id": "ios-host",
       "kind": "platform-release",
       "entry_paths": [
+        "tools/ci/package-ios.sh",
         ".github/workflows/ios.yml",
         "tools/check-ios-simulator-entitlements.sh"
       ],

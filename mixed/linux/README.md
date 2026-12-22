@@ -153,6 +153,39 @@ no rollout or rollback evidence. Temporary files are removed on exit.
 Run the focused argument/artifact checks with
 `python3 -m unittest mixed/linux/interaction_check_test.py`.
 
+### Check saved preferences across two DEB packages
+
+Use `bsdtar` and the isolated desktop tools above. Supply an independently
+verified SHA-256 digest for each complete package. These examples use the
+[opt-in Screens candidate](https://github.com/teng-lin/patina-iptv/actions/runs/50960502307)
+and the published native beta.5 and beta.7 packages.
+
+```sh
+# Screens beta.6 -> published native beta.5
+python3 mixed/linux/interaction_check.py \
+  --mixed-deb /path/to/Patina-0.2.5-beta.6-linux-x86_64.deb \
+  --mixed-deb-sha256 a7bab6ff1c3b3bc3723509168416a598a7c51e5613a7144b33a85cc5c76a232b \
+  --native-deb /path/to/Patina-0.2.5-beta.5-linux-x86_64.deb \
+  --native-deb-sha256 498facd5d2e1bba9009858c60d6b6fe73ebc68e348e7494df5c8a43b2336d6c6
+
+# Screens beta.6 -> published native beta.7
+python3 mixed/linux/interaction_check.py \
+  --mixed-deb /path/to/Patina-0.2.5-beta.6-linux-x86_64.deb \
+  --mixed-deb-sha256 a7bab6ff1c3b3bc3723509168416a598a7c51e5613a7144b33a85cc5c76a232b \
+  --native-deb /path/to/Patina-0.2.5-beta.7-linux-x86_64.deb \
+  --native-deb-sha256 475f87db3dd9e8290d05013705572cb1e9751a38f60e8a9376f92f92e0b58b7a
+```
+
+The checker verifies each package before extracting it. It checks package
+metadata, the updater stamp, renderer markers and the running executable.
+It uses the original launchers with a shared synthetic home on a private
+Xvfb display. No package is installed on the host.
+
+In both runs, the Screens app saved 70% and reopened with that value. The
+native app read 70%, saved 75% and reopened at 75%. All five launches per
+pair exited cleanly. This covers the extracted payloads. Installer behavior,
+physical input, and signed update discovery need separate checks.
+
 ### Edit and restart after reverting to native Settings
 
 Use `--screens` for the multi-screen archive, or omit it for Settings only.

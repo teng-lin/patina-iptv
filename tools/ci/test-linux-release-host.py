@@ -311,6 +311,17 @@ class ReleaseHost(unittest.TestCase):
         self.assertIn('apt-get install --reinstall -y "$prefix.deb"', checker)
         self.assertLess(checker.index('linux-release-host.py verify'), checker.index('apt-get install --reinstall'))
 
+    def test_workflows_only_enable_linux_screens_on_explicit_dispatch(self):
+        workflows = ROOT / ".github/workflows"
+        pkg = (workflows / "package-check.yml").read_text(encoding="utf-8")
+        cand = (workflows / "unsigned-candidate.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            "github.event_name == 'workflow_dispatch' && inputs.linux_screens == true && 'mixed-screens' || 'rust'",
+            pkg,
+        )
+        self.assertIn("PATINA_LINUX_RENDERER: rust", cand)
+        self.assertNotIn("PATINA_LINUX_RENDERER: mixed-screens", cand)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,8 +3,10 @@
 
 import argparse
 import json
+import mmap
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
@@ -27,6 +29,12 @@ SETTINGS = {
     },
     "playlists": {}, "groups": {},
 }
+SCREENS_MARKER = b"tsx-root-mixed-screens-v1"
+SETTINGS_MARKER = b"tsx-root-mixed-ui-v1"
+RELEASE_MARKER = b"patina-linux-release-host-v1"
+HEX_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+EXEC_LINE = re.compile(r'^exec "\./([^/"]+)" "\$@"$')
+EXTRACT_TIMEOUT = 30
 
 
 def copy_checked(source, destination):
@@ -117,7 +125,202 @@ def prepare_rollback(work):
     print(f"NATIVE_PACKAGE_BINARY_SHA256={package_check.sha256_file(extracted)}", flush=True)
 
 
-def sandbox_command(work, *, rollback=False):
+def normalize_sha256(value, label):
+    normalized = value.strip().lower()
+    if not HEX_SHA256.match(normalized):
+        raise ValueError(f"Invalid {label} SHA-256: {value!r}")
+    return normalized
+
+
+def _single_member(members, prefix, label):
+    matches = [m for m in members if m.startswith(prefix)]
+    if len(matches) != 1:
+        raise ValueError(f"Expected exactly one {label} member in DEB, found {matches!r}")
+    return matches[0]
+
+
+def _extract_ar_member(deb_path, member, dest_file):
+    with dest_file.open("wb") as out:
+        subprocess.run(
+            ["bsdtar", "xOf", str(deb_path), member],
+            stdout=out,
+            check=True,
+            timeout=EXTRACT_TIMEOUT,
+        )
+
+
+def read_deb_control(deb_path, work):
+    members = subprocess.check_output(
+        ["bsdtar", "tf", str(deb_path)], text=True, timeout=EXTRACT_TIMEOUT
+    ).splitlines()
+    control_member = _single_member(members, "control.tar", "control.tar*")
+    control_tar = work / f"{deb_path.name}.{control_member}"
+    _extract_ar_member(deb_path, control_member, control_tar)
+    try:
+        with tarfile.open(control_tar, "r:*") as archive:
+            candidates = [
+                m for m in archive.getmembers()
+                if m.isfile() and m.name.lstrip("./") == "control"
+            ]
+            if len(candidates) != 1:
+                raise ValueError(f"Expected one control file in {deb_path.name}")
+            raw = archive.extractfile(candidates[0]).read().decode("utf-8")
+    finally:
+        control_tar.unlink(missing_ok=True)
+    fields = {}
+    for line in raw.splitlines():
+        if ":" in line and not line[0].isspace():
+            key, val = line.split(":", 1)
+            fields[key.strip()] = val.strip()
+    return fields
+
+
+def extract_deb_payload(deb_path, dest, work):
+    members = subprocess.check_output(
+        ["bsdtar", "tf", str(deb_path)], text=True, timeout=EXTRACT_TIMEOUT
+    ).splitlines()
+    data_member = _single_member(members, "data.tar", "data.tar*")
+    data_tar = work / f"{deb_path.name}.{data_member}"
+    _extract_ar_member(deb_path, data_member, data_tar)
+    dest.mkdir(parents=True, exist_ok=True)
+    try:
+        with tarfile.open(data_tar, "r:*") as archive:
+            archive.extractall(dest, filter="data")
+    except (tarfile.TarError, OSError) as exc:
+        raise ValueError(f"Unsafe or unreadable DEB payload in {deb_path.name}: {exc}") from exc
+    finally:
+        data_tar.unlink(missing_ok=True)
+
+
+def parse_deb_launcher(dest):
+    launcher = dest / "usr/bin/patina"
+    if launcher.is_symlink() or not launcher.is_file() or not os.access(launcher, os.X_OK):
+        raise ValueError(f"Missing regular executable launcher: {launcher}")
+    lines = [line.strip() for line in launcher.read_text(encoding="utf-8").splitlines()]
+    if "cd /opt/patina" not in lines:
+        raise ValueError(f"Launcher missing 'cd /opt/patina': {launcher}")
+    exec_targets = [m.group(1) for line in lines if (m := EXEC_LINE.match(line))]
+    if len(exec_targets) != 1:
+        raise ValueError(f"Launcher must have one exec target: {launcher}")
+    target = exec_targets[0]
+    if target in ("", ".", "..") or Path(target).name != target:
+        raise ValueError(f"Unsafe launcher target {target!r}")
+    return target
+
+
+def verify_deb_elf_markers(binary, *, expect_mixed):
+    with binary.open("rb") as source:
+        if source.read(4) != b"\x7fELF":
+            raise ValueError(f"Expected Linux ELF executable: {binary}")
+        with mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            has_screens = image.find(SCREENS_MARKER) != -1
+            has_settings = image.find(SETTINGS_MARKER) != -1
+            has_release = image.find(RELEASE_MARKER) != -1
+            if expect_mixed:
+                if not (has_screens and has_release) or has_settings:
+                    raise ValueError(f"Mixed DEB executable lacks expected screens/release markers: {binary}")
+            elif has_screens or has_settings or has_release:
+                raise ValueError(f"Native DEB executable contains unexpected embedded TSX markers: {binary}")
+
+
+def prepare_deb_package(deb_path, expected_deb_sha256, dest, work, *, expect_mixed, expected_version=None):
+    expected_deb_sha256 = normalize_sha256(expected_deb_sha256, "DEB")
+    work.mkdir(parents=True, exist_ok=True)
+    staged_deb = work / f"input-{dest.name}.deb"
+    deb_sha256 = copy_checked(deb_path, staged_deb)
+    if deb_sha256 != expected_deb_sha256:
+        staged_deb.unlink(missing_ok=True)
+        raise ValueError(
+            f"DEB SHA-256 mismatch for {deb_path.name}: got {deb_sha256}, expected {expected_deb_sha256}"
+        )
+    try:
+        control = read_deb_control(staged_deb, work)
+        if control.get("Package") != "patina":
+            raise ValueError(f"Unexpected DEB Package field: {control.get('Package')!r}")
+        deb_version = control.get("Version", "")
+        if not deb_version:
+            raise ValueError(f"Missing DEB Version field in {deb_path.name}")
+        extract_deb_payload(staged_deb, dest, work)
+    finally:
+        staged_deb.unlink(missing_ok=True)
+
+    target_name = parse_deb_launcher(dest)
+    opt_dir = dest / "opt/patina"
+    binary = opt_dir / target_name
+    if binary.is_symlink() or not binary.is_file() or not os.access(binary, os.X_OK):
+        raise ValueError(f"Missing regular executable payload: {binary}")
+    binary_sha256 = package_check.sha256_file(binary)
+    verify_deb_elf_markers(binary, expect_mixed=expect_mixed)
+
+    stamp = opt_dir / "patina-package"
+    if stamp.is_symlink() or not stamp.is_file():
+        raise ValueError(f"Missing Linux package updater stamp: {stamp}")
+    stamp_value = stamp.read_text(encoding="utf-8").strip()
+    if stamp_value != "deb":
+        raise ValueError(f"Unexpected patina-package stamp {stamp_value!r}, expected 'deb'")
+
+    app_json = opt_dir / "nsh/app.json"
+    if app_json.is_symlink() or not app_json.is_file():
+        raise ValueError(f"Missing regular nsh/app.json in {deb_path.name}")
+    info = json.loads(app_json.read_text(encoding="utf-8"))
+    if info.get("id") != "com.hantekllc.iptvrs":
+        raise ValueError(f"Unexpected app id in {deb_path.name}: {info.get('id')!r}")
+    app_version = info.get("version")
+    if app_version != deb_version.replace("~", "-"):
+        raise ValueError(
+            f"DEB control version {deb_version!r} does not match nsh/app.json version {app_version!r}"
+        )
+    if expected_version is not None and app_version != expected_version:
+        raise ValueError(
+            f"DEB version {app_version!r} does not match expected {expected_version!r}"
+        )
+    if (opt_dir / "nsh/bundle.nshc").exists():
+        raise ValueError(f"Unexpected external nsh/bundle.nshc in {deb_path.name}")
+    renderer_marker = opt_dir / "patina-renderer.json"
+    if renderer_marker.exists():
+        if renderer_marker.is_symlink() or not renderer_marker.is_file():
+            raise ValueError(f"Invalid patina-renderer.json in {deb_path.name}")
+        renderer = json.loads(renderer_marker.read_text(encoding="utf-8")).get("renderer")
+        expected_renderer = "mixed-screens" if expect_mixed else "rust"
+        if renderer != expected_renderer:
+            raise ValueError(
+                f"DEB patina-renderer.json is {renderer!r}, expected {expected_renderer!r}"
+            )
+    return {
+        "deb_name": deb_path.name,
+        "deb_sha256": deb_sha256,
+        "binary_name": target_name,
+        "binary_sha256": binary_sha256,
+        "version": app_version,
+    }
+
+
+def prepare_deb_rollback(
+    mixed_deb, mixed_deb_sha256, native_deb, native_deb_sha256, work, *, mixed_version=None, native_version=None
+):
+    mixed_info = prepare_deb_package(
+        mixed_deb, mixed_deb_sha256, work / "extract", work,
+        expect_mixed=True, expected_version=mixed_version,
+    )
+    native_info = prepare_deb_package(
+        native_deb, native_deb_sha256, work / "native", work,
+        expect_mixed=False, expected_version=native_version,
+    )
+    targets = {
+        "extract": {"binary": mixed_info["binary_name"], "sha256": mixed_info["binary_sha256"]},
+        "native": {"binary": native_info["binary_name"], "sha256": native_info["binary_sha256"]},
+    }
+    (work / "deb-targets.json").write_text(json.dumps(targets, indent=2) + "\n", encoding="utf-8")
+    print(f"MIXED_DEB={mixed_info['deb_name']} {mixed_info['deb_sha256']}", flush=True)
+    print(f"MIXED_BINARY={mixed_info['version']} {mixed_info['binary_sha256']}", flush=True)
+    print(f"NATIVE_DEB={native_info['deb_name']} {native_info['deb_sha256']}", flush=True)
+    print(f"NATIVE_BINARY={native_info['version']} {native_info['binary_sha256']}", flush=True)
+    return mixed_info, native_info
+
+
+def sandbox_command(work, *, rollback=False, deb_rollback=False):
+    if rollback and deb_rollback:
+        raise ValueError("Cannot combine --rollback with --deb-rollback")
     command = [
         "bwrap", "--unshare-net", "--unshare-pid", "--unshare-ipc",
         "--die-with-parent", "--new-session", "--clearenv",
@@ -127,6 +330,8 @@ def sandbox_command(work, *, rollback=False):
         "--tmpfs", "/tmp", "--tmpfs", "/run", "--bind", str(work), "/scratch",
         "--chdir", "/scratch",
     ]
+    if deb_rollback:
+        command.extend(("--symlink", "/scratch/current", "/opt"))
     environment = {
         "PATH": "/usr/bin:/bin", "HOME": "/scratch/home", "LANG": "C.UTF-8",
         "GDK_BACKEND": "x11", "GIO_USE_VFS": "local", "GSETTINGS_BACKEND": "memory",
@@ -139,24 +344,66 @@ def sandbox_command(work, *, rollback=False):
     environment["XDG_RUNTIME_DIR"] = "/scratch/home/run"
     for key, value in environment.items():
         command.extend(("--setenv", key, value))
+    driver_args = ["--deb-rollback"] if deb_rollback else (["--rollback"] if rollback else [])
     return command + [
         "--", "dbus-run-session", "--config-file=/scratch/bus.conf", "--",
         "/usr/bin/python3", "/scratch/interaction_driver.py",
-    ] + (["--rollback"] if rollback else [])
+    ] + driver_args
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, required=True)
-    parser.add_argument("--archive", type=Path, required=True)
+    parser.add_argument("--binary", type=Path)
+    parser.add_argument("--archive", type=Path)
     parser.add_argument("--screens", action="store_true", help="Check a mixed-screens archive")
     parser.add_argument("--rollback", action="store_true", help="Build and exercise the native fallback")
-    args = parser.parse_args()
+    parser.add_argument("--mixed-deb", type=Path, help="Pinned mixed-screens .deb payload")
+    parser.add_argument("--mixed-deb-sha256", help="Expected full SHA-256 of --mixed-deb")
+    parser.add_argument("--mixed-version", help="Optional expected version of --mixed-deb")
+    parser.add_argument("--native-deb", type=Path, help="Pinned native .deb payload")
+    parser.add_argument("--native-deb-sha256", help="Expected full SHA-256 of --native-deb")
+    parser.add_argument("--native-version", help="Optional expected version of --native-deb")
+    args = parser.parse_args(argv)
+    staged_mode = any((args.binary is not None, args.archive is not None, args.screens, args.rollback))
+    deb_mode = any(
+        v is not None
+        for v in (
+            args.mixed_deb, args.mixed_deb_sha256, args.mixed_version,
+            args.native_deb, args.native_deb_sha256, args.native_version,
+        )
+    )
+    if staged_mode == deb_mode:
+        parser.error(
+            "Choose either --binary + --archive or --mixed-deb/--mixed-deb-sha256 + --native-deb/--native-deb-sha256"
+        )
+    if staged_mode and (args.binary is None or args.archive is None):
+        parser.error("--binary and --archive are both required for staged archive mode")
+    if deb_mode and not all((args.mixed_deb, args.mixed_deb_sha256, args.native_deb, args.native_deb_sha256)):
+        parser.error(
+            "--mixed-deb, --mixed-deb-sha256, --native-deb, and --native-deb-sha256 are all required for DEB rollback mode"
+        )
+    args.deb_rollback = deb_mode
+    return args
+
+
+def main(argv=None):
+    args = parse_args(argv)
     with tempfile.TemporaryDirectory(prefix="patina-interaction-") as temporary:
         work = Path(temporary)
-        prepare(args.binary.resolve(), args.archive.resolve(), work, screens=args.screens)
-        if args.rollback:
-            prepare_rollback(work)
+        if args.deb_rollback:
+            prepare_deb_rollback(
+                args.mixed_deb.resolve(),
+                args.mixed_deb_sha256,
+                args.native_deb.resolve(),
+                args.native_deb_sha256,
+                work,
+                mixed_version=args.mixed_version,
+                native_version=args.native_version,
+            )
+        else:
+            prepare(args.binary.resolve(), args.archive.resolve(), work, screens=args.screens)
+            if args.rollback:
+                prepare_rollback(work)
         settings = work / "home/.local/share/iptv-rs/settings.json"
         settings.parent.mkdir(parents=True)
         settings.write_text(json.dumps(SETTINGS), encoding="utf-8")
@@ -168,7 +415,12 @@ def main():
             "https://example.invalid/synthetic.ts\n", encoding="utf-8",
         )
         shutil.copyfile(Path(__file__).with_name("interaction_driver.py"), work / "interaction_driver.py")
-        subprocess.run(sandbox_command(work, rollback=args.rollback), check=True, timeout=300 if args.rollback else 180)
+        timeout = 330 if args.deb_rollback else (300 if args.rollback else 180)
+        subprocess.run(
+            sandbox_command(work, rollback=args.rollback, deb_rollback=args.deb_rollback),
+            check=True,
+            timeout=timeout,
+        )
 
 
 if __name__ == "__main__":
