@@ -35,8 +35,8 @@ python3 mixed/linux/package_check.py --profile release --screens \
 
 Screen verification compiles `mixed/Lab.tsx` and requires the builder's sibling
 `artifact.json` containing `profile: release`, a nonzero Cargo optimization
-level, disabled debug assertions, `entry: mixed/Lab.tsx`, and both `mixed-ui`
-and `mixed-screens`, with `mixed-pilot` and `test-support` excluded. The
+level, disabled debug assertions, `entry: mixed/Lab.tsx`, and
+`mixed-screens`, with `mixed-pilot` and `test-support` excluded. The
 manifest binds the exact executable and compiled bundle through their SHA-256
 digests. Each release invocation with `--work-dir` creates a fresh run
 directory and reports `VERIFIED_PROFILE=release`, `VERIFIED_ENTRY=mixed/Lab.tsx`

@@ -99,7 +99,7 @@ class RollbackCheckNegativeControls(unittest.TestCase):
                 "entry": package_check.SCREENS_ENTRY,
                 "opt_level": "3",
                 "debug_assertions": False,
-                "features": ["mixed-ui", "mixed-screens"],
+                "features": ["mixed-screens"],
                 "binary": "patina",
                 "binary_sha256": hashlib.sha256(mixed_bytes).hexdigest(),
                 "bundle_sha256": hashlib.sha256(SCREENS_BUNDLE).hexdigest(),

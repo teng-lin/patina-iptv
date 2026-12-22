@@ -45,7 +45,7 @@ class InteractionCheckTests(unittest.TestCase):
             bundle.write_bytes(b"embedded bundle")
             manifest = {
                 "profile": "release", "entry": "mixed/Lab.tsx", "opt_level": "3", "debug_assertions": False,
-                "features": ["mixed-ui", "mixed-screens"], "binary": binary.name,
+                "features": ["mixed-screens"], "binary": binary.name,
                 "binary_sha256": interaction_check.package_check.sha256_file(binary),
                 "bundle_sha256": interaction_check.package_check.sha256_file(bundle),
             }

@@ -39,7 +39,7 @@ class PackageInputs(unittest.TestCase):
             "entry": "mixed/Lab.tsx",
             "opt_level": "3",
             "debug_assertions": False,
-            "features": ["mixed-ui", "mixed-screens"],
+            "features": ["mixed-screens"],
             "binary": self.binary.name,
             "bundle_sha256": hashlib.sha256(self.bundle_bytes).hexdigest(),
             "binary_sha256": hashlib.sha256(self.binary_bytes).hexdigest(),
@@ -156,7 +156,7 @@ class PackageInputs(unittest.TestCase):
         self.assert_release_rejected("release artifact")
 
     def write_screens_manifest(self, **changes):
-        fields = {"entry": "mixed/Lab.tsx", "features": ["mixed-ui", "mixed-screens"]}
+        fields = {"entry": "mixed/Lab.tsx", "features": ["mixed-screens"]}
         self.write_manifest(**(fields | changes))
 
     def valid_screens_bundle(self):
@@ -283,8 +283,8 @@ class PackageInputs(unittest.TestCase):
             {"opt_level": "0"},
             {"binary": "other"},
             {"features": ["mixed-ui"]},
-            {"features": ["mixed-ui", "mixed-screens", "test-support"]},
-            {"features": ["mixed-ui", "mixed-screens", "mixed-pilot"]},
+            {"features": ["mixed-screens", "test-support"]},
+            {"features": ["mixed-screens", "mixed-pilot"]},
             {"features": ["mixed-ui", {}]},
             {"features": []},
         ):
