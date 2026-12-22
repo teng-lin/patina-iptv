@@ -1,5 +1,5 @@
-//! The TSX Settings host. A native control build can also boot a plain
-//! Rust App with no MixedRoot. An embedded desktop has no such renderer.
+//! The TSX Settings host. Non-embedded builds can also boot a plain Rust App
+//! with no MixedRoot, using the native Settings renderer.
 use super::{device, model::Model};
 use crate::kit::facts::{Kit, TouchHook};
 use crate::stores::settings_screen::{EditorKind, SettingsStore};
