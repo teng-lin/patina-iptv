@@ -128,6 +128,7 @@ lab=(
     play_bar_customization::tv_customizes_the_bar_and_opens_search_from_more
     desktop_workflows::a_secondary_window_touch_zap_keeps_its_banner_after_switch_delay
     desktop_workflows::mixed_player_info_actions_follow_focus_and_reject_retired_sessions
+    multiview_by_device::a_dimmed_info_multiview_action_explains_the_limit_and_opens_when_available
     multiview_heard::mixed_multiview_menu_routes_focus_sound_and_rejects_a_reused_tile_command
     guide_player_windows::a_player_windows_star_offers_undo_in_that_window
     guide_player_windows::a_replacement_toast_keeps_its_own_expiry
