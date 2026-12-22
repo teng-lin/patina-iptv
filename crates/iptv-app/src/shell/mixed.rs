@@ -130,6 +130,9 @@ pub struct MixedRootProps {
     pub render_player_info: Prop<Option<Renderer<player_panels::PlayerInfoFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub render_pip_controls: Prop<Option<Renderer<pip_controls::PipControlsFrame>>>,
+    /// The renderer handles passive badge frames while the hover controls are closed.
+    #[cfg(feature = "mixed-screens")]
+    pub supports_pip_sound_badge: Prop<Option<bool>>,
     #[cfg(feature = "mixed-screens")]
     pub guide_sources: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -831,8 +834,12 @@ pub(crate) use pip_controls::bind as bind_pip_controls;
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn pip_controls_renderer() -> Option<crate::playback::pip_window::PipControlsRenderer> {
-    global::<Option<MixedRootProps>>()
-        .with_untracked(|config| config.as_ref().map(|props| props.render_pip_controls))
+    global::<Option<MixedRootProps>>().with_untracked(|config| {
+        config
+            .as_ref()
+            .filter(|props| props.supports_pip_sound_badge.get_untracked() == Some(true))
+            .map(|props| props.render_pip_controls)
+    })
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn player_info_body(surface: usize) -> crate::playback::player_panels::InfoBody {

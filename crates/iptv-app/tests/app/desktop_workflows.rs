@@ -23,7 +23,7 @@ use iptv_providers::{
 };
 use iptv_settings::Value as Setting;
 use nsh_core::{
-    Command, EventKind, EventPayload, MountItem, NodeId, Point, Size,
+    Command, EventKind, EventPayload, MountItem, NodeId, Point, PointerEvents, Size,
     desktop::DesktopCommand,
     element::Root,
     platform::{Idiom, Os},
@@ -48,6 +48,7 @@ pub(crate) struct Desktop {
     // Retain the history even if a later batch restores the original source.
     source_changes: HashMap<NodeId, usize>,
     pub(crate) badge_accessibility: [Option<bool>; 3],
+    pub(crate) pip_pointer: HashMap<NodeId, (PointerEvents, Option<bool>)>,
     titles: HashMap<String, String>,
     quit: bool,
     list_text_icons: std::collections::HashSet<NodeId>,
@@ -327,6 +328,7 @@ fn start_with_store(
                         props.remove(id);
                         players.retain(|player| player != id);
                         observed.list_text_icons.remove(id);
+                        observed.pip_pointer.remove(id);
                     }
                     MountItem::Image { id, source, .. } => {
                         if source.as_ref().is_some_and(|image| {
@@ -342,7 +344,15 @@ fn start_with_store(
                             observed.list_text_icons.remove(id);
                         }
                     }
-                    MountItem::ViewProps { props, .. } => {
+                    MountItem::ViewProps { id, props } => {
+                        if matches!(
+                            props.test_id.as_deref(),
+                            Some("pip-heard" | "pip-muted" | "pip-video")
+                        ) {
+                            observed
+                                .pip_pointer
+                                .insert(*id, (props.pointer_events, props.window_drag));
+                        }
                         if let Some(index) = props
                             .test_id
                             .as_deref()

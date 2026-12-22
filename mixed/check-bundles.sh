@@ -28,6 +28,28 @@ grep -Fq "\`id:tsx-pip-controls >> id:pip-back\` showing never happened" "$dir/n
 PATINA_SCREENS_GATE_TEST=present PATINA_MIXED_BUNDLE="$dir/no-pip-controls/bundle.js" \
     "$bin" --exact "$pip_workflow"
 
+# An older Screens bundle can still supply the renderer without advertising
+# persistent badge support. Both the hover controls and badge stay native.
+pip_badge=multiview_heard::one_of_the_main_player_and_its_windows_is_heard_and_each_shows_it
+check_workflows "$bin" "$pip_badge"
+sed '/^[[:space:]]*supportsPipSoundBadge={/d' mixed/Lab.tsx >"$dir/Lab-legacy-pip.tsx"
+"$cli" build "$dir/Lab-legacy-pip.tsx" -o "$dir/legacy-pip"
+PATINA_SCREENS_GATE_TEST=present PATINA_MIXED_BUNDLE="$dir/legacy-pip/bundle.js" \
+    "$bin" --exact "$pip_workflow" "$pip_badge" --test-threads=1
+
+# A badge which intercepts the pointer can still bubble hover to the overlay.
+# The mounted pointer-props check must reject it.
+sed 's/pointerEvents: "none"/pointerEvents: "auto"/' mixed/PipControls.tsx >"$dir/PipControls.tsx"
+cp mixed/Lab.tsx "$dir/Lab-pip-intercepts.tsx"
+"$cli" build "$dir/Lab-pip-intercepts.tsx" -o "$dir/pip-intercepts"
+cp mixed/PipControls.tsx "$dir/"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/pip-intercepts/bundle.js" \
+    "$bin" --exact "$pip_badge" >"$dir/pip-intercepts.log" 2>&1; then
+    echo "An intercepting PiP badge escaped mounted pointer verification" >&2
+    exit 1
+fi
+grep -Fq "PiP sound badge must be pointer-transparent" "$dir/pip-intercepts.log"
+
 # 1. Layout tweak bundle (positive control: pagesWidth 230 -> 248, columnsGap 14 -> 12).
 sed 's/pagesWidth: 230/pagesWidth: 248/;s/columnsGap: 14/columnsGap: 12/' mixed/settingsTheme.ts >"$dir/settingsTheme.ts"
 grep -q 'pagesWidth: 248' "$dir/settingsTheme.ts"

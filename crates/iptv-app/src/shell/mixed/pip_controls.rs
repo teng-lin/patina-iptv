@@ -1,4 +1,4 @@
-//! NSH transport for desktop PiP hover control buttons.
+//! NSH transport for desktop PiP hover controls and the passive sound badge.
 
 pub use crate::playback::pip_window::PipControlsFrame;
 use crate::playback::pip_window::{PipControlAction, PipControlsModel, PipControlsProjection};
@@ -17,6 +17,10 @@ pub struct PipControlCommand {
 impl Panel for PipControlsModel {
     type Projection = PipControlsProjection;
     type Frame = PipControlsFrame;
+
+    fn paint(self, frame: &mut Self::Frame) {
+        PipControlsModel::paint(self, frame);
+    }
 
     fn visible(self) -> bool {
         PipControlsModel::visible(self)
@@ -83,6 +87,7 @@ mod tests {
         zappable: Signal<bool>,
         listen_choice: Signal<bool>,
         listen_heard: Signal<bool>,
+        listen_sounding: Signal<bool>,
         playback: Signal<(u64, u64)>,
     ) -> PipStore {
         let c1 = Rc::clone(counts);
@@ -99,7 +104,7 @@ mod tests {
                 playback_identity: Rc::new(move || Some(playback.get())),
                 listen_choice: Rc::new(move || listen_choice.get()),
                 listen_heard: Rc::new(move || listen_heard.get()),
-                listen_sounding: Rc::new(|| true),
+                listen_sounding: Rc::new(move || listen_sounding.get()),
                 listen_select: Rc::new(move || c3.listen.set(c3.listen.get() + 1)),
                 toggle_paused: Rc::new(move || c5.toggle.set(c5.toggle.get() + 1)),
                 zappable: Rc::new(move || zappable.get()),
@@ -124,6 +129,7 @@ mod tests {
                 &counts,
                 signal(false),
                 signal(true),
+                signal(false),
                 signal(false),
                 signal(false),
                 playback,
@@ -192,12 +198,14 @@ mod tests {
             let zappable0 = signal(true);
             let listen_choice0 = signal(true);
             let listen_heard0 = signal(false);
+            let sounding0 = signal(false);
             let store0 = make_store(
                 &counts0,
                 paused0,
                 zappable0,
                 listen_choice0,
                 listen_heard0,
+                sounding0,
                 signal((1, 1)),
             );
             let shown0 = signal(true);
@@ -220,7 +228,16 @@ mod tests {
             assert!(snap_a.listen_visible);
             assert!(snap_a.zappable);
 
-            // Valid action dispatches on live mount.
+            assert_eq!(snap_a.sound_badge_id, "pip-muted");
+            sounding0.set(true);
+            let sounding = frame_a.get_untracked();
+            assert_eq!(sounding.sound_badge_id, "pip-heard");
+            assert_eq!(
+                sounding.version, snap_a.version,
+                "badge paint keeps a queued press live"
+            );
+
+            // Valid action dispatches from before the paint on the same live mount.
             dispatch_command(PipControlCommand {
                 surface: snap_a.surface,
                 mount: snap_a.mount,
@@ -229,11 +246,24 @@ mod tests {
             });
             assert_eq!(counts0.toggle.get(), 1);
 
-            // Hiding hover retires the mount; re-showing mints a fresh mount.
+            // Hover hides the command surface while the compact window keeps painting.
             shown0.set(false);
             let hidden = frame_a.get_untracked();
             assert!(!hidden.open);
-            assert_eq!(hidden.mount, 0);
+            assert_eq!(hidden.mount, snap_a.mount);
+            assert_ne!(hidden.version, snap_a.version);
+            assert_eq!(hidden.sound_badge_id, "pip-heard");
+            dispatch_command(PipControlCommand {
+                surface: hidden.surface,
+                mount: hidden.mount,
+                version: hidden.version,
+                action: PipControlAction::Back as u32,
+            });
+            assert_eq!(
+                counts0.back.get(),
+                0,
+                "a current hidden frame has no actions"
+            );
             dispatch_command(PipControlCommand {
                 surface: snap_a.surface,
                 mount: snap_a.mount,
@@ -245,10 +275,8 @@ mod tests {
             shown0.set(true);
             let snap_reshown = frame_a.get_untracked();
             assert!(snap_reshown.open);
-            assert_ne!(
-                (snap_reshown.mount, snap_reshown.version),
-                (snap_a.mount, snap_a.version)
-            );
+            assert_eq!(snap_reshown.mount, snap_a.mount);
+            assert_ne!(snap_reshown.version, snap_a.version);
             dispatch_command(PipControlCommand {
                 surface: snap_a.surface,
                 mount: snap_a.mount,
@@ -269,6 +297,7 @@ mod tests {
                 signal(false),
                 signal(false),
                 signal(true),
+                signal(false),
                 signal((1, 1)),
             );
             let shown_b = signal(true);
@@ -331,6 +360,7 @@ mod tests {
                 signal(false),
                 signal(true),
                 signal(true),
+                signal(false),
                 signal(false),
                 signal((1, 1)),
             );

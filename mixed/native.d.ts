@@ -785,10 +785,14 @@ export interface PipControlCommand {
 }
 
 export interface PipControlsFrame {
+  /** Whether the hover controls are open. The badge follows the mount. */
   open: boolean;
   surface: number;
   mount: number;
   version: number;
+  soundBadgeId: string;
+  soundBadgeLabel: string;
+  soundBadgeIcon: string;
   backLabel: string;
   backIcon: string;
   closeLabel: string;
@@ -1565,6 +1569,8 @@ export interface MixedRootProps extends ComponentHostProps {
   renderChannelPreview?: (value: ChannelPreviewFrame) => JSX.Element;
   renderPlayerInfo?: (value: PlayerInfoFrame) => JSX.Element;
   renderPipControls?: (value: PipControlsFrame) => JSX.Element;
+  /** The renderer handles passive badge frames while the hover controls are closed. */
+  supportsPipSoundBadge?: boolean | null;
   guideSources?: JSX.Element;
   guideSourcesModal?: JSX.Element;
   peerGuideSources?: JSX.Element;

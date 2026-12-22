@@ -111,7 +111,14 @@ fn the_pip_windows_controls_follow_the_pointer() {
     let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
     step(app.hover("id:pip-video"));
     step(app.wait_for(controls));
-    if !mixed {
+    if mixed {
+        for badge in ["id:pip-heard", "id:pip-muted"] {
+            assert!(
+                !app.screen().matches(badge).unwrap(),
+                "one player has no sound choice"
+            );
+        }
+    } else {
         assert!(
             !app.screen().matches("id:tsx-pip-controls").unwrap(),
             "native fallback must not mount TSX PiP controls"
