@@ -171,12 +171,13 @@ PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exac
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
 for platform in ipad android; do
     mobile_dir=target/mixed/mobile
-    mobile_editors=("${editors[@]}")
+    mobile_editors=("${editors[@]}" play_bar_controls::mixed_mobile_playback_controls_keep_the_native_player_and_overlays)
     if [ "$platform" = android ]; then
         mobile_dir=target/mixed/android
         mobile_editors+=(keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key)
     fi
     mobile_bundle="$PWD/$mobile_dir/bundle.js"
+    check_workflows "$bin" "${mobile_editors[@]}"
     PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_shared[@]}"
     IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
         PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_editors[@]}" "$navigation" "$playlist_navigation" "$inspect"

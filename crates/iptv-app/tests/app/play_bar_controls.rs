@@ -447,3 +447,63 @@ fn mixed_play_bar_routes_transport_more_and_overlay_close() {
         assert_eq!(iptv_app::player_opens(0), opened);
     });
 }
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_mobile_playback_controls_keep_the_native_player_and_overlays() {
+    let shape = match std::env::var("IPTV_TEST_PLATFORM").as_deref() {
+        Ok("android") => TABLET,
+        Ok("ipad") => Shape {
+            os: Os::Ios,
+            ..TABLET
+        },
+        _ => return,
+    };
+    let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let Some(home) = isolated!() else { return };
+    let mut settings = Settings::new();
+    crate::browse_fixture::bind_ok_to_info_card(&mut settings);
+    with_bar(home, shape, settings, |app| {
+        let prefix = if mixed { "id:tsx-play-bar >> " } else { "" };
+        let pause = format!("{prefix}id:play-bar-play-pause");
+        step(app.wait_for(&pause));
+        let opened = iptv_app::player_opens(0);
+        let before = app.screen().accessibility_state(&pause).unwrap().pressed;
+        step(app.press(&pause));
+        step(app.wait_until("pause reached the player", WAIT, |screen| {
+            screen
+                .accessibility_state(&pause)
+                .is_ok_and(|state| state.pressed != before)
+        }));
+        step(app.press(&pause));
+        step(app.wait_until("resume reached the player", WAIT, |screen| {
+            screen
+                .accessibility_state(&pause)
+                .is_ok_and(|state| state.pressed == before)
+        }));
+        step(app.press(&format!("{prefix}id:play-bar-channels")));
+        step(app.wait_for("id:channel-list >> text:/^1  Local A/"));
+        step(app.wait_for_gone(&pause, WAIT));
+        // The native list's backdrop is the existing mobile dismissal route.
+        step(app.press("id:channel-list-beside"));
+        step(app.press_key("enter"));
+        let more = if mixed {
+            "id:tsx-player-panel >> role:button[More controls]"
+        } else {
+            "id:player-actions >> text:More controls"
+        };
+        step(app.wait_for(more));
+        step(app.press(more));
+        step(app.wait_for("id:player-controls >> text:Picture size · Normal"));
+        step(app.press_key("m"));
+        step(app.wait_for_gone("id:player-controls >> text:Picture size · Normal", WAIT));
+        let notice = if mixed {
+            "id:tsx-toast-host >> id:tsx-toast"
+        } else {
+            "id:app-notice"
+        };
+        step(app.press_key("9"));
+        step(app.wait_for(&format!("{notice} >> text:9")));
+        assert_eq!(iptv_app::player_opens(0), opened);
+    });
+}

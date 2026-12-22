@@ -38,6 +38,33 @@ EDITOR_FRAME_CALLS = (
     "customGroupsFrame()", "RemoteEditorPilot.frame()",
 )
 EDITOR_PEER_MARKERS = ("guideAssignPeer", "channelPickerPeer")
+PLAYBACK_TSX = (
+    "PlayBar.tsx", "PlayerPanels.tsx", "Multiview.tsx", "Notifications.tsx",
+    "GameCheck.tsx", "CastPairing.tsx", "Parental.tsx", "Vod.tsx",
+)
+PLAYBACK_PILOTS = (
+    "PlayBarPilot", "PlayerPanelsPilot", "MultiviewPilot", "NotificationsPilot",
+    "GameCheckPilot", "CastPairingPilot", "ParentalPilot", "VodPilot",
+    "NativePlayBarVolume", "NativeCastPinInput", "NativeParentalBody",
+)
+PLAYBACK_SLOTS = {
+    "playBar": "tsx-play-bar-host",
+    "playerPanel": "tsx-player-panel-host",
+    "multiviewMenu": "tsx-multiview-menu",
+    "gameCheck": "tsx-game-check",
+    "toast": "tsx-toast-host",
+    "rateMatchWarning": "tsx-rate-match-warning",
+    "pictureModeTrial": "tsx-rate-match",
+    "castPairing": "tsx-cast-pairing",
+    "parental": "tsx-parental",
+    "vodDetail": "tsx-vod-detail",
+}
+PLAYBACK_FRAME_CALLS = (
+    "PlayBarPilot.frame(0)", "PlayerPanelsPilot.frame(0)", "MultiviewPilot.frame()",
+    "NotificationsPilot.toast(0)", "NotificationsPilot.warning()", "NotificationsPilot.trial()",
+    "gameCheckFrame()", "CastPairingPilot.frame()", "ParentalPilot.frame()", "vodFrame(0)",
+)
+PLAYBACK_PEER_MARKERS = ("peerPlayBar", "peerPlayerPanel", "peerToast", "peerUpdates", "UpdatesPilot")
 NAVIGATION_TSX = ("Menu.tsx", "Rail.tsx")
 NAVIGATION_PILOTS = ("MenuPilot", "RailPilot")
 NAVIGATION_SLOTS = {
@@ -50,12 +77,12 @@ DESKTOP_NAVIGATION_MARKERS = (
     "peerMenu", "peerPlaylistMenu", "peerDescription", "peerRail",
     "leaveItems", "quitDialog", "recoveryDialog", "tsx-root",
 )
-MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS, **NAVIGATION_SLOTS}
+MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS, **PLAYBACK_SLOTS, **NAVIGATION_SLOTS}
 LIBRARY_VIEW_SLOTS = {slot: marker for slot, marker in LIBRARY_SLOTS.items() if slot != "renderGuideInspect"}
 MOBILE_VIEW_SLOTS = {slot: marker for slot, marker in MOBILE_SLOTS.items() if slot != "renderGuideInspect"}
 LIBRARY_RENDERER_PROP = "renderGuideInspect={guideInspectChrome}"
 LIBRARY_FRAME_PILOTS = tuple(pilot for pilot in LIBRARY_PILOTS if pilot != "GuideInspectPilot")
-MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS, *NAVIGATION_PILOTS)
+MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS, *PLAYBACK_PILOTS, *NAVIGATION_PILOTS)
 MOBILE_MARKERS = (*MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS, *MOBILE_SLOTS.values())
 # JSX prop keys that survive minification; deleted slot props must never reappear.
 # Call-site expressions like GuideInspectPilot.frame(0) are mangled to alias.frame(0)
@@ -80,6 +107,15 @@ MOBILE_SLOT_BRIDGE_DEPS = (
     "/shell/mixed/remote_editor.rs",
     "/shell/mixed/menu.rs",
     "/shell/mixed/rail.rs",
+    "/shell/mixed/play_bar.rs",
+    "/shell/mixed/player_panels.rs",
+    "/shell/mixed/multiview.rs",
+    "/shell/mixed/notifications.rs",
+    "/shell/mixed/game_check.rs",
+    "/shell/mixed/rate_match.rs",
+    "/shell/mixed/cast_pairing.rs",
+    "/shell/mixed/parental.rs",
+    "/shell/mixed/vod.rs",
 )
 
 

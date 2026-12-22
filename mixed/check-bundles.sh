@@ -258,6 +258,38 @@ menu|$navigation|id:menu-panel >> id:tsx-menu >> text:Add to favorites
 playlistMenu|$playlist_navigation|id:menu-panel >> id:tsx-playlist-menu >> role:checkbox[Alpha]
 NAVIGATION_SLOTS
 
+# Playback slots have native fallbacks. Both mobile wrappers must mount the
+# scoped controls and toast. Omitting each slot must fail its mixed selector.
+playback_dir="$dir/playback-slots"
+mkdir -p "$playback_dir/ios" "$playback_dir/android"
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$playback_dir/"
+cp mixed/ios/Screens.tsx "$playback_dir/ios/"
+cp mixed/android/Screens.tsx "$playback_dir/android/"
+workflow=play_bar_controls::mixed_mobile_playback_controls_keep_the_native_player_and_overlays
+for platform in ipad android; do
+    entry=ios/Screens.tsx
+    if [ "$platform" = android ]; then entry=android/Screens.tsx; fi
+    for slot in playBar playerPanel toast; do
+        sed "/^[[:space:]]*$slot={/d" mixed/MobileScreens.tsx >"$playback_dir/MobileScreens.tsx"
+        omitted="$playback_dir/no-$slot-$platform"
+        "$cli" build "$playback_dir/$entry" -o "$omitted"
+        if IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+            "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
+            echo "Missing $slot escaped $platform mounted workflow verification" >&2
+            exit 1
+        fi
+        selector='id:tsx-play-bar >> id:play-bar-play-pause'
+        if [ "$slot" = playerPanel ]; then selector='id:tsx-player-panel >> role:button[More controls]'; fi
+        if [ "$slot" = toast ]; then selector='id:tsx-toast-host >> id:tsx-toast >> text:9'; fi
+        grep -Fq "\`$selector\` showing never happened" "$omitted.log"
+    done
+    sed '/^[[:space:]]*playBar={/d; /^[[:space:]]*playerPanel={/d; /^[[:space:]]*toast={/d' mixed/MobileScreens.tsx >"$playback_dir/MobileScreens.tsx"
+    omitted="$playback_dir/native-$platform"
+    "$cli" build "$playback_dir/$entry" -o "$omitted"
+    env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+        PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
+done
+
 # The mobile bundle still routes Welcome and typed Search with native navigation.
 sed -E '/^[[:space:]]*(rail|menu|playlistMenu)=\{/d' mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
 for platform in ipad android; do
