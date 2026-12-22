@@ -599,9 +599,14 @@ fn guide_inspect_composition_is_window_local_and_survives_surface_reuse() {
     if projected {
         let current = t.app.screen().id(&replacement_field).unwrap();
         t.press(&inspect(replacement, "text:Recent guide repairs"));
-        t.gone(&inspect(replacement, "id:guide-inspect-pilot-header"), 5);
+        let repair = format!("{replacement} >> id:guide-repair-screen");
+        t.wait(&repair, 5);
+        t.wait(&title(replacement), 5);
+        t.gone(&inspect(replacement, "id:guide-inspect-close"), 5);
         t.wait(&title(WINDOWS[3]), 5);
         t.key("backspace");
+        t.gone(&repair, 5);
+        t.wait(&inspect(replacement, "id:guide-inspect-close"), 5);
         t.wait(&title(replacement), 5);
         assert_eq!(t.app.screen().id(&replacement_field).unwrap(), current);
     }
@@ -701,6 +706,19 @@ fn mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal() {
     let opened = t.app.open_playlist_actions("Synthetic inspection");
     t.ok("Synthetic inspection's actions", opened);
     t.press("text:Guide data");
+
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        t.wait(
+            "id:guide-sources-screen >> text:Guide data · Synthetic inspection",
+            5,
+        );
+        t.gone("id:tsx-guide-sources", 5);
+        t.press("id:guide-data-list >> text:+ Add a guide source");
+        t.press("id:guide-sources-screen >> text:Cancel");
+        t.press("id:guide-sources-screen >> role:button[Close]");
+        t.gone("id:guide-sources-screen", 5);
+        return;
+    }
 
     // TSX header mounts inside guide-sources-screen with title, hint, and Close.
     t.wait(

@@ -134,9 +134,17 @@ cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$library_dir/"
 cp mixed/ios/Screens.tsx "$library_dir/ios/"
 library_fallbacks=()
 while IFS='|' read -r slot workflow selector; do
-    library_fallbacks+=("$workflow")
+    if [ "$slot" = renderGuideInspect ]; then
+        library_fallbacks+=(foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse)
+    else
+        library_fallbacks+=("$workflow")
+    fi
     sed "/^[[:space:]]*$slot={/d" mixed/Lab.tsx >"$library_dir/Lab.tsx"
-    sed -E "/^[[:space:]]*$slot=\{\$/,/^[[:space:]]*\}\$/d" mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
+    if [ "$slot" = renderGuideInspect ]; then
+        sed "/^[[:space:]]*$slot={/d" mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
+    else
+        sed -E "/^[[:space:]]*$slot=\{\$/,/^[[:space:]]*\}\$/d" mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
+    fi
     for entry in Lab.tsx ios/Screens.tsx; do
         omitted="$library_dir/no-$slot-$(basename "$entry" .tsx)"
         "$cli" build "$library_dir/$entry" -o "$omitted"
@@ -153,7 +161,7 @@ playlists|desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_
 playlistsModal|desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet|id:tsx-playlists >> id:playlists-pilot-header
 wizard|desktop_workflows::wizard_entry_add_back_and_cancellation|id:tsx-wizard >> id:wizard-welcome
 guideRepair|foundation_repair::inspected_candidate_applies_verifies_and_undoes_during_uninterrupted_viewer_playback|id:guide-repair-screen >> id:tsx-guide-repair >> id:guide-repair-pilot-panel
-guideInspect|foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount|id:guide-inspection-screen >> id:tsx-guide-inspect >> id:guide-inspect-title
+renderGuideInspect|foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount|id:guide-inspection-screen >> id:tsx-guide-inspect >> id:guide-inspect-title
 guideSources|foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal|id:app-ui >> id:guide-sources-screen >> id:tsx-guide-sources >> id:guide-sources-title
 guideSourcesModal|foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal|id:app-ui >> id:guide-sources-screen >> id:tsx-guide-sources >> id:guide-sources-title
 LIBRARY_SLOTS
