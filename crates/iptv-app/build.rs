@@ -17,10 +17,29 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(patina_embedded_ui)");
     println!("cargo:rerun-if-env-changed=PATINA_COMPILED_UI");
     println!("cargo:rerun-if-env-changed=PATINA_ANDROID_MIXED_UI");
+    println!("cargo:rustc-check-cfg=cfg(patina_linux_release_host)");
+    println!("cargo:rerun-if-env-changed=PATINA_LINUX_RELEASE_HOST");
+    let linux_release_host = match std::env::var_os("PATINA_LINUX_RELEASE_HOST") {
+        None => false,
+        Some(value) if value == "1" => true,
+        Some(_) => panic!("PATINA_LINUX_RELEASE_HOST must be unset or 1"),
+    };
     let embedded_desktop = matches!(
         std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
         Ok("linux" | "macos" | "windows")
     ) && std::env::var_os("PATINA_COMPILED_UI").is_some();
+    if linux_release_host {
+        assert!(
+            std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
+                && std::env::var("PROFILE").as_deref() == Ok("release")
+                && embedded_desktop
+                && std::env::var_os("CARGO_FEATURE_MIXED_SCREENS").is_some()
+                && std::env::var_os("CARGO_FEATURE_MIXED_UI").is_some()
+                && std::env::var_os("CARGO_FEATURE_TEST_SUPPORT").is_none(),
+            "Linux release host requires the embedded production mixed-screens release build"
+        );
+        println!("cargo:rustc-cfg=patina_linux_release_host");
+    }
     let embedded_android = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android")
         && std::env::var("PATINA_ANDROID_MIXED_UI").as_deref() == Ok("1");
     if std::env::var_os("CARGO_FEATURE_MIXED_UI").is_some()
