@@ -74,30 +74,10 @@ impl Toast {
     fn allowed(self) -> ActionAllowed {
         self.allowed.with(|f| Rc::clone(f))
     }
-
-    fn button(self) -> Option<NotificationButton> {
-        let (label, focusable, selected) = self.state.action_chrome(&*self.allowed())?;
-        Some(NotificationButton {
-            label,
-            focusable,
-            selected,
-            background: if selected {
-                color(theme::FOCUSED_CELL)
-            } else {
-                white(theme::RESTING_ALPHA)
-            },
-            foreground: color(if selected {
-                theme::FOCUSED_TEXT
-            } else {
-                theme::FOCUSED_CELL
-            }),
-            hover: white(theme::RESTING_ALPHA * 2),
-        })
-    }
 }
 
 impl Panel for Toast {
-    type Projection = (u64, NotificationFrame);
+    type Projection = (u64, Option<(String, bool)>);
     type Frame = NotificationFrame;
 
     fn visible(self) -> bool {
@@ -107,46 +87,48 @@ impl Panel for Toast {
     fn project(self) -> Self::Projection {
         (
             self.state.generation(),
-            NotificationFrame {
-                text: self.state.message().unwrap_or_default(),
-                button: self.button(),
-                style: message_style(self.size),
-                target_size: ui_kit::TOUCH,
-                ..Default::default()
-            },
+            self.state.action_chrome(&*self.allowed()),
         )
     }
 
-    fn frame((_, frame): &Self::Projection, stamp: Stamp) -> Self::Frame {
+    fn frame((_, action): &Self::Projection, stamp: Stamp) -> Self::Frame {
         NotificationFrame {
             surface: stamp.surface,
             mount: stamp.mount,
             revision: stamp.version,
-            ..frame.clone()
+            button: action
+                .as_ref()
+                .map(|(label, focusable)| NotificationButton {
+                    label: label.clone(),
+                    focusable: *focusable,
+                    selected: false,
+                    background: String::new(),
+                    foreground: String::new(),
+                    hover: String::new(),
+                }),
+            target_size: ui_kit::TOUCH,
+            ..Default::default()
         }
     }
-}
 
-#[derive(Clone, Copy)]
-struct ToastActions(Toast);
-
-impl Panel for ToastActions {
-    type Projection = Option<u64>;
-    type Frame = Option<Stamp>;
-
-    fn visible(self) -> bool {
-        self.0.visible()
-    }
-
-    fn project(self) -> Self::Projection {
-        self.0
-            .state
-            .has_action(&*self.0.allowed())
-            .then(|| self.0.state.generation())
-    }
-
-    fn frame(_: &Self::Projection, stamp: Stamp) -> Self::Frame {
-        Some(stamp)
+    fn paint(self, frame: &mut Self::Frame) {
+        frame.text = self.state.message().unwrap_or_default();
+        frame.style = message_style(self.size);
+        if let Some(button) = frame.button.as_mut() {
+            let selected = self.state.action_focused();
+            button.selected = selected;
+            button.background = if selected {
+                color(theme::FOCUSED_CELL)
+            } else {
+                white(theme::RESTING_ALPHA)
+            };
+            button.foreground = color(if selected {
+                theme::FOCUSED_TEXT
+            } else {
+                theme::FOCUSED_CELL
+            });
+            button.hover = white(theme::RESTING_ALPHA * 2);
+        }
     }
 }
 
@@ -163,7 +145,6 @@ pub(super) fn toast(
         size: Scale::new(),
     };
     Sessions::bind(surface, model, None);
-    Sessions::bind(surface, ToastActions(model), None);
     let id = if surface == 0 {
         "app-notice"
     } else {
@@ -175,7 +156,7 @@ pub(super) fn toast(
             toast::line_chrome(
                 id,
                 placement,
-                move || model.button().is_some(),
+                move || model.state.action_chrome(&*model.allowed()).is_some(),
                 || {
                     view().child(slot.place(|s| {
                         s.max_w(percentage(1.0))
@@ -330,32 +311,17 @@ pub(super) fn trial(
 #[module]
 pub struct NotificationsPilot;
 
-fn toast_frame(surface: u32) -> Memo<NotificationFrame> {
-    let visual = Sessions::<Toast>::frame(surface);
-    let stamp = Sessions::<ToastActions>::frame(surface);
-    computed(move || {
-        let mut frame = visual.get();
-        if let Some(stamp) = stamp.get() {
-            frame.surface = stamp.surface;
-            frame.mount = stamp.mount;
-            frame.revision = stamp.version;
-        }
-        frame
-    })
-}
-
 fn dispatch_toast(surface: u32, mount: u32, revision: u32) {
-    Sessions::<ToastActions>::send(
+    Sessions::<Toast>::send(
         Stamp {
             surface,
             mount,
             version: revision,
         },
-        |generation| {
-            let generation = (*generation)?;
-            Some(move |actions: ToastActions| {
-                actions.0.state.invoke(generation, &*actions.0.allowed())
-            })
+        |(generation, action)| {
+            action.as_ref()?;
+            let generation = *generation;
+            Some(move |toast: Toast| toast.state.invoke(generation, &*toast.allowed()))
         },
     );
 }
@@ -363,7 +329,7 @@ fn dispatch_toast(surface: u32, mount: u32, revision: u32) {
 #[module]
 impl NotificationsPilot {
     pub fn toast(surface: u32, _cx: &mut ModuleCx) -> Memo<NotificationFrame> {
-        toast_frame(surface)
+        Sessions::<Toast>::frame(surface)
     }
 
     pub fn warning(_cx: &mut ModuleCx) -> Memo<NotificationFrame> {
@@ -414,7 +380,6 @@ mod tests {
                 size: Scale::new(),
             };
             Sessions::bind(surface, model, None);
-            Sessions::bind(surface, ToastActions(model), None);
             n
         })
     }
@@ -442,17 +407,23 @@ mod tests {
             h1.set(h1.get() + 1);
         });
 
-        let frame_0 = toast_frame(0);
-        let frame_1 = toast_frame(1);
+        let frame_0 = Sessions::<Toast>::frame(0);
+        let frame_1 = Sessions::<Toast>::frame(1);
         let f0 = frame_0.get();
         let f1 = frame_1.get();
         assert_ne!(f0.mount, f1.mount);
+        assert_eq!(f0.text, "Game started");
         assert!(f0.button.as_ref().is_some_and(|b| !b.selected));
 
         // Paint-only focus change on surface 0 must NOT invalidate the action stamp.
         assert!(toast::sports_key(NavAction::MoveDown));
         let f0_focused = frame_0.get();
         assert!(f0_focused.button.as_ref().is_some_and(|b| b.selected));
+        assert_ne!(
+            f0_focused.button.as_ref().map(|b| &b.background),
+            f0.button.as_ref().map(|b| &b.background),
+            "focus paint change must update button visuals"
+        );
         assert_eq!(
             (f0_focused.mount, f0_focused.revision),
             (f0.mount, f0.revision),
