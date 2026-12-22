@@ -50,6 +50,10 @@ impl Model {
         self.store.picker_is_open() && !self.covered.get()
     }
 
+    pub(crate) fn paint_focus(self, frame: &mut PickerChromeFrame) {
+        frame.paint_key_focus(self.kit.keys_shown());
+    }
+
     pub(crate) fn project(self) -> Projection {
         let store = self.store;
         let (identity, pane, query) = store
@@ -66,7 +70,7 @@ impl Model {
             .map(|(action, title, target)| PickerAction {
                 action,
                 title: title.to_owned(),
-                focused: self.kit.keys_shown() && pane == target,
+                focused: pane == target,
                 ..Default::default()
             })
             .collect();

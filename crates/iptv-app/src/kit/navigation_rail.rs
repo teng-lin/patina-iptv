@@ -17,8 +17,10 @@ const WHITE: u32 = 0xFFFFFF;
 pub const RAIL_W: f32 = 56.0;
 pub(crate) const RAIL_OPEN_W: f32 = 248.0;
 pub(crate) const ITEM_H: f32 = 44.0;
-const ICON: f32 = 22.0;
+pub(crate) const ICON: f32 = 22.0;
 pub(crate) const ITEM_MARGIN: f32 = 2.0;
+pub(crate) const ITEM_PADDING: f32 = 11.0;
+pub(crate) const ITEM_GAP: f32 = 10.0;
 pub(crate) const ITEM_SIDE_MARGIN: f32 = 6.0;
 
 pub(crate) fn item_height_for(available: f32, count: usize) -> f32 {
@@ -26,7 +28,7 @@ pub(crate) fn item_height_for(available: f32, count: usize) -> f32 {
     (available / count - ITEM_MARGIN * 2.0).clamp(0.0, ITEM_H)
 }
 
-fn label(item: RailItem) -> &'static str {
+pub(crate) fn label(item: RailItem) -> &'static str {
     match item {
         RailItem::Search => tr("Search"),
         RailItem::Tv => tr("Live TV"),
@@ -43,6 +45,41 @@ fn label(item: RailItem) -> &'static str {
 /// A 24-unit line drawing in the text color.
 pub(crate) fn icon(item: RailItem) -> ImageSrc {
     crate::kit::ui_kit::icons::rail(item)
+}
+
+pub(crate) fn item_color(kit: Kit, focused: bool, selected: bool) -> Rgba {
+    if focused {
+        rgb(FOCUSED_TEXT)
+    } else if selected {
+        rgb(kit.with_theme(|t| t.accent.light))
+    } else {
+        tint(WHITE, TEXT_SECONDARY_ALPHA)
+    }
+}
+
+pub(crate) fn text_size(size: Scale, height: f32) -> Points {
+    let room = height * 0.8 / font_scale().max(1.0);
+    px(size.text_px(LIST_ITEM).0.min(room))
+}
+
+pub(crate) fn touch_sports(item: RailItem, expanded: bool) -> bool {
+    item == RailItem::Sports && !expanded && super::ui_kit::touch_surface()
+}
+
+pub(crate) fn button_height(height: f32, touch_sports: bool) -> f32 {
+    if touch_sports {
+        height.max(super::ui_kit::TOUCH)
+    } else {
+        height
+    }
+}
+
+pub(crate) fn side_margin(touch_sports: bool) -> f32 {
+    if touch_sports {
+        (RAIL_W - super::ui_kit::TOUCH) / 2.0
+    } else {
+        ITEM_SIDE_MARGIN
+    }
 }
 
 pub(crate) struct ItemState<V, E, F, S, H> {
@@ -74,17 +111,8 @@ pub(crate) fn item_button(
         selected,
         height,
     } = state;
-    let touch_sports =
-        move || item == RailItem::Sports && !expanded() && super::ui_kit::touch_surface();
-    let color = move || {
-        if focused() {
-            rgb(FOCUSED_TEXT)
-        } else if selected() {
-            rgb(kit.with_theme(|t| t.accent.light))
-        } else {
-            tint(WHITE, TEXT_SECONDARY_ALPHA)
-        }
-    };
+    let touch_sports = move || touch_sports(item, expanded());
+    let color = move || item_color(kit, focused(), selected());
     view()
         .role(AccessibilityRole::Tab)
         .accessibility_elements_hidden(move || !visible())
@@ -93,25 +121,18 @@ pub(crate) fn item_button(
             ..Default::default()
         })
         .h(move || {
-            let height = if touch_sports() {
-                height().max(super::ui_kit::TOUCH)
+            px(if visible() {
+                button_height(height(), touch_sports())
             } else {
-                height()
-            };
-            px(if visible() { height } else { 0.0 })
-        })
-        .mx(move || {
-            px(if touch_sports() {
-                (RAIL_W - super::ui_kit::TOUCH) / 2.0
-            } else {
-                ITEM_SIDE_MARGIN
+                0.0
             })
         })
+        .mx(move || px(side_margin(touch_sports())))
         .my(move || px(if visible() { ITEM_MARGIN } else { 0.0 }))
-        .px(px(11.0))
+        .px(px(ITEM_PADDING))
         .flex_row()
         .items_center()
-        .gap(move || size.px(10.0))
+        .gap(move || size.px(ITEM_GAP))
         .rounded(px(RADIUS))
         .overflow_hidden()
         .bg(move || {
@@ -140,10 +161,7 @@ pub(crate) fn item_button(
                 .font_family(crate::kit::fonts::SANS)
                 .accessibility_elements_hidden(move || !expanded())
                 .opacity(move || if expanded() { 1.0_f32 } else { 0.0 })
-                .text_size(move || {
-                    let room = height() * 0.8 / font_scale().max(1.0);
-                    px(size.text_px(LIST_ITEM).0.min(room))
-                })
+                .text_size(move || text_size(size, height()))
                 .text_color(color),
         )
 }
