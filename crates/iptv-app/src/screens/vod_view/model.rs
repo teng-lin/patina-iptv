@@ -44,7 +44,7 @@ enum DetailIntent {
 }
 
 impl DetailActionTarget {
-    fn read(details: &VodDetailsView, control: Control) -> Option<Self> {
+    fn read(store: VodStore, details: &VodDetailsView, control: Control) -> Option<Self> {
         let target = details.target.as_ref()?;
         let intent = match control {
             Control::Play => DetailIntent::Play {
@@ -59,7 +59,7 @@ impl DetailActionTarget {
             Control::Block => DetailIntent::Block(details.is_blocked),
             Control::Seasons if details.is_series => DetailIntent::Season {
                 current: details.season,
-                offered: target.seasons.clone(),
+                offered: store.detail_seasons(),
             },
             Control::Trailer => DetailIntent::Trailer(target.trailer.clone()?),
             Control::Retry => {
@@ -205,7 +205,7 @@ impl Model {
     fn apply(self, action: DetailAction) -> bool {
         if !self.visible()
             || self.covered.get_untracked()
-            || DetailActionTarget::read(&self.store.details(), action.control)
+            || DetailActionTarget::read(self.store, &self.store.details(), action.control)
                 != Some(action.target)
         {
             return false;
@@ -269,7 +269,7 @@ impl Model {
         let mut action_items = Vec::with_capacity(specs.len());
         for spec in specs {
             let index = if !covered {
-                DetailActionTarget::read(&details, spec.control)
+                DetailActionTarget::read(self.store, &details, spec.control)
                     .map(|target| {
                         let action = DetailAction {
                             control: spec.control,

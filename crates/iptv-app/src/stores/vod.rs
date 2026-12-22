@@ -171,7 +171,6 @@ pub(crate) struct DetailTargetFacts {
     pub(crate) play: Option<Key>,
     pub(crate) next: Option<Key>,
     pub(crate) trailer: Option<String>,
-    pub(crate) seasons: Vec<u32>,
     pub(crate) retry: Option<(u64, Operation)>,
 }
 
@@ -586,12 +585,22 @@ impl VodStore {
                         play: play_target(s),
                         next: next_target(s),
                         trailer: s.trailer_url(),
-                        seasons: details.seasons(),
                         retry: s
                             .retry_operation()
                             .map(|operation| (s.generation, operation)),
                     }),
             }
+        })
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn detail_seasons(self) -> Vec<u32> {
+        self.screen.with(|s| {
+            s.details
+                .as_ref()
+                .filter(|_| s.open)
+                .map(|details| details.seasons())
+                .unwrap_or_default()
         })
     }
 
