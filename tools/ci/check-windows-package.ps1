@@ -1,7 +1,20 @@
 # Synthetic first launch only. Never reuse an installed app or the user's profile.
+[CmdletBinding()]
+param([string]$InstallerPath, [string]$ScreensArtifact)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-$installers = @(Get-ChildItem -Path "$root/dist/Patina-*-windows-x86_64-setup.exe")
+if ([bool]$InstallerPath -ne [bool]$ScreensArtifact) { throw 'Screens smoke requires both installer and artifact paths.' }
+$manifest = $null
+if ($ScreensArtifact) {
+    $manifest = Get-Content -LiteralPath $ScreensArtifact -Raw | ConvertFrom-Json
+    if ($manifest.profile -ne 'release' -or $manifest.entry -ne 'mixed/Lab.tsx' -or
+        $manifest.binary -ne 'patina.exe' -or $manifest.binary_sha256 -notmatch '^[a-f0-9]{64}$' -or
+        $manifest.features -notcontains 'mixed-screens' -or $manifest.features -contains 'test-support' -or
+        $manifest.features -contains 'mixed-pilot') { throw 'Invalid screens release manifest.' }
+    $installers = @(Get-Item -LiteralPath $InstallerPath)
+} else {
+    $installers = @(Get-ChildItem -Path "$root/dist/Patina-*-windows-x86_64-setup.exe")
+}
 if ($installers.Count -ne 1) { throw 'Expected exactly one Windows release installer.' }
 $registration = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/com.hantekllc.iptvrs_is1'
 if (Test-Path -LiteralPath $registration) { throw 'Refusing to smoke-test over an existing Patina installation.' }
@@ -106,6 +119,10 @@ public static class PatinaEngineProbe {
     }
     & python "$PSScriptRoot/check-windows-icon.py" (Join-Path $installed 'Patina.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Installed icon is missing.' }
+    if ($manifest) {
+        $installedHash = (Get-FileHash -LiteralPath (Join-Path $installed 'Patina.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($installedHash -cne $manifest.binary_sha256) { throw 'Installed executable differs from the verified screens artifact.' }
+    }
     $env:LOCALAPPDATA = $profile
     $app = Start-Process -FilePath (Join-Path $installed 'Patina.exe') -WorkingDirectory $installed -WindowStyle Hidden -PassThru
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
@@ -117,6 +134,32 @@ public static class PatinaEngineProbe {
     } while ($window -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
     if ($window -eq [IntPtr]::Zero) { throw 'Installed app did not create a window.' }
     if ([PatinaPackageWindow]::GetClassLongPtrW($window, -14) -eq [IntPtr]::Zero) { throw 'App window has no icon.' }
+    if ($manifest) {
+        # HWND creation alone does not establish app-root readiness.
+        $log = Join-Path $profile 'Patina/diagnostics/patina.log'
+        $phases = @('rust root', 'settings loaded', 'store opened', 'splash hidden')
+        $observed = @()
+        $startupDeadline = [DateTime]::UtcNow.AddSeconds(45)
+        do {
+            $app.Refresh()
+            if ($app.HasExited) { break }
+            if (Test-Path -LiteralPath $log) {
+                $contents = Get-Content -LiteralPath $log -Raw
+                $observed = @($phases | Where-Object { $contents -like "*iptv startup: $_ +*" })
+            }
+            if ($observed.Count -eq $phases.Count) { break }
+            Start-Sleep -Milliseconds 250
+        } while ([DateTime]::UtcNow -lt $startupDeadline)
+        [ordered]@{
+            exe_sha256 = $installedHash
+            expected_sha256 = $manifest.binary_sha256
+            entry = $manifest.entry
+            observed = $observed
+            expected = $phases
+            process_exited = $app.HasExited
+        } | ConvertTo-Json | Set-Content (Join-Path $scratch 'diagnostic-startup.json')
+        if ($app.HasExited -or $observed.Count -ne $phases.Count) { throw 'Installed mixed-screens startup did not reach the required phases.' }
+    }
     [uint32]$windowOwner = 0
     $windowThread = [PatinaPackageWindow]::GetWindowThreadProcessId($window, [ref]$windowOwner)
     $closeStarted = [DateTime]::UtcNow.ToString('o')
