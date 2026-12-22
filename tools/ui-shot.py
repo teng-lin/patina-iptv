@@ -4,7 +4,7 @@
   tools/ui-shot.py list
   tools/ui-shot.py render [STATE ...] [--size 1920x1080 ...] [--out DIR] [--no-build]
   tools/ui-shot.py watch STATE [--size 1920x1080] [--out DIR] [--window]
-  tools/ui-shot.py app NAME [STEP ...] [--size 1920x1080] [--streams DIR] [--out DIR] [--no-build]
+  tools/ui-shot.py app NAME [STEP ...] [--size 1920x1080] [--streams DIR] [--out DIR] [--renderer tsx|mixed-screens|rust] [--ui-bundle FILE] [--no-build]
 
 A state is a name `list` prints: a real page and its store on synthetic
 in-memory data (crates/iptv-app/src/test_support/pages.rs). `render` without a
@@ -49,12 +49,19 @@ import time
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from tools import preview_bundle  # noqa: E402
+
 EXAMPLE = "page_state"
 # The preview's application id (crates/iptv-app/examples/page_state.rs).
 APP_ID = "org.example.patina.page-state"
 # The whole app's preview and its id (crates/iptv-app/examples/guide_window_preview.rs).
 APP_EXAMPLE = "guide_window_preview"
 APP_PREVIEW_ID = "com.hantekllc.iptvrs.guidepreview"
+UI_BUNDLE_ENV = preview_bundle.UI_BUNDLE_ENV
+APP_RENDERERS = preview_bundle.RENDERERS
+APP_RENDERER_CONFIG = preview_bundle.RENDERER_CONFIG
 DEFAULT_SIZE = (1280, 720)
 # The whole app: how long its window may take to open, how long the first
 # screen gets to load, and the pause after each key.
@@ -295,11 +302,24 @@ def run_group(command, **options):
     return process.returncode, output
 
 
-def build(no_build, runtime, example=EXAMPLE):
+def prepare_ui_bundle(renderer, ui_bundle, no_build):
+    """Returns the validated TSX bundle path for `renderer`, or None for `--renderer rust`."""
+    return preview_bundle.prepare_ui_bundle(
+        renderer,
+        ui_bundle,
+        no_build,
+        target=ROOT / "target/ui-shots/.bundles" / renderer / "bundle.js",
+        tool_name="ui-shot app",
+        root=ROOT,
+        run=run_group,
+    )
+
+
+def build(no_build, runtime, example=EXAMPLE, features="test-support"):
     """Builds a preview and returns its path; with `no_build`, the path of the last build."""
     # The linker finds libmpv in the pinned runtime, as tools/preview-guide-windows.py has it.
     env = dict(os.environ, IPTV_RS_MPV_LIB_DIR=str(runtime), LIBRARY_PATH=str(runtime))
-    cargo = ["cargo", "build", "--locked", "-p", "iptv-app", "--features", "test-support", "--example", example]
+    cargo = ["cargo", "build", "--locked", "-p", "iptv-app", "--features", features, "--example", example]
     if not no_build:
         code, output = run_group([*cargo, "--message-format=json-render-diagnostics"], cwd=ROOT, env=env)
         if code != 0:
@@ -726,7 +746,7 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-def run_app(binary, args, runtime):
+def run_app(binary, args, runtime, ui_bundle=None):
     """Runs the whole app through `args.steps` on a hidden display. Returns 0 when every picture was saved."""
     require(*NEEDS)
     out = Path(args.out)
@@ -737,6 +757,10 @@ def run_app(binary, args, runtime):
     before = {label: identity(path) for label, path in pictures.items()}
     with tempfile.TemporaryDirectory(prefix="ui-shot-home-") as home, tempfile.TemporaryDirectory(prefix=".ui-shot-", dir=out) as stage:
         env = app_environment(Path(home), runtime)
+        if ui_bundle is not None:
+            env[UI_BUNDLE_ENV] = str(ui_bundle)
+        else:
+            env.pop(UI_BUNDLE_ENV, None)
         if not all((streams / f"ch{index}/index.m3u8").exists() for index in range(3)):
             print(f"no synthetic streams in {streams}: channels will not play (bash tools/make-hls-fixtures.sh, or --streams DIR)", file=sys.stderr)
             # Still a server of this run's own, with nothing to serve: the
@@ -875,6 +899,8 @@ def main(argv=None):
     whole.add_argument("--size", type=parse_size, default=DEFAULT_SIZE)
     whole.add_argument("--streams", default=ROOT / "fixtures/hls", help="the synthetic streams' folder")
     whole.add_argument("--out", default=ROOT / "target/ui-shots")
+    whole.add_argument("--renderer", choices=APP_RENDERERS, default="tsx", help="UI renderer for the whole app preview (default: tsx)")
+    whole.add_argument("--ui-bundle", default=None, help="pre-built .js UI bundle for --renderer tsx or mixed-screens")
     whole.add_argument("--no-build", action="store_true", help="use the preview as last built")
     # Runs inside the hidden session; `app` starts it.
     inside = commands.add_parser("drive")
@@ -898,16 +924,20 @@ def main(argv=None):
     if args.command == "app":
         if not args.name or not all(c.isalnum() or c in "-_" for c in args.name):
             raise SystemExit("NAME is letters, digits, - and _")
+        if args.renderer == "rust" and args.ui_bundle is not None:
+            raise SystemExit("--ui-bundle cannot be combined with --renderer rust")
         app_pictures(args.out, args.name, args.size, args.steps)
         require(*NEEDS)
     elif args.command != "list":
         require("sway", "dbus-run-session")
     runtime = player_runtime()
     if args.command == "app":
-        binary = build(args.no_build, runtime, APP_EXAMPLE)
+        ui_bundle = prepare_ui_bundle(args.renderer, args.ui_bundle, args.no_build)
+        features = APP_RENDERER_CONFIG[args.renderer]["features"]
+        binary = build(args.no_build, runtime, APP_EXAMPLE, features=features)
         if binary is None:
             raise SystemExit(f"the {APP_EXAMPLE} preview did not build" if not args.no_build else f"no {APP_EXAMPLE} preview is built yet; run without --no-build")
-        return 1 if run_app(binary, args, runtime) else 0
+        return 1 if run_app(binary, args, runtime, ui_bundle=ui_bundle) else 0
     if args.command == "watch":
         return watch(args, runtime)
     binary = build(getattr(args, "no_build", False), runtime)

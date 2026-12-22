@@ -18,6 +18,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(patina_embedded_ui)");
     println!("cargo:rerun-if-env-changed=PATINA_COMPILED_UI");
     println!("cargo:rerun-if-env-changed=PATINA_ANDROID_MIXED_UI");
+    println!("cargo:rerun-if-env-changed=PATINA_IOS_COMPILED_UI");
     println!("cargo:rustc-check-cfg=cfg(patina_linux_release_host)");
     println!("cargo:rerun-if-env-changed=PATINA_LINUX_RELEASE_HOST");
     println!("cargo:rustc-check-cfg=cfg(patina_macos_release_host)");
@@ -62,9 +63,15 @@ fn main() {
     }
     let embedded_android = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android")
         && std::env::var("PATINA_ANDROID_MIXED_UI").as_deref() == Ok("1");
+    // The iOS device release runner supplies this input and stages it itself.
+    let embedded_ios = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios")
+        && std::env::var("CARGO_CFG_TARGET_ABI").as_deref() != Ok("sim")
+        && std::env::var("PROFILE").as_deref() == Ok("release")
+        && std::env::var_os("CARGO_FEATURE_MIXED_SCREENS").is_some()
+        && std::env::var_os("PATINA_IOS_COMPILED_UI").is_some();
     if std::env::var_os("CARGO_FEATURE_MIXED_UI").is_some()
         && std::env::var_os("CARGO_FEATURE_TEST_SUPPORT").is_none()
-        && (embedded_desktop || embedded_android)
+        && (embedded_desktop || embedded_android || embedded_ios)
     {
         if embedded_desktop {
             // Keep the embedded input explicit for Cargo and the CI include scanner.
@@ -76,7 +83,8 @@ fn main() {
             println!("cargo:rerun-if-changed={}", bundle.display());
             let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
             let screens = std::env::var_os("CARGO_FEATURE_MIXED_SCREENS").is_some();
-            desktop_bundle::stage(&bundle, &out.join("patina-ui.js"), screens)
+            desktop_bundle::read_verified(&bundle, screens)
+                .and_then(|payload| std::fs::write(out.join("patina-ui.js"), payload))
                 .expect("stage compiled desktop UI");
         }
         println!("cargo:rustc-cfg=patina_embedded_ui");

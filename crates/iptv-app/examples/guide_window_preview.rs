@@ -3,6 +3,10 @@
 //! launcher gives it, with a test database key: never the viewer's own.
 //! On Windows it keeps its console, where its log and any panic show.
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[path = "support/preview_source.rs"]
+mod preview_source;
+
 /// The isolated home the launcher passes (`LOCALAPPDATA` on Windows).
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn home() -> std::path::PathBuf {
@@ -217,8 +221,15 @@ fn main() -> impl std::process::Termination {
     #[cfg(windows)]
     use nsh_platform_windows as platform;
     platform::set_components(iptv_app::components);
+    let source = match preview_source::app_source(platform::Root::of::<iptv_app::App>) {
+        Ok(source) => source,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+    };
     platform::run_app(
-        platform::AppSource::Rust(platform::Root::of::<iptv_app::App>()),
+        source,
         platform::AppOptions {
             title: "Patina · Guide window prototype".into(),
             app_id: "com.hantekllc.iptvrs.guidepreview".into(),

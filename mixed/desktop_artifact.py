@@ -1,6 +1,8 @@
-"""Shared checks for opt-in desktop builder manifests and compiled TSX bundles."""
+"""Shared desktop renderer selection, build evidence and TSX bundle checks."""
 import hashlib
 import json
+import os
+from pathlib import Path
 import re
 
 
@@ -209,3 +211,47 @@ def verify_release_inputs(binary, staged_binary, staged_bundle, *, screens=False
         raise ValueError("Release artifact binary SHA-256 does not match builder evidence")
     if sha256_file(staged_bundle) != manifest.get("bundle_sha256"):
         raise ValueError("Release artifact bundle SHA-256 does not match builder evidence")
+
+
+RELEASE_MODES = ("rust", "mixed-screens")
+
+
+def read_json(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"Missing regular JSON file: {path}")
+    try:
+        result = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Cannot read {path}") from exc
+    if not isinstance(result, dict):
+        raise ValueError(f"Expected a JSON object in {path}")
+    return result
+
+
+def validate_release_mode(platform, mode, env=None):
+    if mode not in RELEASE_MODES:
+        raise ValueError(f"PATINA_{platform.upper()}_RENDERER must be one of {RELEASE_MODES}, got {mode!r}")
+    env = os.environ if env is None else env
+    # build.rs reads both desktop flags regardless of the compilation target.
+    for variable in ("PATINA_COMPILED_UI", "PATINA_LINUX_RELEASE_HOST", "PATINA_MACOS_RELEASE_HOST",
+                     "PATINA_ANDROID_MIXED_UI"):
+        if variable in env:
+            raise ValueError(f"Unset {variable}; only the {platform} package builder selects its release host")
+    version = env.get("VERSION")
+    manifest = Path(__file__).resolve().parents[1] / "crates/iptv-app/nsh.json"
+    if version is not None and version != read_json(manifest).get("version"):
+        raise ValueError("VERSION must match the stamped NSH manifest")
+    return mode
+
+
+def candidate_evidence(evidence, name, *, subject):
+    manifest = read_json(evidence / "artifact.json")
+    verify_metadata(manifest, name, screens=True)
+    if set(manifest["features"]) != {"mixed-ui", "mixed-screens"}:
+        raise ValueError(f"{subject} release candidate must have exactly the production screens features")
+    bundle = evidence / "bundle.js"
+    if bundle.is_symlink() or not bundle.is_file():
+        raise ValueError(f"Missing regular {subject} candidate bundle")
+    if sha256_file(bundle) != manifest.get("bundle_sha256"):
+        raise ValueError(f"{subject} candidate bundle differs from build evidence")
+    return manifest, bundle
