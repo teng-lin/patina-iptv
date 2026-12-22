@@ -278,7 +278,6 @@ pub fn tile_buttons(
     };
     let size = target();
     let buttons_w = {
-        let heard = heard.clone();
         move || {
             let count = if heard() { 2.0 } else { 3.0 };
             count * size + (count - 1.0) * 6.0
@@ -318,10 +317,6 @@ pub fn tile_buttons(
         move || shown.get(),
         move || {
             let left = left.clone();
-            let heard = heard.clone();
-            let name_listen = name.clone();
-            let name_enlarge = name.clone();
-            let name_remove = name.clone();
             let listen_hook = listen_hook.clone();
             let toggle_enlarge_hook = toggle_enlarge_hook.clone();
             let remove_hook = remove_hook.clone();
@@ -331,9 +326,6 @@ pub fn tile_buttons(
                 .left(move || px(left()))
                 .pointer_events(PointerEvents::BoxNone)
                 .child(mixed.body(Part::Tile(index), kit, move || {
-                    let name_listen = name_listen.clone();
-                    let name_enlarge = name_enlarge.clone();
-                    let name_remove = name_remove.clone();
                     let listen_hook = listen_hook.clone();
                     view()
                         .flex_row()
@@ -342,10 +334,8 @@ pub fn tile_buttons(
                         .child(when(
                             move || !heard(),
                             move || {
-                                let name_listen = name_listen.clone();
-                                button(Box::new(|| Icon::Volume), listen_hook.clone()).label(
-                                    move || format!("{}: {}", tr("Listen to this"), name_listen()),
-                                )
+                                button(Box::new(|| Icon::Volume), listen_hook.clone())
+                                    .label(move || format!("{}: {}", tr("Listen to this"), name()))
                             },
                         ))
                         .child(
@@ -353,14 +343,11 @@ pub fn tile_buttons(
                                 Box::new(move || size_action(enlarged()).1),
                                 toggle_enlarge_hook.clone(),
                             )
-                            .label(move || {
-                                format!("{}: {}", size_action(enlarged()).0, name_enlarge())
-                            }),
+                            .label(move || format!("{}: {}", size_action(enlarged()).0, name())),
                         )
                         .child(
-                            button(Box::new(|| Icon::Close), remove_hook.clone()).label(
-                                move || format!("{}: {}", tr("Remove screen"), name_remove()),
-                            ),
+                            button(Box::new(|| Icon::Close), remove_hook.clone())
+                                .label(move || format!("{}: {}", tr("Remove screen"), name())),
                         )
                         .into_element()
                 }))

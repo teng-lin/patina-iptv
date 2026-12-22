@@ -231,6 +231,7 @@ export interface DeviceSyncRow {
   action: number;
 }
 
+/** Presentation shared by the mixed confirmation bodies. */
 export interface DialogButton {
   id: string;
   label: string;
@@ -605,6 +606,27 @@ export interface MultiviewCommand {
   mount: number;
   version: number;
   action: number;
+}
+
+export interface MultiviewControlButton {
+  id: string;
+  label: string;
+  text: string;
+  icon: string;
+  action: number;
+}
+
+export interface MultiviewControlsFrame {
+  mount: number;
+  version: number;
+  buttons: (MultiviewControlButton)[];
+  limit: string;
+  hint: string;
+  size: number;
+  textSize: number;
+  radius: number;
+  background: string;
+  mutedText: string;
 }
 
 export interface MultiviewMenuFrame {
@@ -1259,6 +1281,8 @@ export interface SportsFrame {
   groups: (SportsItem)[];
   controls: (SportsItem)[];
   events: (SportsItem)[];
+  dialog?: DialogFrame | null;
+  dialogWatch: boolean;
 }
 
 export interface SportsItem {
@@ -1548,6 +1572,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerGuideSources3?: JSX.Element;
   peerGuideSourcesModal3?: JSX.Element;
   multiviewMenu?: JSX.Element;
+  renderMultiviewControls?: (value: MultiviewControlsFrame) => JSX.Element;
   renderRecordings?: (value: RecordingsFrame) => JSX.Element;
   renderGuideAssignTitle?: (value: PickerChromeFrame) => JSX.Element;
   renderGuideAssignActions?: (value: PickerChromeFrame) => JSX.Element;
@@ -1765,6 +1790,7 @@ export declare const MissingFavoritesPilot: MissingFavoritesPilotModule;
 export interface MultiviewPilotModule {
   frame(): Promise<Accessor<MultiviewMenuFrame>>;
   send(command: MultiviewCommand): Promise<boolean>;
+  sendControl(command: MultiviewCommand): Promise<boolean>;
 }
 
 export declare const MultiviewPilot: MultiviewPilotModule;
