@@ -60,6 +60,18 @@ library and editor actions, Recordings actions and delete confirmation,
 and the Sports hub and Agenda. Shared playback chrome includes Player
 Status, Player Info header and details, VOD browse navigation and empty
 states, and VOD details.
+The Channel List and swipe preview share a TSX caption. Rust selects and
+filters the program text before either preview receives it. Play Bar
+metadata updates independently of the action row, so a title change keeps
+the current buttons usable. Compact Sports keeps its native header.
+
+The Sports schedule and Recordings library use their existing callbacks.
+Bundles that implement the next-game and empty states set
+`supportsSportsSchedule`. Bundles that render the playback banner and
+retired schedules set `supportsRecordingSections`. Older bundles without
+these capabilities retain native views. The schedule grid and recording
+list stay native in both cases.
+
 Desktop adds separate PiP window controls and wide Sports preview and rail
 renderers. Mobile uses the native Guide and Channel List directly and has no
 desktop peers.
