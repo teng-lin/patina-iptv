@@ -28,7 +28,7 @@ pub(crate) fn mixed_layer(
     when(
         move || store.is_open(),
         move || {
-            let model = Model::mount(store).with_kit(kit);
+            let model = Model::mount(store).with_kit(kit).with_cover(covered);
             let kind = computed(move || match store.vpn_overlay().0 {
                 Some(k @ (EditorKind::VpnPhoneSetup | EditorKind::VpnScanQr)) => Some(k),
                 _ => None,
@@ -73,7 +73,7 @@ pub(crate) fn mixed_layer(
         when(
             move || !store.is_open() && store.vpn_overlay().1.is_some(),
             move || {
-                bind(Model::mount(store).with_kit(kit));
+                bind(Model::mount(store).with_kit(kit).with_cover(covered));
                 let key = format!("settings-vpn:{surface_id}");
                 view()
                     .absolute()
