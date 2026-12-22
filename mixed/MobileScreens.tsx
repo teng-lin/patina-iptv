@@ -11,7 +11,7 @@ import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { pickerChrome } from "./PickerChrome";
 import { PlaylistsHeader, PlaylistsModal } from "./Playlists";
-import { Recordings } from "./Recordings";
+import { recordingsChrome } from "./Recordings";
 import { RemoteEditor } from "./RemoteEditor";
 import { Sports, sportsFrame } from "./Sports";
 import { Wizard } from "./Wizard";
@@ -22,13 +22,13 @@ import { SettingsBridge, Settings, Pages } from "./Settings";
 
 const {
   BackupPilot, GuideRepairPilot, GuideSourcesPilot, MenuPilot,
-  MixedRoot, PickerChrome, PlaylistsPilot, RecordingsPilot, RemoteEditorPilot, SearchPilot, WizardPilot,
+  MixedRoot, PickerChrome, PlaylistsPilot, RemoteEditorPilot, SearchPilot, WizardPilot,
 } = nativeModule<typeof import("./native")>("patina/desktop");
 
 export async function mountMobileScreens() {
   const [
     backup, guideRepair, guideSources, playlists, wizard,
-    sportsMain, mainRecordings, mainSettings,
+    sportsMain, mainSettings,
     guideAssign, channelPicker, customGroups, remoteEditor,
     rail, menu, playlistMenu,
   ] = await Promise.all([
@@ -38,7 +38,6 @@ export async function mountMobileScreens() {
     PlaylistsPilot.frame(0),
     WizardPilot.frame(0),
     sportsFrame(0),
-    RecordingsPilot.frame(0),
     SettingsBridge.frame(0),
     PickerChrome.guideFrame(0),
     PickerChrome.channelFrame(0),
@@ -112,15 +111,13 @@ export async function mountMobileScreens() {
             {() => Sports(sportsMain())}
           </View>
         }
-        recordings={
-          <View testID="tsx-recordings">
-            {() => Recordings(mainRecordings())}
-          </View>
-        }
-        settings={
-          <View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>
-            {editorFor(mainSettings, SettingsBridge, Settings, Pages)}
-          </View>
+        renderRecordings={recordingsChrome}
+        renderSettings={({ surface }) =>
+          surface === 0 ? (
+            <View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>
+              {editorFor(mainSettings, SettingsBridge, Settings, Pages)}
+            </View>
+          ) : null
         }
       />
     );

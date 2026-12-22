@@ -130,6 +130,9 @@ def check_app_entry(
             "searchHistory=",
             "searchResults=",
             "guideInspect=", "GuideInspectPilot.frame(",
+            "settings=",
+            "recordings=",
+            "RecordingsPilot.frame(",
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
         required_tokens = (
@@ -139,14 +142,15 @@ def check_app_entry(
             "./Recordings",
             "./Sports",
             "SettingsBridge.frame(0)",
-            "RecordingsPilot.frame(0)",
+            "recordingsChrome",
             "sportsFrame(0)",
             "SearchPilot.send",
             "searchChromeRenderers",
             "MixedRoot",
             "tsx-settings",
             "tsx-sports",
-            "tsx-recordings",
+            "renderSettings=",
+            "renderRecordings=",
             "renderSearchTitle=",
             "renderSearchControls=",
             "renderSearchHint=",
@@ -170,7 +174,13 @@ def check_app_entry(
             "guide=",
             "channels=",
             "sports=",
+            "settings=",
             "recordings=",
+            "renderRecordings=",
+            "recordingsChrome",
+            "RecordingsPilot.frame(",
+            "guideInspect=",
+            "GuideInspectPilot.frame(",
             "searchTitle=",
             "searchControls=",
             "searchHint=",
@@ -193,6 +203,7 @@ def check_app_entry(
             "../TextEditor",
             "SettingsBridge.frame(0)",
             "MixedRoot",
+            "renderSettings=",
             "tsx-settings",
         )
         label = "Android Settings-only entry"
@@ -237,12 +248,14 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "tsx-search-title",
             "tsx-search-results",
             "tsx-search-status",
+            "renderSettings",
+            "renderRecordings",
+            "renderGuideInspect",
             "renderSearchTitle",
             "renderSearchControls",
             "renderSearchHint",
             "renderSearchHistory",
             "renderSearchResults",
-            "renderGuideInspect",
         )
         forbidden_tokens = (
             "nsh/desktop",
@@ -254,11 +267,21 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
     else:
-        required_tokens = ("patina/desktop", "SettingsBridge", "MixedRoot", "tsx-settings")
+        required_tokens = (
+            "patina/desktop",
+            "SettingsBridge",
+            "MixedRoot",
+            "renderSettings",
+            "tsx-settings",
+        )
         forbidden_tokens = (
             "nsh/desktop",
             "peerSettings",
+            "peerRecordings",
             "peerSearch",
+            "RecordingsPilot",
+            "renderRecordings",
+            "renderGuideInspect",
             "SearchPilot",
             "renderSearchTitle",
             "renderGuideInspect",

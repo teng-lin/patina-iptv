@@ -38,6 +38,8 @@ SCREENS_TSX = (
 SCREENS_MARKERS = (
     "SearchPilot", "RecordingsPilot", "SportsPilot", "tsx-search-title",
     "tsx-search-results", "tsx-sports", "tsx-recordings",
+    "renderRecordings",
+    "renderGuideInspect",
     "renderSearchTitle", "renderSearchControls", "renderSearchHint",
     "renderSearchHistory", "renderSearchResults", "renderGuideInspect",
 )
@@ -87,7 +89,7 @@ def bundle_ui(cli, staging, config, *, screens=False):
 
 def check_bundle(bundle, *, screens=False):
     js = (bundle / "bundle.js").read_text()
-    required = ("patina/desktop", "SettingsBridge", "tsx-settings")
+    required = ("patina/desktop", "SettingsBridge", "renderSettings", "tsx-settings")
     forbidden = DESKTOP_MARKERS
     if screens:
         required += SCREENS_MARKERS

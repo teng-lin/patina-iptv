@@ -9,10 +9,12 @@ const main = await SettingsBridge.frame(0);
 // Window, and no secondary peer/lab slots.
 mount(() => (
   <MixedRoot
-    settings={
-      <View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>
-        {editorFor(main, SettingsBridge, Settings, Pages)}
-      </View>
+    renderSettings={({ surface }) =>
+      surface === 0 ? (
+        <View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>
+          {editorFor(main, SettingsBridge, Settings, Pages)}
+        </View>
+      ) : null
     }
   />
 ));
