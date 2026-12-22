@@ -1,6 +1,7 @@
 // Experimental screens are exercised separately from the desktop Settings build.
 import { nativeModule } from "nsh";
 import { Backup } from "./Backup";
+import { CustomGroups, customGroupsFrame } from "./CustomGroups";
 import { GuideInspect } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
@@ -33,6 +34,7 @@ const {
   NativeGuideGrid,
   NativeChannelList,
 } = nativeModule<typeof import("./native")>("patina/desktop");
+const customGroups = await customGroupsFrame();
 const [
   backupMain,
   mainGuideRepair,
@@ -105,6 +107,7 @@ mount(() => {
       <Window id="tsx-root-mixed-screens-v1" open={false}>{null}</Window>
       <MixedRoot
         backup={<View testID="tsx-backup" style={{ flex: 1 }}>{() => Backup(backupMain())}</View>}
+        customGroups={<View>{() => CustomGroups(customGroups())}</View>}
         guideRepair={<View testID="tsx-guide-repair" style={{ width: "100%" }}>{() => GuideRepair(mainGuideRepair())}</View>}
         playlists={<View testID="tsx-playlists" style={{ flex: 1, width: "100%" }}>{() => Playlists(mainPlaylists())}</View>}
         wizard={<View testID="tsx-wizard" style={{ flex: 1 }}>{() => Wizard(wizardMain())}</View>}

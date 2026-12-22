@@ -91,6 +91,13 @@ library_ui/custom_groups.rs	stores::custom_groups::ControlFact
 library_ui/custom_groups.rs	stores::custom_groups::CustomGroupsStatus
 library_ui/custom_groups.rs	stores::custom_groups::CustomGroupsStore
 library_ui/custom_groups.rs	stores::custom_groups::CustomGroupsSummary
+library_ui/custom_groups.rs	stores::custom_groups::CustomGroupsView
+library_ui/custom_groups.rs	stores::custom_groups::OrdinaryAction
+library_ui/custom_groups.rs	stores::custom_groups::OrdinaryControls
+library_ui/custom_groups/pilot.rs	stores::custom_groups::CustomGroupsStore
+library_ui/custom_groups/pilot.rs	stores::custom_groups::CustomGroupsView
+library_ui/custom_groups/pilot.rs	stores::custom_groups::OrdinaryAction
+library_ui/custom_groups/pilot.rs	stores::custom_groups::OrdinaryControls
 library_ui/device_sync.rs	stores::device_sync::DeviceSyncStore
 library_ui/device_sync.rs	stores::device_sync::SendCode
 library_ui/device_sync.rs	stores::device_sync::SyncCamera

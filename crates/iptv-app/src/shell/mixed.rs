@@ -1,5 +1,7 @@
 //! Desktop UI integration. The Rust root still owns windows and player surfaces.
 #[cfg(feature = "mixed-screens")]
+mod custom_groups;
+#[cfg(feature = "mixed-screens")]
 use std::rc::Rc;
 #[cfg(feature = "mixed-screens")]
 mod backup;
@@ -39,6 +41,8 @@ const _: () = assert!(
 
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct MixedRootProps {
+    #[cfg(feature = "mixed-screens")]
+    pub custom_groups: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub guide: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -170,6 +174,12 @@ pub struct MixedRootProps {
 #[component]
 pub fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
     #[cfg(feature = "mixed-screens")]
+    provide_context(crate::library_ui::custom_groups::CustomGroupsSlot {
+        slot: props.custom_groups,
+        is_primary: || nsh_core::element::desktop::current_window().id() == "main",
+        bind: custom_groups::bind,
+    });
+    #[cfg(feature = "mixed-screens")]
     provide_context(crate::screens::updates_view::UpdatesNotesSlot {
         slot: props.updates_notes,
         is_primary: || nsh_core::element::desktop::current_window().id() == "main",
@@ -280,6 +290,7 @@ pub fn registry() -> Registry {
     r.register::<NativeChannelList>()
         .register::<NativeGuideGrid>()
         .module::<backup::BackupPilot>()
+        .module::<custom_groups::CustomGroupsPilot>()
         .module::<guide_inspect::GuideInspectPilot>()
         .module::<guide_repair::GuideRepairPilot>()
         .module::<guide_sources::GuideSourcesPilot>()
@@ -513,6 +524,7 @@ mod tests {
                 modules,
                 vec![
                     "BackupPilot",
+                    "CustomGroupsPilot",
                     "GuideInspectPilot",
                     "GuideRepairPilot",
                     "GuideSourcesPilot",
