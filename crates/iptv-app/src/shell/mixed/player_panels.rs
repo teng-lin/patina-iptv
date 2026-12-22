@@ -1,7 +1,9 @@
-//! NSH transport for a window's mounted player Info action panel.
+//! NSH transport for a window's mounted player Info action panel and status overlay.
 
 use crate::kit::facts::TouchHook;
+pub use crate::playback::player_panels::PlayerStatusFrame;
 use crate::playback::player_panels::pilot::{Model, PlayerPanelFrame, Projection};
+use crate::playback::player_panels::{StatusActionIdentity, StatusActionStamp, StatusModel};
 use nsh_core::prelude::*;
 
 use super::session::{Panel, Sessions, Stamp};
@@ -12,6 +14,13 @@ pub struct PlayerPanelCommand {
     pub mount: u32,
     pub version: u32,
     pub action: u32,
+}
+
+#[derive(JsObject)]
+pub struct PlayerStatusCommand {
+    pub surface: u32,
+    pub mount: u32,
+    pub version: u32,
 }
 
 impl Panel for Model {
@@ -40,6 +49,27 @@ impl Panel for Model {
     }
 }
 
+impl Panel for StatusModel {
+    type Projection = Option<StatusActionIdentity>;
+    type Frame = StatusActionStamp;
+
+    fn visible(self) -> bool {
+        StatusModel::action_visible(self)
+    }
+
+    fn project(self) -> Option<StatusActionIdentity> {
+        StatusModel::project_action(self)
+    }
+
+    fn frame(_projection: &Option<StatusActionIdentity>, stamp: Stamp) -> StatusActionStamp {
+        StatusActionStamp {
+            surface: stamp.surface,
+            mount: stamp.mount,
+            version: stamp.version,
+        }
+    }
+}
+
 pub(crate) fn actions(surface: usize, model: Model, touch: TouchHook) -> AnyElement {
     let native = move || model.native(touch);
     let Some(slot) = super::player_panel_slot(surface) else {
@@ -55,6 +85,15 @@ pub(crate) fn actions(surface: usize, model: Model, touch: TouchHook) -> AnyElem
     )
     .otherwise(native)
     .into_element()
+}
+
+pub(crate) fn bind_status(
+    surface: usize,
+    model: StatusModel,
+    touch: TouchHook,
+) -> Memo<StatusActionStamp> {
+    Sessions::bind(surface, model, Some(touch));
+    Sessions::<StatusModel>::frame(surface as u32)
 }
 
 #[module]
@@ -73,6 +112,248 @@ impl PlayerPanelsPilot {
             version: command.version,
         };
         Sessions::<Model>::send(stamp, |projection| projection.resolve(command.action))
+    }
+
+    pub fn send_status(command: PlayerStatusCommand, _cx: &mut ModuleCx) -> bool {
+        let stamp = Stamp {
+            surface: command.surface,
+            mount: command.mount,
+            version: command.version,
+        };
+        Sessions::<StatusModel>::send(stamp, |projection| {
+            projection.as_ref().and_then(StatusActionIdentity::resolve)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
+    use crate::playback::player_panels::mixed_status;
+    use crate::stores::fakes::panels::{FakePanelsPort, FakePanelsState, hooks as fake_hooks};
+    use crate::stores::panels::{MainHealthFact, PanelsStore};
+    use iptv_core::playback::ErrorKind;
+    use nsh_core::element::Root;
+    use std::rc::Rc;
+
+    fn send_status(stamp: StatusActionStamp) -> bool {
+        Sessions::<StatusModel>::send(
+            Stamp {
+                surface: stamp.surface,
+                mount: stamp.mount,
+                version: stamp.version,
+            },
+            |projection| projection.as_ref().and_then(StatusActionIdentity::resolve),
+        )
+    }
+
+    fn failed(kind: ErrorKind) -> MainHealthFact {
+        MainHealthFact::Failed {
+            kind,
+            detail: "no stream".into(),
+            attempts: 2,
+            retrying: false,
+            account_limit: None,
+            try_channel: None,
+            startup_channel: None,
+        }
+    }
+
+    #[component]
+    fn StatusOmissionAndGuardHarness() -> impl IntoElement {
+        let health = signal(failed(ErrorKind::Network));
+        let playing_kind = signal(crate::PlayingKind::Live { channel: 0 });
+        let cast_ended = signal(false);
+        let cast_inset = signal(48.0_f32);
+        let keys_shown = signal(true);
+        let overlay_open = signal(false);
+        let play_bar_captures = signal(false);
+        let game_check = signal(false);
+        let identity = signal(Some((1_u64, 1_u64)));
+        let retries = signal(0_u32);
+        let play_agains = signal(0_u32);
+        let mounted_tsx = signal(true);
+        let checked = signal(false);
+        let disposed_checked = signal(false);
+        let saved_stamp = signal(StatusActionStamp::default());
+
+        let mut hooks = fake_hooks();
+        hooks.playing_channel = Rc::new(|| Some(0));
+        hooks.playing_kind = Rc::new(move || playing_kind.get());
+        hooks.main_health_status = Rc::new(move || health.get());
+        hooks.keys_shown = Rc::new(move || keys_shown.get());
+        hooks.any_overlay_open = Rc::new(move || overlay_open.get());
+        hooks.play_bar_captures = Rc::new(move || play_bar_captures.get());
+        hooks.video_rect = Rc::new(|| (0.0, 0.0, 640.0, 360.0));
+        hooks.retry_playback = Rc::new(move || retries.update(|n| *n += 1));
+        hooks.toggle_pause = Rc::new(move || play_agains.update(|n| *n += 1));
+        let store = PanelsStore::new(
+            FakePanelsPort {
+                state: Rc::new(FakePanelsState::default()),
+            },
+            hooks,
+        );
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Keys)),
+        );
+        let touch = TouchHook::new(|| {});
+
+        // 1. Omitted renderer (`None`) on surface 0 renders native fallback.
+        let native_view = mixed_status(
+            None,
+            move |m| bind_status(0, m, touch),
+            store,
+            kit,
+            touch,
+            computed(move || identity.get()),
+            move || game_check.get(),
+            move || cast_ended.get(),
+            move || cast_inset.get(),
+        );
+
+        // 2. Mounted typed renderer on surface 1 (can be disposed via `mounted_tsx`).
+        let render_prop = Prop::new(Some(Renderer::new(|f: &PlayerStatusFrame| {
+            view()
+                .test_id("mounted-tsx-status")
+                .child(text(f.card_title.clone().unwrap_or_default()))
+                .into_element()
+        })));
+        let tsx_view = when(
+            move || mounted_tsx.get(),
+            move || {
+                mixed_status(
+                    Some(render_prop),
+                    move |m| bind_status(1, m, touch),
+                    store,
+                    kit,
+                    touch,
+                    computed(move || identity.get()),
+                    move || game_check.get(),
+                    move || cast_ended.get(),
+                    move || cast_inset.get(),
+                )
+            },
+        );
+
+        view()
+            .w(px(640.0))
+            .h(px(360.0))
+            .child(native_view)
+            .child(tsx_view)
+            .child(
+                view()
+                    .label("Run guard checks")
+                    .w(px(200.0))
+                    .h(px(36.0))
+                    .on_press(move || {
+                        let stamp = Sessions::<StatusModel>::frame(1);
+
+                        // (a) Visual-only repaints (cast_ended, cast_inset, keys_shown)
+                        //     must NOT bump action version or drop a valid retry click.
+                        let first = stamp.get_untracked();
+                        assert_ne!(first.mount, 0);
+                        cast_ended.set(true);
+                        cast_inset.set(72.0);
+                        keys_shown.set(false);
+                        assert_eq!(stamp.get_untracked(), first);
+                        assert!(send_status(first));
+                        assert_eq!(retries.get_untracked(), 1);
+
+                        // (b1) HttpsDowngrade escalation retires plain retry stamp.
+                        health.set(failed(ErrorKind::HttpsDowngrade));
+                        let downgrade = stamp.get_untracked();
+                        assert!(downgrade.version > first.version);
+                        assert!(!send_status(first));
+                        assert_eq!(retries.get_untracked(), 1);
+
+                        // (b2) Session/token replacement retires previous retry stamp.
+                        identity.set(Some((2, 2)));
+                        let retuned = stamp.get_untracked();
+                        assert!(retuned.version > downgrade.version);
+                        assert!(!send_status(downgrade));
+                        assert_eq!(retries.get_untracked(), 1);
+
+                        // (c) Failed -> Waiting -> Over (CatchUp has no action) -> Over (Vod calls PlayAgain).
+                        health.set(MainHealthFact::Waiting {
+                            reason: iptv_presentation::playback_health::Waiting::Loading,
+                            startup_channel: None,
+                        });
+                        assert_eq!(stamp.get_untracked().mount, 0);
+                        assert!(!send_status(retuned));
+
+                        playing_kind.set(crate::PlayingKind::CatchUp);
+                        health.set(MainHealthFact::Over);
+                        assert_eq!(stamp.get_untracked().mount, 0);
+                        assert!(!send_status(retuned));
+
+                        playing_kind.set(crate::PlayingKind::Vod);
+                        let over_vod = stamp.get_untracked();
+                        assert!(over_vod.version > retuned.version);
+                        assert!(!send_status(retuned));
+                        assert!(send_status(over_vod));
+                        assert_eq!(play_agains.get_untracked(), 1);
+                        assert_eq!(retries.get_untracked(), 1);
+
+                        // (d1) PlayBar / overlay cover blocks and retires pre-cover stamps across round-trip.
+                        play_bar_captures.set(true);
+                        assert_eq!(stamp.get_untracked().mount, 0);
+                        assert!(!send_status(over_vod));
+                        play_bar_captures.set(false);
+                        let uncovered = stamp.get_untracked();
+                        assert!(uncovered.version > over_vod.version);
+                        assert!(!send_status(over_vod));
+                        assert!(send_status(uncovered));
+                        assert_eq!(play_agains.get_untracked(), 2);
+
+                        overlay_open.set(true);
+                        assert_eq!(stamp.get_untracked().mount, 0);
+                        assert!(!send_status(uncovered));
+                        overlay_open.set(false);
+                        let after_overlay = stamp.get_untracked();
+                        assert!(after_overlay.version > uncovered.version);
+                        assert!(!send_status(uncovered));
+
+                        saved_stamp.set(after_overlay);
+                        mounted_tsx.set(false);
+                        checked.set(true);
+                    }),
+            )
+            .child(
+                view()
+                    .label("Check disposed")
+                    .w(px(200.0))
+                    .h(px(36.0))
+                    .on_press(move || {
+                        // (d2) After mounted TSX status disposes, late commands are rejected.
+                        assert!(!send_status(saved_stamp.get_untracked()));
+                        assert_eq!(play_agains.get_untracked(), 2);
+                        playing_kind.set(crate::PlayingKind::Live { channel: 0 });
+                        health.set(failed(ErrorKind::Network));
+                        disposed_checked.set(true);
+                    }),
+            )
+            .child(when(move || checked.get(), || text("guards-verified")))
+            .child(when(
+                move || disposed_checked.get(),
+                || text("disposal-verified"),
+            ))
+    }
+
+    #[test]
+    fn player_status_omission_stale_retry_covered_and_disposal_are_guarded() {
+        let mut config = nsh_engine::EngineConfig::new(Root::of::<StatusOmissionAndGuardHarness>());
+        config.viewport = nsh_core::Size::new(px(640.0), px(360.0));
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        app.wait_for("id:mounted-tsx-status").unwrap();
+        app.press("label:Run guard checks").unwrap();
+        app.wait_for("text:guards-verified").unwrap();
+        app.press("label:Check disposed").unwrap();
+        app.wait_for("text:disposal-verified").unwrap();
+        // Omitted renderer on surface 0 keeps native fallback controls live.
+        app.wait_for("id:cast-ended-status").unwrap();
+        app.wait_for("id:player-retry").unwrap();
     }
 }
 
