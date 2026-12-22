@@ -31,23 +31,48 @@ code = code
   .replace(/^export \{.*$/gm, "return { editorFor, VpnLinkSheet };");
 
 const handlers = new Map();
+const nodes = new Map();
+let nextNodeId = 1;
+let inserts = [];
 let effects = [];
 let cleanups = [];
 const rt = {
   target() {},
   setup() {},
-  element(tag) { return { tag, props: {} }; },
+  element(tag) { return { id: nextNodeId++, tag, props: {}, bound: {} }; },
   prop(node, k, v) {
     node.props[k] = v;
+    if (k === "testID" && typeof v === "string") {
+      nodes.set(v, node);
+    }
     if (k.startsWith("on") && typeof v === "function") {
       handlers.set((node.props.testID || node.tag) + ":" + k, v);
     }
   },
-  bindProp(node, k, fn) { rt.prop(node, k, fn()); },
+  bindProp(node, k, fn) {
+    node.bound[k] = fn;
+    rt.prop(node, k, fn());
+  },
   append(_p, c) { if (typeof c === "function") c(); },
-  insert(_p, c) { if (typeof c === "function") c(); },
+  insert(_p, c) {
+    if (typeof c === "function") {
+      inserts.push(c);
+      c();
+    }
+  },
   component(fn, props) { return fn(props || {}); },
 };
+function refreshBound() {
+  for (const node of nodes.values()) {
+    for (const [k, fn] of Object.entries(node.bound)) {
+      rt.prop(node, k, fn());
+    }
+  }
+}
+function rerunInserts() {
+  for (const fn of [...inserts]) fn();
+  refreshBound();
+}
 function signal(init) {
   let v = init;
   const fn = () => v;
@@ -121,8 +146,8 @@ for (const next of [
   effects.forEach((e) => e());
 }
 
-// 3. VpnLinkSheet: same-editor update preserves draft; retained callbacks across mount/subject/surface/cleanup send nothing.
-handlers.clear(); effects = []; cleanups = [];
+// 3. VpnLinkSheet: busy read-only + stable Cancel/Submit identity + retry; stale callbacks send nothing.
+handlers.clear(); nodes.clear(); inserts = []; effects = []; cleanups = [];
 const vpnSame = [];
 const vpnFrame = signal(makeFrame({ form: "vpn-link", surface: 0, mount: 3, version: 1, subject: "VPN Link", initial: "wg://init", commit: 30, dismiss: 31 }));
 const vpnApi = {
@@ -131,10 +156,58 @@ const vpnApi = {
   submit(c) { vpnSame.push({ kind: "submit", ...c }); },
 };
 VpnLinkSheet({ read: vpnFrame, api: vpnApi });
+const idleIds = {
+  input: nodes.get("vpn-link-input").id,
+  cancel: nodes.get("vpn-link-cancel").id,
+  submit: nodes.get("vpn-link-submit").id,
+};
+const idleState = {
+  readonly: Boolean(nodes.get("vpn-link-input").props.readonly),
+  submitDisabled: Boolean(nodes.get("vpn-link-submit").props.disabled),
+};
 handlers.get("vpn-link-input:onChange")({ value: "wg://typed" });
-// Same-editor revision update (e.g. busy -> error, version 1 -> 2)
-vpnFrame.set(makeFrame({ form: "vpn-link", surface: 0, mount: 3, version: 2, subject: "VPN Link", initial: "wg://init", message: "Bad link", commit: 32, dismiss: 33 }));
+
+// Transition idle -> busy (commit === 0, dismiss === 31).
+vpnFrame.set(makeFrame({ form: "vpn-link", surface: 0, mount: 3, version: 2, subject: "VPN Link", initial: "wg://init", message: "Checking link…", commit: 0, dismiss: 31 }));
+rerunInserts();
+const busyIds = {
+  input: nodes.get("vpn-link-input").id,
+  cancel: nodes.get("vpn-link-cancel").id,
+  submit: nodes.get("vpn-link-submit").id,
+};
+const busyState = {
+  readonly: Boolean(nodes.get("vpn-link-input").props.readonly),
+  submitDisabled: Boolean(nodes.get("vpn-link-submit").props.disabled),
+};
+// Editing and submitting while busy must be ignored; draft stays intact; Cancel stays active.
+handlers.get("vpn-link-input:onChange")({ value: "wg://edited-while-busy" });
 handlers.get("vpn-link-submit:onPress")();
+handlers.get("vpn-link-input:onSubmit")();
+refreshBound();
+const draftAfterBusyEdit = nodes.get("vpn-link-input").props.value;
+handlers.get("vpn-link-cancel:onPress")();
+
+// Transition busy -> error (commit === 32, version 3): input editable again, draft preserved, retry succeeds.
+vpnFrame.set(makeFrame({ form: "vpn-link", surface: 0, mount: 3, version: 3, subject: "VPN Link", initial: "wg://init", message: "Bad link", commit: 32, dismiss: 33 }));
+rerunInserts();
+const errorIds = {
+  input: nodes.get("vpn-link-input").id,
+  cancel: nodes.get("vpn-link-cancel").id,
+  submit: nodes.get("vpn-link-submit").id,
+};
+const errorState = {
+  readonly: Boolean(nodes.get("vpn-link-input").props.readonly),
+  submitDisabled: Boolean(nodes.get("vpn-link-submit").props.disabled),
+};
+handlers.get("vpn-link-submit:onPress")();
+handlers.get("vpn-link-input:onChange")({ value: "wg://retried" });
+handlers.get("vpn-link-input:onSubmit")();
+
+const vpnBusyCheck = {
+  idleIds, busyIds, errorIds,
+  idleState, busyState, errorState,
+  draftAfterBusyEdit,
+};
 
 const vpnStale = [];
 const staleVpnApi = {
@@ -142,7 +215,7 @@ const staleVpnApi = {
   send(c) { vpnStale.push({ kind: "send", ...c }); },
   submit(c) { vpnStale.push({ kind: "submit", ...c }); },
 };
-handlers.clear(); effects = []; cleanups = [];
+handlers.clear(); nodes.clear(); inserts = []; effects = []; cleanups = [];
 vpnFrame.set(makeFrame({ form: "vpn-link", surface: 0, mount: 3, version: 1, subject: "VPN Link", initial: "wg://old", commit: 30, dismiss: 31 }));
 VpnLinkSheet({ read: vpnFrame, api: staleVpnApi });
 handlers.get("vpn-link-input:onChange")({ value: "wg://stale" });
@@ -170,7 +243,7 @@ vpnChange({ value: "wg://after-cleanup" });
 vpnSubmitBtn();
 vpnEnter();
 
-console.log(JSON.stringify({ textSame, textStale, vpnSame, vpnStale }));
+console.log(JSON.stringify({ textSame, textStale, vpnSame, vpnBusyCheck, vpnStale }));
 """
 
 
@@ -211,9 +284,19 @@ class EditorCallbackTests(unittest.TestCase):
         self.assertEqual(
             res["vpnSame"],
             [
-                {"kind": "send", "surface": 0, "mount": 3, "version": 2, "action": 32, "input": "wg://typed"},
+                {"kind": "send", "surface": 0, "mount": 3, "version": 2, "action": 31, "input": ""},
+                {"kind": "send", "surface": 0, "mount": 3, "version": 3, "action": 32, "input": "wg://typed"},
+                {"kind": "submit", "surface": 0, "mount": 3, "version": 3, "action": 32, "input": "wg://retried"},
             ],
         )
+        # O1/O2: input is readonly while busy, draft is untouched, Cancel/Submit/Input keep stable node IDs, and retry works.
+        busy = res["vpnBusyCheck"]
+        self.assertEqual(busy["idleState"], {"readonly": False, "submitDisabled": False})
+        self.assertEqual(busy["busyState"], {"readonly": True, "submitDisabled": True})
+        self.assertEqual(busy["errorState"], {"readonly": False, "submitDisabled": False})
+        self.assertEqual(busy["draftAfterBusyEdit"], "wg://typed")
+        self.assertEqual(busy["idleIds"], busy["busyIds"])
+        self.assertEqual(busy["idleIds"], busy["errorIds"])
         # Negative controls: stale retained callbacks before/after cleanup send zero commands.
         self.assertEqual(res["textStale"], [])
         self.assertEqual(res["vpnStale"], [])
