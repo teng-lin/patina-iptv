@@ -73,7 +73,8 @@ DESKTOP_NAVIGATION_MARKERS = (
     "peerMenu", "peerPlaylistMenu", "peerDescription", "peerRail",
     "peerGuideHeader", "peerGuideRuler", "peerGuideEmpty", "peerFavorites",
     "peerOrganization", "peerChooserItems", "peerLeaveItems",
-    "leaveItems", "quitDialog", "recoveryDialog", "tsx-root",
+    "leaveItems", "quitDialog", "recoveryDialog", "updatesNotes",
+    "DialogPilot", "UpdatesPilot", "tsx-root",
 )
 MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS, **NAVIGATION_SLOTS}
 LIBRARY_VIEW_SLOTS = {slot: marker for slot, marker in LIBRARY_SLOTS.items() if slot not in LIBRARY_RENDERER_MARKERS}
@@ -100,9 +101,14 @@ STALE_RENDERER_PROPS = (
 )
 MOBILE_SLOT_BRIDGE_DEPS = (
     "/shell/mixed/backup.rs",
+    "/shell/mixed/chooser.rs",
+    "/shell/mixed/device_sync.rs",
+    "/shell/mixed/favorites.rs",
+    "/shell/mixed/guide_header.rs",
     "/shell/mixed/guide_inspect.rs",
     "/shell/mixed/guide_repair.rs",
     "/shell/mixed/guide_sources.rs",
+    "/shell/mixed/organization.rs",
     "/shell/mixed/playlists.rs",
     "/shell/mixed/wizard.rs",
     "/shell/mixed/custom_groups.rs",
