@@ -7,10 +7,10 @@ import { CustomGroups, customGroupsFrame } from "./CustomGroups";
 import { MenuBody } from "./Menu";
 import { Rail, railFrame } from "./Rail";
 import { guideInspectChrome } from "./GuideInspect";
-import { GuideRepair } from "./GuideRepair";
+import { guideRepairChrome } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { pickerChromeRenderers } from "./PickerChrome";
-import { PlaylistsHeader, PlaylistsModal } from "./Playlists";
+import { playlistsHeaderChrome, playlistsModalChrome } from "./Playlists";
 import { recordingsChrome } from "./Recordings";
 import { RemoteEditor } from "./RemoteEditor";
 import { Sports, sportsFrame } from "./Sports";
@@ -21,21 +21,19 @@ import { editorFor } from "./TextEditor";
 import { SettingsBridge, Settings, Pages } from "./Settings";
 
 const {
-  BackupPilot, GuideRepairPilot, GuideSourcesPilot, MenuPilot,
-  MixedRoot, PlaylistsPilot, RemoteEditorPilot, SearchPilot, WizardPilot,
+  BackupPilot, GuideSourcesPilot, MenuPilot,
+  MixedRoot, RemoteEditorPilot, SearchPilot, WizardPilot,
 } = nativeModule<typeof import("./native")>("patina/desktop");
 
 export async function mountMobileScreens() {
   const [
-    backup, guideRepair, guideSources, playlists, wizard,
+    backup, guideSources, wizard,
     sportsMain, mainSettings,
     customGroups, remoteEditor,
     rail, menu, playlistMenu,
   ] = await Promise.all([
     BackupPilot.frame(0),
-    GuideRepairPilot.frame(0),
     GuideSourcesPilot.frame(0),
-    PlaylistsPilot.frame(0),
     WizardPilot.frame(0),
     sportsFrame(0),
     SettingsBridge.frame(0),
@@ -65,11 +63,7 @@ export async function mountMobileScreens() {
           </View>
         }
         renderGuideInspect={guideInspectChrome}
-        guideRepair={
-          <View testID="tsx-guide-repair" style={{ width: "100%" }}>
-            {() => GuideRepair(guideRepair())}
-          </View>
-        }
+        renderGuideRepair={guideRepairChrome}
         guideSources={
           <View testID="tsx-guide-sources">{() => GuideSourcesHeader(guideSources())}</View>
         }
@@ -78,16 +72,8 @@ export async function mountMobileScreens() {
             {() => GuideSourcesModal(guideSources())}
           </View>
         }
-        playlists={
-          <View testID="tsx-playlists" style={{ width: "100%" }}>
-            {() => PlaylistsHeader(playlists())}
-          </View>
-        }
-        playlistsModal={
-          <View testID="tsx-playlists-modal" style={{ flex: 1, pointerEvents: "box-none" }}>
-            {() => PlaylistsModal(playlists())}
-          </View>
-        }
+        renderPlaylists={playlistsHeaderChrome}
+        renderPlaylistsModal={playlistsModalChrome}
         wizard={
           <View testID="tsx-wizard" style={{ flex: 1 }}>
             {() => Wizard(wizard())}

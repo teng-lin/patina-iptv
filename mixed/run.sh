@@ -35,6 +35,7 @@ settings=(
     cov_sources::manage_playlists_is_offered_for_hidden_sources_and_disappears_when_empty
     cov_sources::reusing_existing_guide_source_across_playlists_shares_download
     foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse
+    foundation_repair::playlists_and_guide_repair_composition_is_window_local_and_survives_surface_reuse
     cov_settings_wizard::the_wizard_and_the_choosers
     cov_settings_wizard::a_late_result_from_a_closed_wizard_cannot_complete_its_reopened_successor
     backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library
@@ -136,6 +137,7 @@ lab=(
     "${library[@]}"
     "$inspect"
     foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse
+    foundation_repair::playlists_and_guide_repair_composition_is_window_local_and_survives_surface_reuse
 )
 mobile_shared=("${library[@]}" search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer)
 navigation=tablet_journey::tablet_welcome_rail_and_menu_route_through_the_primary_surface

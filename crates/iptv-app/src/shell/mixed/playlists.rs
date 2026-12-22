@@ -1,11 +1,12 @@
 //! NSH transport for the Playlists mixed-pilot header and main action group.
 //!
-//! One slot on the main surface, one mount lease per opening. Commands are
-//! resolved strictly against the `(surface, mount, version)` projection that
-//! emitted them and are rejected when a sheet, editor, or covering overlay is up.
+//! One mount lease per opening. Commands are resolved strictly against the
+//! `(surface, mount, version)` projection that emitted them and are rejected
+//! when a sheet, editor, or covering overlay is up.
 
 use crate::kit::facts::TouchHook;
-use crate::library_ui::playlists_view::model::{Model, PlaylistsFrame as Frame, Projection};
+pub(crate) use crate::library_ui::playlists_view::model::PlaylistsFrame as Frame;
+use crate::library_ui::playlists_view::model::{Model, Projection};
 use nsh_core::prelude::*;
 
 use super::session::{Panel, Sessions, Stamp};
@@ -37,8 +38,9 @@ impl Panel for Model {
     }
 }
 
-pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) {
+pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) -> Memo<Frame> {
     Sessions::bind(surface, model, Some(touch));
+    Sessions::<Model>::frame(surface as u32)
 }
 
 fn dispatch(command: PlaylistsCommand) {
@@ -63,9 +65,6 @@ pub struct PlaylistsPilot;
 
 #[module]
 impl PlaylistsPilot {
-    pub fn frame(surface: u32, _cx: &mut ModuleCx) -> Memo<Frame> {
-        Sessions::<Model>::frame(surface)
-    }
     pub fn send(command: PlaylistsCommand, _cx: &mut ModuleCx) {
         dispatch(command);
     }
@@ -882,5 +881,129 @@ mod tests {
             }
             owner.dispose();
         }
+    }
+
+    #[test]
+    fn peer_surfaces_isolate_same_source_reopen_and_reject_cross_surface_commands() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let make_window = |surface: usize| {
+            let state = Rc::new(FakePlaylistsState::default());
+            *state.playlists.borrow_mut() = vec![sample_playlist(1, "Synthetic one")];
+            let touches = Rc::new(Cell::new(0usize));
+            let touches_hook = Rc::clone(&touches);
+            let state_for_root = Rc::clone(&state);
+            let (owner, store) = create_root(move || {
+                let store = PlaylistsStore::new(
+                    FakePlaylistsPort {
+                        state: state_for_root,
+                    },
+                    ReadyTasks,
+                    NoKeyboard,
+                    PlaylistsHooks {
+                        request_settings_access: Rc::new(|done| done()),
+                        settings_guarded: Rc::new(|done| done()),
+                        picks_files: Rc::new(|| true),
+                        wizard_is_open: Rc::new(|| false),
+                        open_add_wizard: Rc::new(|| {}),
+                        open_custom_groups: Rc::new(|_| {}),
+                        open_epg_sources: Rc::new(|_| {}),
+                        open_organization: Rc::new(|_| {}),
+                        open_playlist_order: Rc::new(|_| {}),
+                        return_to_browse: Rc::new(|| {}),
+                    },
+                );
+                let kit = Kit::new(
+                    ThemeFacts::new(signal(crate::theme::Theme::default())),
+                    InputFacts::new(signal(crate::Input::Pointer)),
+                );
+                let _frame = bind(
+                    surface,
+                    Model::mount(store, kit, || false),
+                    TouchHook::new(move || touches_hook.set(touches_hook.get() + 1)),
+                );
+                store
+            });
+            store.sync_library(LibrarySync {
+                shown: Some(SourceId(1)),
+                all: false,
+                activity: BTreeMap::new(),
+            });
+            store.open();
+            store.tap(Item::Playlist(SourceId(1)));
+            (owner, store, touches)
+        };
+
+        let (main_owner, _main_store, main_touches) = make_window(0);
+        let (peer_old_owner, _peer_old_store, peer_old_touches) = make_window(2);
+
+        let main_frame = current_frame(0);
+        let peer_old_frame = current_frame(2);
+        assert!(main_frame.open && peer_old_frame.open);
+        assert_eq!(main_frame.surface, 0);
+        assert_eq!(peer_old_frame.surface, 2);
+        assert_ne!(main_frame.mount, peer_old_frame.mount);
+
+        // Reopen peer surface 2 on the same SourceId(1) before disposing the old owner.
+        let (peer_new_owner, _peer_new_store, peer_new_touches) = make_window(2);
+        let peer_new_frame = current_frame(2);
+        assert!(peer_new_frame.mount > peer_old_frame.mount);
+
+        let delete_action = |f: &Frame| {
+            f.sheet_actions
+                .iter()
+                .find(|a| a.title == "Delete")
+                .expect("Delete action")
+                .action
+        };
+
+        // Stale peer 2 mount and cross-surface (0 using peer 2 mount) are both rejected.
+        dispatch(PlaylistsCommand {
+            surface: peer_old_frame.surface,
+            mount: peer_old_frame.mount,
+            version: peer_old_frame.version,
+            action: delete_action(&peer_old_frame),
+        });
+        dispatch(PlaylistsCommand {
+            surface: 0,
+            mount: peer_new_frame.mount,
+            version: peer_new_frame.version,
+            action: delete_action(&peer_new_frame),
+        });
+        assert_eq!(main_touches.get(), 0);
+        assert_eq!(peer_old_touches.get(), 0);
+        assert_eq!(peer_new_touches.get(), 0);
+
+        // Late cleanup of the retired peer 2 owner must not disturb the successor or main.
+        peer_old_owner.dispose();
+        assert!(current_frame(2).open);
+        assert_eq!(current_frame(2).mount, peer_new_frame.mount);
+        assert!(current_frame(0).open);
+        assert_eq!(current_frame(0).mount, main_frame.mount);
+
+        // Fresh commands on peer 2 and main succeed independently without cross-routing.
+        dispatch(PlaylistsCommand {
+            surface: peer_new_frame.surface,
+            mount: peer_new_frame.mount,
+            version: peer_new_frame.version,
+            action: delete_action(&peer_new_frame),
+        });
+        assert_eq!(peer_new_touches.get(), 1);
+        assert_eq!(main_touches.get(), 0);
+        assert_eq!(current_frame(2).sheet_kind, "confirm");
+        assert_eq!(current_frame(0).sheet_kind, "actions");
+
+        dispatch(PlaylistsCommand {
+            surface: main_frame.surface,
+            mount: main_frame.mount,
+            version: main_frame.version,
+            action: delete_action(&main_frame),
+        });
+        assert_eq!(main_touches.get(), 1);
+        assert_eq!(current_frame(0).sheet_kind, "confirm");
+
+        peer_new_owner.dispose();
+        main_owner.dispose();
     }
 }

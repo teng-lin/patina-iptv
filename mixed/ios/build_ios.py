@@ -42,6 +42,7 @@ SCREENS_MARKERS = (
     "renderGuideInspect",
     "renderSearchTitle", "renderSearchControls", "renderSearchHint",
     "renderSearchHistory", "renderSearchResults",
+    "renderGuideRepair", "renderPlaylists", "renderPlaylistsModal",
     *EDITOR_RENDERER_PROPS,
 )
 DESKTOP_MARKERS = ("nsh/desktop", "peerSettings", "peerRecordings", "peerSearch", "NativeGuideGrid",

@@ -946,9 +946,9 @@ export interface MixedRootProps extends ComponentHostProps {
   peerChooserItems3?: JSX.Element;
   peerLeaveItems3?: JSX.Element;
   updatesNotes?: JSX.Element;
-  guideRepair?: JSX.Element;
-  playlists?: JSX.Element;
-  playlistsModal?: JSX.Element;
+  renderGuideRepair?: (value: GuideRepairFrame) => JSX.Element;
+  renderPlaylists?: (value: PlaylistsFrame) => JSX.Element;
+  renderPlaylistsModal?: (value: PlaylistsFrame) => JSX.Element;
   remoteEditor?: JSX.Element;
   wizard?: JSX.Element;
   quitDialog?: JSX.Element;
@@ -1049,7 +1049,6 @@ export interface GuideInspectPilotModule {
 export declare const GuideInspectPilot: GuideInspectPilotModule;
 
 export interface GuideRepairPilotModule {
-  frame(surface: number): Promise<Accessor<GuideRepairFrame>>;
   send(command: GuideRepairCommand): void;
 }
 
@@ -1089,7 +1088,6 @@ export interface PickerChromeModule {
 export declare const PickerChrome: PickerChromeModule;
 
 export interface PlaylistsPilotModule {
-  frame(surface: number): Promise<Accessor<PlaylistsFrame>>;
   send(command: PlaylistsCommand): void;
 }
 

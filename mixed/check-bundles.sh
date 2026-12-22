@@ -155,10 +155,10 @@ while IFS='|' read -r slot workflow selector; do
     done
 done <<'LIBRARY_SLOTS'
 backup|backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library|id:tsx-backup >> id:restore-review >> id:backup-schedule
-playlists|desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet|id:tsx-playlists >> id:playlists-pilot-header
-playlistsModal|desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet|id:tsx-playlists >> id:playlists-pilot-header
+renderPlaylists|desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet|id:tsx-playlists >> id:playlists-pilot-header
+renderPlaylistsModal|desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet|id:tsx-playlists >> id:playlists-pilot-header
 wizard|desktop_workflows::wizard_entry_add_back_and_cancellation|id:tsx-wizard >> id:wizard-welcome
-guideRepair|foundation_repair::inspected_candidate_applies_verifies_and_undoes_during_uninterrupted_viewer_playback|id:guide-repair-screen >> id:tsx-guide-repair >> id:guide-repair-pilot-panel
+renderGuideRepair|foundation_repair::inspected_candidate_applies_verifies_and_undoes_during_uninterrupted_viewer_playback|id:guide-repair-screen >> id:tsx-guide-repair >> id:guide-repair-pilot-panel
 renderGuideInspect|foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount|id:guide-inspection-screen >> id:tsx-guide-inspect >> id:guide-inspect-title
 guideSources|foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal|id:app-ui >> id:guide-sources-screen >> id:tsx-guide-sources >> id:guide-sources-title
 guideSourcesModal|foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal|id:app-ui >> id:guide-sources-screen >> id:tsx-guide-sources >> id:guide-sources-title
@@ -166,7 +166,7 @@ LIBRARY_SLOTS
 
 # The mobile entry is also valid with its optional library slots omitted.
 # Run the same journeys with the native control assertions enabled.
-sed -E '/^[[:space:]]*(backup|guideRepair|guideSources|guideSourcesModal|playlists|playlistsModal|wizard)=\{$/,/^[[:space:]]*\}$/d; /renderGuideInspect=/d' \
+sed -E '/^[[:space:]]*(backup|guideSources|guideSourcesModal|wizard)=\{$/,/^[[:space:]]*\}$/d; /render(GuideInspect|GuideRepair|Playlists|PlaylistsModal)=/d' \
     mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
 "$cli" build "$library_dir/ios/Screens.tsx" -o "$library_dir/native-library"
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$library_dir/native-library/bundle.js" \

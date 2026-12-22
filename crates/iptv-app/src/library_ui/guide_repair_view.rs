@@ -557,24 +557,34 @@ fn virtualized_rows(
 }
 
 #[cfg(feature = "mixed-screens")]
+pub(crate) type GuideRepairRenderer = Prop<Option<Renderer<model::GuideRepairFrame>>>;
+
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
-    slot: Option<Prop<Option<Slot>>>,
-    bind: impl Fn(model::Model) + Copy + 'static,
+    render: Option<GuideRepairRenderer>,
+    bind: impl Fn(model::Model) -> Memo<model::GuideRepairFrame> + Copy + 'static,
     covered: impl Fn() -> bool + Copy + 'static,
     store: GuideRepairStore,
     kit: Kit,
     touch: TouchHook,
 ) -> impl IntoElement {
-    if let Some(slot) = slot {
+    if let Some(render) = render {
         let size = Scale::new();
         return when(
-            move || slot.get().is_some() && store.is_open(),
+            move || render.get().is_some() && store.is_open(),
             move || {
-                bind(model::Model::mount(store, kit, covered));
+                let frame = bind(model::Model::mount(store, kit, covered));
                 ui_kit::screen_kit(kit, size)
                     .test_id("guide-repair-screen")
                     .accessibility_elements_hidden(covered)
-                    .child(slot.place(|s| s.w(percentage(1.0))))
+                    .child(dynamic(move || {
+                        let render = render.get()?;
+                        let frame = frame.get();
+                        frame.open.then(|| {
+                            let key = format!("guide-repair:{}:{}", frame.surface, frame.mount);
+                            render.render(key, frame).w(percentage(1.0))
+                        })
+                    }))
                     .child(feeds(store, size))
                     .child(indirect(store, size))
                     .child(virtualized_rows(store, kit, touch, size))
@@ -1195,7 +1205,14 @@ mod tests {
             InputFacts::new(signal(crate::Input::Keys)),
         );
         let touch = TouchHook::new(|| {});
-        mixed_layer(None, |_| {}, || false, store, kit, touch)
+        mixed_layer(
+            None,
+            |_| computed(super::model::GuideRepairFrame::default),
+            || false,
+            store,
+            kit,
+            touch,
+        )
     }
 
     /// When no TSX slot is provided (e.g. mixed/App.tsx Settings-only build),

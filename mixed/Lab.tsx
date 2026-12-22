@@ -4,11 +4,11 @@ import { Backup } from "./Backup";
 import { CustomGroups, customGroupsFrame } from "./CustomGroups";
 import { DeviceSync } from "./DeviceSync";
 import { guideInspectChrome } from "./GuideInspect";
-import { GuideRepair } from "./GuideRepair";
+import { guideRepairChrome } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { DescriptionBody, MenuBody } from "./Menu";
 import { pickerChromeRenderers } from "./PickerChrome";
-import { PlaylistsHeader, PlaylistsModal } from "./Playlists";
+import { playlistsHeaderChrome, playlistsModalChrome } from "./Playlists";
 import { guideHeaderChrome } from "./GuideHeader";
 import { recordingsChrome } from "./Recordings";
 import { Rail, railFrame } from "./Rail";
@@ -33,11 +33,9 @@ const {
   DialogPilot,
   FavoritesPilot,
   GuideHeaderPilot,
-  GuideRepairPilot,
   GuideSourcesPilot,
   MenuPilot,
   OrganizationPilot,
-  PlaylistsPilot,
   RemoteEditorPilot,
   SearchPilot,
   UpdatesPilot,
@@ -49,8 +47,6 @@ const customGroups = await customGroupsFrame();
 const [
   backupMain,
   deviceSyncMain,
-  mainGuideRepair,
-  mainPlaylists,
   remoteEditor,
   wizardMain,
   favoritesMain, favoritesPeer, favoritesPeer2, favoritesPeer3,
@@ -92,8 +88,6 @@ const [
 ] = await Promise.all([
   BackupPilot.frame(0),
   DeviceSyncPilot.frame(0),
-  GuideRepairPilot.frame(0),
-  PlaylistsPilot.frame(0),
   RemoteEditorPilot.frame(),
   WizardPilot.frame(0),
   FavoritesPilot.frame(0), FavoritesPilot.frame(1),
@@ -161,9 +155,9 @@ mount(() => {
         backup={<View testID="tsx-backup" style={{ flex: 1 }}>{() => Backup(backupMain())}</View>}
         customGroups={<View>{() => CustomGroups(customGroups())}</View>}
         deviceSync={<View testID="tsx-device-sync" style={{ flex: 1 }}>{() => DeviceSync(deviceSyncMain())}</View>}
-        guideRepair={<View testID="tsx-guide-repair" style={{ width: "100%" }}>{() => GuideRepair(mainGuideRepair())}</View>}
-        playlists={<View testID="tsx-playlists" style={{ width: "100%" }}>{() => PlaylistsHeader(mainPlaylists())}</View>}
-        playlistsModal={<View testID="tsx-playlists-modal" style={{ flex: 1, pointerEvents: "box-none" }}>{() => PlaylistsModal(mainPlaylists())}</View>}
+        renderGuideRepair={guideRepairChrome}
+        renderPlaylists={playlistsHeaderChrome}
+        renderPlaylistsModal={playlistsModalChrome}
         wizard={<View testID="tsx-wizard" style={{ flex: 1 }}>{() => Wizard(wizardMain())}</View>}
         renderGuideAssignTitle={guidePicker.title}
         renderGuideAssignActions={guidePicker.actions}

@@ -129,6 +129,7 @@ class ArtifactIdentity(unittest.TestCase):
             '"tsx-search-title"; "tsx-search-results"; "tsx-sports"; "tsx-recordings"; '
             "renderSearchTitle; renderSearchControls; renderSearchHint; "
             "renderSearchHistory; renderSearchResults; "
+            "renderGuideRepair; renderPlaylists; renderPlaylistsModal; "
             "renderGuideAssignTitle; renderGuideAssignActions; "
             "renderChannelPickerTitle; renderChannelPickerActions; "
             + "; ".join((*MOBILE_PILOTS, *(f"`{id_}`" for id_ in MOBILE_SLOTS.values())))

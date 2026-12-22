@@ -179,11 +179,11 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub updates_notes: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
-    pub guide_repair: Prop<Option<Slot>>,
+    pub render_guide_repair: Prop<Option<Renderer<guide_repair::Frame>>>,
     #[cfg(feature = "mixed-screens")]
-    pub playlists: Prop<Option<Slot>>,
+    pub render_playlists: Prop<Option<Renderer<playlists::Frame>>>,
     #[cfg(feature = "mixed-screens")]
-    pub playlists_modal: Prop<Option<Slot>>,
+    pub render_playlists_modal: Prop<Option<Renderer<playlists::Frame>>>,
     #[cfg(feature = "mixed-screens")]
     pub remote_editor: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -573,15 +573,15 @@ pub(crate) fn device_sync_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     primary_slot(surface, |p| p.device_sync)
 }
 #[cfg(feature = "mixed-screens")]
-pub(crate) type PlaylistsSlots = (Prop<Option<Slot>>, Prop<Option<Slot>>);
-#[cfg(feature = "mixed-screens")]
 pub(crate) use playlists::bind as bind_playlists;
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn playlists_slots(surface: usize) -> Option<PlaylistsSlots> {
-    Some((
-        primary_slot(surface, |p| p.playlists)?,
-        primary_slot(surface, |p| p.playlists_modal)?,
-    ))
+pub(crate) fn playlists_renderers() -> Option<crate::library_ui::playlists_view::PlaylistsRenderers>
+{
+    global::<Option<MixedRootProps>>().with_untracked(|config| {
+        config
+            .as_ref()
+            .map(|props| (props.render_playlists, props.render_playlists_modal))
+    })
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) use guide_inspect::bind as bind_guide_inspect;
@@ -594,8 +594,10 @@ pub(crate) fn guide_inspect_renderer()
 #[cfg(feature = "mixed-screens")]
 pub(crate) use guide_repair::bind as bind_guide_repair;
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn guide_repair_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
-    primary_slot(surface, |p| p.guide_repair)
+pub(crate) fn guide_repair_renderer()
+-> Option<crate::library_ui::guide_repair_view::GuideRepairRenderer> {
+    global::<Option<MixedRootProps>>()
+        .with_untracked(|config| config.as_ref().map(|props| props.render_guide_repair))
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) type GuideSourcesSlots = (Prop<Option<Slot>>, Prop<Option<Slot>>);

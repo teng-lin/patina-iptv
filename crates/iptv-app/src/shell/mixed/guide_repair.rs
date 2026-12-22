@@ -1,13 +1,14 @@
 //! NSH transport for the Guide Repair `mixed-screens` panel and nonvirtualized
 //! mapping actions.
 //!
-//! One slot on the main surface, one mount lease per opening. Commands resolve
-//! strictly against the `(surface, mount, version)` projection that emitted
-//! them and reject stale candidate actions when guide sources refresh or when
-//! another modal covers Guide Repair.
+//! One mount lease per opening. Commands resolve strictly against the
+//! `(surface, mount, version)` projection that emitted them and reject stale
+//! candidate actions when guide sources refresh or when another modal covers
+//! Guide Repair.
 
 use crate::kit::facts::TouchHook;
-use crate::library_ui::guide_repair_view::model::{GuideRepairFrame as Frame, Model, Projection};
+pub(crate) use crate::library_ui::guide_repair_view::model::GuideRepairFrame as Frame;
+use crate::library_ui::guide_repair_view::model::{Model, Projection};
 use nsh_core::prelude::*;
 
 use super::session::{Panel, Sessions, Stamp};
@@ -39,8 +40,9 @@ impl Panel for Model {
     }
 }
 
-pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) {
+pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) -> Memo<Frame> {
     Sessions::bind(surface, model, Some(touch));
+    Sessions::<Model>::frame(surface as u32)
 }
 
 fn dispatch(command: GuideRepairCommand) {
@@ -65,9 +67,6 @@ pub struct GuideRepairPilot;
 
 #[module]
 impl GuideRepairPilot {
-    pub fn frame(surface: u32, _cx: &mut ModuleCx) -> Memo<Frame> {
-        Sessions::<Model>::frame(surface)
-    }
     pub fn send(command: GuideRepairCommand, _cx: &mut ModuleCx) {
         dispatch(command);
     }
@@ -612,5 +611,129 @@ mod tests {
     #[test]
     fn guide_repair_pilot_rejects_replayed_next_indirect_page() {
         check_replayed_next_page(true);
+    }
+
+    #[test]
+    fn peer_surfaces_isolate_same_source_reopen_and_reject_cross_surface_commands() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let make_window = |surface: usize| {
+            let state = Rc::new(FakeGuideRepairState::default());
+            *state.channel.borrow_mut() = Some(channel_info("ch-1", "Generated News"));
+            *state.preview.borrow_mut() = Some(Ok(sample_preview("plan-v1", [1; 32])));
+            let touches = Rc::new(Cell::new(0usize));
+            let touches_hook = Rc::clone(&touches);
+            let state_for_root = Rc::clone(&state);
+            let (owner, store) = create_root(move || {
+                let store = GuideRepairStore::new(
+                    FakeGuideRepairPort {
+                        state: state_for_root,
+                    },
+                    ReadyTasks,
+                    Quiet,
+                    GuideRepairHooks {
+                        protected_settings_if: Rc::new(|_, then| then()),
+                        dismiss_inspection_input: Rc::new(|| {}),
+                        inspection_cancel_token: Rc::new(|| None),
+                    },
+                );
+                let kit = Kit::new(
+                    ThemeFacts::new(signal(crate::theme::Theme::default())),
+                    InputFacts::new(signal(crate::Input::Pointer)),
+                );
+                let _frame = bind(
+                    surface,
+                    Model::mount(store, kit, || false),
+                    TouchHook::new(move || touches_hook.set(touches_hook.get() + 1)),
+                );
+                store
+            });
+            store.add(channel_key("ch-1"), configured("news.epg"), WINDOW);
+            state.calls.borrow_mut().clear();
+            (owner, store, state, touches)
+        };
+
+        let (main_owner, _main_store, main_state, main_touches) = make_window(0);
+        let (peer_old_owner, _peer_old_store, peer_old_state, peer_old_touches) = make_window(2);
+
+        let main_frame = current_frame(0);
+        let peer_old_frame = current_frame(2);
+        assert!(main_frame.open && peer_old_frame.open);
+        assert_eq!(main_frame.surface, 0);
+        assert_eq!(peer_old_frame.surface, 2);
+        assert_ne!(main_frame.mount, peer_old_frame.mount);
+
+        // Reopen peer surface 2 on the same SourceId(1) before disposing the old owner.
+        let (peer_new_owner, _peer_new_store, peer_new_state, peer_new_touches) = make_window(2);
+        let peer_new_frame = current_frame(2);
+        assert!(peer_new_frame.mount > peer_old_frame.mount);
+
+        let preview_action = |f: &Frame| {
+            f.actions
+                .iter()
+                .find(|a| a.id == "guide-repair-action-preview")
+                .expect("Preview action")
+                .action
+        };
+        let preview_calls = |s: &Rc<FakeGuideRepairState>| {
+            s.calls
+                .borrow()
+                .iter()
+                .filter(|c| c.starts_with("preview"))
+                .count()
+        };
+
+        // Stale peer 2 mount and cross-surface (0 using peer 2 mount) are both rejected.
+        dispatch(GuideRepairCommand {
+            surface: peer_old_frame.surface,
+            mount: peer_old_frame.mount,
+            version: peer_old_frame.version,
+            action: preview_action(&peer_old_frame),
+        });
+        dispatch(GuideRepairCommand {
+            surface: 0,
+            mount: peer_new_frame.mount,
+            version: peer_new_frame.version,
+            action: preview_action(&peer_new_frame),
+        });
+        assert_eq!(preview_calls(&main_state), 0);
+        assert_eq!(preview_calls(&peer_old_state), 0);
+        assert_eq!(preview_calls(&peer_new_state), 0);
+        assert_eq!(main_touches.get(), 0);
+        assert_eq!(peer_old_touches.get(), 0);
+        assert_eq!(peer_new_touches.get(), 0);
+
+        // Late cleanup of the retired peer 2 owner must not disturb the successor or main.
+        peer_old_owner.dispose();
+        assert!(current_frame(2).open);
+        assert_eq!(current_frame(2).mount, peer_new_frame.mount);
+        assert!(current_frame(0).open);
+        assert_eq!(current_frame(0).mount, main_frame.mount);
+
+        // Fresh Preview on peer 2 routes only to peer 2; main stays untouched.
+        dispatch(GuideRepairCommand {
+            surface: peer_new_frame.surface,
+            mount: peer_new_frame.mount,
+            version: peer_new_frame.version,
+            action: preview_action(&peer_new_frame),
+        });
+        assert_eq!(preview_calls(&peer_new_state), 1);
+        assert_eq!(preview_calls(&main_state), 0);
+        assert_eq!(peer_new_touches.get(), 1);
+        assert_eq!(main_touches.get(), 0);
+
+        // Fresh Preview on main routes only to main.
+        dispatch(GuideRepairCommand {
+            surface: main_frame.surface,
+            mount: main_frame.mount,
+            version: main_frame.version,
+            action: preview_action(&main_frame),
+        });
+        assert_eq!(preview_calls(&main_state), 1);
+        assert_eq!(main_touches.get(), 1);
+
+        peer_new_owner.dispose();
+        main_owner.dispose();
     }
 }

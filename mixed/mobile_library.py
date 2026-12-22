@@ -12,14 +12,19 @@ LIBRARY_PILOTS = (
 LIBRARY_SLOTS = {
     "backup": "tsx-backup",
     "renderGuideInspect": "tsx-guide-inspect",
-    "guideRepair": "tsx-guide-repair",
+    "renderGuideRepair": "tsx-guide-repair",
     "guideSources": "tsx-guide-sources",
     "guideSourcesModal": "tsx-guide-sources-modal",
-    "playlists": "tsx-playlists",
-    "playlistsModal": "tsx-playlists-modal",
+    "renderPlaylists": "tsx-playlists",
+    "renderPlaylistsModal": "tsx-playlists-modal",
     "wizard": "tsx-wizard",
 }
-LIBRARY_RENDERER_MARKERS = ("renderGuideInspect",)
+LIBRARY_RENDERER_MARKERS = (
+    "renderGuideInspect",
+    "renderGuideRepair",
+    "renderPlaylists",
+    "renderPlaylistsModal",
+)
 LIBRARY_MARKERS = (*LIBRARY_PILOTS, *LIBRARY_RENDERER_MARKERS, *LIBRARY_SLOTS.values())
 LIBRARY_PEER_MARKERS = ("peerGuideInspect", "peerGuideSources")
 
@@ -56,13 +61,24 @@ DESKTOP_NAVIGATION_MARKERS = (
     "leaveItems", "quitDialog", "recoveryDialog", "tsx-root",
 )
 MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS, **NAVIGATION_SLOTS}
-LIBRARY_VIEW_SLOTS = {slot: marker for slot, marker in LIBRARY_SLOTS.items() if slot != "renderGuideInspect"}
+LIBRARY_VIEW_SLOTS = {
+    slot: marker for slot, marker in LIBRARY_SLOTS.items()
+    if slot not in LIBRARY_RENDERER_MARKERS
+}
 MOBILE_VIEW_SLOTS = {
     slot: marker for slot, marker in MOBILE_SLOTS.items()
-    if slot != "renderGuideInspect" and slot not in EDITOR_RENDERER_PROPS
+    if slot not in LIBRARY_RENDERER_MARKERS and slot not in EDITOR_RENDERER_PROPS
 }
-LIBRARY_RENDERER_PROP = "renderGuideInspect={guideInspectChrome}"
-LIBRARY_FRAME_PILOTS = tuple(pilot for pilot in LIBRARY_PILOTS if pilot != "GuideInspectPilot")
+LIBRARY_RENDERER_PROPS = (
+    "renderGuideInspect={guideInspectChrome}",
+    "renderGuideRepair={guideRepairChrome}",
+    "renderPlaylists={playlistsHeaderChrome}",
+    "renderPlaylistsModal={playlistsModalChrome}",
+)
+LIBRARY_FRAME_PILOTS = tuple(
+    pilot for pilot in LIBRARY_PILOTS
+    if pilot not in ("GuideInspectPilot", "GuideRepairPilot", "PlaylistsPilot")
+)
 MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS, *NAVIGATION_PILOTS)
 MOBILE_MARKERS = (*MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS, *MOBILE_SLOTS.values())
 # JSX prop keys that survive minification; deleted slot props must never reappear.
@@ -70,6 +86,9 @@ MOBILE_MARKERS = (*MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS, *MOBILE_SLOTS.value
 # under --release and are enforced on TSX source instead.
 STALE_RENDERER_PROPS = (
     "guideInspect",
+    "guideRepair",
+    "playlists",
+    "playlistsModal",
     "searchTitle",
     "searchControls",
     "searchHint",
@@ -109,6 +128,6 @@ def slot_bundle_problems(source, *, screens):
     problems.extend(
         f"stale renderer prop {prop}"
         for prop in STALE_RENDERER_PROPS
-        if re.search(rf"\b{re.escape(prop)}\b", source)
+        if re.search(rf"(?<![-\w]){re.escape(prop)}(?![-\w])", source)
     )
     return problems
