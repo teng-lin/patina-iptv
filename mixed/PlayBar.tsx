@@ -1,5 +1,5 @@
 import { Image, Text, View, nativeModule } from "nsh";
-import type { PlayBarFrame, PlayBarGroup, PlayBarItem } from "./native";
+import type { PlayBarHeaderFrame, PlayBarFrame, PlayBarGroup, PlayBarItem } from "./native";
 
 const { PlayBarPilot, NativePlayBarVolume } =
   nativeModule<typeof import("./native")>("patina/desktop");
@@ -42,4 +42,35 @@ export function PlayBar(panel: PlayBarFrame) {
     {group(transport)}
     {side(program, view, panel.trailingWidth, true)}
   </View>;
+}
+
+export function playBarHeader(header: PlayBarHeaderFrame) {
+  const detail = { fontSize: header.detailSize, color: header.secondaryColor, numberOfLines: 1 };
+  const badge = (label: string | null | undefined, background: string) => label ? (
+    <Text style={{ flexShrink: 0, paddingHorizontal: 5, paddingVertical: 1, borderRadius: 6,
+      fontSize: header.badgeSize, fontWeight: "700", color: "#FFFFFF", backgroundColor: background }}>
+      {label}
+    </Text>
+  ) : null;
+  return (
+    <View testID="tsx-play-bar-header" style={{ flexDirection: "row", alignItems: "center",
+      gap: 8, paddingHorizontal: 4, paddingVertical: 1 }}>
+      <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
+        {header.channel ? <Text testID="bar-channel-name"
+          style={{ ...detail, flexShrink: 2, minWidth: 0, maxWidth: "35%" }}>{header.channel}</Text> : null}
+        {header.separator ? <Text style={{ ...detail, flexShrink: 0 }}>·</Text> : null}
+        <Text testID="bar-title" accessibilityLabel={header.title}
+          style={{ minWidth: 0, flexShrink: 1, fontFamily: "Roboto, sans-serif",
+            numberOfLines: 1, fontSize: header.titleSize, fontWeight: "700", color: "#FFFFFF" }}>
+          {header.title}
+        </Text>
+        {badge(header.status, header.statusBackground)}
+        {badge(header.pausedVerification, header.badgeBackground)}
+        {badge(header.resolution, header.badgeBackground)}
+        {header.fps ? <Text style={{ flexShrink: 0, fontSize: header.badgeSize, color: header.secondaryColor }}>{header.fps}</Text> : null}
+      </View>
+      {header.next ? <Text testID="bar-next" role="text"
+        style={{ ...detail, flexShrink: 1, minWidth: 0, maxWidth: "28%", textAlign: "right" }}>{header.next}</Text> : null}
+    </View>
+  );
 }

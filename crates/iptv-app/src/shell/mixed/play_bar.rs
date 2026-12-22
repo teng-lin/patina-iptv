@@ -85,6 +85,7 @@ impl PlayBarPilot {
 mod tests {
     use super::*;
     use crate::kit::facts::{InputFacts, Kit, ThemeFacts, TouchHook};
+    use crate::playback::play_bar::info::Header;
     use crate::stores::{
         fakes::play_bar::{FakePlayBarPort, FakePlayBarState, hooks},
         play_bar::{ActionTarget, PlayBarHooks, PlayBarStore},
@@ -98,68 +99,71 @@ mod tests {
 
     #[component]
     fn ProgressProbe() -> impl IntoElement {
-        let (root, (token, paused, elapsed, covered, shown, busy, overflow, calls, touches)) =
-            nsh_core::element::create_root(|| {
-                crate::kit::viewport::provide(Size::new(px(480.0), px(720.0)));
-                let token = signal(1u64);
-                let paused = signal(false);
-                let elapsed = signal(0i32);
-                let covered = signal(false);
-                let shown = signal(true);
-                let busy = signal(false);
-                let overflow = signal(Control::Guide);
-                let calls = Rc::new(RefCell::new(Vec::new()));
-                let touches = Rc::new(Cell::new(0));
-                let action_calls = calls.clone();
-                let touch_count = touches.clone();
-                let store = PlayBarStore::new(
-                    FakePlayBarPort {
-                        state: Rc::new(FakePlayBarState::default()),
-                    },
-                    PlayBarHooks {
-                        action_target: Rc::new(move || {
-                            // VOD metadata can publish a progress sample without changing target.
-                            let _ = elapsed.get();
-                            Some(ActionTarget {
-                                token: token.get(),
-                                ..ActionTarget::default()
-                            })
-                        }),
-                        seek_elapsed: Rc::new(move || Some((elapsed.get(), 1000))),
-                        play_again: Rc::new(move || {
-                            let _ = elapsed.get();
-                            false
-                        }),
-                        cast_paused: Rc::new(move || paused.get()),
-                        cast_paused_intent: Rc::new(move || busy.get()),
-                        layer_accessibility_hidden: Rc::new(move || covered.get()),
-                        activate: Rc::new(move |control, _| {
-                            action_calls.borrow_mut().push(control)
-                        }),
-                        ..hooks()
-                    },
-                );
-                let kit = Kit::new(
-                    ThemeFacts::new(signal(crate::theme::Theme::default())),
-                    InputFacts::new(signal(crate::Input::Pointer)),
-                );
-                let layout = computed(move || Arrangement {
-                    row: vec![Control::PlayPause, Control::More],
-                    more: vec![overflow.get()],
-                    label_live_games: false,
-                });
-                let model = Model::mount(
-                    store,
-                    kit,
-                    TouchHook::new(move || touch_count.set(touch_count.get() + 1)),
-                    layout,
-                    computed(move || shown.get()),
-                );
-                bind(2, model);
-                (
-                    token, paused, elapsed, covered, shown, busy, overflow, calls, touches,
-                )
+        let video_size = signal(None);
+        let (root, header_frame) = nsh_core::element::create_root(|| {
+            crate::kit::viewport::provide(Size::new(px(480.0), px(720.0)));
+            let token = signal(1u64);
+            let paused = signal(false);
+            let elapsed = signal(0i32);
+            let covered = signal(false);
+            let shown = signal(true);
+            let busy = signal(false);
+            let overflow = signal(Control::Guide);
+            let calls = Rc::new(RefCell::new(Vec::new()));
+            let touches = Rc::new(Cell::new(0));
+            let action_calls = calls.clone();
+            let touch_count = touches.clone();
+            let store = PlayBarStore::new(
+                FakePlayBarPort {
+                    state: Rc::new(FakePlayBarState::default()),
+                },
+                PlayBarHooks {
+                    action_target: Rc::new(move || {
+                        // VOD metadata can publish a progress sample without changing target.
+                        let _ = elapsed.get();
+                        Some(ActionTarget {
+                            token: token.get(),
+                            ..ActionTarget::default()
+                        })
+                    }),
+                    video_size: Rc::new(move || video_size.get()),
+                    seek_elapsed: Rc::new(move || Some((elapsed.get(), 1000))),
+                    play_again: Rc::new(move || {
+                        let _ = elapsed.get();
+                        false
+                    }),
+                    cast_paused: Rc::new(move || paused.get()),
+                    cast_paused_intent: Rc::new(move || busy.get()),
+                    layer_accessibility_hidden: Rc::new(move || covered.get()),
+                    activate: Rc::new(move |control, _| action_calls.borrow_mut().push(control)),
+                    ..hooks()
+                },
+            );
+            let kit = Kit::new(
+                ThemeFacts::new(signal(crate::theme::Theme::default())),
+                InputFacts::new(signal(crate::Input::Pointer)),
+            );
+            let layout = computed(move || Arrangement {
+                row: vec![Control::PlayPause, Control::More],
+                more: vec![overflow.get()],
+                label_live_games: false,
             });
+            let model = Model::mount(
+                store,
+                kit,
+                TouchHook::new(move || touch_count.set(touch_count.get() + 1)),
+                layout,
+                computed(move || shown.get()),
+            );
+            bind(2, model);
+            let header = Header::new(store);
+            (
+                token, paused, elapsed, covered, shown, busy, overflow, calls, touches, header,
+            )
+        });
+        let (token, paused, elapsed, covered, shown, busy, overflow, calls, touches, header) =
+            header_frame;
+        let header_frame = root.run(|| computed(move || header.frame()));
         let frame = Sessions::<Model>::frame(2);
         let first = frame.get();
         let action = first
@@ -180,15 +184,20 @@ mod tests {
             )
         };
         assert!(first.open);
+        let initial_header = header_frame.get();
         let start = Instant::now();
         for tick in 1..=1000 {
             elapsed.set(tick);
-            assert_eq!(frame.get().version, first.version);
+            assert_eq!(frame.get(), first);
+            assert_eq!(header_frame.get(), initial_header);
         }
         eprintln!(
             "PLAYBAR_PROBE 1000 simulated elapsed updates: {:?}, zero extra frame revisions",
             start.elapsed()
         );
+        video_size.set(Some((1920, 1080)));
+        assert_eq!(header_frame.get().resolution.as_deref(), Some("1080p"));
+        assert_eq!(frame.get(), first);
         assert!(send(&first, action));
         assert_eq!(calls.borrow().as_slice(), &[Control::PlayPause]);
         assert_eq!(touches.get(), 1);

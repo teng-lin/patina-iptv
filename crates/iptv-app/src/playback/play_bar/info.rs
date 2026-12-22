@@ -102,124 +102,239 @@ fn program_info(
     })
 }
 
-pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
-    let hooks = store.hooks();
-    // A game (Sports): the matchup is the title, and a channel nobody
-    // verified shows a grey NOT VERIFIED in LIVE's place.
-    let game_hook = hooks.game.clone();
-    let game = computed(move || game_hook());
-    let compact_game = move || crate::kit::layout::sports_agenda() && game.with(Option::is_some);
-    let program = computed(move || {
-        let compact = compact_game();
-        game.with(|game| program_info(store, game.as_ref(), compact))
-    });
-    let compact_matchup = move || {
-        compact_game() && game.with(|game| game.as_ref().is_some_and(|game| game.matchup.is_some()))
-    };
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct StatusBadge {
+    label: &'static str,
+    live: bool,
+}
+
+/// Window-local program metadata used by both renderers. Schedule reads and
+/// privacy filtering stay here, separate from the timeline's elapsed state.
+#[derive(Clone, Copy)]
+pub(crate) struct Header {
+    game: Memo<Option<GameOnScreen>>,
+    compact: Memo<bool>,
+    program: Memo<Option<ProgramInfo>>,
+    title: Memo<String>,
+    next: Memo<Option<String>>,
+    status: Memo<Option<StatusBadge>>,
+    paused_verification: Memo<Option<&'static str>>,
+    resolution: Memo<Option<String>>,
+    fps: Memo<Option<String>>,
+    title_size: f32,
+    detail_size: f32,
+}
+
+impl Header {
+    pub(crate) fn new(store: PlayBarStore) -> Self {
+        let hooks = store.hooks();
+        let game_hook = hooks.game;
+        let game = computed(move || game_hook());
+        let playing_kind = hooks.playing_kind;
+        let kind = computed(move || playing_kind());
+        let is_paused = hooks.is_paused;
+        let paused = computed(move || is_paused());
+        let compact =
+            computed(move || crate::kit::layout::sports_agenda() && game.with(Option::is_some));
+        let program = computed(move || {
+            let compact = compact.get();
+            game.with(|game| program_info(store, game.as_ref(), compact))
+        });
+        let title = computed(move || {
+            let title = (hooks.on_demand_title)()
+                .or_else(|| program.with(|p| p.as_ref().map(|p| p.title.clone())));
+            title
+                .filter(|title| !title.trim().is_empty())
+                .or_else(|| {
+                    if kind.get().is_on_demand() || program.with(Option::is_some) {
+                        return None;
+                    }
+                    (hooks.playing_channel)().map(|ch| {
+                        crate::kit::listing_labels::channel_label(
+                            &(hooks.channel_name)(ch),
+                            None,
+                            (hooks.score_privacy)(),
+                        )
+                    })
+                })
+                .unwrap_or_default()
+        });
+        let next = computed(move || {
+            if crate::kit::viewport::size().width.0 < NEXT_MIN_WIDTH {
+                return None;
+            }
+            program.with(|p| {
+                let (time, title) = p.as_ref()?.next.as_ref()?;
+                Some(format!("{} {time} · {title}", tr("Next")))
+            })
+        });
+        let unsure = move || game.with(|g| g.as_ref().is_some_and(|g| g.sure == Sure::Unsure));
+        let status = computed(move || {
+            if program.with(Option::is_none) {
+                return None;
+            }
+            let live = !paused.get() && kind.get().live_channel().is_some();
+            let label = if paused.get() {
+                tr("PAUSED")
+            } else if live && unsure() {
+                tr("NOT VERIFIED")
+            } else if live {
+                tr("LIVE")
+            } else {
+                tr("CATCH-UP")
+            };
+            Some(StatusBadge {
+                label,
+                live: live && !unsure(),
+            })
+        });
+        let paused_verification = computed(move || {
+            (paused.get() && unsure() && program.with(Option::is_some)).then(|| tr("NOT VERIFIED"))
+        });
+        let show_quality = computed(move || {
+            let width = crate::kit::viewport::size().width.0;
+            let minimum = if compact.get() {
+                crate::kit::scale::text_room(QUALITY_MIN_WIDTH)
+            } else {
+                QUALITY_MIN_WIDTH
+            };
+            width >= minimum && !crate::kit::scale::phone()
+        });
+        let resolution = computed(move || {
+            show_quality
+                .get()
+                .then(|| (hooks.video_size)().map(|(_, height)| format!("{height}p")))
+                .flatten()
+        });
+        let fps = computed(move || {
+            show_quality
+                .get()
+                .then(|| fps_label((hooks.stream_fps)()))
+                .flatten()
+        });
+        let (title_size, detail_size) = if idiom() == Idiom::Tv {
+            (OSD_COMPACT_TV_TITLE, OSD_DETAIL)
+        } else {
+            (OSD_COMPACT_TITLE, OSD_COMPACT_DETAIL)
+        };
+        Self {
+            game,
+            compact,
+            program,
+            title,
+            next,
+            status,
+            paused_verification,
+            resolution,
+            fps,
+            title_size,
+            detail_size,
+        }
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    pub(super) fn needs_native(self) -> bool {
+        // Compact sports titles select team abbreviations and shrink the text
+        // against the actual native title bounds. Keep that measured view.
+        self.compact.get()
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn frame(self) -> PlayBarHeaderFrame {
+        let status = self.status.get();
+        PlayBarHeaderFrame {
+            channel: self
+                .program
+                .with(|p| p.as_ref().map_or_else(String::new, |p| p.channel.clone())),
+            separator: self.program.with(Option::is_some) && self.title.with(|t| !t.is_empty()),
+            title: self.title.get(),
+            next: self.next.get(),
+            status: status.map(|s| s.label.into()),
+            status_background: if status.is_some_and(|s| s.live) {
+                format!("#{LIVE_BG:06X}")
+            } else {
+                quality_css()
+            },
+            paused_verification: self.paused_verification.get().map(String::from),
+            resolution: self.resolution.get(),
+            fps: self.fps.get(),
+            title_size: self.title_size,
+            detail_size: self.detail_size,
+            badge_size: OSD_BADGE,
+            secondary_color: format!("#{WHITE:06X}{TEXT_SECONDARY_ALPHA:02X}"),
+            badge_background: quality_css(),
+        }
+    }
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(super) fn mixed(
+    header: Header,
+    renderer: Prop<Option<Renderer<PlayBarHeaderFrame>>>,
+    surface: usize,
+) -> impl IntoElement {
+    when(
+        move || renderer.get().is_some() && !header.needs_native(),
+        move || {
+            let frame = computed(move || header.frame());
+            let key = format!("play-bar-header:{surface}");
+            dynamic(move || {
+                renderer.get().map(|render| {
+                    render
+                        .render(key.clone(), frame.get())
+                        .pointer_events(PointerEvents::None)
+                })
+            })
+        },
+    )
+    .otherwise(move || native(header))
+}
+
+pub(super) fn native(header: Header) -> impl IntoElement {
+    let Header {
+        game,
+        compact,
+        program,
+        title,
+        next,
+        status,
+        paused_verification,
+        resolution,
+        fps,
+        title_size,
+        detail_size,
+    } = header;
+    let compact_matchup =
+        move || compact.get() && game.with(|g| g.as_ref().is_some_and(|g| g.matchup.is_some()));
     let title_width = signal(0.0_f32);
-    let number = computed(move || {
-        program.with(|program| program.as_ref()?.channel_number.map(|n| n.to_string()))
-    });
+    let number =
+        computed(move || program.with(|p| p.as_ref()?.channel_number.map(|n| n.to_string())));
     let has_channel_name =
         move || program.with(|p| p.as_ref().is_some_and(|p| !p.channel.is_empty()));
-    let unsure = move || game.with(|g| g.as_ref().is_some_and(|g| g.sure == Sure::Unsure));
-    let next = computed(move || program.with(|p| p.as_ref().and_then(|p| p.next.clone())));
-    let video_size_a = hooks.video_size.clone();
-    let video_size_b = hooks.video_size.clone();
-    let stream_fps = hooks.stream_fps.clone();
-    let fps = computed(move || fps_label(stream_fps()));
-    let is_paused_live = hooks.is_paused.clone();
-    let playing_kind = hooks.playing_kind.clone();
-    // Shown only beside a program, which on-demand playback never has.
-    let live = move || !is_paused_live() && playing_kind().live_channel().is_some();
-    let is_paused_badge = hooks.is_paused.clone();
-    let show_paused_verification = {
-        let is_paused_badge = is_paused_badge.clone();
-        move || is_paused_badge() && unsure() && program.with(Option::is_some)
-    };
-    let show_quality = move || {
-        let width = crate::kit::viewport::size().width.0;
-        let minimum = if compact_game() {
-            crate::kit::scale::text_room(QUALITY_MIN_WIDTH)
-        } else {
-            QUALITY_MIN_WIDTH
-        };
-        width >= minimum && !crate::kit::scale::phone()
-    };
-    let show_next = move || {
-        next.with(Option::is_some) && crate::kit::viewport::size().width.0 >= NEXT_MIN_WIDTH
-    };
-    let on_demand_title_a = hooks.on_demand_title.clone();
-    let has_title = move || {
-        on_demand_title_a()
-            .or_else(|| program.with(|p| p.as_ref().map(|p| p.title.clone())))
-            .is_some_and(|title| !title.trim().is_empty())
-    };
-    let on_demand_title_b = hooks.on_demand_title.clone();
-    let on_demand_kind = hooks.playing_kind.clone();
-    let playing_channel = hooks.playing_channel.clone();
-    let channel_name = hooks.channel_name.clone();
-    let score_privacy = hooks.score_privacy.clone();
-    let title_size = if idiom() == Idiom::Tv {
-        OSD_COMPACT_TV_TITLE
-    } else {
-        OSD_COMPACT_TITLE
-    };
-    let detail_size = if idiom() == Idiom::Tv {
-        OSD_DETAIL
-    } else {
-        OSD_COMPACT_DETAIL
-    };
     let secondary = tint(WHITE, TEXT_SECONDARY_ALPHA);
-    let full_title = move || {
-        on_demand_title_b()
-            .or_else(|| program.with(|p| p.as_ref().map(|p| p.title.clone())))
-            .filter(|title| !title.trim().is_empty())
-            .or_else(|| {
-                (!on_demand_kind().is_on_demand() && program.with(Option::is_none))
-                    .then(|| {
-                        playing_channel().map(|ch| {
-                            crate::kit::listing_labels::channel_label(
-                                &channel_name(ch),
-                                None,
-                                score_privacy(),
-                            )
-                        })
-                    })
-                    .flatten()
-            })
-            .unwrap_or_default()
-    };
-    let accessible_title = full_title.clone();
-    let measure = move || unscaled_text_width(title_size, SANS, 700);
     let fitted_title = computed(move || {
         if compact_matchup() {
             let width = title_width.get();
-            let measure = measure();
+            let measure = unscaled_text_width(title_size, SANS, 700);
             return game.with(|game| {
                 game.as_ref()
                     .and_then(|game| game.matchup.as_ref())
-                    .map_or_else(&full_title, |matchup| {
-                        matchup.compact_title(|text| measure(text) <= width)
-                    })
+                    .map_or_else(
+                        || title.get(),
+                        |matchup| matchup.compact_title(|text| measure(text) <= width),
+                    )
             });
         }
-        full_title()
+        title.get()
     });
     let next_label = move || {
-        text(move || {
-            next.with(|p| {
-                p.as_ref().map_or_else(String::new, |(time, title)| {
-                    format!("{} {time} · {title}", tr("Next"))
-                })
-            })
-        })
-        .test_id("bar-next")
-        .role(AccessibilityRole::Text)
-        .number_of_lines(1)
-        .text_right()
-        .text_size(px(detail_size))
-        .text_color(secondary)
+        text(move || next.get().unwrap_or_default())
+            .test_id("bar-next")
+            .role(AccessibilityRole::Text)
+            .number_of_lines(1)
+            .text_right()
+            .text_size(px(detail_size))
+            .text_color(secondary)
     };
     let row = view()
         .flex_row()
@@ -257,7 +372,7 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
                     .text_color(secondary)
                 }))
                 .child(when(
-                    move || program.with(Option::is_some) && has_title(),
+                    move || program.with(Option::is_some) && title.with(|t| !t.is_empty()),
                     move || {
                         text("·")
                             .flex_shrink_0()
@@ -268,7 +383,7 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
                 .child(
                     text(move || fitted_title.get())
                         .test_id("bar-title")
-                        .label(accessible_title)
+                        .label(move || title.get())
                         .min_w(px(0.0))
                         .flex_shrink(1.0)
                         .style_when(compact_matchup, |style| style.flex_1())
@@ -291,7 +406,7 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
                                         font_px(title_size),
                                         text,
                                         title_width.get(),
-                                        measure(),
+                                        unscaled_text_width(title_size, SANS, 700),
                                     )
                                 })
                             } else {
@@ -302,26 +417,12 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
                         .text_color(rgb(WHITE)),
                 )
                 .child(when(
-                    move || program.with(Option::is_some),
+                    move || status.with(Option::is_some),
                     move || {
-                        let is_paused_badge = is_paused_badge.clone();
-                        let live_a = live.clone();
-                        let live_b = live.clone();
                         badge(
+                            move || status.get().map_or_else(String::new, |s| s.label.into()),
                             move || {
-                                let label = if is_paused_badge() {
-                                    tr("PAUSED")
-                                } else if live_a() && unsure() {
-                                    tr("NOT VERIFIED")
-                                } else if live_a() {
-                                    tr("LIVE")
-                                } else {
-                                    tr("CATCH-UP")
-                                };
-                                label.to_owned()
-                            },
-                            move || {
-                                if live_b() && !unsure() {
+                                if status.get().is_some_and(|s| s.live) {
                                     rgb(LIVE_BG)
                                 } else {
                                     quality_bg()
@@ -330,25 +431,21 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
                         )
                     },
                 ))
-                .child(when(show_paused_verification, move || {
-                    badge(|| tr("NOT VERIFIED").to_owned(), quality_bg)
-                }))
                 .child(when(
-                    move || show_quality() && video_size_a().is_some(),
+                    move || paused_verification.with(Option::is_some),
                     move || {
-                        let video_size_b = video_size_b.clone();
                         badge(
-                            move || {
-                                video_size_b()
-                                    .map(|(_, h)| format!("{h}p"))
-                                    .unwrap_or_default()
-                            },
+                            move || paused_verification.get().unwrap_or_default().into(),
                             quality_bg,
                         )
                     },
                 ))
                 .child(when(
-                    move || show_quality() && fps.with(Option::is_some),
+                    move || resolution.with(Option::is_some),
+                    move || badge(move || resolution.get().unwrap_or_default(), quality_bg),
+                ))
+                .child(when(
+                    move || fps.with(Option::is_some),
                     move || {
                         text(move || fps.get().unwrap_or_default())
                             .flex_shrink_0()
@@ -358,7 +455,7 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
                 )),
         )
         .child(when(
-            move || !compact_game() && show_next(),
+            move || !compact.get() && next.with(Option::is_some),
             move || {
                 next_label()
                     .flex_shrink(1.0)
@@ -367,9 +464,33 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
             },
         ));
     view().flex_col().child(row).child(when(
-        move || compact_game() && show_next(),
+        move || compact.get() && next.with(Option::is_some),
         move || next_label().px(px(4.0)),
     ))
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct PlayBarHeaderFrame {
+    pub channel: String,
+    pub separator: bool,
+    pub title: String,
+    pub next: Option<String>,
+    pub status: Option<String>,
+    pub status_background: String,
+    pub paused_verification: Option<String>,
+    pub resolution: Option<String>,
+    pub fps: Option<String>,
+    pub title_size: f32,
+    pub detail_size: f32,
+    pub badge_size: f32,
+    pub secondary_color: String,
+    pub badge_background: String,
+}
+
+#[cfg(feature = "mixed-screens")]
+fn quality_css() -> String {
+    format!("#{WHITE:06X}{:02X}", RESTING_ALPHA * 3)
 }
 
 fn quality_bg() -> Rgba {

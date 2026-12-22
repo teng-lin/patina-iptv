@@ -151,6 +151,7 @@ lab=(
     desktop_workflows::mixed_peer_remote_editor_and_custom_groups_isolate_and_reopen
     rate_match::mixed_rate_match_trial_countdown_accepts_keep_across_ticks
     play_bar_controls::mixed_play_bar_routes_transport_more_and_overlay_close
+    play_bar_controls::mixed_play_bar_header_shows_current_next_and_pause_without_duplicate_metadata
     play_bar_customization::tv_customizes_the_bar_and_opens_search_from_more
     desktop_workflows::a_secondary_window_touch_zap_keeps_its_banner_after_switch_delay
     touch_zap::channel_preview_copy_follows_swipe_and_list_lifetimes

@@ -517,6 +517,14 @@ for platform in ipad android; do
         PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
 done
 
+# The original Play Bar action slot works without the optional display renderer.
+play_header_dir=$(mktemp -d "$PWD/target/mixed/play-header.XXXXXX")
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$play_header_dir/"
+sed '/^[[:space:]]*renderPlayBarHeader={/d' mixed/Lab.tsx >"$play_header_dir/Lab.tsx"
+"$cli" build "$play_header_dir/Lab.tsx" -o "$play_header_dir/bundle"
+PATINA_LAB_SLOTS=1 PATINA_PLAY_HEADER_MISSING=1 PATINA_MIXED_BUNDLE="$play_header_dir/bundle/bundle.js" \
+    "$bin" --exact play_bar_controls::mixed_play_bar_header_shows_current_next_and_pause_without_duplicate_metadata
+
 # The mobile bundle still routes Welcome and typed Search with native navigation.
 sed -E '/^[[:space:]]*(rail|renderMenu|renderPlaylistMenu)=\{/d' mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
 for platform in ipad android; do

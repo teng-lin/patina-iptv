@@ -165,6 +165,9 @@ pub struct MixedRootProps {
     pub peer_play_bar_2: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub peer_play_bar_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub render_play_bar_header:
+        Prop<Option<Renderer<crate::playback::play_bar::info::PlayBarHeaderFrame>>>,
     pub render_settings: Prop<Option<Renderer<SettingsSurface>>>,
     /// Mobile entries only acquire a Settings frame for the primary surface.
     pub primary_settings_only: Prop<Option<bool>>,
@@ -745,15 +748,23 @@ pub(crate) use multiview::rows as multiview_rows;
 pub(crate) use play_bar::bind as bind_play_bar;
 
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn play_bar_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+pub(crate) fn play_bar_controls(
+    surface: usize,
+) -> Option<crate::playback::play_bar::MixedControls> {
     let props = global::<Option<MixedRootProps>>().get_untracked()?;
-    match surface {
-        0 => Some(props.play_bar),
-        1 => Some(props.peer_play_bar),
-        2 => Some(props.peer_play_bar_2),
-        3 => Some(props.peer_play_bar_3),
-        _ => None,
-    }
+    let actions = [
+        props.play_bar,
+        props.peer_play_bar,
+        props.peer_play_bar_2,
+        props.peer_play_bar_3,
+    ]
+    .get(surface)
+    .copied()?;
+    Some(crate::playback::play_bar::MixedControls {
+        surface,
+        actions,
+        header: props.render_play_bar_header,
+    })
 }
 
 #[cfg(feature = "mixed-screens")]

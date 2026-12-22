@@ -14,7 +14,7 @@ import { missingFavoritesChrome } from "./MissingFavorites";
 import { MultiviewMenu } from "./Multiview";
 import { ParentalChrome } from "./Parental";
 import { pipControlsChrome } from "./PipControls";
-import { PlayBar } from "./PlayBar";
+import { PlayBar, playBarHeader } from "./PlayBar";
 import { PlayerPanels } from "./PlayerPanels";
 import { playerInfoChrome } from "./PlayerInfo";
 import { playerStatusChrome } from "./PlayerStatus";
@@ -275,6 +275,7 @@ mount(() => {
         peerGuideSourcesModal3={<View testID="tsx-peer-guide-sources-modal-3" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(peerGuideSources3())}</View>}
         renderRecordings={recordingsChrome}
         multiviewMenu={<View testID="tsx-multiview-menu">{() => MultiviewMenu(multiview())}</View>}
+        renderPlayBarHeader={playBarHeader}
         playBar={<View style={{width:"100%"}}>{() => PlayBar(playBarMain())}</View>}
         peerPlayBar={<View style={{width:"100%"}}>{() => PlayBar(playBarPeer())}</View>}
         peerPlayBar2={<View style={{width:"100%"}}>{() => PlayBar(playBarPeer2())}</View>}

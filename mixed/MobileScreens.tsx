@@ -17,7 +17,7 @@ import { missingFavoritesChrome } from "./MissingFavorites";
 import { MultiviewMenu } from "./Multiview";
 import { Toast, pictureMode } from "./Notifications";
 import { ParentalChrome } from "./Parental";
-import { PlayBar } from "./PlayBar";
+import { PlayBar, playBarHeader } from "./PlayBar";
 import { PlayerPanels } from "./PlayerPanels";
 import { playerInfoChrome } from "./PlayerInfo";
 import { playerStatusChrome } from "./PlayerStatus";
@@ -141,6 +141,7 @@ export async function mountMobileScreens({
         renderSearchResults={search.results}
         renderVodBrowse={vodBrowseText}
         renderSports={sportsChrome}
+        renderPlayBarHeader={playBarHeader}
         playBar={<View testID="tsx-play-bar-host" style={{ width: "100%" }}>{() => PlayBar(playBar())}</View>}
         playerPanel={<View testID="tsx-player-panel-host">{() => PlayerPanels(playerPanel())}</View>}
         renderPlayerStatus={playerStatusChrome}

@@ -1466,7 +1466,7 @@ fn ui_layers(
             #[cfg(feature = "mixed-screens")]
             {
                 play_bar::mixed_layer(
-                    crate::mixed::play_bar_slot(surface),
+                    crate::mixed::play_bar_controls(surface),
                     move |model| crate::mixed::bind_play_bar(surface, model),
                     shown,
                     play_bar,
