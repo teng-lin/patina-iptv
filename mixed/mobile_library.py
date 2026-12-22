@@ -107,6 +107,7 @@ DESKTOP_NAVIGATION_MARKERS = (
     "peerOrganization", "peerChooserItems", "peerLeaveItems",
     "leaveItems", "quitDialog", "recoveryDialog", "updatesNotes",
     "DialogPilot", "UpdatesPilot", "tsx-root",
+    "renderStartupRecovery", "RecoveryPilot", "tsx-startup-recovery",
 )
 MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS, **PLAYBACK_SLOTS, **NAVIGATION_SLOTS}
 LIBRARY_VIEW_SLOTS = {slot: marker for slot, marker in LIBRARY_SLOTS.items() if slot not in LIBRARY_RENDERER_MARKERS}

@@ -410,3 +410,25 @@ fi
 grep -Fq '`id:exit-confirmation >> id:tsx-exit-confirmation` showing never happened' "$omitted.log"
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$exit_workflow"
 IPTV_TEST_PLATFORM=android PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
+
+# Recovery remains usable without its optional Lab renderer. A mounted Lab
+# workflow must detect that omission, and reject a command from before Retry.
+recovery=corrupt_library_recovery::wrong_key_shows_credential_store_retry_and_never_offers_start_fresh
+check_workflows "$bin" "$recovery"
+recovery_dir="$dir/startup-recovery"
+mkdir -p "$recovery_dir"
+cp mixed/*.ts mixed/*.tsx "$recovery_dir/"
+sed '/renderStartupRecovery={startupRecoveryChrome}/d' mixed/Lab.tsx >"$recovery_dir/no-startup-recovery.tsx"
+"$cli" build "$recovery_dir/no-startup-recovery.tsx" -o "$recovery_dir/no-startup-recovery"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$recovery_dir/no-startup-recovery/bundle.js" \
+    "$bin" --exact "$recovery" >"$recovery_dir/no-startup-recovery.log" 2>&1; then
+    echo "Missing startup recovery renderer escaped detection" >&2
+    exit 1
+fi
+grep -Fq 'id:tsx-startup-recovery >> id:store-recovery-retry` showing never happened' "$recovery_dir/no-startup-recovery.log"
+PATINA_MIXED_BUNDLE="$recovery_dir/no-startup-recovery/bundle.js" "$bin" --exact "$recovery"
+
+python3 mixed/recovery-probe.py "$recovery_dir/Recovery.tsx"
+"$cli" build "$recovery_dir/Lab.tsx" -o "$recovery_dir/replay"
+PATINA_STALE_RECOVERY_PROBE=1 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$recovery_dir/replay/bundle.js" \
+    "$bin" --exact "$recovery"

@@ -21,6 +21,7 @@ import { recordingsChrome } from "./Recordings";
 import { Rail, railFrame } from "./Rail";
 import { RemoteEditor } from "./RemoteEditor";
 import { Confirmation } from "./Confirmation";
+import { startupRecoveryChrome } from "./Recovery";
 import { chooserSlot } from "./Chooser";
 import { Sports, sportsFrame } from "./Sports";
 import { updatesFor } from "./Updates";
@@ -357,6 +358,7 @@ mount(() => {
         channels={<NativeChannelList />}
         quitDialog={<View>{() => Confirmation(quitDialog(), DialogPilot.sendQuit)}</View>}
         recoveryDialog={<View>{() => Confirmation(recoveryDialog(), DialogPilot.sendRecovery)}</View>}
+        renderStartupRecovery={startupRecoveryChrome}
         rail={<View style={{ flex: 1 }}>{() => Rail(mainRail())}</View>}
         peerRail={<View style={{ flex: 1 }}>{() => Rail(peerRail())}</View>}
         peerRail2={<View style={{ flex: 1 }}>{() => Rail(peerRail2())}</View>}
