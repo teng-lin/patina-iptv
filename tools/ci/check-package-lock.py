@@ -83,6 +83,7 @@ UNPACKAGED_MEMBERS = {"iptv-test-headless", "iptv-tunnel"}
 # hickory-proto in the isolated engine enables once_cell/critical-section.
 # Ignore only the unified edge, never a direct runner dependency.
 UNPACKAGED_FEATURE_EDGES = {("once_cell", "critical-section")}
+METADATA_COMMAND = ("cargo", "metadata", "--locked", "--format-version", "1")
 
 
 def main():
@@ -93,15 +94,7 @@ def main():
     ]
     for lock_name, packaged in loaded_locks:
         validate_references(packaged, lock_name=lock_name)
-    command = ["cargo", "metadata", "--locked", "--format-version", "1"]
-    manifests = json.loads(subprocess.check_output([*command, "--no-deps"], cwd=root))
-    # The workspace builds the standalone bridge by default. The NSH runner
-    # requests only iptv-web's adapters with default-features = false.
-    defaults = [f"{p['name']}/default" for p in manifests["packages"]
-                if p["name"] != "iptv-web" and "default" in p["features"]]
-    metadata = json.loads(subprocess.check_output([
-        *command, "--no-default-features", "--features", ",".join(defaults),
-    ], cwd=root))
+    metadata = json.loads(subprocess.check_output(list(METADATA_COMMAND), cwd=root))
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
     packages_by_id = {p["id"]: p for p in metadata["packages"]}
     pending = [
