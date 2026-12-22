@@ -583,6 +583,8 @@ def inspect_stage(
                                 "PickerChrome.tsx", "RemoteEditor.tsx", "Menu.tsx", "Rail.tsx",
                                 "GuideHeader.tsx", "Favorites.tsx", "Organization.tsx", "Chooser.tsx",
                                 "DeviceSync.tsx", "Confirmation.tsx", "EditorButton.tsx",
+                                "CastPairing.tsx", "GameCheck.tsx", "Multiview.tsx", "Notifications.tsx",
+                                "Parental.tsx", "PlayBar.tsx", "PlayerPanels.tsx", "Vod.tsx",
                             )
                         for src_name in sources:
                             src_path = tsx_source_dir / src_name
