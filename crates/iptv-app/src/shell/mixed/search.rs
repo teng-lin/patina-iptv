@@ -188,6 +188,7 @@ impl SearchPilot {
 
 #[cfg(all(test, feature = "mixed-pilot"))]
 mod tests {
+    use crate::kit::facts::TouchHook;
     use super::*;
     use nsh_core::element::{computed, signal};
     #[test]
