@@ -7,29 +7,46 @@
 
 use std::cell::Cell;
 
+#[cfg(feature = "mixed-screens")]
 use iptv_core::vod::{Kind, Sort};
+#[cfg(feature = "mixed-screens")]
 use iptv_presentation::browse::RailItem;
+#[cfg(feature = "mixed-screens")]
 use iptv_presentation::vod::{Control, Destination};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
+#[cfg(feature = "mixed-screens")]
 use crate::kit::facts::{Kit, TouchHook};
+#[cfg(feature = "mixed-screens")]
 use crate::kit::i18n::tr;
 use crate::kit::{fonts, scale::Scale, ui_kit};
+#[cfg(feature = "mixed-screens")]
 use crate::stores::vod::VodStore;
 use crate::theme;
 
+#[cfg(feature = "mixed-screens")]
 pub(crate) const ACTION_CLOSE: u32 = 1;
+#[cfg(feature = "mixed-screens")]
 pub(crate) const ACTION_OPEN_CATEGORIES: u32 = 2;
+#[cfg(feature = "mixed-screens")]
 pub(crate) const ACTION_CYCLE_SOURCE: u32 = 3;
+#[cfg(feature = "mixed-screens")]
 pub(crate) const ACTION_SEARCH: u32 = 4;
+#[cfg(feature = "mixed-screens")]
 pub(crate) const ACTION_SORT: u32 = 5;
+#[cfg(feature = "mixed-screens")]
 pub(crate) const ACTION_DEST_LIVE: u32 = 10;
+#[cfg(feature = "mixed-screens")]
 pub(crate) const ACTION_DEST_SPORTS: u32 = 11;
+#[cfg(feature = "mixed-screens")]
 pub(crate) const ACTION_DEST_MOVIES: u32 = 12;
+#[cfg(feature = "mixed-screens")]
 pub(crate) const ACTION_DEST_SHOWS: u32 = 13;
+#[cfg(feature = "mixed-screens")]
 pub(crate) const ACTION_DEST_RECORDINGS: u32 = 14;
 
+#[cfg(feature = "mixed-screens")]
 const DESTINATIONS: [(Destination, RailItem, u32); 5] = [
     (Destination::Live, RailItem::Tv, ACTION_DEST_LIVE),
     (Destination::Sports, RailItem::Sports, ACTION_DEST_SPORTS),
@@ -42,6 +59,7 @@ const DESTINATIONS: [(Destination, RailItem, u32); 5] = [
     ),
 ];
 
+#[cfg(feature = "mixed-screens")]
 fn dest_label(destination: Destination) -> &'static str {
     match destination {
         Destination::Live => tr("Live TV"),
@@ -52,6 +70,7 @@ fn dest_label(destination: Destination) -> &'static str {
     }
 }
 
+#[cfg(feature = "mixed-screens")]
 fn dest_id(destination: Destination) -> &'static str {
     match destination {
         Destination::Live => "vod-nav-live",
@@ -62,12 +81,14 @@ fn dest_id(destination: Destination) -> &'static str {
     }
 }
 
+#[cfg(feature = "mixed-screens")]
 fn dest_for_action(action: u32) -> Option<Destination> {
     DESTINATIONS
         .iter()
         .find_map(|&(d, _, code)| (code == action).then_some(d))
 }
 
+#[cfg(feature = "mixed-screens")]
 fn all_label(kind: Kind) -> &'static str {
     if kind == Kind::Series {
         tr("All shows")
@@ -76,6 +97,7 @@ fn all_label(kind: Kind) -> &'static str {
     }
 }
 
+#[cfg(feature = "mixed-screens")]
 fn sort_label(sort: Sort) -> String {
     format!(
         "{} · {}",

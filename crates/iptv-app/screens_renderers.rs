@@ -16,6 +16,8 @@ macro_rules! required_screens_renderers {
             screens {
                 render_player_status => ("renderPlayerStatus", "tsx-player-status"),
                 render_startup_recovery => ("renderStartupRecovery", "tsx-startup-recovery"),
+                render_vod_browse => ("renderVodBrowse", "tsx-vod-browse-nav"),
+                render_vod_detail => ("renderVodDetail", "tsx-vod-detail"),
             }
         }
     };

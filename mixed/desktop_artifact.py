@@ -23,6 +23,8 @@ REQUIRED_LIBRARY_RENDERERS = (
 REQUIRED_SCREENS_ONLY_RENDERERS = (
     ("renderPlayerStatus", "tsx-player-status"),
     ("renderStartupRecovery", "tsx-startup-recovery"),
+    ("renderVodBrowse", "tsx-vod-browse-nav"),
+    ("renderVodDetail", "tsx-vod-detail"),
 )
 
 REQUIRED_SCREENS_RENDERERS = (
@@ -38,6 +40,8 @@ STALE_LIBRARY_SLOT_PROPS = (
     "guideRepair",
     "playlists",
     "playlistsModal",
+    "vodBrowse",
+    "vodDetail",
 )
 
 _NULLISH_VALUE = re.compile(
@@ -90,7 +94,7 @@ def _renderer_binding(text, prop) -> bool | None:
 
 def verify_bundle_payload(text, *, screens=False, subject="desktop"):
     """Validate compiled desktop TSX payload against the shared profile and
-    9-prop required-renderer contract matching crates/iptv-app/desktop_bundle.rs."""
+    required-renderer contract matching crates/iptv-app/desktop_bundle.rs."""
     expected, unexpected = (
         (SCREENS_PROFILE, SETTINGS_PROFILE) if screens else (SETTINGS_PROFILE, SCREENS_PROFILE)
     )
