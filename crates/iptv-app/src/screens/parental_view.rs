@@ -6,11 +6,86 @@ use nsh_core::element::input;
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
+#[cfg(feature = "mixed-screens")]
+use crate::kit::fonts::{LIST_ITEM, SECTION};
 use crate::kit::i18n::{tr, trf};
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
+#[cfg(feature = "mixed-screens")]
+use crate::stores::parental::Prompt;
 use crate::stores::parental::{ManageRowFact, ParentalStore, PromptHeading, StatusFact};
 use crate::tint;
+
+/// Non-sensitive modal chrome projected for the Parental modal.
+/// Never carries PIN digits, masked dots, attempts, recovery codes, or target names.
+/// Private `prompt` handle and `covered` stay in Rust to fence stale or covered commands.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, PartialEq)]
+pub(crate) struct ParentalChrome {
+    pub(crate) prompt: Option<Prompt>,
+    pub(crate) covered: bool,
+    pub(crate) heading: String,
+    pub(crate) cancel_label: &'static str,
+    pub(crate) cancel_focused: bool,
+    pub(crate) cancel_disabled: bool,
+    pub(crate) scale: f32,
+    pub(crate) heading_text_size: f32,
+    pub(crate) button_text_size: f32,
+}
+
+/// Narrow projection model for the Parental modal's ordinary non-sensitive chrome.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy)]
+pub(crate) struct ParentalChromeModel {
+    store: ParentalStore,
+    scale: Scale,
+    covered: Memo<bool>,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl ParentalChromeModel {
+    pub(crate) fn new(store: ParentalStore, scale: Scale, covered: Memo<bool>) -> Self {
+        Self {
+            store,
+            scale,
+            covered,
+        }
+    }
+
+    pub(crate) fn visible(self) -> bool {
+        self.store.is_open()
+    }
+
+    pub(crate) fn project(self) -> Option<ParentalChrome> {
+        if !self.visible() {
+            return None;
+        }
+        let covered = self.covered.get();
+        Some(ParentalChrome {
+            prompt: self.store.prompt(),
+            covered,
+            heading: format_heading(self.store.heading()),
+            cancel_label: tr("Cancel"),
+            cancel_focused: self.store.cancel_focused(),
+            cancel_disabled: self.store.committing() || covered,
+            scale: self.scale.get(),
+            heading_text_size: self.scale.text_scaled(SECTION),
+            button_text_size: self.scale.text_scaled(LIST_ITEM),
+        })
+    }
+
+    pub(crate) fn dispatch_cancel(self, expected_prompt: Option<Prompt>) -> bool {
+        if self.covered.get_untracked()
+            || !untracked(|| self.store.is_open())
+            || untracked(|| self.store.committing())
+            || untracked(|| self.store.prompt()) != expected_prompt
+        {
+            return false;
+        }
+        self.store.close();
+        true
+    }
+}
 
 fn format_heading(heading: Option<PromptHeading>) -> String {
     match heading {
@@ -225,7 +300,66 @@ fn credentials(
         ))
 }
 
-pub(crate) fn layer(store: ParentalStore, kit: Kit, touch: TouchHook) -> View {
+fn native_body(
+    store: ParentalStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    scrolling: ui_kit::FocusScroll,
+) -> View {
+    view()
+        .flex_1()
+        .child(when(
+            move || store.managing(),
+            move || manager(store, kit, touch, size),
+        ))
+        .child(when(
+            move || !store.managing(),
+            move || {
+                scrolling
+                    .view()
+                    .test_id("parental-scroll")
+                    .flex_1()
+                    .child(credentials(store, kit, touch, size, scrolling))
+            },
+        ))
+}
+
+fn native_card_contents(
+    store: ParentalStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    scrolling: ui_kit::FocusScroll,
+) -> View {
+    view()
+        .flex_1()
+        .gap(px(8.0))
+        .child(ui_kit::heading(size, move || {
+            format_heading(store.heading())
+        }))
+        .child(native_body(store, kit, touch, size, scrolling))
+        .child(
+            ui_kit::button_kit(
+                kit,
+                touch,
+                size,
+                tr("Cancel"),
+                move || store.cancel_focused(),
+                move || store.close(),
+            )
+            .test_id("parental-cancel")
+            .disabled(move || store.committing())
+            .flex_shrink_0(),
+        )
+}
+
+pub(crate) fn layer(
+    store: ParentalStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> View {
     let size = Scale::new();
     view()
         .test_id("parental-layer")
@@ -252,7 +386,7 @@ pub(crate) fn layer(store: ParentalStore, kit: Kit, touch: TouchHook) -> View {
                     current_phase.get();
                     scrolling.reset();
                 });
-                view()
+                let card = view()
                     .test_id("parental-card")
                     .w(move || size.px(440.0))
                     .max_w(percentage(0.95))
@@ -264,37 +398,23 @@ pub(crate) fn layer(store: ParentalStore, kit: Kit, touch: TouchHook) -> View {
                     .p(move || size.px(16.0))
                     .gap(px(8.0))
                     .rounded(px(crate::theme::RADIUS_LARGE))
-                    .bg(move || tint(kit.with_theme(|t| t.background.panel), 255))
-                    .child(ui_kit::heading(size, move || {
-                        format_heading(store.heading())
-                    }))
-                    .child(when(
-                        move || store.managing(),
-                        move || manager(store, kit, touch, size),
+                    .bg(move || tint(kit.with_theme(|t| t.background.panel), 255));
+                #[cfg(feature = "mixed-screens")]
+                {
+                    let is_covered = computed(covered);
+                    card.child(crate::mixed::parental_chrome(
+                        nsh_core::element::desktop::current_window().id() == "main",
+                        ParentalChromeModel::new(store, size, is_covered),
+                        touch,
+                        move || native_body(store, kit, touch, size, scrolling).into_element(),
+                        move || native_card_contents(store, kit, touch, size, scrolling),
                     ))
-                    .child(when(
-                        move || !store.managing(),
-                        move || {
-                            scrolling
-                                .view()
-                                .test_id("parental-scroll")
-                                .flex_1()
-                                .child(credentials(store, kit, touch, size, scrolling))
-                        },
-                    ))
-                    .child(
-                        ui_kit::button_kit(
-                            kit,
-                            touch,
-                            size,
-                            tr("Cancel"),
-                            move || store.cancel_focused(),
-                            move || store.close(),
-                        )
-                        .test_id("parental-cancel")
-                        .disabled(move || store.committing())
-                        .flex_shrink_0(),
-                    )
+                }
+                #[cfg(not(feature = "mixed-screens"))]
+                {
+                    let _ = covered;
+                    card.child(native_card_contents(store, kit, touch, size, scrolling))
+                }
             },
         ))
 }

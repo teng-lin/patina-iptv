@@ -5,6 +5,7 @@ import { CastPairing } from "./CastPairing";
 import { GuideInspect } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
+import { ParentalChrome } from "./Parental";
 import { Playlists } from "./Playlists";
 import { Recordings } from "./Recordings";
 import { PlayBar } from "./PlayBar";
@@ -25,6 +26,8 @@ const {
   GuideRepairPilot,
   GuideSourcesPilot,
   NativeCastPinInput,
+  NativeParentalBody,
+  ParentalPilot,
   PlayBarPilot,
   PlaylistsPilot,
   RecordingsPilot,
@@ -39,6 +42,7 @@ const [
   castPairing,
   mainGuideRepair,
   mainPlaylists,
+  parental,
   wizardMain,
   searchMain,
   searchPeer,
@@ -71,6 +75,7 @@ const [
   CastPairingPilot.frame(),
   GuideRepairPilot.frame(0),
   PlaylistsPilot.frame(0),
+  ParentalPilot.frame(),
   WizardPilot.frame(0),
   SearchPilot.frame(0),
   SearchPilot.frame(1),
@@ -123,6 +128,17 @@ mount(() => {
           </View>
         }
         guideRepair={<View testID="tsx-guide-repair" style={{ width: "100%" }}>{() => GuideRepair(mainGuideRepair())}</View>}
+        parental={
+          <View testID="tsx-parental" style={{ flex: 1 }}>
+            {() =>
+              ParentalChrome(
+                parental(),
+                <NativeParentalBody />,
+                (mount, revision) => ParentalPilot.cancel(mount, revision),
+              )
+            }
+          </View>
+        }
         playlists={<View testID="tsx-playlists" style={{ flex: 1, width: "100%" }}>{() => Playlists(mainPlaylists())}</View>}
         wizard={<View testID="tsx-wizard" style={{ flex: 1 }}>{() => Wizard(wizardMain())}</View>}
         searchTitle={search.title}

@@ -1544,7 +1544,9 @@ fn ui_layers(
         .child(cast_pairing::layer(cast, kit, touch, move || {
             Overlay::CastPairing.accessibility_hidden(ui)
         }))
-        .child(parental_view::layer(parental, kit, touch))
+        .child(parental_view::layer(parental, kit, touch, move || {
+            Overlay::Parental.accessibility_covered(ui)
+        }))
         .child(startup_recovery_view::store_failure_layer(
             chrome, kit, touch,
         ))

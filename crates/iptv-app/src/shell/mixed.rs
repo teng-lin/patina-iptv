@@ -12,6 +12,8 @@ mod guide_repair;
 #[cfg(feature = "mixed-screens")]
 mod guide_sources;
 #[cfg(feature = "mixed-screens")]
+mod parental;
+#[cfg(feature = "mixed-screens")]
 mod play_bar;
 #[cfg(feature = "mixed-screens")]
 mod playlists;
@@ -141,6 +143,8 @@ pub struct MixedRootProps {
     pub wizard: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub cast_pairing: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub parental: Prop<Option<Slot>>,
 }
 
 #[component]
@@ -167,6 +171,9 @@ struct Guide;
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone)]
 struct CastPinInput;
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone)]
+struct ParentalBody;
 #[cfg(feature = "mixed-screens")]
 type Native<T> = (T, Rc<dyn Fn() -> AnyElement>);
 
@@ -213,6 +220,17 @@ pub fn NativeCastPinInput() -> impl IntoElement {
         .get_untracked()
         .expect("cast pairing PIN input slot placed under app");
     view().test_id("native-cast-pin-host").child(render())
+}
+#[cfg(feature = "mixed-screens")]
+#[component]
+pub fn NativeParentalBody() -> impl IntoElement {
+    let (_, render) = global::<Option<Native<ParentalBody>>>()
+        .get_untracked()
+        .expect("parental body slot placed under app");
+    view()
+        .flex_1()
+        .test_id("native-parental-body-host")
+        .child(render())
 }
 
 #[cfg(feature = "mixed-screens")]
@@ -262,6 +280,25 @@ pub(crate) fn cast_pairing_pin(
     fallback().into_element()
 }
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn parental_chrome(
+    primary: bool,
+    model: crate::screens::parental_view::ParentalChromeModel,
+    touch: crate::kit::facts::TouchHook,
+    render_body: impl Fn() -> AnyElement + 'static,
+    fallback: impl FnOnce() -> View,
+) -> AnyElement {
+    if primary
+        && let Some(props) = global::<Option<MixedRootProps>>().get_untracked()
+        && props.parental.get_untracked().is_some()
+    {
+        install(ParentalBody, render_body);
+        parental::bind(model, touch);
+        return props.parental.place(|s| s.flex_1());
+    }
+    fallback().into_element()
+}
+
 pub fn registry() -> Registry {
     let mut r = Registry::ui_set("patina/desktop");
     r.register::<MixedRoot>().module::<SettingsBridge>();
@@ -269,11 +306,13 @@ pub fn registry() -> Registry {
     r.register::<NativeCastPinInput>()
         .register::<NativeChannelList>()
         .register::<NativeGuideGrid>()
+        .register::<NativeParentalBody>()
         .module::<backup::BackupPilot>()
         .module::<cast_pairing::CastPairingPilot>()
         .module::<guide_inspect::GuideInspectPilot>()
         .module::<guide_repair::GuideRepairPilot>()
         .module::<guide_sources::GuideSourcesPilot>()
+        .module::<parental::ParentalPilot>()
         .module::<playlists::PlaylistsPilot>()
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
@@ -477,6 +516,7 @@ mod tests {
                     "NativeCastPinInput",
                     "NativeChannelList",
                     "NativeGuideGrid",
+                    "NativeParentalBody",
                     "NativePlayBarVolume",
                 ]
             );
@@ -488,6 +528,7 @@ mod tests {
                     "GuideInspectPilot",
                     "GuideRepairPilot",
                     "GuideSourcesPilot",
+                    "ParentalPilot",
                     "PlayBarPilot",
                     "PlaylistsPilot",
                     "RecordingsPilot",
