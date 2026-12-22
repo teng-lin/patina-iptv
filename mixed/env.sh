@@ -7,6 +7,9 @@ if [ "$(uname)" = Linux ]; then
     lib="${PATINA_MPV_LIB:-$PWD/target/mpv-runtime-linux/lib}"
     test -f "$lib/libmpv.so.2"
     export LD_LIBRARY_PATH="$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+elif [ "$(uname)" = Darwin ] && [ -n "${PATINA_MPV_LIB:-}" ] && [ -z "${IPTV_RS_MPV_LIB_DIR:-}" ]; then
+    test -f "$PATINA_MPV_LIB/libmpv.2.dylib"
+    export IPTV_RS_MPV_LIB_DIR="$PATINA_MPV_LIB"
 fi
 app_binary() {
     python3 -c 'import json,sys;print(next(x["executable"] for x in map(json.loads,sys.stdin) if x.get("executable") and x["target"]["name"]=="app" and "test" in x["target"]["kind"]))' <"${1:?expected a Cargo build log}"
