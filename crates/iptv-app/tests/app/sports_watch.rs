@@ -3110,41 +3110,59 @@ fn mixed_sports_renders_events_and_routes_score_visibility() {
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
 
-    // Native timeline grid, preview card, and TSX header all mount together.
+    // The native timeline and preview are shared by both header implementations.
     step(app.wait_for("id:sports-preview"));
     step(app.wait_for("id:sports-game >> text:/Northport/"));
-    step(app.wait_for("id:tsx-sports >> id:sports-header"));
 
-    let toggle = "id:tsx-sports >> id:sports-scores-toggle";
-    step(app.wait_for(toggle));
-    let before = app
-        .screen()
-        .accessibility_state(toggle)
-        .unwrap()
-        .checked
-        .unwrap();
-    step(app.press(toggle));
-    step(
-        app.wait_until("TSX Sports score preference flips", WAIT, |screen| {
-            screen
-                .accessibility_state(toggle)
-                .is_ok_and(|state| state.checked.is_some_and(|c| c != before))
-        }),
-    );
-    step(app.press(toggle));
-    step(
-        app.wait_until("TSX Sports score preference restored", WAIT, |screen| {
-            screen
-                .accessibility_state(toggle)
-                .is_ok_and(|state| state.checked == Some(before))
-        }),
-    );
+    let (toggle, find) = if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        step(app.wait_for("id:tsx-sports >> id:sports-header"));
+        let toggle = "id:tsx-sports >> id:sports-scores-toggle";
+        step(app.wait_for(toggle));
+        let before = app
+            .screen()
+            .accessibility_state(toggle)
+            .unwrap()
+            .checked
+            .unwrap();
+        step(app.press(toggle));
+        step(
+            app.wait_until("TSX Sports score preference flips", WAIT, |screen| {
+                screen
+                    .accessibility_state(toggle)
+                    .is_ok_and(|state| state.checked.is_some_and(|c| c != before))
+            }),
+        );
+        step(app.press(toggle));
+        step(
+            app.wait_until("TSX Sports score preference restored", WAIT, |screen| {
+                screen
+                    .accessibility_state(toggle)
+                    .is_ok_and(|state| state.checked == Some(before))
+            }),
+        );
+        (
+            toggle,
+            "id:tsx-sports >> id:sports-controls >> role:button[Find a team or league]",
+        )
+    } else {
+        let show = "id:sports-screen >> role:button[Show scores]";
+        let hide = "id:sports-screen >> role:button[Hide scores]";
+        step(app.wait_for(show));
+        assert!(!app.screen().matches("id:tsx-sports").unwrap());
+        step(app.press(show));
+        step(app.wait_for(hide));
+        step(app.press(hide));
+        step(app.wait_for(show));
+        (
+            show,
+            "id:sports-screen >> role:button[Find a team or league]",
+        )
+    };
 
-    // Empty Following (Favorites) group enforces native store.controls() policy:
-    // Scores toggle disappears and only Find a team or league is offered.
+    // Empty Following (Favorites) offers Find with score controls removed.
     step(app.press("id:sports-screen >> text:Favorites"));
+    step(app.wait_for(find));
     step(app.wait_for_gone(toggle, WAIT));
-    step(app.wait_for("id:tsx-sports >> id:sports-controls >> role:button[Find a team or league]"));
 }
 
 #[cfg(feature = "mixed-pilot")]

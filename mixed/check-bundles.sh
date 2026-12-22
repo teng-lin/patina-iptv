@@ -172,8 +172,8 @@ sed -E '/^[[:space:]]*(backup|guideRepair|guideSources|guideSourcesModal|playlis
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$library_dir/native-library/bundle.js" \
     "$bin" --exact "${library_fallbacks[@]}" --test-threads=1
 
-# Both mobile wrappers use the same ordinary editor slots. A missing action
-# slot must send the picker back to its complete native title and actions.
+# Both mobile wrappers must detect omitted editor and Sports chrome.
+# Reuse each omitted bundle to exercise the corresponding native controls.
 editor_dir="$dir/editor-slots"
 mkdir -p "$editor_dir/ios" "$editor_dir/android"
 cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$editor_dir/"
@@ -197,12 +197,13 @@ while IFS='|' read -r slot workflow selector; do
         env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
             PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
     done
-done <<'EDITOR_SLOTS'
+done <<'MOBILE_CHROME'
 renderGuideAssignActions|cov_sources_assign::choosing_a_channels_guide_data|id:tsx-guide-assign-actions >> role:option[Showing every guide channel]
 renderChannelPickerActions|multiview_menu::changing_picker_group_or_query_reveals_selection_after_touch_scrolling|id:tsx-channel-picker-actions >> role:button[Clear]
 customGroups|personalization_groups::custom_groups_filter_select_copy_move_rename_delete_and_restore_focus|id:custom-groups-screen >> id:tsx-custom-groups >> role:button[New group]
 remoteEditor|keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once|id:tsx-remote-editor
-EDITOR_SLOTS
+renderSports|sports_watch::mixed_sports_renders_events_and_routes_score_visibility|id:tsx-sports >> id:sports-header
+MOBILE_CHROME
 
 # Dropping a typed renderer must select the complete native implementation.
 # Use the same bundle for the failed TSX selector and the native journey.
