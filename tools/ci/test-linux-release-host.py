@@ -171,9 +171,18 @@ class ReleaseHost(unittest.TestCase):
         self.assertEqual(self.exe.read_bytes(), b"\x7fELF native synthetic")
 
     def test_workflow_keeps_native_default_and_explicit_candidate_audit(self):
-        for name in ("unsigned-candidate.yml", "package-check.yml"):
-            text = (ROOT / ".github/workflows" / name).read_text()
-            self.assertIn("PATINA_LINUX_RENDERER: rust", text)
+        workflows = ROOT / ".github/workflows"
+        self.assertIn("PATINA_LINUX_RENDERER: rust", (workflows / "unsigned-candidate.yml").read_text())
+        check = (workflows / "package-check.yml").read_text()
+        reusable, manual = check.split("  workflow_dispatch:", 1)
+        self.assertNotIn("linux_screens", reusable)
+        self.assertIn("linux_screens:", manual)
+        self.assertIn("type: boolean\n        default: false", manual.split("linux_screens:", 1)[1])
+        self.assertIn(
+            "PATINA_LINUX_RENDERER: ${{ github.event_name == 'workflow_dispatch' && "
+            "inputs.linux_screens == true && 'mixed-screens' || 'rust' }}",
+            check,
+        )
         notice = (ROOT / "tools/ci/notices.sh").read_text()
         self.assertIn("--features iptv-app/mixed-screens", notice)
         audit = (ROOT / "tools/ci/audit-runners.sh").read_text()
@@ -186,9 +195,9 @@ class ReleaseHost(unittest.TestCase):
         self.assertIn('patina-linux-release-host-v1', main)
         self.assertIn('platform::Limits::standalone()', main)
         self.assertIn('login_item: true', main)
-        self.assertIn('.with_app_id(Some(app_id))', main)
-        self.assertIn('.with_url_schemes(schemes.iter().map(String::as_str))', main)
-        self.assertIn('.with_main_window(main_window_json)', main)
+        self.assertIn('.with_app_id(Some(&options.app_id))', main)
+        self.assertIn('.with_url_schemes(options.schemes.iter().map(String::as_str))', main)
+        self.assertIn('.with_main_window(Some(&window_json))', main)
         self.assertIn('"defaultSize"', main)
 
     def test_candidate_preflight_rejects_dirty_or_unpinned_nsh(self):

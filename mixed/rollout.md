@@ -83,7 +83,10 @@ Before recommending a staged switch on a platform, run and record an isolated ro
 
 ## Linux release-host qualification candidate (opt-in build)
 
-The Linux release and package-check workflows explicitly select `PATINA_LINUX_RENDERER=rust`.
+The Linux release and reusable package checks select `PATINA_LINUX_RENDERER=rust`.
+The manual Package checks workflow also defaults to Rust. Set its
+`linux_screens` input to true to qualify the embedded host on Linux.
+This does not publish or sign a release.
 The actual installer script `tools/ci/package-linux.sh` also defaults to `rust`
 when that variable is unset. NSH still produces the native runner and its package
 metadata. The local qualification selector `mixed-screens` builds the production

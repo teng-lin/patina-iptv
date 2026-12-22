@@ -12,26 +12,26 @@ use nsh_platform_macos as platform;
 #[cfg(windows)]
 use nsh_platform_windows as platform;
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
-fn app_source(
-    app_id: &str,
-    schemes: &[String],
-    main_window_json: Option<&str>,
-) -> platform::AppSource {
+#[cfg(all(
+    patina_embedded_ui,
+    any(target_os = "linux", target_os = "macos", windows)
+))]
+fn embedded_bundle() -> platform::Bundle {
+    platform::set_ui_sets(vec![nsh_base::registry(), iptv_app::mixed::registry()]);
+    platform::Bundle::source(include_str!(concat!(env!("OUT_DIR"), "/patina-ui.js")).to_owned())
+}
+
+#[cfg(all(
+    not(patina_linux_release_host),
+    any(target_os = "linux", target_os = "macos", windows)
+))]
+fn app_source() -> platform::AppSource {
     #[cfg(patina_embedded_ui)]
     {
-        platform::set_ui_sets(vec![nsh_base::registry(), iptv_app::mixed::registry()]);
-        let bundle = platform::Bundle::source(
-            include_str!(concat!(env!("OUT_DIR"), "/patina-ui.js")).to_owned(),
-        )
-        .with_app_id(Some(app_id))
-        .with_url_schemes(schemes.iter().map(String::as_str))
-        .with_main_window(main_window_json);
-        platform::AppSource::Bundle(bundle)
+        platform::AppSource::Bundle(embedded_bundle())
     }
     #[cfg(not(patina_embedded_ui))]
     {
-        let _ = (app_id, schemes, main_window_json);
         platform::AppSource::Rust(platform::Root::of::<iptv_app::App>())
     }
 }
@@ -135,16 +135,24 @@ fn main() -> impl std::process::Termination {
     iptv_app::exit_background_recorder_launch();
     platform::set_components(iptv_app::components);
     #[cfg(patina_linux_release_host)]
-    let (options, main_window_json) = match linux_release_options() {
-        Ok((options, window_json)) => (options, Some(window_json)),
-        Err(error) => {
-            eprintln!("patina-linux-release-host-v1: {error}");
-            iptv_app::flush_diagnostics();
-            return platform::gtk4::glib::ExitCode::FAILURE;
-        }
+    let code = {
+        let (options, window_json) = match linux_release_options() {
+            Ok(options) => options,
+            Err(error) => {
+                eprintln!("patina-linux-release-host-v1: {error}");
+                iptv_app::flush_diagnostics();
+                return platform::gtk4::glib::ExitCode::FAILURE;
+            }
+        };
+        let bundle = embedded_bundle()
+            .with_app_id(Some(&options.app_id))
+            .with_url_schemes(options.schemes.iter().map(String::as_str))
+            .with_main_window(Some(&window_json));
+        platform::run_app(platform::AppSource::Bundle(bundle), options)
     };
     #[cfg(not(patina_linux_release_host))]
-    let (options, main_window_json): (platform::AppOptions, Option<String>) = (
+    let code = platform::run_app(
+        app_source(),
         platform::AppOptions {
             title: "Patina".to_owned(),
             app_id: "com.hantekllc.iptvrs".to_owned(),
@@ -152,14 +160,7 @@ fn main() -> impl std::process::Termination {
             schemes: vec!["patina".into()],
             ..Default::default()
         },
-        None,
     );
-    let source = app_source(
-        &options.app_id,
-        &options.schemes,
-        main_window_json.as_deref(),
-    );
-    let code = platform::run_app(source, options);
     iptv_app::flush_diagnostics();
     code
 }
@@ -169,15 +170,15 @@ fn main() -> impl std::process::Termination {
     iptv_app::install_diagnostics();
     iptv_app::exit_background_recorder_launch();
     platform::set_components(iptv_app::components);
-    let options = platform::AppOptions {
-        title: "Patina".to_owned(),
-        app_id: "com.hantekllc.iptvrs".to_owned(),
-        size: (1280, 720),
-        ..Default::default()
-    };
-    let schemes = vec!["patina".to_owned()];
-    let source = app_source(&options.app_id, &schemes, None);
-    let code = platform::run_app(source, options);
+    let code = platform::run_app(
+        app_source(),
+        platform::AppOptions {
+            title: "Patina".to_owned(),
+            app_id: "com.hantekllc.iptvrs".to_owned(),
+            size: (1280, 720),
+            ..Default::default()
+        },
+    );
     iptv_app::flush_diagnostics();
     code
 }
@@ -188,15 +189,16 @@ fn main() -> impl std::process::Termination {
     iptv_app::install_diagnostics();
     iptv_app::exit_background_recorder_launch();
     platform::set_components(iptv_app::components);
-    let options = platform::AppOptions {
-        title: "Patina".to_owned(),
-        app_id: "com.hantekllc.iptvrs".to_owned(),
-        size: (1280, 720),
-        schemes: vec!["patina".into()],
-        ..Default::default()
-    };
-    let source = app_source(&options.app_id, &options.schemes, None);
-    let code = platform::run_app(source, options);
+    let code = platform::run_app(
+        app_source(),
+        platform::AppOptions {
+            title: "Patina".to_owned(),
+            app_id: "com.hantekllc.iptvrs".to_owned(),
+            size: (1280, 720),
+            schemes: vec!["patina".into()],
+            ..Default::default()
+        },
+    );
     iptv_app::flush_diagnostics();
     code
 }

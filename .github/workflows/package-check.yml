@@ -34,6 +34,10 @@ on:
         value: ${{ jobs.desktop-packages.outputs.ios-verified }}
   workflow_dispatch:
     inputs:
+      linux_screens:
+        description: Exercise the embedded TSX Linux packages
+        type: boolean
+        default: false
       matrix:
         type: string
         default: '{"include":[{"platform":"linux","os":"ubuntu-24.04"},{"platform":"macos","os":"macos-15"}]}'
@@ -96,7 +100,7 @@ jobs:
           IPTV_CARGO_TIMINGS: '1'
           IPTV_DENY_ADVISORIES: ${{ inputs.advisories }}
           # Keep shipping/CI on the native runner until qualification approves a switch.
-          PATINA_LINUX_RENDERER: rust
+          PATINA_LINUX_RENDERER: ${{ github.event_name == 'workflow_dispatch' && inputs.linux_screens == true && 'mixed-screens' || 'rust' }}
           PATINA_VPN: '1'
         run: |
           sudo gem install fpm -v 1.16.0 --no-document
