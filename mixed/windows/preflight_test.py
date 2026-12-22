@@ -312,7 +312,7 @@ class WindowsPreflightTests(unittest.TestCase):
                     shutil.copy2(source, source_copy / source.name)
             for name in (
                 "LibraryPanel.tsx", "PickerChrome.tsx", "GuideHeader.tsx", "PlayBar.tsx", "Vod.tsx",
-                "MissingFavorites.tsx", "ToastBubble.tsx", "VodBrowse.tsx",
+                "MissingFavorites.tsx", "ToastBubble.tsx", "VodBrowse.tsx", "PlayerStatus.tsx", "Recovery.tsx",
             ):
                 with self.subTest(missing_source=name):
                     (source_copy / name).unlink()

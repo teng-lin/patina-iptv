@@ -18,7 +18,7 @@ use nsh_core::prelude::*;
 
 #[cfg(feature = "test-support")]
 use crate::cast_handoff_trace::{CastHandoffWrite, record_handoff_write};
-use crate::kit::play_signal::PlaySignal;
+use crate::kit::play_signal::{PlaySignal, SeekDraft};
 use crate::kit::tune_ticket::TuneIntent;
 use crate::{Playback, SurfacePlay};
 
@@ -229,7 +229,7 @@ pub(crate) enum PlayerCommand {
     SetStatus(String),
     SchedulePendingZap { target: ZapTarget, touch: bool },
     CancelPendingZap,
-    SetSeekTarget(Option<i32>),
+    SetSeekDraft(Option<SeekDraft>),
     ViewerActed,
     ObservedInterruption { paused: bool, stream_id: u64 },
     ClearPendingZap,
@@ -246,7 +246,7 @@ pub(crate) struct PlayerStore {
     player_status: Signal<String>,
     pending_zap: Signal<Option<ZapTarget>>,
     touch_zapped: Signal<bool>,
-    seek_target: Signal<Option<i32>>,
+    seek_draft: Signal<Option<SeekDraft>>,
     interruptions: Signal<Interruptions>,
     stream_key: Signal<Option<String>>,
     main_key: Signal<Option<String>>,
@@ -275,7 +275,7 @@ impl PlayerStore {
             player_status: signal("idle".to_owned()),
             pending_zap: signal(None),
             touch_zapped: signal(false),
-            seek_target: signal(None),
+            seek_draft: signal(None),
             interruptions: signal(Interruptions::default()),
             stream_key,
             main_key,
@@ -343,12 +343,12 @@ impl PlayerStore {
         self.touch_zapped.get_untracked()
     }
 
-    pub(crate) fn seek_target(&self) -> Option<i32> {
-        self.seek_target.get()
+    pub(crate) fn seek_draft(&self) -> Option<SeekDraft> {
+        self.seek_draft.get()
     }
 
-    pub(crate) fn seek_target_untracked(&self) -> Option<i32> {
-        self.seek_target.get_untracked()
+    pub(crate) fn seek_draft_untracked(&self) -> Option<SeekDraft> {
+        self.seek_draft.get_untracked()
     }
 
     pub(crate) fn report_interruption(
@@ -389,7 +389,7 @@ impl PlayerStore {
                 self.pending_zap.set(None);
                 self.touch_zapped.set(false);
             }
-            PlayerCommand::SetSeekTarget(target) => self.seek_target.set(target),
+            PlayerCommand::SetSeekDraft(draft) => self.seek_draft.set(draft),
             PlayerCommand::ViewerActed => {
                 self.interruptions.update(Interruptions::viewer_acted);
             }
@@ -440,11 +440,11 @@ mod tests {
             assert_eq!(main.playing_untracked(), None);
 
             aux.command(PlayerCommand::SetPaused(true));
-            aux.command(PlayerCommand::SetSeekTarget(Some(12)));
+            aux.command(PlayerCommand::SetSeekDraft(Some(SeekDraft::new(12, None))));
             assert!(aux.paused_untracked());
             assert!(!main.paused_untracked());
-            assert_eq!(aux.seek_target_untracked(), Some(12));
-            assert_eq!(main.seek_target_untracked(), None);
+            assert_eq!(aux.seek_draft().map(|d| d.target), Some(12));
+            assert!(main.seek_draft().is_none());
 
             main.command(PlayerCommand::SetPaused(true));
             // The final store writes of start_main_admitted are main-window local.

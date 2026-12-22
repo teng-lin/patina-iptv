@@ -179,6 +179,79 @@ class SettingsRetirementGateTests(unittest.TestCase):
         self.assertFalse(payload["can_delete"])
         self.assertEqual(payload["remaining_blockers"], 15)
 
+    def test_negative_control_untracked_ci_package_script_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._stage_minimal_repo(Path(tmp))
+            extra = root / "tools/ci/package-new.sh"
+            extra.parent.mkdir(parents=True, exist_ok=True)
+            extra.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+            errors = retirement.verify(root, INVENTORY_PATH)
+            self.assertTrue(
+                any("untracked host/package/example" in e and "tools/ci/package-new.sh" in e for e in errors),
+                errors,
+            )
+
+        def drop_linux_ci_pkg(data: dict) -> None:
+            for e in data["entries"]:
+                e["entry_paths"] = [p for p in e["entry_paths"] if p != "tools/ci/package-linux.sh"]
+
+        errors = self._verify_mutated_inventory(drop_linux_ci_pkg)
+        self.assertTrue(
+            any("untracked host/package/example" in e and "tools/ci/package-linux.sh" in e for e in errors),
+            errors,
+        )
+
+    def test_linux_release_verified_without_device_runtime_stays_blocked(self) -> None:
+        data = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
+        for e in data["entries"]:
+            if e["id"] == "linux-embedded-pilot":
+                e["artifact_status"] = "tsx-release-verified"
+                e["runtime_status"] = "tsx-headless-only"
+                e["retirement_ready"] = False
+                e["blocking_evidence"] = [
+                    "Physical IME, assistive technology, and live VPN connection runtime checks remain unverified"
+                ]
+        with tempfile.TemporaryDirectory() as tmp:
+            inv = Path(tmp) / "retirement-inventory.json"
+            inv.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            errors = retirement.verify(REPO_ROOT, inv)
+            self.assertEqual(errors, [])
+            can_delete, blockers = retirement.can_delete_rust_settings_renderer(REPO_ROOT, inv)
+            self.assertFalse(can_delete)
+            self.assertTrue(
+                any(
+                    "linux-embedded-pilot" in b and "tsx-release-verified" in b and "tsx-headless-only" in b
+                    for b in blockers
+                ),
+                blockers,
+            )
+
+    def test_artifact_verification_alone_never_qualifies_shipping_host(self) -> None:
+        def promote_native_artifact_only(data: dict) -> None:
+            host = next(e for e in data["entries"] if e["id"] == "linux-default-binary")
+            host["artifact_status"] = "tsx-release-verified"
+            host["retirement_ready"] = True
+
+        errors = self._verify_mutated_inventory(promote_native_artifact_only)
+        self.assertTrue(any("inconsistent artifact status" in e for e in errors), errors)
+        self.assertTrue(any("still-native host cannot claim retirement_ready=true" in e for e in errors), errors)
+
+        def promote_shipping_without_device_runtime(data: dict) -> None:
+            host = next(e for e in data["entries"] if e["id"] == "linux-default-binary")
+            host["settings_renderer"] = "tsx-embedded"
+            host["compile_status"] = "tsx-verified"
+            host["artifact_status"] = "tsx-release-verified"
+            host["runtime_status"] = "tsx-headless-only"
+            host["retirement_ready"] = True
+            host["evidence_paths"] = ["tools/ci/linux-release-host.py"]
+            host["blocking_evidence"] = []
+
+        errors = self._verify_mutated_inventory(promote_shipping_without_device_runtime)
+        self.assertTrue(
+            any("linux-default-binary" in e and "requires runtime_status='tsx-device-verified'" in e for e in errors),
+            errors,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

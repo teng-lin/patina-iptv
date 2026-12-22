@@ -19,6 +19,8 @@ from mixed.desktop_artifact import (  # noqa: E402
 )
 
 MODES = ("rust", "mixed-screens")
+PACKAGE_FORMATS = ("deb", "rpm", "pacman", "appimage")
+PACKAGE_STAMP = "patina-package"
 MARKER = "patina-renderer.json"
 SCREENS_MARKER = b"tsx-root-mixed-screens-v1"
 SETTINGS_MARKER = b"tsx-root-mixed-ui-v1"
@@ -197,9 +199,27 @@ def build_candidate(directory, name, evidence, nsh):
     install_candidate(directory, name, evidence)
 
 
-def verify(directory, mode, evidence, reference=None):
+def verify_package_stamp(directory, expected_format):
+    if expected_format not in PACKAGE_FORMATS:
+        raise ValueError(f"Unsupported Linux package format: {expected_format!r}")
+    stamp = directory / PACKAGE_STAMP
+    if stamp.is_symlink() or not stamp.is_file():
+        raise ValueError(f"Missing Linux package updater stamp: {stamp}")
+    try:
+        actual = stamp.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"Cannot read Linux package updater stamp: {stamp}") from exc
+    if actual != expected_format:
+        raise ValueError(
+            f"Linux package updater stamp is {actual!r}, expected {expected_format!r}"
+        )
+
+
+def verify(directory, mode, evidence, reference=None, package_format=None):
     validate_mode(mode, {})
     package_info(directory, screens=mode == "mixed-screens")
+    if package_format is not None:
+        verify_package_stamp(directory, package_format)
     marker = read_json(directory / MARKER)
     if marker.get("renderer") != mode:
         raise ValueError(f"Linux package renderer does not match {mode}")
@@ -238,6 +258,7 @@ def main():
     check.add_argument("directory", type=Path)
     check.add_argument("evidence", type=Path)
     check.add_argument("--reference", type=Path)
+    check.add_argument("--package-format", choices=PACKAGE_FORMATS)
     args = parser.parse_args()
     try:
         if args.command == "validate":
@@ -252,7 +273,7 @@ def main():
                 build_candidate(args.directory, args.executable, args.evidence, args.nsh)
             verify(args.directory, args.mode, args.evidence)
         else:
-            verify(args.directory, args.mode, args.evidence, args.reference)
+            verify(args.directory, args.mode, args.evidence, args.reference, args.package_format)
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"Linux release host: {exc}\n")
 

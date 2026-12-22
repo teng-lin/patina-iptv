@@ -6,6 +6,7 @@ import os
 import shutil
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -14,6 +15,13 @@ ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("linux_release_host", ROOT / "tools/ci/linux-release-host.py")
 HOST = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(HOST)
+
+
+def screens_bundle():
+    from mixed.build_desktop import SCREENS_REQUIRED_RENDERERS
+
+    bindings = ",".join(f'{name}: () => "{marker}"' for name, marker in SCREENS_REQUIRED_RENDERERS.items())
+    return f'const profile="tsx-root-mixed-screens-v1", renderers={{{bindings}}};'.encode()
 
 
 class ReleaseHost(unittest.TestCase):
@@ -72,7 +80,7 @@ class ReleaseHost(unittest.TestCase):
         self.assertEqual(env["CARGO_TARGET_DIR"], str(self.root / "cargo"))
 
     def fake_candidate(self):
-        bundle = b'const profile="tsx-root-mixed-screens-v1";'
+        bundle = screens_bundle()
         payload = b"\x7fELF " + HOST.RELEASE_MARKER + b" " + bundle
         self.evidence.mkdir()
         (self.evidence / "bundle.js").write_bytes(bundle)
@@ -264,7 +272,7 @@ class ReleaseHost(unittest.TestCase):
         output = cargo_target / "release" / "iptv-app"
         output.parent.mkdir(parents=True)
         calls = []
-        bundle = b'const profile="tsx-root-mixed-screens-v1";'
+        bundle = screens_bundle()
         revision = (ROOT / "nsh.rev").read_text().strip()
 
         def run(cmd, **kwargs):
@@ -310,6 +318,147 @@ class ReleaseHost(unittest.TestCase):
         self.assertIn('linux-release-host.py verify', checker)
         self.assertIn('apt-get install --reinstall -y "$prefix.deb"', checker)
         self.assertLess(checker.index('linux-release-host.py verify'), checker.index('apt-get install --reinstall'))
+        self.assertIn('--package-format "$format"', checker)
+        self.assertIn('--package-format appimage', checker)
+        self.assertIn('--package-format deb', checker)
+
+    def test_verify_package_format_stamp_checks_supported_formats_and_rejects_mismatches(self):
+        HOST.prepare_native(self.native, self.exe.name)
+        stamp = self.native / HOST.PACKAGE_STAMP
+
+        # Missing stamp fails closed when a package format is requested.
+        with self.assertRaisesRegex(ValueError, "Missing Linux package updater stamp"):
+            HOST.verify(self.native, "rust", self.evidence, package_format="deb")
+
+        # Every supported Linux package format passes when stamped accurately (API + CLI).
+        for fmt in HOST.PACKAGE_FORMATS:
+            with self.subTest(format=fmt):
+                stamp.write_text(f"{fmt}\n", encoding="utf-8")
+                HOST.verify(self.native, "rust", self.evidence, package_format=fmt)
+                cli = subprocess.run(
+                    [
+                        sys.executable,
+                        str(ROOT / "tools/ci/linux-release-host.py"),
+                        "verify",
+                        "rust",
+                        str(self.native),
+                        str(self.evidence),
+                        "--package-format",
+                        fmt,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(cli.returncode, 0, cli.stderr)
+
+        # Wrong format stamp, empty stamp, invalid UTF-8, symlink, and unsupported format fail closed.
+        stamp.write_text("appimage\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "updater stamp is 'appimage', expected 'deb'"):
+            HOST.verify(self.native, "rust", self.evidence, package_format="deb")
+
+        stamp.write_text("   \n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "updater stamp is '', expected 'rpm'"):
+            HOST.verify(self.native, "rust", self.evidence, package_format="rpm")
+
+        stamp.write_bytes(b"\xff\xfe")
+        with self.assertRaisesRegex(ValueError, "Cannot read Linux package updater stamp"):
+            HOST.verify(self.native, "rust", self.evidence, package_format="pacman")
+
+        stamp.write_text("deb\nextra\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "expected 'deb'"):
+            HOST.verify(self.native, "rust", self.evidence, package_format="deb")
+
+        target = self.root / "real-stamp"
+        target.write_text("deb\n", encoding="utf-8")
+        stamp.unlink()
+        try:
+            stamp.symlink_to(target)
+        except OSError as error:
+            if getattr(error, "winerror", None) != 1314:
+                raise
+        else:
+            with self.assertRaisesRegex(ValueError, "Missing Linux package updater stamp"):
+                HOST.verify(self.native, "rust", self.evidence, package_format="deb")
+            stamp.unlink()
+
+        stamp.mkdir()
+        with self.assertRaisesRegex(ValueError, "Missing Linux package updater stamp"):
+            HOST.verify(self.native, "rust", self.evidence, package_format="deb")
+        stamp.rmdir()
+
+        stamp.write_text("rpm\n", encoding="utf-8")
+        bad_cli = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools/ci/linux-release-host.py"),
+                "verify",
+                "rust",
+                str(self.native),
+                str(self.evidence),
+                "--package-format",
+                "deb",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(bad_cli.returncode, 1)
+        self.assertIn("updater stamp is 'rpm', expected 'deb'", bad_cli.stderr)
+
+        invalid_choice = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools/ci/linux-release-host.py"),
+                "verify",
+                "rust",
+                str(self.native),
+                str(self.evidence),
+                "--package-format",
+                "flatpak",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(invalid_choice.returncode, 2)
+
+        with self.assertRaisesRegex(ValueError, "Unsupported Linux package format"):
+            HOST.verify_package_stamp(self.native, "flatpak")
+
+        # Mixed-screens mode enforces the stamp as well.
+        bundle = b'const profile="tsx-root-mixed-screens-v1";'
+        self.evidence.mkdir()
+        (self.evidence / "bundle.js").write_bytes(bundle)
+        binary = b"\x7fELF " + HOST.RELEASE_MARKER + b" " + bundle
+        (self.evidence / self.exe.name).write_bytes(binary)
+        (self.evidence / self.exe.name).chmod(0o755)
+        (self.evidence / "artifact.json").write_text(json.dumps({
+            "profile": "release",
+            "opt_level": "3",
+            "debug_assertions": False,
+            "features": ["mixed-ui", "mixed-screens"],
+            "entry": "mixed/Lab.tsx",
+            "binary": self.exe.name,
+            "binary_sha256": HOST.sha256_file(self.evidence / self.exe.name),
+            "bundle_sha256": HOST.sha256_file(self.evidence / "bundle.js"),
+        }))
+        HOST.install_candidate(self.native, self.exe.name, self.evidence)
+        stamp.write_text("deb\n", encoding="utf-8")
+        HOST.verify(self.native, "mixed-screens", self.evidence, package_format="deb")
+        with self.assertRaisesRegex(ValueError, "updater stamp is 'deb', expected 'rpm'"):
+            HOST.verify(self.native, "mixed-screens", self.evidence, package_format="rpm")
+
+    def test_workflows_only_enable_linux_screens_on_explicit_dispatch(self):
+        workflows = ROOT / ".github/workflows"
+        pkg = (workflows / "package-check.yml").read_text(encoding="utf-8")
+        cand = (workflows / "unsigned-candidate.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            "github.event_name == 'workflow_dispatch' && inputs.linux_screens == true && 'mixed-screens' || 'rust'",
+            pkg,
+        )
+        self.assertIn("PATINA_LINUX_RENDERER: rust", cand)
+        self.assertNotIn("PATINA_LINUX_RENDERER: mixed-screens", cand)
 
 
 if __name__ == "__main__":
