@@ -4,15 +4,11 @@ import { revealAfterLayout } from "./SettingsPageView";
 
 const { CustomGroupsPilot } = nativeModule<typeof import("./native")>("patina/desktop");
 
-export function customGroupsFrame() {
-  return CustomGroupsPilot.frame();
-}
-
 export function CustomGroups(frame: CustomGroupsFrame) {
   if (!frame.title) return null;
   const disabled = frame.mount === 0;
   const press = (action: number) => disabled ? undefined : () =>
-    CustomGroupsPilot.send({ mount: frame.mount, version: frame.version, action });
+    CustomGroupsPilot.send({ surface: frame.surface, mount: frame.mount, version: frame.version, action });
   const font = { fontFamily: frame.font, color: frame.text };
   const secondary = { fontFamily: frame.font, color: frame.secondary };
   return (
@@ -51,4 +47,9 @@ export function CustomGroups(frame: CustomGroupsFrame) {
       </Scroll>
     </View>
   );
+}
+
+// Rust supplies one frame from the window that places this editor chrome.
+export function customGroupsChrome(frame: CustomGroupsFrame) {
+  return <View>{CustomGroups(frame)}</View>;
 }

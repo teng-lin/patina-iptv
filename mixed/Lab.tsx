@@ -1,7 +1,7 @@
 // Experimental screens are exercised separately from the desktop Settings build.
 import { nativeModule } from "nsh";
 import { Backup } from "./Backup";
-import { CustomGroups, customGroupsFrame } from "./CustomGroups";
+import { customGroupsChrome } from "./CustomGroups";
 import { DeviceSync } from "./DeviceSync";
 import { guideInspectChrome } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
@@ -12,7 +12,7 @@ import { PlaylistsHeader, PlaylistsModal } from "./Playlists";
 import { guideHeaderChrome } from "./GuideHeader";
 import { recordingsChrome } from "./Recordings";
 import { Rail, railFrame } from "./Rail";
-import { RemoteEditor } from "./RemoteEditor";
+import { remoteEditorChrome } from "./RemoteEditor";
 import { Confirmation } from "./Confirmation";
 import { chooserSlot } from "./Chooser";
 import { Sports, sportsFrame } from "./Sports";
@@ -38,20 +38,17 @@ const {
   MenuPilot,
   OrganizationPilot,
   PlaylistsPilot,
-  RemoteEditorPilot,
   SearchPilot,
   UpdatesPilot,
   WizardPilot,
   NativeGuideGrid,
   NativeChannelList,
 } = nativeModule<typeof import("./native")>("patina/desktop");
-const customGroups = await customGroupsFrame();
 const [
   backupMain,
   deviceSyncMain,
   mainGuideRepair,
   mainPlaylists,
-  remoteEditor,
   wizardMain,
   favoritesMain, favoritesPeer, favoritesPeer2, favoritesPeer3,
   organizationMain, organizationPeer, organizationPeer2, organizationPeer3,
@@ -94,7 +91,6 @@ const [
   DeviceSyncPilot.frame(0),
   GuideRepairPilot.frame(0),
   PlaylistsPilot.frame(0),
-  RemoteEditorPilot.frame(),
   WizardPilot.frame(0),
   FavoritesPilot.frame(0), FavoritesPilot.frame(1),
   FavoritesPilot.frame(2), FavoritesPilot.frame(3),
@@ -159,7 +155,7 @@ mount(() => {
       <Window id="tsx-root-mixed-screens-v1" open={false}>{null}</Window>
       <MixedRoot
         backup={<View testID="tsx-backup" style={{ flex: 1 }}>{() => Backup(backupMain())}</View>}
-        customGroups={<View>{() => CustomGroups(customGroups())}</View>}
+        renderCustomGroups={customGroupsChrome}
         deviceSync={<View testID="tsx-device-sync" style={{ flex: 1 }}>{() => DeviceSync(deviceSyncMain())}</View>}
         guideRepair={<View testID="tsx-guide-repair" style={{ width: "100%" }}>{() => GuideRepair(mainGuideRepair())}</View>}
         playlists={<View testID="tsx-playlists" style={{ width: "100%" }}>{() => PlaylistsHeader(mainPlaylists())}</View>}
@@ -238,11 +234,7 @@ mount(() => {
         peerGuideSourcesModal3={<View testID="tsx-peer-guide-sources-modal-3" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(peerGuideSources3())}</View>}
         renderRecordings={recordingsChrome}
         updatesNotes={<View testID="tsx-update-notes" style={{width:"100%"}}>{() => Updates(updatesNotes())}</View>}
-        remoteEditor={
-          <View testID="tsx-remote-editor-host" style={{ flex: 1 }}>
-            {() => RemoteEditor(remoteEditor(), (cmd) => RemoteEditorPilot.send(cmd))}
-          </View>
-        }
+        renderRemoteEditor={remoteEditorChrome}
         guide={<NativeGuideGrid />}
         channels={<NativeChannelList />}
         quitDialog={<View>{() => Confirmation(quitDialog(), DialogPilot.sendQuit)}</View>}

@@ -30,18 +30,18 @@ EDITOR_SLOTS = {
     "renderGuideAssignActions": "tsx-guide-assign-actions",
     "renderChannelPickerTitle": "tsx-channel-picker-title",
     "renderChannelPickerActions": "tsx-channel-picker-actions",
-    "customGroups": "tsx-custom-groups",
-    "remoteEditor": "tsx-remote-editor",
+    "renderCustomGroups": "tsx-custom-groups",
+    "renderRemoteEditor": "tsx-remote-editor",
 }
 EDITOR_RENDERER_PROPS = (
     "renderGuideAssignTitle",
     "renderGuideAssignActions",
     "renderChannelPickerTitle",
     "renderChannelPickerActions",
+    "renderCustomGroups",
+    "renderRemoteEditor",
 )
-EDITOR_FRAME_CALLS = (
-    "customGroupsFrame()", "RemoteEditorPilot.frame()",
-)
+EDITOR_FRAME_CALLS = ()
 EDITOR_PEER_MARKERS = ("guideAssignPeer", "channelPickerPeer")
 NAVIGATION_TSX = ("Menu.tsx", "Rail.tsx")
 NAVIGATION_PILOTS = ("MenuPilot", "RailPilot")
@@ -62,14 +62,17 @@ MOBILE_VIEW_SLOTS = {
     if slot != "renderGuideInspect" and slot not in EDITOR_RENDERER_PROPS
 }
 LIBRARY_RENDERER_PROP = "renderGuideInspect={guideInspectChrome}"
+MOBILE_RENDERER_MARKERS = (*LIBRARY_RENDERER_MARKERS, *EDITOR_RENDERER_PROPS)
 LIBRARY_FRAME_PILOTS = tuple(pilot for pilot in LIBRARY_PILOTS if pilot != "GuideInspectPilot")
 MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS, *NAVIGATION_PILOTS)
-MOBILE_MARKERS = (*MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS, *MOBILE_SLOTS.values())
+MOBILE_MARKERS = (*MOBILE_PILOTS, *MOBILE_RENDERER_MARKERS, *MOBILE_SLOTS.values())
 # JSX prop keys that survive minification; deleted slot props must never reappear.
 # Call-site expressions like GuideInspectPilot.frame(0) are mangled to alias.frame(0)
 # under --release and are enforced on TSX source instead.
 STALE_RENDERER_PROPS = (
     "guideInspect",
+    "customGroups",
+    "remoteEditor",
     "searchTitle",
     "searchControls",
     "searchHint",
@@ -95,7 +98,7 @@ def slot_bundle_problems(source, *, screens):
     """Read exact ID literals so the modal cannot satisfy the header check."""
     present = {pilot for pilot in MOBILE_PILOTS if pilot in source}
     present.update(
-        marker for marker in LIBRARY_RENDERER_MARKERS
+        marker for marker in MOBILE_RENDERER_MARKERS
         if re.search(rf"\b{re.escape(marker)}\b", source)
     )
     present.update(

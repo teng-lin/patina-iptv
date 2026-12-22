@@ -200,8 +200,8 @@ while IFS='|' read -r slot workflow selector; do
 done <<'EDITOR_SLOTS'
 renderGuideAssignActions|cov_sources_assign::choosing_a_channels_guide_data|id:tsx-guide-assign-actions >> role:option[Showing every guide channel]
 renderChannelPickerActions|multiview_menu::changing_picker_group_or_query_reveals_selection_after_touch_scrolling|id:tsx-channel-picker-actions >> role:button[Clear]
-customGroups|personalization_groups::custom_groups_filter_select_copy_move_rename_delete_and_restore_focus|id:custom-groups-screen >> id:tsx-custom-groups >> role:button[New group]
-remoteEditor|keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once|id:tsx-remote-editor
+renderCustomGroups|personalization_groups::custom_groups_filter_select_copy_move_rename_delete_and_restore_focus|id:custom-groups-screen >> id:tsx-custom-groups >> role:button[New group]
+renderRemoteEditor|keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once|id:tsx-remote-editor
 EDITOR_SLOTS
 
 # Dropping a typed renderer must select the complete native implementation.

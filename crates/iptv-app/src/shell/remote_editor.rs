@@ -308,23 +308,55 @@ pub(crate) fn layer(
     when(
         move || store.is_open(),
         move || {
+            ui_kit::screen_kit(kit, size)
+                .test_id("remote-editor-screen")
+                .accessibility_elements_hidden(covered)
+                .child(native_contents(store, kit, touch, size))
+        },
+    )
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) type RemoteEditorRenderer = Prop<Option<Renderer<crate::mixed::RemoteEditorFrame>>>;
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn mixed_layer(
+    render: Option<RemoteEditorRenderer>,
+    bind: impl Fn(RemoteEditorModel) -> Memo<crate::mixed::RemoteEditorFrame> + Copy + 'static,
+    store: RemoteEditorStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> AnyElement {
+    let Some(render) = render else {
+        return layer(store, kit, touch, covered).into_element();
+    };
+    let size = Scale::new();
+    when(
+        move || store.is_open(),
+        move || {
             let screen = ui_kit::screen_kit(kit, size)
                 .test_id("remote-editor-screen")
                 .accessibility_elements_hidden(covered);
-            #[cfg(feature = "mixed-screens")]
-            {
-                let is_covered = computed(covered);
-                screen.child(crate::mixed::remote_editor_slot(
-                    nsh_core::element::desktop::current_window().id() == "main",
-                    RemoteEditorModel::new(store, size, is_covered),
-                    touch,
-                    move || native_contents(store, kit, touch, size),
-                ))
-            }
-            #[cfg(not(feature = "mixed-screens"))]
-            {
-                screen.child(native_contents(store, kit, touch, size))
-            }
+            let is_covered = computed(covered);
+            screen.child(
+                when(
+                    move || render.get().is_some(),
+                    move || {
+                        let frame = bind(RemoteEditorModel::new(store, size, is_covered));
+                        dynamic(move || {
+                            let render = render.get()?;
+                            let frame = frame.get();
+                            (frame.open && frame.mount > 0).then(|| {
+                                let key = format!("{}:{}", frame.surface, frame.mount);
+                                render.render(key, frame)
+                            })
+                        })
+                    },
+                )
+                .otherwise(move || native_contents(store, kit, touch, size)),
+            )
         },
     )
+    .into_element()
 }

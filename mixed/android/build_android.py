@@ -136,6 +136,8 @@ def check_app_entry(
             "PickerChrome.guideFrame(", "PickerChrome.channelFrame(",
             "guideAssignTitle=", "guideAssignActions=",
             "channelPickerTitle=", "channelPickerActions=",
+            "customGroups=", "customGroupsFrame(",
+            "remoteEditor=", "RemoteEditorPilot.frame(",
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
         required_tokens = (

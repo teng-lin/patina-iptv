@@ -14,6 +14,7 @@ const ACTION_ROW_BASE: u32 = 10;
 
 #[derive(JsObject)]
 pub struct RemoteEditorCommand {
+    pub surface: u32,
     pub mount: u32,
     pub version: u32,
     pub action: u32,
@@ -29,6 +30,7 @@ pub struct RemoteEditorRowFrame {
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct RemoteEditorFrame {
+    pub surface: u32,
     pub mount: u32,
     pub version: u32,
     pub open: bool,
@@ -80,6 +82,7 @@ impl Panel for RemoteEditorModel {
             })
             .collect();
         RemoteEditorFrame {
+            surface: stamp.surface,
             mount: stamp.mount,
             version: stamp.version,
             open: true,
@@ -105,14 +108,19 @@ impl Panel for RemoteEditorModel {
     }
 }
 
-pub(crate) fn bind(model: RemoteEditorModel, touch: TouchHook) {
-    Sessions::bind(0, model, Some(touch));
+pub(crate) fn bind(
+    surface: usize,
+    model: RemoteEditorModel,
+    touch: TouchHook,
+) -> Memo<RemoteEditorFrame> {
+    Sessions::bind(surface, model, Some(touch));
+    Sessions::<RemoteEditorModel>::frame(surface as u32)
 }
 
 fn dispatch(command: RemoteEditorCommand) -> bool {
     Sessions::<RemoteEditorModel>::send(
         Stamp {
-            surface: 0,
+            surface: command.surface,
             mount: command.mount,
             version: command.version,
         },
@@ -140,10 +148,6 @@ fn dispatch(command: RemoteEditorCommand) -> bool {
 pub struct RemoteEditorPilot;
 #[module]
 impl RemoteEditorPilot {
-    pub fn frame(_cx: &mut ModuleCx) -> Memo<RemoteEditorFrame> {
-        Sessions::<RemoteEditorModel>::frame(0)
-    }
-
     pub fn send(command: RemoteEditorCommand, _cx: &mut ModuleCx) {
         let _ = dispatch(command);
     }
@@ -179,18 +183,20 @@ mod tests {
                 let covered = signal(false);
 
                 store.open();
-                let (first_owner, ()) = nsh_core::element::create_root(|| {
+                let (first_owner, first_frame) = nsh_core::element::create_root(|| {
                     bind(
+                        0,
                         RemoteEditorModel::new(
                             store,
                             Scale::new(),
                             computed(move || covered.get()),
                         ),
                         touch,
-                    );
+                    )
                 });
-                let first = untracked(|| Sessions::<RemoteEditorModel>::frame(0).get());
+                let first = untracked(|| first_frame.get());
                 assert!(first.open);
+                assert_eq!(first.surface, 0);
                 assert!(!first.confirm_open);
                 let save_row = first
                     .rows
@@ -205,6 +211,7 @@ mod tests {
 
                 // Confirm actions are refused when no confirm sheet is open.
                 assert!(!dispatch(RemoteEditorCommand {
+                    surface: first.surface,
                     mount: first.mount,
                     version: first.version,
                     action: first.confirm_accept_action,
@@ -213,27 +220,31 @@ mod tests {
 
                 // Trigger Reset -> opens confirm sheet and bumps version.
                 assert!(dispatch(RemoteEditorCommand {
+                    surface: first.surface,
                     mount: first.mount,
                     version: first.version,
                     action: reset_row.action,
                 }));
                 assert_eq!(touches.get(), 1);
-                let confirming = untracked(|| Sessions::<RemoteEditorModel>::frame(0).get());
+                let confirming = untracked(|| first_frame.get());
                 assert!(confirming.confirm_open);
                 assert_ne!(confirming.version, first.version);
 
                 // Stale pre-confirm command AND live row/close commands are refused while confirming.
                 assert!(!dispatch(RemoteEditorCommand {
+                    surface: first.surface,
                     mount: first.mount,
                     version: first.version,
                     action: save_row.action,
                 }));
                 assert!(!dispatch(RemoteEditorCommand {
+                    surface: confirming.surface,
                     mount: confirming.mount,
                     version: confirming.version,
                     action: confirming.close_action,
                 }));
                 assert!(!dispatch(RemoteEditorCommand {
+                    surface: confirming.surface,
                     mount: confirming.mount,
                     version: confirming.version,
                     action: save_row.action,
@@ -243,14 +254,16 @@ mod tests {
 
                 // Foreground cover refuses commands and retires pre-cover stamp.
                 covered.set(true);
-                let while_covered = untracked(|| Sessions::<RemoteEditorModel>::frame(0).get());
+                let while_covered = untracked(|| first_frame.get());
                 assert_ne!(while_covered.version, confirming.version);
                 assert!(!dispatch(RemoteEditorCommand {
+                    surface: confirming.surface,
                     mount: confirming.mount,
                     version: confirming.version,
                     action: confirming.confirm_cancel_action,
                 }));
                 assert!(!dispatch(RemoteEditorCommand {
+                    surface: while_covered.surface,
                     mount: while_covered.mount,
                     version: while_covered.version,
                     action: while_covered.confirm_cancel_action,
@@ -259,20 +272,22 @@ mod tests {
 
                 // Uncover bumps version; pre-cover stamp stays retired; fresh cancel dismisses confirm.
                 covered.set(false);
-                let uncovered = untracked(|| Sessions::<RemoteEditorModel>::frame(0).get());
+                let uncovered = untracked(|| first_frame.get());
                 assert_ne!(uncovered.version, confirming.version);
                 assert!(!dispatch(RemoteEditorCommand {
+                    surface: confirming.surface,
                     mount: confirming.mount,
                     version: confirming.version,
                     action: confirming.confirm_cancel_action,
                 }));
                 assert!(dispatch(RemoteEditorCommand {
+                    surface: uncovered.surface,
                     mount: uncovered.mount,
                     version: uncovered.version,
                     action: uncovered.confirm_cancel_action,
                 }));
                 assert_eq!(touches.get(), 2);
-                let after_cancel = untracked(|| Sessions::<RemoteEditorModel>::frame(0).get());
+                let after_cancel = untracked(|| first_frame.get());
                 assert!(!after_cancel.confirm_open);
 
                 // Save a binding via TSX row action.
@@ -283,54 +298,101 @@ mod tests {
                     .unwrap()
                     .action;
                 assert!(dispatch(RemoteEditorCommand {
+                    surface: after_cancel.surface,
                     mount: after_cancel.mount,
                     version: after_cancel.version,
                     action: fresh_save,
                 }));
                 assert_eq!(state.saved.borrow().len(), 1);
 
-                // Non-primary window fallback must not overwrite or strand primary slot.
-                let (peer_owner, ()) = nsh_core::element::create_root(|| {
-                    let _ = crate::mixed::remote_editor_slot(
-                        false,
-                        RemoteEditorModel::new(store, Scale::new(), computed(|| false)),
-                        touch,
-                        view,
-                    );
+                // Peer surface 2 binds independently without overwriting or stranding primary surface 0.
+                let peer_state = Rc::new(FakeRemoteEditorState::default());
+                let peer_store = RemoteEditorStore::new(FakeRemoteEditorPort {
+                    state: Rc::clone(&peer_state),
                 });
+                peer_store.open();
+                let (peer_owner, peer_frame) = nsh_core::element::create_root(|| {
+                    bind(
+                        2,
+                        RemoteEditorModel::new(peer_store, Scale::new(), computed(|| false)),
+                        touch,
+                    )
+                });
+                let peer = untracked(|| peer_frame.get());
+                assert!(peer.open);
+                assert_eq!(peer.surface, 2);
+                assert_ne!(peer.mount, first.mount);
+
+                // Cross-surface commands must be rejected.
+                assert!(!dispatch(RemoteEditorCommand {
+                    surface: 0,
+                    mount: peer.mount,
+                    version: peer.version,
+                    action: peer.close_action,
+                }));
+                assert!(!dispatch(RemoteEditorCommand {
+                    surface: 2,
+                    mount: after_cancel.mount,
+                    version: after_cancel.version,
+                    action: after_cancel.close_action,
+                }));
+                assert!(untracked(|| store.is_open()));
+                assert!(untracked(|| peer_store.is_open()));
+
+                // Peer close affects only peer surface 2; primary surface 0 stays live.
+                assert!(dispatch(RemoteEditorCommand {
+                    surface: peer.surface,
+                    mount: peer.mount,
+                    version: peer.version,
+                    action: peer.close_action,
+                }));
+                assert!(!untracked(|| peer_store.is_open()));
+                assert!(untracked(|| store.is_open()));
                 peer_owner.dispose();
-                let still_live = untracked(|| Sessions::<RemoteEditorModel>::frame(0).get());
+
+                let still_live = untracked(|| first_frame.get());
                 assert!(still_live.open);
                 assert_eq!(still_live.mount, first.mount);
 
-                // Close via TSX, reopen with fresh mount, verify old mount is refused.
+                // Close via TSX, reopen with fresh mount, verify old mount and delayed cleanup are safe.
                 assert!(dispatch(RemoteEditorCommand {
+                    surface: still_live.surface,
                     mount: still_live.mount,
                     version: still_live.version,
                     action: still_live.close_action,
                 }));
                 assert!(!untracked(|| store.is_open()));
-                first_owner.dispose();
 
                 store.open();
-                let (second_owner, ()) = nsh_core::element::create_root(|| {
+                let (second_owner, second_frame) = nsh_core::element::create_root(|| {
                     bind(
+                        0,
                         RemoteEditorModel::new(
                             store,
                             Scale::new(),
                             computed(move || covered.get()),
                         ),
                         touch,
-                    );
+                    )
                 });
-                let reopened = untracked(|| Sessions::<RemoteEditorModel>::frame(0).get());
+                // Delayed disposal of retired first_owner must not tear down second_owner.
+                first_owner.dispose();
+                let reopened = untracked(|| second_frame.get());
                 assert_ne!(reopened.mount, first.mount);
                 assert!(!dispatch(RemoteEditorCommand {
+                    surface: still_live.surface,
                     mount: still_live.mount,
                     version: still_live.version,
                     action: still_live.close_action,
                 }));
                 assert!(untracked(|| store.is_open()));
+                assert!(dispatch(RemoteEditorCommand {
+                    surface: reopened.surface,
+                    mount: reopened.mount,
+                    version: reopened.version,
+                    action: reopened.close_action,
+                }));
+                assert!(!untracked(|| store.is_open()));
                 second_owner.dispose();
             })
         });

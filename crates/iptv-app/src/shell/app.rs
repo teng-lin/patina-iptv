@@ -1504,12 +1504,44 @@ fn ui_layers(
                 playlists_view::layer(playlists, kit, touch, covered)
             }
         })
-        .child(remote_editor::layer(remote_editor, kit, touch, move || {
-            Overlay::RemoteEditor.accessibility_covered(ui)
-        }))
-        .child(custom_groups::layer(custom_groups, kit, touch, move || {
-            Overlay::CustomGroups.accessibility_covered(ui)
-        }))
+        .child({
+            let covered = move || Overlay::RemoteEditor.accessibility_covered(ui);
+            #[cfg(feature = "mixed-screens")]
+            {
+                let surface = stores.player.surface();
+                remote_editor::mixed_layer(
+                    crate::mixed::remote_editor_renderer(),
+                    move |model| crate::mixed::bind_remote_editor(surface, model, touch),
+                    remote_editor,
+                    kit,
+                    touch,
+                    covered,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                remote_editor::layer(remote_editor, kit, touch, covered)
+            }
+        })
+        .child({
+            let covered = move || Overlay::CustomGroups.accessibility_covered(ui);
+            #[cfg(feature = "mixed-screens")]
+            {
+                let surface = stores.player.surface();
+                custom_groups::mixed_layer(
+                    crate::mixed::custom_groups_renderer(),
+                    move |model| crate::mixed::bind_custom_groups(surface, model, touch),
+                    custom_groups,
+                    kit,
+                    touch,
+                    covered,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                custom_groups::layer(custom_groups, kit, touch, covered)
+            }
+        })
         .child(organization_view::layer(
             organization,
             crate::root::chrome::kit(ui),

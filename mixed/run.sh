@@ -118,6 +118,7 @@ lab=(
     personalization_overlay::a_host_that_asks_before_leaving_confirms_back_on_the_welcome_screen
     desktop_workflows::mixed_guide_header_and_choosers_cover_all_four_desktop_surfaces
     desktop_workflows::mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions
+    desktop_workflows::mixed_peer_remote_editor_and_custom_groups_isolate_and_reopen
     desktop_workflows::search_chrome_is_independent_across_desktop_windows_and_surface_reuse
     search_history::search_tabs_switch_between_native_channel_and_program_rows
     search_history::keyboard_search_keeps_the_editor_and_reaches_named_results_at_narrow_width
