@@ -19,14 +19,55 @@ function ownsFrame(panel: GuideHeaderFrame, lease: GuideSurface) {
   return panel.visible && panel.surface === lease.surface && panel.mount === lease.mount;
 }
 
-function GuideHeaderDetails(read: Accessor<GuideHeaderFrame>, lease: GuideSurface, send: SendCommand) {
+function GuideHeaderProgram(
+  read: Accessor<GuideHeaderFrame>,
+  lease: GuideSurface,
+  target: number,
+  send: SendCommand,
+) {
   let live = true;
   cleanup(() => { live = false; });
   const openMenu = () => {
     const panel = read();
-    if (live && ownsFrame(panel, lease)) sendAction(panel, panel.openMenu, send);
+    if (live && ownsFrame(panel, lease) && panel.programTarget === target) {
+      sendAction(panel, panel.openMenu, send);
+    }
   };
+
+  return (
+    <View
+      testID="guide-header-program"
+      accessible={Boolean(read().programTitle)}
+      accessibilityLabel={read().programTitle}
+      accessibilityActions={
+        read().openMenu > 0 && read().menuLabel
+          ? [{ name: "longpress", label: read().menuLabel }]
+          : []
+      }
+      onLongPress={openMenu}
+      onContextMenu={openMenu}
+      onAccessibilityAction={(e) => {
+        if (e.actionName === "longpress") openMenu();
+      }}
+      style={{ flex: 1, minWidth: 0 }}
+    >
+      <Text
+        style={{
+          fontSize: 22,
+          fontWeight: "500",
+          color: "#FFFFFF",
+          numberOfLines: 1,
+        }}
+      >
+        {read().programTitle}
+      </Text>
+    </View>
+  );
+}
+
+function GuideHeaderDetails(read: Accessor<GuideHeaderFrame>, lease: GuideSurface, send: SendCommand) {
   const accent = () => read().accentColor || PATINA_THEME.focusedCell;
+  const programTarget = computed(() => read().programTarget);
 
   return (
     <View
@@ -89,33 +130,7 @@ function GuideHeaderDetails(read: Accessor<GuideHeaderFrame>, lease: GuideSurfac
       </View>
 
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View
-          testID="guide-header-program"
-          accessible={Boolean(read().programTitle)}
-          accessibilityLabel={read().programTitle}
-          accessibilityActions={
-            read().openMenu > 0 && read().menuLabel
-              ? [{ name: "longpress", label: read().menuLabel }]
-              : []
-          }
-          onLongPress={openMenu}
-          onContextMenu={openMenu}
-          onAccessibilityAction={(e) => {
-            if (e.actionName === "longpress") openMenu();
-          }}
-          style={{ flex: 1, minWidth: 0 }}
-        >
-          <Text
-            style={{
-              fontSize: 22,
-              fontWeight: "500",
-              color: "#FFFFFF",
-              numberOfLines: 1,
-            }}
-          >
-            {read().programTitle}
-          </Text>
-        </View>
+        {() => GuideHeaderProgram(read, lease, programTarget(), send)}
         <Text
           testID="guide-header-source"
           style={{

@@ -1,9 +1,8 @@
 //! Versioned ordinary Play Bar slots. The slider's native view is placed
 //! inside the TSX group at its native layout position.
-use super::session::{Panel, Sessions, Stamp};
+use super::session::{NativeView, Panel, Sessions, Stamp};
 use crate::playback::play_bar::mixed::{Model, PlayBarFrame, Projection};
 use nsh_core::prelude::*;
-use std::rc::Rc;
 
 #[derive(JsObject)]
 pub struct PlayBarSelection {
@@ -32,26 +31,17 @@ impl Panel for Model {
     }
 }
 
-type VolumeFactory = Rc<dyn Fn() -> AnyElement>;
-#[derive(Clone, Default)]
-struct NativeVolumes([Option<VolumeFactory>; crate::playback::player::SURFACES]);
-
-pub(crate) fn bind(surface: usize, model: Model, volume: VolumeFactory) {
-    let volumes = global::<NativeVolumes>();
-    if surface >= crate::playback::player::SURFACES {
-        return;
+impl NativeView for Model {
+    fn native_visible(self) -> bool {
+        self.volume_offered()
     }
-    volumes.update(|slots| slots.0[surface] = Some(Rc::clone(&volume)));
-    cleanup(move || {
-        volumes.update(|slots| {
-            if slots.0[surface]
-                .as_ref()
-                .is_some_and(|current| Rc::ptr_eq(current, &volume))
-            {
-                slots.0[surface] = None;
-            }
-        });
-    });
+
+    fn render_native(self, current: impl Fn() -> bool + 'static) -> AnyElement {
+        self.render_volume(current)
+    }
+}
+
+pub(crate) fn bind(surface: usize, model: Model) {
     // The feature model owns pointer notification so zap shortcuts keep
     // their existing special touch behavior.
     Sessions::bind(surface, model, None);
@@ -60,17 +50,16 @@ pub(crate) fn bind(surface: usize, model: Model, volume: VolumeFactory) {
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct NativePlayBarVolumeProps {
     pub surface: Prop<u32>,
+    pub mount: Prop<u32>,
 }
 
 #[component]
 pub fn NativePlayBarVolume(props: NativePlayBarVolumeProps) -> impl IntoElement {
-    let render = global::<NativeVolumes>().with_untracked(|slots| {
-        slots
-            .0
-            .get(props.surface.get_untracked() as usize)
-            .and_then(Clone::clone)
-    });
-    render.map_or_else(|| view().into_element(), |factory| factory())
+    dynamic(move || {
+        let surface = props.surface.get() as usize;
+        let mount = props.mount.get();
+        untracked(|| Sessions::<Model>::render_native(surface, mount))
+    })
 }
 
 #[module]
@@ -103,6 +92,7 @@ mod tests {
     use iptv_presentation::play_bar::{Control, layout::Arrangement};
     use std::{
         cell::{Cell, RefCell},
+        rc::Rc,
         time::Instant,
     };
 
@@ -165,7 +155,7 @@ mod tests {
                     layout,
                     computed(move || shown.get()),
                 );
-                bind(2, model, Rc::new(|| view().into_element()));
+                bind(2, model);
                 (
                     token, paused, elapsed, covered, shown, busy, overflow, calls, touches,
                 )
@@ -288,6 +278,288 @@ mod tests {
         app.wait_for("id:play-bar-probe-passed").unwrap();
     }
 
+    fn send_frame(frame: &PlayBarFrame, action: u32) -> bool {
+        PlayBarPilot::send(
+            PlayBarSelection {
+                surface: frame.surface,
+                mount: frame.mount,
+                version: frame.version,
+                action,
+            },
+            &mut ModuleCx::default(),
+        )
+    }
+
+    fn pause_action(frame: &PlayBarFrame) -> u32 {
+        frame
+            .groups
+            .iter()
+            .flat_map(|g| &g.items)
+            .find(|item| item.id == "play-bar-play-pause")
+            .unwrap()
+            .action
+    }
+
+    fn volume_owner(
+        surface: usize,
+        shown: Signal<bool>,
+        actions: Signal<u32>,
+        touches: Signal<u32>,
+        writes: Signal<u32>,
+    ) -> Owner {
+        nsh_core::element::create_root(move || {
+            crate::kit::viewport::provide(Size::new(px(1280.0), px(720.0)));
+            let store = PlayBarStore::new(
+                FakePlayBarPort {
+                    state: Rc::new(FakePlayBarState::default()),
+                },
+                PlayBarHooks {
+                    activate: Rc::new(move |control, _| {
+                        assert_eq!(control, Control::PlayPause);
+                        actions.update(|n| *n += 1);
+                    }),
+                    set_volume: Rc::new(move |_| writes.update(|n| *n += 1)),
+                    ..hooks()
+                },
+            );
+            let kit = Kit::new(
+                ThemeFacts::new(signal(crate::theme::Theme::default())),
+                InputFacts::new(signal(crate::Input::Pointer)),
+            );
+            let layout = computed(|| Arrangement {
+                row: vec![Control::Volume, Control::PlayPause],
+                more: Vec::new(),
+                label_live_games: false,
+            });
+            bind(
+                surface,
+                Model::mount(
+                    store,
+                    kit,
+                    TouchHook::new(move || touches.update(|n| *n += 1)),
+                    layout,
+                    computed(move || shown.get()),
+                ),
+            );
+        })
+        .0
+    }
+
+    #[component]
+    fn VolumeLifecycleProbe() -> impl IntoElement {
+        let shown = signal(true);
+        let first_actions = signal(0u32);
+        let first_touches = signal(0u32);
+        let first_writes = signal(0u32);
+        let second_actions = signal(0u32);
+        let second_touches = signal(0u32);
+        let second_writes = signal(0u32);
+        let first_owner = volume_owner(1, shown, first_actions, first_touches, first_writes);
+        let peer_owner = volume_owner(0, signal(true), signal(0), signal(0), signal(0));
+        cleanup(move || peer_owner.dispose());
+        let second_owner = stored(None::<Owner>);
+        let frame = PlayBarPilot::frame(1, &mut ModuleCx::default());
+        let first_mount = frame.get_untracked().mount;
+        let phase = signal("first mounted");
+        let late = signal(false);
+        let late_mount = signal(first_mount);
+        let first_baseline = stored(0u32);
+        let button = |id: &'static str| view().test_id(id).p(px(8.0)).child(text(id));
+
+        view()
+            .child(text(move || phase.get()))
+            .child(when(
+                move || first_writes.get() > 0,
+                || text("first volume used"),
+            ))
+            .child(when(
+                move || second_writes.get() > 0,
+                || text("second volume used"),
+            ))
+            // Keep this concrete mounted control alive independently of its owning session
+            // to deliver a late touch after hiding and after replacement.
+            .child(
+                view()
+                    .test_id("old-host")
+                    .child(native_play_bar_volume().surface(1u32).mount(first_mount)),
+            )
+            .child(when(
+                move || frame.get().open,
+                move || {
+                    view().test_id("current-host").child(
+                        native_play_bar_volume()
+                            .surface(1u32)
+                            .mount(move || frame.get().mount),
+                    )
+                },
+            ))
+            .child(when(
+                move || late.get(),
+                move || {
+                    view()
+                        .test_id("late-host")
+                        .h(px(24.0))
+                        .child(native_play_bar_volume().surface(1u32).mount(late_mount))
+                },
+            ))
+            .child(
+                view()
+                    .test_id("wrong-surface")
+                    .h(px(24.0))
+                    .child(native_play_bar_volume().surface(0u32).mount(first_mount)),
+            )
+            .child(button("reject-omitted").on_press(move || {
+                let current = frame.get_untracked();
+                assert!(
+                    current
+                        .groups
+                        .iter()
+                        .flat_map(|g| &g.items)
+                        .any(|item| item.volume && item.action == 0)
+                );
+                for _ in 0..3 {
+                    assert!(!send_frame(&current, 0));
+                    assert!(!send_frame(&current, 99));
+                }
+                assert_eq!(frame.get_untracked().version, current.version);
+                assert_eq!(first_actions.get_untracked(), 0);
+                assert_eq!(first_touches.get_untracked(), 0);
+                phase.set("omitted rejected");
+            }))
+            .child(button("hide").on_press(move || {
+                first_baseline.replace(first_writes.get_untracked());
+                let old = frame.get_untracked();
+                shown.set(false);
+                assert!(!send_frame(&old, pause_action(&old)));
+                late.set(true);
+                phase.set("hidden");
+            }))
+            .child(button("check-stale").on_press(move || {
+                assert_eq!(first_writes.get_untracked(), first_baseline.get());
+                phase.set("stale touch rejected");
+            }))
+            .child(button("show").on_press(move || {
+                late.set(false);
+                shown.set(true);
+                assert_eq!(frame.get_untracked().mount, first_mount);
+                phase.set("shown again");
+            }))
+            .child(button("check-restored").on_press(move || {
+                assert!(first_writes.get_untracked() > first_baseline.get());
+                phase.set("restored touch accepted");
+            }))
+            .child(button("replace").on_press(move || {
+                first_baseline.replace(first_writes.get_untracked());
+                let old = frame.get_untracked();
+                let owner = volume_owner(
+                    1,
+                    signal(true),
+                    second_actions,
+                    second_touches,
+                    second_writes,
+                );
+                second_owner.replace(Some(owner));
+                first_owner.dispose();
+                let current = frame.get_untracked();
+                assert_ne!(current.mount, old.mount);
+                assert!(!send_frame(&old, pause_action(&old)));
+                assert_eq!(first_actions.get_untracked(), 0);
+                assert_eq!(first_touches.get_untracked(), 0);
+                assert!(send_frame(&current, pause_action(&current)));
+                assert_eq!(second_actions.get_untracked(), 1);
+                assert_eq!(second_touches.get_untracked(), 1);
+                late.set(true);
+                phase.set("replacement mounted");
+            }))
+            .child(button("dispose").on_press(move || {
+                let current = frame.get_untracked();
+                second_owner.replace(None).unwrap().dispose();
+                assert!(!send_frame(&current, pause_action(&current)));
+                assert_eq!(second_actions.get_untracked(), 1);
+                assert_eq!(second_touches.get_untracked(), 1);
+                assert!(!frame.get_untracked().open);
+                late_mount.set(current.mount);
+                phase.set("disposed");
+            }))
+    }
+
+    fn touch_volume(app: &mut crate::test_support::headless::Headless, slider: &str) {
+        use nsh_testing::{TouchAction, TouchPointer};
+        // The slider's full-size overlay owns the touch listener, not the
+        // labelled outer view or the narrow fill track.
+        let id = app.screen().id(slider).unwrap();
+        let nodes = app.screen().layout_nodes();
+        let outer = nodes.iter().find(|node| node.id == id).unwrap();
+        let overlay = nodes
+            .iter()
+            .find(|node| node.parent == id && node.bounds.size == outer.bounds.size)
+            .unwrap();
+        app.touch(&[TouchPointer::new(
+            1,
+            vec![
+                TouchAction::Down {
+                    target: format!("view:{}", overlay.id),
+                    position: None,
+                },
+                TouchAction::Up,
+            ],
+        )])
+        .unwrap();
+    }
+
+    #[test]
+    fn mounted_volume_fences_hidden_replaced_and_retired_sessions() {
+        let mut app = crate::test_support::headless::Headless::start_controlled(
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<VolumeLifecycleProbe>()),
+        )
+        .unwrap();
+        let current = "id:current-host >> id:play-bar-volume";
+        let old = "id:old-host >> id:play-bar-volume";
+        let late = "id:late-host >> id:play-bar-volume";
+        app.wait_for(current).unwrap();
+        app.wait_for(old).unwrap();
+        app.wait_for("id:wrong-surface").unwrap();
+        touch_volume(&mut app, current);
+        app.wait_for("text:first volume used").unwrap();
+        app.press("id:reject-omitted").unwrap();
+        app.wait_for("text:omitted rejected").unwrap();
+        app.press("id:hide").unwrap();
+        app.wait_for("text:hidden").unwrap();
+        app.wait_for_gone(current, std::time::Duration::from_secs(2))
+            .unwrap();
+        app.wait_for("id:late-host").unwrap();
+        assert_eq!(app.screen().count(late).unwrap(), 0);
+        touch_volume(&mut app, old);
+        app.press("id:check-stale").unwrap();
+        app.wait_for("text:stale touch rejected").unwrap();
+        app.press("id:show").unwrap();
+        app.wait_for(current).unwrap();
+        touch_volume(&mut app, current);
+        app.press("id:check-restored").unwrap();
+        app.wait_for("text:restored touch accepted").unwrap();
+        app.press("id:replace").unwrap();
+        app.wait_for("text:replacement mounted").unwrap();
+        app.wait_for(current).unwrap();
+        app.wait_for("id:late-host").unwrap();
+        assert_eq!(app.screen().count(late).unwrap(), 0);
+        assert_eq!(
+            app.screen()
+                .count("id:wrong-surface >> id:play-bar-volume")
+                .unwrap(),
+            0
+        );
+        touch_volume(&mut app, old);
+        app.press("id:check-stale").unwrap();
+        app.wait_for("text:stale touch rejected").unwrap();
+        touch_volume(&mut app, current);
+        app.wait_for("text:second volume used").unwrap();
+        app.press("id:dispose").unwrap();
+        app.wait_for("text:disposed").unwrap();
+        app.wait_for_gone(current, std::time::Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(app.screen().count(late).unwrap(), 0);
+    }
+
     #[derive(Clone, Copy)]
     enum CastReplay {
         Replacement,
@@ -361,7 +633,7 @@ mod tests {
                         }),
                         computed(|| true),
                     );
-                    bind(0, model, Rc::new(|| view().into_element()));
+                    bind(0, model);
                     Sessions::<Model>::frame(0)
                 })
             });

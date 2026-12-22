@@ -10,7 +10,7 @@ export function PlayBar(panel: PlayBarFrame) {
     surface: panel.surface, mount: panel.mount, version: panel.version, action,
   });
   const button = (item: PlayBarItem) => item.volume ? (
-    <NativePlayBarVolume surface={panel.surface} />
+    <NativePlayBarVolume surface={panel.surface} mount={panel.mount} />
   ) : (
     <View testID={item.id} accessible role="button"
       accessibilityLabel={item.title} accessibilityDescription={item.description ?? undefined}

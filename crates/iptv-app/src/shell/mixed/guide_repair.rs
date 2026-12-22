@@ -739,4 +739,175 @@ mod tests {
         peer_new_owner.dispose();
         main_owner.dispose();
     }
+
+    #[test]
+    fn guide_repair_pilot_projects_feeds_refreshes_live_and_rejects_stale_actions_on_feed_change() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let state = Rc::new(FakeGuideRepairState::default());
+        *state.channel.borrow_mut() = Some(channel_info("ch-1", "Generated News"));
+        let mut p1 = sample_preview("plan-feeds", [7; 32]);
+        p1.feeds = vec![
+            repair_model::FeedPreview {
+                feed: None,
+                name: "North Feed".into(),
+                added: true,
+                removed: false,
+                before_enabled: None,
+                after_enabled: Some(true),
+                before_shift_minutes: None,
+                after_shift_minutes: Some(30),
+                before_position: None,
+                after_position: Some(0),
+            },
+            repair_model::FeedPreview {
+                feed: Some(FeedId(2)),
+                name: String::new(),
+                added: false,
+                removed: false,
+                before_enabled: Some(true),
+                after_enabled: Some(false),
+                before_shift_minutes: Some(-15),
+                after_shift_minutes: Some(0),
+                before_position: Some(0),
+                after_position: Some(1),
+            },
+        ];
+        *state.preview.borrow_mut() = Some(Ok(p1.clone()));
+
+        let touches = Rc::new(Cell::new(0usize));
+        let touches_hook = Rc::clone(&touches);
+        let (owner, (store, input)) = create_root(|| {
+            let input = signal(crate::Input::Keys);
+            let kit = Kit::new(
+                ThemeFacts::new(signal(crate::theme::Theme::default())),
+                InputFacts::new(input),
+            );
+            let store = GuideRepairStore::new(
+                FakeGuideRepairPort {
+                    state: Rc::clone(&state),
+                },
+                ReadyTasks,
+                Quiet,
+                GuideRepairHooks {
+                    protected_settings_if: Rc::new(|_, then| then()),
+                    dismiss_inspection_input: Rc::new(|| {}),
+                    inspection_cancel_token: Rc::new(|| None),
+                },
+            );
+            bind(
+                0,
+                Model::mount(store, kit, || false),
+                TouchHook::new(move || touches_hook.set(touches_hook.get() + 1)),
+            );
+            (store, input)
+        });
+
+        store.add(channel_key("ch-1"), configured("news.epg"), WINDOW);
+        let initial = current_frame(0);
+        let preview_act = initial
+            .actions
+            .iter()
+            .find(|a| a.id == "guide-repair-action-preview")
+            .unwrap()
+            .action;
+        dispatch(GuideRepairCommand {
+            surface: initial.surface,
+            mount: initial.mount,
+            version: initial.version,
+            action: preview_act,
+        });
+
+        // Feed summary rows project into GuideRepairFrame.rows (read-only, action == 0)
+        // with localized fallback "Guide sources" for unnamed feeds.
+        let f1 = current_frame(0);
+        let feed_rows: Vec<_> = f1
+            .rows
+            .iter()
+            .filter(|r| r.id == "guide-repair-feed")
+            .collect();
+        assert_eq!(feed_rows.len(), 2);
+        assert_eq!(feed_rows[0].title, "North Feed");
+        assert_eq!(feed_rows[0].subtitle, "Add → On · 30 · #1");
+        assert_eq!(feed_rows[0].action, 0);
+        assert_eq!(feed_rows[1].title, "Guide sources");
+        assert_eq!(feed_rows[1].subtitle, "On → Off · -15 → 0 · #1 → #2");
+        assert_eq!(feed_rows[1].action, 0);
+
+        // Keyboard -> pointer switch preserves stamp via Panel::paint while feed rows stay unfocused.
+        input.set(crate::Input::Pointer);
+        let painted = current_frame(0);
+        assert_eq!(painted.version, f1.version);
+        assert!(
+            painted
+                .rows
+                .iter()
+                .filter(|r| r.id == "guide-repair-feed")
+                .all(|r| !r.focused)
+        );
+
+        // Live refresh mutating only the feed summary (even with same preview_id/digest)
+        // updates rows, bumps version, and rejects a stale pre-refresh Apply command.
+        let stale_apply = f1
+            .actions
+            .iter()
+            .find(|a| a.id == "guide-repair-action-apply")
+            .unwrap()
+            .action;
+        let mut p2 = p1;
+        p2.feeds[0].after_shift_minutes = Some(60);
+        *state.preview.borrow_mut() = Some(Ok(p2));
+        let re_preview = f1
+            .actions
+            .iter()
+            .find(|a| a.id == "guide-repair-action-preview")
+            .unwrap()
+            .action;
+        dispatch(GuideRepairCommand {
+            surface: f1.surface,
+            mount: f1.mount,
+            version: f1.version,
+            action: re_preview,
+        });
+        let f2 = current_frame(0);
+        assert!(f2.version > f1.version);
+        let refreshed_feeds: Vec<_> = f2
+            .rows
+            .iter()
+            .filter(|r| r.id == "guide-repair-feed")
+            .collect();
+        assert_eq!(refreshed_feeds[0].subtitle, "Add → On · 60 · #1");
+
+        state.calls.borrow_mut().clear();
+        dispatch(GuideRepairCommand {
+            surface: f1.surface,
+            mount: f1.mount,
+            version: f1.version,
+            action: stale_apply,
+        });
+        assert!(
+            state.calls.borrow().iter().all(|c| !c.starts_with("apply")),
+            "stale Apply captured before feed refresh must be rejected"
+        );
+
+        // Fresh Apply succeeds.
+        let fresh_apply = f2
+            .actions
+            .iter()
+            .find(|a| a.id == "guide-repair-action-apply")
+            .unwrap()
+            .action;
+        dispatch(GuideRepairCommand {
+            surface: f2.surface,
+            mount: f2.mount,
+            version: f2.version,
+            action: fresh_apply,
+        });
+        assert!(
+            state.calls.borrow().iter().any(|c| c.starts_with("apply")),
+            "fresh Apply after feed refresh must succeed"
+        );
+
+        owner.dispose();
+    }
 }

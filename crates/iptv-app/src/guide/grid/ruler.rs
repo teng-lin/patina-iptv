@@ -31,7 +31,7 @@ pub(super) fn ruler(
     pan: Pan,
     now_x: Memo<Option<f32>>,
     width: Signal<f32>,
-    #[cfg(feature = "mixed-screens")] tsx_ruler_label: bool,
+    #[cfg(feature = "mixed-screens")] tsx_ruler_label: Memo<bool>,
 ) -> impl IntoElement {
     let button = move |label: fn() -> &'static str| {
         text(label)
@@ -45,10 +45,12 @@ pub(super) fn ruler(
     };
     // Back to now, once the view left it.
     let timeline_controls = move || !(store.hooks().guide_order_open)();
-    let now_button = when(
-        move || timeline_controls() && pan.away(),
-        move || button(|| tr("Now")).on_press(move || pan.to_now()),
-    );
+    let make_now_button = move || {
+        when(
+            move || timeline_controls() && pan.away(),
+            move || button(|| tr("Now")).on_press(move || pan.to_now()),
+        )
+    };
     // Enlarged text needs room for localized 12-hour labels (including
     // the day period). Use hourly ticks rather than ellipsizing minutes.
     let tick_step = move || {
@@ -100,9 +102,26 @@ pub(super) fn ruler(
                         .px(move || size.px(16.0))
                         .child({
                             #[cfg(feature = "mixed-screens")]
-                            if tsx_ruler_label {
-                                view().flex_1().into_element()
-                            } else {
+                            {
+                                when(move || tsx_ruler_label.get(), || view().flex_1())
+                                    .otherwise(move || {
+                                        view()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(move || size.px(6.0))
+                                            .child(
+                                                date_time(store, kit, size, pan)
+                                                    .flex_1()
+                                                    .min_w(px(0.0)),
+                                            )
+                                            .child(make_now_button())
+                                    })
+                                    .into_element()
+                            }
+                            #[cfg(not(feature = "mixed-screens"))]
+                            {
                                 view()
                                     .flex_1()
                                     .min_w(px(0.0))
@@ -110,19 +129,9 @@ pub(super) fn ruler(
                                     .items_center()
                                     .gap(move || size.px(6.0))
                                     .child(date_time(store, kit, size, pan).flex_1().min_w(px(0.0)))
-                                    .child(now_button)
+                                    .child(make_now_button())
                                     .into_element()
                             }
-                            #[cfg(not(feature = "mixed-screens"))]
-                            view()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .flex_row()
-                                .items_center()
-                                .gap(move || size.px(6.0))
-                                .child(date_time(store, kit, size, pan).flex_1().min_w(px(0.0)))
-                                .child(now_button)
-                                .into_element()
                         }),
                 )
                 .child(

@@ -68,6 +68,7 @@ pub struct GuideHeaderFrame {
     pub description: String,
     pub menu_label: String,
     pub open_menu: u32,
+    pub program_target: u32,
     pub ruler_date_time: String,
     pub ruler_now_label: String,
     pub ruler_now: u32,
@@ -174,10 +175,17 @@ impl Model {
             .unwrap_or_default();
 
         let inline_order_open = (hooks.inline_order_open)();
-        let (menu_label, open_menu) = if let Some(target) = ProgramTarget::of(focused, &*catalog)
-            && !inline_order_open
-            && !covered
-        {
+        let current_target = (!covered && !inline_order_open)
+            .then(|| ProgramTarget::of(focused, &*catalog))
+            .flatten();
+        let program_target = self.program_target.with(|state| {
+            if state.0 != current_target {
+                state.0 = current_target.clone();
+                state.1 = state.1.wrapping_add(1);
+            }
+            state.1
+        });
+        let (menu_label, open_menu) = if let Some(target) = current_target {
             (
                 tr("More options").to_owned(),
                 register(Action::OpenProgramMenu(target)),
@@ -276,6 +284,7 @@ impl Model {
             description,
             menu_label,
             open_menu,
+            program_target,
             ruler_date_time,
             ruler_now_label,
             ruler_now,

@@ -438,6 +438,15 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
     t.press("text:Add this guide choice");
     repair_mounted(&mut t, mixed);
     previewed(&mut t, mixed);
+    if mixed {
+        t.wait(
+            "id:guide-repair-screen >> id:tsx-guide-repair >> id:guide-repair-pilot-panel >> id:guide-repair-preview",
+            5,
+        );
+    } else {
+        t.wait("id:guide-repair-screen >> id:guide-repair-preview", 5);
+        assert!(!t.shows("id:tsx-guide-repair"));
+    }
     assert_playback_unchanged(&mut t, &observed, player, &ancestry, &baseline, opens);
     assert!(
         crate::isolated::open_database(directory.join("iptv.sqlite"))

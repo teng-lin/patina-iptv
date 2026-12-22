@@ -125,7 +125,7 @@ DESKTOP_NAVIGATION_MARKERS = (
     "peerGuideHeader", "peerGuideRuler", "peerGuideEmpty", "peerFavorites",
     "peerOrganization", "peerChooserItems", "peerLeaveItems",
     "leaveItems", "quitDialog", "updatesNotes",
-    "UpdatesPilot", "tsx-root",
+    "tsx-root",
 )
 RECOVERY_TSX = ("Confirmation.tsx", "Recovery.tsx")
 RECOVERY_IDS = ("tsx-startup-recovery", "tsx-confirmation")
@@ -249,6 +249,7 @@ DESKTOP_BUNDLE_MARKERS = (
 # can carry an undefined prop, but must not contain the Android visual marker.
 ANDROID_EXIT_PROP = "renderExitConfirmation"
 ANDROID_EXIT_MARKER = "tsx-exit-confirmation"
+ANDROID_UPDATES_MARKERS = ("UpdatesPilot", "NativeUpdatesScroll", "tsx-update-panel", "tsx-update-notes")
 
 
 # Source-only restrictions shared by the mobile wrappers. Keep the literal
@@ -331,4 +332,8 @@ def slot_bundle_problems(source, *, screens, android=False):
         problems.append(f"missing {ANDROID_EXIT_PROP}")
     if not screens and ANDROID_EXIT_PROP in source:
         problems.append(f"unexpected {ANDROID_EXIT_PROP}")
+    for marker in ANDROID_UPDATES_MARKERS:
+        present = re.search(rf"(?<![-\w]){re.escape(marker)}(?![-\w])", source) is not None
+        if present != (screens and android):
+            problems.append(f"{'missing' if screens and android else 'unexpected'} {marker}")
     return problems

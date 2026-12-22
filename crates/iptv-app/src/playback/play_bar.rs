@@ -225,7 +225,7 @@ pub fn layer(
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
     slot: Option<Prop<Option<Slot>>>,
-    bind: impl Fn(mixed::Model, std::rc::Rc<dyn Fn() -> AnyElement>) + Copy + 'static,
+    bind: impl Fn(mixed::Model) + Copy + 'static,
     ui_visible: impl Fn() -> bool + Copy + 'static,
     store: PlayBarStore,
     kit: Kit,
@@ -248,10 +248,13 @@ pub(crate) fn mixed_layer(
                         && !(layout.with(|l| l.row.contains(&Control::AirPlay)) && apple_picker())
                 },
                 move || {
-                    bind(
-                        mixed::Model::mount(store, kit, touch, layout, computed(ui_visible)),
-                        std::rc::Rc::new(move || volume(store).into_element()),
-                    );
+                    bind(mixed::Model::mount(
+                        store,
+                        kit,
+                        touch,
+                        layout,
+                        computed(ui_visible),
+                    ));
                     slot.place(|slot| slot.w_full().h(px(target())))
                 },
             )
@@ -705,7 +708,7 @@ fn group(
                 move || controls.with(|l| l.row.contains(&c)),
                 move || {
                     if c == Control::Volume {
-                        return volume(store);
+                        return volume(store, || true);
                     }
                     button(store, kit, touch, c, controls)
                 },
@@ -758,13 +761,15 @@ fn icon(
 }
 
 /// The desktop's volume: press or drag along it.
-fn volume(store: PlayBarStore) -> View {
+fn volume(store: PlayBarStore, current: impl Fn() -> bool + 'static) -> View {
     let hooks = store.hooks();
     let audible_volume = hooks.audible_volume.clone();
     let set_volume = hooks.set_volume.clone();
     let level = move || f32::from(audible_volume()) / 100.0;
     let set = move |e: &TouchEvent| {
-        if let Some(p) = e.points.iter().find(|p| p.changed) {
+        if current()
+            && let Some(p) = e.points.iter().find(|p| p.changed)
+        {
             let at = (p.location.x.0 / VOLUME_WIDTH * 100.0).round() as i32;
             set_volume(at);
             store.command(PlayBarCommand::Used);

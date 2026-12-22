@@ -10,7 +10,10 @@ use iptv_library::guide_repair as repair_model;
 use iptv_presentation::library::guide_repair_screen::Row;
 use nsh_core::prelude::*;
 
-use super::{detail, error, time_label, title};
+use super::{
+    detail, error, feed_detail, feed_title, outcome_text, summary_text, time_label, title,
+    verification_text,
+};
 use crate::kit::facts::Kit;
 use crate::kit::i18n::tr;
 use crate::stores::guide_repair::GuideRepairStore;
@@ -164,41 +167,28 @@ impl Model {
                 time_label(store, s.request.window.to)
             );
             let error_text = s.error.as_ref().map(error).unwrap_or_default().to_owned();
-            let outcome_text = s.outcome.as_ref().map(|o| {
-                if o.commit.undone {
-                    tr("Guide changes undone")
-                } else if s.verification.as_ref().is_some_and(|v| v.verified_coverage) {
-                    tr("Guide coverage verified")
-                } else if o.effective == repair_model::Effective::Failed {
-                    tr("Guide choices saved; guide refresh failed")
-                } else {
-                    tr("Guide choices saved; verification pending")
-                }
-                .to_owned()
-            });
-            let preview_summary = s.preview.as_ref().map(|p| {
-                format!(
-                    "{}: {} · {}: {}",
-                    tr("Guide data"),
-                    p.mapping_count,
-                    tr("Other channels affected"),
-                    p.indirect_count
-                )
-            });
+            let outcome = s
+                .outcome
+                .as_ref()
+                .map(|o| outcome_text(o, s.verification.as_ref()).to_owned());
+            let preview_summary = s.preview.as_ref().map(summary_text);
+            let feed_rows: Vec<(String, String)> = s
+                .preview
+                .as_ref()
+                .map(|p| {
+                    p.feeds
+                        .iter()
+                        .map(|f| (feed_title(f), feed_detail(f)))
+                        .collect()
+                })
+                .unwrap_or_default();
             let incomplete_warning = if s.preview.as_ref().is_some_and(|p| !p.indirect_complete) {
                 tr("Some guide inputs are unavailable; preview effects may be incomplete")
                     .to_owned()
             } else {
                 String::new()
             };
-            let verification_text = s.verification.as_ref().map(|v| {
-                format!(
-                    "{}: {} / {}",
-                    tr("Program coverage available"),
-                    v.programs_available,
-                    v.channels
-                )
-            });
+            let verification = s.verification.as_ref().map(verification_text);
             let state_key = StateKey {
                 preview_id: s.preview.as_ref().map(|p| p.id.clone()),
                 preview_digest: s.preview.as_ref().map(|p| p.digest),
@@ -214,10 +204,11 @@ impl Model {
                 kicker,
                 s.busy,
                 error_text,
-                outcome_text,
+                outcome,
                 preview_summary,
+                feed_rows,
                 incomplete_warning,
-                verification_text,
+                verification,
                 s.rows(),
                 state_key,
             )
@@ -229,10 +220,11 @@ impl Model {
             kicker,
             busy,
             error_text,
-            outcome_text,
+            outcome,
             preview_summary,
+            feed_rows,
             incomplete_warning,
-            verification_text,
+            verification,
             all_rows,
             state_key,
         ) = snapshot;
@@ -258,7 +250,7 @@ impl Model {
                 ..GuideRepairRow::default()
             });
         }
-        if let Some(text) = outcome_text {
+        if let Some(text) = outcome {
             status_rows.push(GuideRepairRow {
                 id: "guide-repair-outcome".to_owned(),
                 title: text,
@@ -272,7 +264,15 @@ impl Model {
                 ..GuideRepairRow::default()
             });
         }
-        if let Some(text) = verification_text {
+        for (feed_name, feed_sub) in feed_rows {
+            status_rows.push(GuideRepairRow {
+                id: "guide-repair-feed".to_owned(),
+                title: feed_name,
+                subtitle: feed_sub,
+                ..GuideRepairRow::default()
+            });
+        }
+        if let Some(text) = verification {
             status_rows.push(GuideRepairRow {
                 id: "guide-repair-verification".to_owned(),
                 title: text,

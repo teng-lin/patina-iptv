@@ -24,7 +24,6 @@ except ImportError:
 PROFILES = ("debug", "release")
 SETTINGS_ENTRY = "mixed/App.tsx"
 SCREENS_ENTRY = "mixed/Lab.tsx"
-DESKTOP_ONLY_BRIDGE_DEPS = ("/shell/mixed/updates.rs",)
 SCREENS_BRIDGE_DEPS = (
     "/shell/mixed/search.rs",
     "/shell/mixed/recordings.rs",
@@ -37,7 +36,7 @@ SCREENS_BRIDGE_DEPS = (
     "/screens/sports_view/model.rs",
     "/screens/vod_view/model.rs",
     *MOBILE_SLOT_BRIDGE_DEPS,
-    *DESKTOP_ONLY_BRIDGE_DEPS,
+    "/shell/mixed/updates.rs",
 )
 SETTINGS_ONLY_EXCLUDED_DEPS = (
     *SCREENS_BRIDGE_DEPS,

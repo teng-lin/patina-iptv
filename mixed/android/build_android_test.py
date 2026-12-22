@@ -260,6 +260,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             '      renderCustomGroups={customGroupsChrome}\n'
             '      renderRemoteEditor={remoteEditorChrome}\n'
             + f'      {mod.ANDROID_EXIT_PROP}={{ExitConfirmation}}\n'
+            '      updates={renderUpdates?.()}\n'
             '      renderSearchTitle={search.title}\n'
             '      renderSearchControls={search.controls}\n'
             '      renderSearchHint={search.hint}\n'
@@ -291,6 +292,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 *MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS,
                 *RECOVERY_BRIDGE_MARKERS,
                 *(json.dumps(id_) for id_ in (*mod.MOBILE_SLOTS.values(), *RECOVERY_IDS)),
+                *(json.dumps(marker) for marker in mod.ANDROID_UPDATES_MARKERS),
                 *(json.dumps(marker) for marker in mod.MOBILE_CONTENT_MARKERS),
             )),
             encoding="utf-8",
@@ -328,7 +330,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             settings = bundle.read_text(encoding="utf-8")
             for marker in (
                 *EDITOR_SLOTS.values(), *NAVIGATION_SLOTS.values(), *PLAYBACK_SLOTS.values(), mod.ANDROID_EXIT_MARKER, mod.ANDROID_EXIT_PROP, "RecordingsPilot", "SportsPilot", "renderSearchControls",
-                "NativeGuideGrid", "NativeChannelList", "UpdatesPilot", "tsx-root", "peerRecordings",
+                "NativeGuideGrid", "NativeChannelList", *mod.ANDROID_UPDATES_MARKERS, "tsx-root", "peerRecordings",
             ):
                 with self.subTest(marker=marker):
                     bundle.write_text(settings + "; " + json.dumps(marker), encoding="utf-8")
@@ -376,7 +378,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             original = (mod.ANDROID_DIR / "Screens.tsx").read_text(encoding="utf-8")
             mobile = Path(tmp) / "MobileScreens.tsx"
             source = (mod.ROOT / mod.MOBILE_SCREENS_SHARED).read_text(encoding="utf-8")
-            wrapper.write_text(original.replace("mountMobileScreens(ExitConfirmation)", "mountMobileScreens()"))
+            wrapper.write_text(original.replace("renderExitConfirmation: ExitConfirmation,", ""))
             mobile.write_text(source)
             with self.assertRaisesRegex(ValueError, "ExitConfirmation"):
                 mod.check_app_entry(wrapper, mod.SCREENS_DIR / "nsh.json", mod.ROOT / "crates/iptv-app/nsh.json",
@@ -386,6 +388,26 @@ class AndroidMixedChecksTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, mod.ANDROID_EXIT_PROP):
                 mod.check_app_entry(wrapper, mod.SCREENS_DIR / "nsh.json", mod.ROOT / "crates/iptv-app/nsh.json",
                                     screens=True, shared_mobile_tsx=mobile)
+
+    def test_android_updates_requires_the_primary_frame_and_shared_slot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wrapper = Path(tmp) / "Screens.tsx"
+            shared = Path(tmp) / "MobileScreens.tsx"
+            source = (mod.ANDROID_DIR / "Screens.tsx").read_text(encoding="utf-8")
+            root = (mod.ROOT / mod.MOBILE_SCREENS_SHARED).read_text(encoding="utf-8")
+            for wrapper_source, shared_source, marker in (
+                (source.replace("UpdatesPilot.frame(0)", "UpdatesPilot.frame(1)"), root, "frame"),
+                (source.replace("renderUpdates:", "unused:"), root, "renderUpdates"),
+                (source, root.replace("updates={renderUpdates?.()}", ""), "updates="),
+            ):
+                with self.subTest(marker=marker):
+                    wrapper.write_text(wrapper_source, encoding="utf-8")
+                    shared.write_text(shared_source, encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, marker):
+                        mod.check_app_entry(
+                            wrapper, mod.SCREENS_DIR / "nsh.json", mod.ROOT / "crates/iptv-app/nsh.json",
+                            screens=True, shared_mobile_tsx=shared,
+                        )
 
     def test_android_exit_bundle_marker_and_renderer_are_required(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -452,7 +474,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'searchStatus={<View />}',
             'SettingsBridge.frame(1)',
             'peerPlayBar={<View />}', 'peerPlayerPanel={<View />}', 'peerToast={<View />}',
-            'UpdatesPilot.frame(0)', 'NotificationsPilot.toast(1)', 'vodFrame(2)',
+            'UpdatesPilot.frame(1)', 'NotificationsPilot.toast(1)', 'vodFrame(2)',
             'railFrame(1)',
             'MenuPilot.menuFrame(0)',
             'MenuPilot.playlistMenuFrame(2)',
@@ -572,6 +594,15 @@ class AndroidMixedChecksTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, marker):
                         mod.check_bundle_stage(stage, screens=True)
 
+            for marker in mod.ANDROID_UPDATES_MARKERS:
+                with self.subTest(android_updates_marker=marker):
+                    bundle.write_text(
+                        original.replace(json.dumps(marker), json.dumps(f"{marker}-placeholder")),
+                        encoding="utf-8",
+                    )
+                    with self.assertRaisesRegex(ValueError, f"missing {marker}"):
+                        mod.check_bundle_stage(stage, screens=True)
+
             for stale in (
                 "get guideInspect(){}",
                 "get guideAssignTitle(){}",
@@ -594,7 +625,6 @@ class AndroidMixedChecksTest(unittest.TestCase):
             for marker in (
                 "NativeGuideGrid",
                 "NativeChannelList",
-                "UpdatesPilot",
                 *DESKTOP_NAVIGATION_MARKERS,
                 *SPORTS_STALE_MARKERS,
             ):
@@ -632,7 +662,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 "/shell/mixed/multiview.rs", "/shell/mixed/notifications.rs",
                 "/shell/mixed/game_check.rs", "/shell/mixed/rate_match.rs",
                 "/shell/mixed/cast_pairing.rs", "/shell/mixed/parental.rs",
-                "/shell/mixed/vod.rs",
+                "/shell/mixed/vod.rs", "/shell/mixed/updates.rs",
             }
             self.assertLessEqual(playback_bridges, set(mod.SCREENS_BRIDGE_DEPS))
             self.assertLessEqual(playback_bridges, set(mod.SETTINGS_ONLY_EXCLUDED_DEPS))
@@ -826,7 +856,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             bundle = stage / "bundle.js"
             orig = bundle.read_text(encoding="utf-8")
             for desktop_only in (
-                "UpdatesPilot",
+                "peerUpdates",
                 "updatesNotes",
                 "leaveItems",
                 "quitDialog",

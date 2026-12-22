@@ -13,7 +13,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
-    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, DESKTOP_BUNDLE_MARKERS,
+    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, ANDROID_UPDATES_MARKERS, DESKTOP_BUNDLE_MARKERS,
     EDITOR_FRAME_CALLS, EDITOR_RENDERER_PROPS, LIBRARY_FRAME_PILOTS,
     LIBRARY_RENDERER_PROPS, LIBRARY_VIEW_SLOTS, MOBILE_CONTENT_MARKERS,
     MOBILE_MARKERS, MOBILE_SLOT_BRIDGE_DEPS, MOBILE_SLOTS, MOBILE_SOURCE_FORBIDDEN,
@@ -39,6 +39,7 @@ SCREENS_BRIDGE_DEPS = (
     "/shell/mixed/search.rs",
     "/shell/mixed/recordings.rs",
     "/shell/mixed/sports.rs",
+    "/shell/mixed/updates.rs",
     "/screens/search_view/model.rs",
     "/screens/recordings_view/model.rs",
     "/screens/sports_view/model.rs",
@@ -50,6 +51,7 @@ SETTINGS_ONLY_EXCLUDED_DEPS = (
     "/shell/mixed/search.rs",
     "/shell/mixed/sports.rs",
     "/shell/mixed/recordings.rs",
+    "/shell/mixed/updates.rs",
     "/screens/search_view/model.rs",
     "/screens/recordings_view/model.rs",
     "/screens/recordings_view/model/pilot.rs",
@@ -113,8 +115,11 @@ def check_app_entry(
             combined = source + "\n" + shared_mobile_tsx.read_text(encoding="utf-8")
             if "../MobileScreens" not in source or "mountMobileScreens" not in source:
                 raise ValueError("Android screens entry must delegate to ../MobileScreens")
-            if "mountMobileScreens(ExitConfirmation)" not in source:
+            if "renderExitConfirmation: ExitConfirmation" not in source:
                 raise ValueError("Android screens entry must supply ExitConfirmation")
+            for token in ('"../Updates"', "UpdatesPilot.frame(0)", "renderUpdates:", 'testID="tsx-update-panel"'):
+                if token not in source:
+                    raise ValueError(f"Android screens wrapper missing {token!r}")
         else:
             combined = source
         forbidden_tokens = MOBILE_SOURCE_FORBIDDEN
@@ -141,6 +146,7 @@ def check_app_entry(
             "renderRecordings=",
             "renderSports={sportsChrome}",
             f"{ANDROID_EXIT_PROP}=",
+            "updates=",
             "renderSearchTitle=",
             "renderSearchControls=",
             "renderSearchHint=",
@@ -175,6 +181,7 @@ def check_app_entry(
             "renderSearchResults=",
             f"{ANDROID_EXIT_PROP}=",
             ANDROID_EXIT_MARKER,
+            *ANDROID_UPDATES_MARKERS,
             "searchChromeRenderers",
             "searchClear=",
             *MOBILE_MARKERS,

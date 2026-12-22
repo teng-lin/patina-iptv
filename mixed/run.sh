@@ -234,6 +234,8 @@ for platform in ipad android; do
             tv_remote_journey::double_back_arms_only_at_the_rail_and_resets_on_timeout_or_navigation
             tv_remote_journey::double_back_opt_out_exits_immediately_on_android_tv
             tv_remote_journey::double_back_stays_off_on_android_tablet
+            app_updates::delayed_android_distribution_does_not_cache_the_wrong_package_channel
+            app_updates::android_store_report_releases_startup_check_without_offering_a_direct_apk
         )
     fi
     mobile_bundle="$PWD/$mobile_dir/bundle.js"

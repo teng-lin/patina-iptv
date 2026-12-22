@@ -519,6 +519,21 @@ fn android_distribution(app: &mut super::Headless, data: serde_json::Value) {
     step(app.wait(Duration::ZERO));
 }
 
+fn android_update_panel(app: &mut super::Headless) -> &'static str {
+    let mixed = cfg!(feature = "mixed-screens") && std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    if mixed {
+        step(app.wait_for("id:app-ui >> id:tsx-update-panel >> id:app-update-panel"));
+        step(app.wait_for(
+            "id:tsx-update-panel >> id:tsx-update-notes >> text:/Generated release notes/",
+        ));
+        "id:tsx-update-panel >> id:app-update-panel"
+    } else {
+        step(app.wait_for("id:app-update-notes >> text:/Generated release notes/"));
+        assert!(!app.screen().matches("id:tsx-update-panel").unwrap());
+        "id:app-update-panel"
+    }
+}
+
 #[test]
 fn delayed_android_distribution_does_not_cache_the_wrong_package_channel() {
     fn here() {}
@@ -599,8 +614,11 @@ fn delayed_android_distribution_does_not_cache_the_wrong_package_channel() {
         1,
         "the waiting manual request resumes even with Never selected"
     );
-    step(app.wait_for("id:app-update-panel >> text:Download package"));
+    let panel = android_update_panel(app);
+    step(app.wait_for(&format!("{panel} >> role:button[Download package]")));
     assert!(!app.screen().matches("text:Patina is up to date.").unwrap());
+    step(app.press(&format!("{panel} >> role:button[Later]")));
+    step(app.wait_for_gone("id:app-update-panel", Duration::from_secs(5)));
 }
 
 #[test]
@@ -658,11 +676,19 @@ fn android_store_report_releases_startup_check_without_offering_a_direct_apk() {
     assert_eq!(api.requests(), 1);
     about(app);
     step(app.wait_for("id:app-update-panel >> text:A newer version is available, but there is no compatible package for this installation."));
-    assert!(
-        !app.screen()
-            .matches("id:app-update-panel >> text:Download package")
-            .unwrap()
-    );
+    let panel = android_update_panel(app);
+    step(app.wait_for(&format!(
+        "{panel} >> role:button[Release notes and downloads]"
+    )));
+    for action in ["Download package", "Download and update", "Install update"] {
+        assert!(
+            !app.screen()
+                .matches(&format!("{panel} >> role:button[{action}]"))
+                .unwrap()
+        );
+    }
+    step(app.press(&format!("{panel} >> role:button[Later]")));
+    step(app.wait_for_gone("id:app-update-panel", Duration::from_secs(5)));
 }
 
 #[test]

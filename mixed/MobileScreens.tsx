@@ -46,7 +46,13 @@ const {
   MixedRoot, SearchPilot,
 } = nativeModule<typeof import("./native")>("patina/desktop");
 
-export async function mountMobileScreens(renderExitConfirmation?: MixedRootProps["renderExitConfirmation"]) {
+export async function mountMobileScreens({
+  renderExitConfirmation,
+  renderUpdates,
+}: {
+  renderExitConfirmation?: MixedRootProps["renderExitConfirmation"];
+  renderUpdates?: () => MixedRootProps["updates"];
+} = {}) {
   const [
     guideSources,
     mainSettings,
@@ -105,6 +111,7 @@ export async function mountMobileScreens(renderExitConfirmation?: MixedRootProps
         chooserItems={chooserSlot(chooser, false)}
         deviceSync={<View testID="tsx-device-sync" style={{ flex: 1 }}>{() => DeviceSync(deviceSync())}</View>}
         renderExitConfirmation={renderExitConfirmation}
+        updates={renderUpdates?.()}
         renderBackup={renderBackup}
         renderGuideInspect={guideInspectChrome}
         renderGuideRepair={guideRepairChrome}

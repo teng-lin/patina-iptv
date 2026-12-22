@@ -11,7 +11,7 @@ from unittest import mock
 
 import build_ios
 from mixed.mobile_library import (
-    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS,
+    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, ANDROID_UPDATES_MARKERS, DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS,
     LIBRARY_RENDERER_MARKERS, MOBILE_CONTENT_MARKERS, MOBILE_MARKERS, MOBILE_PILOTS,
     MOBILE_SLOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS, SPORTS_STALE_MARKERS,
     RECOVERY_BRIDGE_MARKERS, RECOVERY_IDS, RECOVERY_MARKERS,
@@ -162,7 +162,7 @@ class ArtifactIdentity(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unexpected SearchPilot"):
                 build_ios.check_bundle(bundle)
             for token in (
-                ANDROID_EXIT_MARKER, "nsh/desktop", "peerSettings", "NativeGuideGrid", "UpdatesPilot",
+                ANDROID_EXIT_MARKER, *ANDROID_UPDATES_MARKERS, "nsh/desktop", "peerSettings", "NativeGuideGrid",
                 "peerGuideInspect", "peerGuideSources", "guideAssignPeer", "channelPickerPeer",
                 "peerPlayBar", "peerPlayerPanel", "peerToast",
                 *DESKTOP_NAVIGATION_MARKERS, *SPORTS_STALE_MARKERS,
@@ -223,6 +223,7 @@ class ArtifactIdentity(unittest.TestCase):
                 ANDROID_EXIT_MARKER,
                 ANDROID_EXIT_PROP,
                 *RECOVERY_MARKERS,
+                *ANDROID_UPDATES_MARKERS,
                 "renderSports",
                 "SportsPilot",
             ):

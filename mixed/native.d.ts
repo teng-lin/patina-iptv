@@ -373,6 +373,7 @@ export interface GuideHeaderFrame {
   description: string;
   menuLabel: string;
   openMenu: number;
+  programTarget: number;
   rulerDateTime: string;
   rulerNowLabel: string;
   rulerNow: number;
@@ -1409,6 +1410,7 @@ export declare const NativeParentalBody: ((props: NativeParentalBodyProps) => JS
 
 export interface NativePlayBarVolumeProps extends ComponentHostProps {
   surface: number;
+  mount: number;
 }
 
 export declare const NativePlayBarVolume: ((props: NativePlayBarVolumeProps) => JSX.Element);
