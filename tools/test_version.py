@@ -133,6 +133,40 @@ class VersionTests(unittest.TestCase):
             bump_version.bump(self.root, "patch")
         self.assertEqual(before, self.snapshot())
 
+    def test_android_screens_lock_and_manifest_stay_in_sync_preserving_pilot_id(self):
+        android_lock = self.root / "tools/ci/android-screens.Cargo.lock"
+        android_lock.write_text(
+            (self.root / "tools/ci/package.Cargo.lock").read_text()
+            + '\n[[package]]\nname = "patina-android-mixed-screens"\nversion = "0.1.0"\n'
+        )
+        screens_manifest = self.root / "mixed/android/screens/nsh.json"
+        screens_manifest.parent.mkdir(parents=True)
+        screens_manifest.write_text(json.dumps({
+            "name": "Patina",
+            "id": "com.hantekllc.iptvrs.mixed",
+            "entry": "Screens.tsx",
+            "rust": "bridge",
+            "version": "1.2.3",
+        }, indent=2) + "\n")
+
+        self.assertEqual(bump_version.bump(self.root, "patch"), ("1.2.3", "1.2.4"))
+        self.assertIn('name = "synthetic-app"\nversion = "1.2.4"', android_lock.read_text())
+        self.assertIn('name = "patina-android-mixed-screens"\nversion = "0.1.0"', android_lock.read_text())
+        updated_manifest = json.loads(screens_manifest.read_text())
+        self.assertEqual(updated_manifest["version"], "1.2.4")
+        self.assertEqual(updated_manifest["id"], "com.hantekllc.iptvrs.mixed")
+
+        # Out-of-sync screens manifest version refuses to write anything.
+        screens_manifest.write_text(json.dumps({
+            "name": "Patina",
+            "id": "com.hantekllc.iptvrs.mixed",
+            "version": "1.0.0",
+        }, indent=2) + "\n")
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "mixed/android/screens/nsh.json version is out of sync"):
+            bump_version.bump(self.root, "patch")
+        self.assertEqual(before, self.snapshot())
+
 
 class BuildHashTests(unittest.TestCase):
     def test_worktree_detached_and_archive(self):

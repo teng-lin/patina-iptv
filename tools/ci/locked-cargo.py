@@ -30,16 +30,22 @@ if command in {"build", "check", "test", "run", "metadata", "rustc", "clippy"}:
         manifest = Path(args[args.index("--manifest-path") + 1]).resolve()
     else:
         manifest = Path.cwd() / "Cargo.toml"
-    generated_roots = (
-        root / "crates/iptv-app/.nsh/rust",
-        root / "crates/iptv-app/.nsh/rust-describe",
+    generated_locks = (
+        (root / "crates/iptv-app/.nsh/rust", root / "tools/ci/package.Cargo.lock"),
+        (root / "crates/iptv-app/.nsh/rust-describe", root / "tools/ci/package.Cargo.lock"),
+        (root / "mixed/android/screens/.nsh/rust", root / "tools/ci/android-screens.Cargo.lock"),
+        (root / "mixed/android/screens/.nsh/rust-describe", root / "tools/ci/android-screens.Cargo.lock"),
     )
-    generated = next((candidate for candidate in generated_roots if manifest.is_relative_to(candidate)), None)
-    if generated is not None:
+    matched = next(
+        ((candidate, lockfile) for candidate, lockfile in generated_locks if manifest.is_relative_to(candidate)),
+        None,
+    )
+    if matched is not None:
+        generated, lockfile = matched
         if command == "build" and os.environ.get("IPTV_CARGO_TIMINGS") == "1" and "--timings" not in args:
             args.insert(index + 1, "--timings")
         # Cargo itself rejects stale dependencies; never resolve updates here.
-        contents = (root / "tools/ci/package.Cargo.lock").read_bytes()
+        contents = lockfile.read_bytes()
         destination = generated / "Cargo.lock"
         if not destination.exists() or destination.read_bytes() != contents:
             with tempfile.NamedTemporaryFile(dir=generated, delete=False) as temporary:

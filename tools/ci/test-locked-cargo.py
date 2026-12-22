@@ -46,6 +46,21 @@ with tempfile.TemporaryDirectory() as directory:
     describe_manifest.write_text('[package]\nname="runner-lock-check"\nversion="0.1.0"\nedition="2024"\n')
     subprocess.run([str(wrapper), "--color", "never", "--quiet", "check", "--offline",
                     "--manifest-path=" + str(describe_manifest)], check=True)
+    # Mixed Android Screens runners under mixed/android/screens/.nsh/ use their own committed lockfile.
+    android_screens = fixture / "mixed/android/screens/.nsh/rust-describe"
+    (android_screens / "src").mkdir(parents=True)
+    (android_screens / "src/lib.rs").write_text("")
+    android_manifest = android_screens / "Cargo.toml"
+    android_manifest.write_text('[package]\nname="android-screens-runner-check"\nversion="0.1.0"\nedition="2024"\n')
+    subprocess.run([os.environ["IPTV_REAL_CARGO"], "generate-lockfile", "--offline"], cwd=android_screens, check=True)
+    shutil.copyfile(android_screens / "Cargo.lock", scripts / "android-screens.Cargo.lock")
+    (android_screens / "Cargo.lock").unlink()
+    android_cmd = [str(wrapper), "--color", "never", "--quiet", "check", "--offline",
+                   "--manifest-path=" + str(android_manifest)]
+    subprocess.run(android_cmd, check=True)
+    android_manifest.write_text(android_manifest.read_text().replace('version="0.1.0"', 'version="0.2.0"'))
+    android_stale = subprocess.run(android_cmd, capture_output=True, text=True)
+    assert android_stale.returncode != 0 and "lock" in android_stale.stderr.lower(), android_stale.stderr
     manifest.write_text(manifest.read_text().replace('version="0.1.0"', 'version="0.2.0"'))
     result = subprocess.run(command, capture_output=True, text=True)
     assert result.returncode != 0 and "lock" in result.stderr.lower(), result.stderr
