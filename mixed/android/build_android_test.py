@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 import build_android as mod
-from mixed.mobile_library import DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_PILOTS, NAVIGATION_SLOTS
+from mixed.mobile_library import DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_PILOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS
 
 
 def write_valid_fixture(root: Path):
@@ -197,7 +197,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'const [sportsMain, main] = await Promise.all([\n'
             '  sportsFrame(0), SettingsBridge.frame(0),\n'
             + "".join(f"  {pilot}.frame(0),\n" for pilot in mod.LIBRARY_FRAME_PILOTS)
-            + "".join(f"  {call},\n" for call in (*mod.EDITOR_FRAME_CALLS, *mod.NAVIGATION_FRAME_CALLS))
+            + "".join(f"  {call},\n" for call in (*mod.EDITOR_FRAME_CALLS, *mod.PLAYBACK_FRAME_CALLS, *mod.NAVIGATION_FRAME_CALLS))
             + ']);\n'
             'const sendSearch = (c) => SearchPilot.send(c);\n'
             'const search = searchChromeRenderers(sendSearch);\n'
@@ -208,7 +208,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             '    <MixedRoot\n'
             + "".join(f'      {slot}={{<View testID="{marker}" />}}\n'
                       for slot, marker in mod.MOBILE_VIEW_SLOTS.items())
-            + f"      {mod.LIBRARY_RENDERER_PROP}\n"
+            + "".join(f"      {prop}\n" for prop in mod.LIBRARY_RENDERER_PROPS)
             + '      renderGuideAssignTitle={guide.title}\n'
             '      renderGuideAssignActions={guide.actions}\n'
             '      renderChannelPickerTitle={channel.title}\n'
@@ -230,7 +230,8 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'nativeModule("patina/desktop"); SettingsBridge; RecordingsPilot; SearchPilot; SportsPilot; '
             'MixedRoot; renderSettings; renderRecordings; renderGuideInspect; "tsx-settings"; "tsx-sports"; "tsx-recordings"; "tsx-search-title"; '
             '"tsx-search-results"; "tsx-search-status"; renderSearchTitle; renderSearchControls; '
-            'renderSearchHint; renderSearchHistory; renderSearchResults; '
+            'renderSearchHint; renderSearchHistory; renderSearchResults; renderGuideInspect; '
+            'renderMissingFavoritesBanner; '
             'renderGuideAssignTitle; renderGuideAssignActions; renderChannelPickerTitle; renderChannelPickerActions; '
             + "; ".join((*MOBILE_PILOTS, *(json.dumps(id_) for id_ in mod.MOBILE_SLOTS.values()))),
             encoding="utf-8",
@@ -274,7 +275,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             _, _, _, stage, _, _, _ = write_valid_fixture(Path(tmp))
             bundle = stage / "bundle.js"
             settings = bundle.read_text(encoding="utf-8")
-            for marker in (*EDITOR_SLOTS.values(), *NAVIGATION_SLOTS.values()):
+            for marker in (*EDITOR_SLOTS.values(), *PLAYBACK_SLOTS.values(), *NAVIGATION_SLOTS.values()):
                 with self.subTest(marker=marker):
                     bundle.write_text(settings + "; " + json.dumps(marker), encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, f"unexpected {marker}"):
@@ -323,6 +324,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'RecordingsPilot.frame(0)',
             'recordings={<View />}',
             'settings={<View />}',
+            "MissingFavoritesPilot.frame(0)",
             'peerGuideSourcesModal={<View />}',
             'guideAssignPeerTitle={<View />}',
             'channelPickerPeerActions={<View />}',
@@ -332,8 +334,12 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'channelPickerActions={<View />}',
             'searchStatus={<View />}',
             'SettingsBridge.frame(1)',
+            'peerPlayBar={<View />}', 'peerPlayerPanel={<View />}', 'peerToast={<View />}',
+            'UpdatesPilot.frame(0)', 'NotificationsPilot.toast(1)', 'vodFrame(2)',
             'railFrame(1)',
             'MenuPilot.playlistMenuFrame(2)',
+            'ChooserPilot.frame(1, false)',
+            'ChooserPilot.frame(0, true)',
             *DESKTOP_NAVIGATION_MARKERS,
         ):
             with tempfile.TemporaryDirectory() as tmp:
@@ -369,6 +375,21 @@ class AndroidMixedChecksTest(unittest.TestCase):
             screens.write_text(source.replace("PlaylistsPilot.frame(0)", "PlaylistsPilot.frame(1)"))
             with self.assertRaisesRegex(ValueError, r"frame\(1\)"):
                 mod.check_app_entry(screens, manifest, shipping, screens=True)
+
+    def test_mobile_playback_slots_are_primary_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            screens, manifest, shipping, _, _, _, _ = self._write_screens_fixture(Path(tmp))
+            source = screens.read_text(encoding="utf-8")
+            for slot in PLAYBACK_SLOTS:
+                with self.subTest(slot=slot):
+                    screens.write_text(source.replace(f"{slot}=", "otherSlot="), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, f"{slot}="):
+                        mod.check_app_entry(screens, manifest, shipping, screens=True)
+            for call in ("PlayBarPilot.frame(0)", "PlayerPanelsPilot.frame(0)", "NotificationsPilot.toast(0)"):
+                with self.subTest(call=call):
+                    screens.write_text(source.replace(call, call.replace("(0)", "(1)")), encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        mod.check_app_entry(screens, manifest, shipping, screens=True)
 
     def test_negative_screens_bundle_rejects_missing_screen_or_desktop_leak(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -577,6 +598,61 @@ class AndroidMixedChecksTest(unittest.TestCase):
                     settings_bundle.write_text(orig_bundle + f" {bad};", encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, bad):
                         mod.check_bundle_stage(settings_stage, screens=False)
+
+    def test_mobile_slot_bridge_deps_include_navigation_parity_and_missing_favorites(self):
+        required_deps = (
+            "/shell/mixed/guide_header.rs",
+            "/shell/mixed/favorites.rs",
+            "/shell/mixed/organization.rs",
+            "/shell/mixed/chooser.rs",
+            "/shell/mixed/device_sync.rs",
+            "/shell/mixed/missing_favorites.rs",
+        )
+        for dep_path in required_deps:
+            self.assertIn(dep_path, mod.MOBILE_SLOT_BRIDGE_DEPS)
+            with self.subTest(missing_screens_dep=dep_path):
+                with tempfile.TemporaryDirectory() as tmp:
+                    _, _, _, _, _, dep, jsonl = self._write_screens_fixture(Path(tmp))
+                    dep.write_text(
+                        dep.read_text(encoding="utf-8").replace(
+                            f"/repo/crates/iptv-app/src{dep_path}", ""
+                        ),
+                        encoding="utf-8",
+                    )
+                    with self.assertRaisesRegex(ValueError, dep_path):
+                        mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True, screens=True)
+            with self.subTest(leaked_settings_dep=dep_path):
+                with tempfile.TemporaryDirectory() as tmp:
+                    _, _, _, _, _, dep, jsonl = write_valid_fixture(Path(tmp))
+                    dep.write_text(
+                        dep.read_text(encoding="utf-8").strip()
+                        + f" /repo/crates/iptv-app/src{dep_path}\n",
+                        encoding="utf-8",
+                    )
+                    with self.assertRaisesRegex(ValueError, "experimental lab dependency"):
+                        mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True, screens=False)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            _, _, _, stage, _, _, _ = self._write_screens_fixture(Path(tmp))
+            bundle = stage / "bundle.js"
+            orig = bundle.read_text(encoding="utf-8")
+            for desktop_only in (
+                "DialogPilot",
+                "UpdatesPilot",
+                "updatesNotes",
+                "leaveItems",
+                "quitDialog",
+                "recoveryDialog",
+                "peerGuideHeader",
+                "peerFavorites",
+                "peerOrganization",
+                "peerChooserItems",
+                "peerLeaveItems",
+            ):
+                with self.subTest(desktop_only=desktop_only):
+                    bundle.write_text(orig + f" {desktop_only};", encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, desktop_only):
+                        mod.check_bundle_stage(stage, screens=True)
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ from unittest import mock
 
 import build_ios
 from mixed.mobile_library import (
-    DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_MARKERS, MOBILE_PILOTS, MOBILE_SLOTS, NAVIGATION_SLOTS,
+    DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_MARKERS, MOBILE_PILOTS, MOBILE_SLOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS,
 )
 
 
@@ -128,7 +128,8 @@ class ArtifactIdentity(unittest.TestCase):
             settings + " SearchPilot; RecordingsPilot; SportsPilot; renderRecordings; renderGuideInspect; "
             '"tsx-search-title"; "tsx-search-results"; "tsx-sports"; "tsx-recordings"; '
             "renderSearchTitle; renderSearchControls; renderSearchHint; "
-            "renderSearchHistory; renderSearchResults; "
+            "renderSearchHistory; renderSearchResults; renderGuideInspect; "
+            "renderMissingFavoritesBanner; "
             "renderGuideAssignTitle; renderGuideAssignActions; "
             "renderChannelPickerTitle; renderChannelPickerActions; "
             + "; ".join((*MOBILE_PILOTS, *(f"`{id_}`" for id_ in MOBILE_SLOTS.values())))
@@ -148,6 +149,7 @@ class ArtifactIdentity(unittest.TestCase):
             for token in (
                 "nsh/desktop", "peerSettings", "NativeGuideGrid", "UpdatesPilot",
                 "peerGuideInspect", "peerGuideSources", "guideAssignPeer", "channelPickerPeer",
+                "peerPlayBar", "peerPlayerPanel", "peerToast",
                 *DESKTOP_NAVIGATION_MARKERS,
             ):
                 with self.subTest(token=token):
@@ -165,7 +167,7 @@ class ArtifactIdentity(unittest.TestCase):
                     js.write_text(f"{screens} {stale}")
                     with self.assertRaisesRegex(ValueError, "stale renderer prop"):
                         build_ios.check_bundle(bundle, screens=True)
-            for marker in (*EDITOR_SLOTS.values(), *NAVIGATION_SLOTS.values()):
+            for marker in (*EDITOR_SLOTS.values(), *PLAYBACK_SLOTS.values(), *NAVIGATION_SLOTS.values()):
                 with self.subTest(marker=marker):
                     js.write_text(f'{settings} "{marker}";')
                     with self.assertRaisesRegex(ValueError, f"unexpected {marker}"):

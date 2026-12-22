@@ -13,10 +13,10 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
-    DESKTOP_NAVIGATION_MARKERS, EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, EDITOR_RENDERER_PROPS,
-    LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS, LIBRARY_RENDERER_PROP, LIBRARY_VIEW_SLOTS,
-    MOBILE_MARKERS, MOBILE_SLOT_BRIDGE_DEPS, MOBILE_SLOTS, MOBILE_VIEW_SLOTS,
-    NAVIGATION_FRAME_CALLS, slot_bundle_problems,
+    EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, EDITOR_RENDERER_PROPS, LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS,
+    LIBRARY_RENDERER_PROPS, MOBILE_SLOT_BRIDGE_DEPS, LIBRARY_VIEW_SLOTS, MOBILE_VIEW_SLOTS,
+    DESKTOP_NAVIGATION_MARKERS, MOBILE_MARKERS, MOBILE_SLOTS, NAVIGATION_FRAME_CALLS,
+    PLAYBACK_FRAME_CALLS, PLAYBACK_PEER_MARKERS, slot_bundle_problems,
 )
 
 ANDROID_DIR = ROOT / "mixed/android"
@@ -120,7 +120,10 @@ def check_app_entry(
             "frame(1)",
             "frame(2)",
             "frame(3)",
-            *(call.replace("(0)", f"({peer})") for call in NAVIGATION_FRAME_CALLS for peer in (1, 2, 3)),
+            *(call.replace("(0", f"({peer}", 1) for call in NAVIGATION_FRAME_CALLS for peer in (1, 2, 3)),
+            "ChooserPilot.frame(0, true)",
+            *(f"NotificationsPilot.toast({surface})" for surface in (1, 2, 3)),
+            *(f"vodFrame({surface})" for surface in (1, 2, 3)),
             "searchStatus=",
             "SearchStatus",
             "SearchPilot.frame(",
@@ -136,7 +139,8 @@ def check_app_entry(
             "PickerChrome.guideFrame(", "PickerChrome.channelFrame(",
             "guideAssignTitle=", "guideAssignActions=",
             "channelPickerTitle=", "channelPickerActions=",
-            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
+            "MissingFavoritesPilot.frame(",
+            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
         required_tokens = (
             "./Settings",
@@ -160,9 +164,10 @@ def check_app_entry(
             "renderSearchHint=",
             "renderSearchHistory=",
             "renderSearchResults=",
-            *LIBRARY_VIEW_SLOTS.values(), LIBRARY_RENDERER_PROP,
+            *LIBRARY_VIEW_SLOTS.values(), *LIBRARY_RENDERER_PROPS,
             *(f"{pilot}.frame(0)" for pilot in LIBRARY_FRAME_PILOTS),
             *EDITOR_FRAME_CALLS,
+            *PLAYBACK_FRAME_CALLS,
             *NAVIGATION_FRAME_CALLS,
             *(f"{slot}=" for slot in MOBILE_VIEW_SLOTS),
             *(f"{prop}=" for prop in EDITOR_RENDERER_PROPS),
@@ -200,7 +205,7 @@ def check_app_entry(
             "searchStatus=",
             "searchClear=",
             *MOBILE_MARKERS,
-            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
+            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
             *(f"{slot}=" for slot in MOBILE_SLOTS),
         )
         required_tokens = (
@@ -270,7 +275,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "peerSearch",
             "NativeGuideGrid",
             "NativeChannelList",
-            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
+            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
     else:
         required_tokens = (
@@ -291,7 +296,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "SearchPilot",
             "renderSearchTitle",
             *EDITOR_RENDERER_PROPS,
-            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
+            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
     for required in required_tokens:
         if required not in bundle:

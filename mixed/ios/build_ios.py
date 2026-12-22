@@ -18,8 +18,8 @@ from preflight import NSH, ROOT, SHIPPED_FEATURES, app_feature_problems, fixture
 
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
-    DESKTOP_NAVIGATION_MARKERS, EDITOR_PEER_MARKERS, EDITOR_RENDERER_PROPS, EDITOR_TSX,
-    LIBRARY_PEER_MARKERS, LIBRARY_TSX, NAVIGATION_TSX, slot_bundle_problems,
+    DESKTOP_NAVIGATION_MARKERS, EDITOR_PEER_MARKERS, EDITOR_RENDERER_PROPS, EDITOR_TSX, LIBRARY_PEER_MARKERS,
+    LIBRARY_TSX, NAVIGATION_TSX, PLAYBACK_PEER_MARKERS, PLAYBACK_TSX, slot_bundle_problems,
 )
 
 
@@ -33,20 +33,21 @@ SHARED_TSX = (
     "settingsTheme.ts", "native.d.ts",
 )
 SCREENS_TSX = (
-    "MobileScreens.tsx", "Search.tsx", "Sports.tsx", "Recordings.tsx", *LIBRARY_TSX, *EDITOR_TSX, *NAVIGATION_TSX,
+    "MobileScreens.tsx", "Search.tsx", "Sports.tsx", "Recordings.tsx",
+    *LIBRARY_TSX, *EDITOR_TSX, *PLAYBACK_TSX, *NAVIGATION_TSX,
 )
 SCREENS_MARKERS = (
     "SearchPilot", "RecordingsPilot", "SportsPilot", "tsx-search-title",
     "tsx-search-results", "tsx-sports", "tsx-recordings",
     "renderRecordings",
-    "renderGuideInspect",
     "renderSearchTitle", "renderSearchControls", "renderSearchHint",
-    "renderSearchHistory", "renderSearchResults",
+    "renderSearchHistory", "renderSearchResults", "renderGuideInspect",
+    "renderMissingFavoritesBanner",
     *EDITOR_RENDERER_PROPS,
 )
 DESKTOP_MARKERS = ("nsh/desktop", "peerSettings", "peerRecordings", "peerSearch", "NativeGuideGrid",
                    "NativeChannelList", "UpdatesPilot", *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
-                   *DESKTOP_NAVIGATION_MARKERS)
+                   *PLAYBACK_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS)
 CARGO_PROFILE = {"opt_level": "0", "debug_assertions": True, "test": False}
 
 

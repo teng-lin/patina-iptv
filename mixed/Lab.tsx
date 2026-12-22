@@ -10,6 +10,7 @@ import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { DescriptionBody, MenuBody } from "./Menu";
 import { pickerChromeRenderers } from "./PickerChrome";
+import { missingFavoritesChrome } from "./MissingFavorites";
 import { MultiviewMenu } from "./Multiview";
 import { ParentalChrome } from "./Parental";
 import { PlayBar } from "./PlayBar";
@@ -315,6 +316,7 @@ mount(() => {
         vodDetail={<View testID="tsx-vod-detail">{() => VodDetailInfo(vodMain())}</View>}
         sports={<View testID="tsx-sports" style={{flex:1}}>{() => Sports(sportsMain())}</View>}
         renderGuideInspect={guideInspectChrome}
+        renderMissingFavoritesBanner={missingFavoritesChrome}
         guideSources={<View testID="tsx-guide-sources">{() => GuideSourcesHeader(mainGuideSources())}</View>}
         guideSourcesModal={<View testID="tsx-guide-sources-modal" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(mainGuideSources())}</View>}
         peerGuideSources={<View testID="tsx-peer-guide-sources">{() => GuideSourcesHeader(peerGuideSources())}</View>}

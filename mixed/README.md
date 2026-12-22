@@ -44,7 +44,25 @@ PATINA_VPN=1 python3 mixed/android/build_host_apk.py --apk target/mixed-input/Pa
 
 Omit both PATINA_VPN assignments for the standard pilot. The pilot uses a separate application ID. Verify touch, keyboard and persistence on the tablet and focus and Back on TV for each candidate.
 
-For the opt-in mobile multi-screen TSX entry (Search, Recordings, Sports, and Settings on primary surface 0, with no desktop `Window` or peer slots), `mixed/MobileScreens.tsx` provides the shared mobile root reused by `mixed/android/Screens.tsx` (and reusable on iOS/iPadOS without `nsh/desktop` APIs). Android selects the isolated `mixed-screens` bridge (without `mixed-pilot` or `test-support`) through `mixed/android/screens/nsh.json`:
+The opt-in mobile multi-screen entry uses `mixed/MobileScreens.tsx` from
+the Android and iOS wrappers on primary surface 0. Alongside Search, Settings,
+Recordings, and Sports, it renders the navigation rail, menus and program
+description, Guide details, ruler label and empty state, missing-favorites
+banner, Favorites and Organization controls, ordinary chooser rows,
+non-sensitive Device Sync status, and playback controls (Play Bar, Player Info
+actions, Multiview menu, Game Check, notices, picture-mode prompts, VOD detail
+controls, and Cast/Parental chrome around native PIN entry). The native player,
+Guide grid and timeline ticks, media controls requiring native views, capability
+checks, and editor lists still own their interactions.
+
+The Android and iOS hosts handle exit when in-app Back is exhausted. The
+Yes/No Leave chooser is registered by the Tizen host. Desktop peer windows and
+quit dialogs are outside the mobile entry. AirPlay and choosers longer than 64
+rows use the native chooser, and Device Sync retains native scanning, QR and
+pairing screens, and nearby device selection.
+
+Android selects the isolated `mixed-screens` bridge (without `mixed-pilot` or
+`test-support`) through `mixed/android/screens/nsh.json`:
 
 ```sh
 python3 mixed/android/build_android.py --screens
