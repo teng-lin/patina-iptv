@@ -368,7 +368,7 @@ fn open_first_candidate(app: &mut Headless) -> &'static str {
     other
 }
 
-fn layout_bounds(app: &Headless, id: &str) -> nsh_core::Bounds<nsh_core::Pixels> {
+fn layout_bounds(app: &Headless, id: &str) -> nsh_core::Bounds<nsh_core::Points> {
     app.screen()
         .layout_nodes()
         .into_iter()

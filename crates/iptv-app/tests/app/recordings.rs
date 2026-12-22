@@ -1427,7 +1427,7 @@ fn record_key_keeps_the_airing_when_focus_and_catalog_order_change() {
 }
 
 #[track_caller]
-fn hold_next_record_delivery(app: &mut Headless, what: &str) -> (String, impl FnOnce()) {
+fn hold_next_record_delivery(app: &mut Headless, what: &str) -> (String, impl FnOnce() + use<>) {
     let held = iptv_app::hold_record_delivery();
     step(app.press_remote(nsh_tv::RemoteKey::Record));
     let (channel, release) = app
