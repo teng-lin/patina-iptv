@@ -33,6 +33,7 @@ settings=(
     keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings
     desktop_workflows::settings_secondary_click_opens_playlist_actions_without_toggling_visibility
     cov_settings_screen::menus_favorites_and_settings
+    device_settings::frame_rate_matching_is_an_android_tv_advanced_row_that_says_when_the_tv_forbids_it
     cov_sources::playlists_and_their_guide_sources
     cov_sources::manage_playlists_is_offered_for_hidden_sources_and_disappears_when_empty
     cov_sources::reusing_existing_guide_source_across_playlists_shares_download
@@ -58,8 +59,6 @@ settings=(
     sports_watch::sports_agenda_chrome_keeps_native_rows_and_routes_private_scores
 )
 desktop=(
-    desktop_workflows::number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx
-    keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings
     cov_settings_screen::mixed_tablet_touch_settings_rotation_draft_keyboard_and_stale_mount_safety
     cov_settings_screen::mixed_text_editor_hardware_ok_commits_live_draft_across_focus_keyboard_and_remote
     cov_settings_screen::mixed_text_editor_remote_ok_commits_live_draft_without_stale_submission
@@ -120,6 +119,10 @@ lab=(
     "${peer_library[@]}"
     cov_data_player::a_replaced_source_cannot_change_desktop_stream_information
     "${editors[@]}"
+    cov_settings_screen::menus_favorites_and_settings
+    device_settings::frame_rate_matching_is_an_android_tv_advanced_row_that_says_when_the_tv_forbids_it
+    keyboard_remote_settings::handheld_replay_jumps_are_editable_in_advanced_without_connected_keys
+    keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings
     keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key
     "$playlist_navigation"
     desktop_workflows::settings_secondary_click_opens_playlist_actions_without_toggling_visibility
@@ -219,8 +222,9 @@ mobile_parity=(
 )
 mobile_sports=sports_watch::mixed_sports_renders_events_and_routes_score_visibility
 fallback=app_updates::mounted_updates_uses_native_fallback_when_peer_slot_is_absent
-check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "${mobile_shared[@]}" "${mobile_parity[@]}" "${peer_library[@]}" "$navigation" "${content[@]}" "$mobile_sports" "$fallback"
-env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}" "${peer_library[@]}"
+settings_negative_control=cov_settings_screen::settings_renderer_assertion_rejects_native_fallback_when_tsx_expected
+check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "${mobile_shared[@]}" "${mobile_parity[@]}" "${peer_library[@]}" "$navigation" "${content[@]}" "$mobile_sports" "$fallback" "$settings_negative_control"
+env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}" "${peer_library[@]}" "$settings_negative_control"
 PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
 # Primary-slot action contracts also run against the two mobile bundles.
