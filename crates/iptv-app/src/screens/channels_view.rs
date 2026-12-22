@@ -9,14 +9,14 @@ use iptv_presentation::guide::timeline::Threshold;
 use iptv_presentation::lists::ALL;
 use nsh_core::prelude::*;
 
+use crate::kit::channel_preview::{PreviewBody, PreviewKind};
 use crate::kit::facts::{Kit, TouchHook};
-use crate::kit::fonts::{CONDENSED, HEADER_TIMES, MEDIUM, SANS, SECTION, TITLE};
+use crate::kit::fonts::{CONDENSED, SECTION};
 use crate::kit::i18n::{tr, trf};
 use crate::kit::layout::ListPanel;
 use crate::kit::list_rows::{self, INSET, Mark, ROW, ROW_TWO};
 use crate::kit::scale::Scale;
 use crate::stores::channels_list::{ChannelsListStore, EntryTarget};
-use crate::theme::BRIGHT_TEXT;
 use crate::tint;
 
 const PANEL_ALPHA: u8 = 0xE0;
@@ -66,7 +66,12 @@ fn watch_drags<E: Interactive>(list: E, store: ChannelsListStore) -> E {
     })
 }
 
-pub(crate) fn layer(store: ChannelsListStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
+pub(crate) fn layer(
+    store: ChannelsListStore,
+    kit: Kit,
+    touch: TouchHook,
+    body: PreviewBody,
+) -> impl IntoElement {
     let open = move || store.is_open();
     let state = move || store.state();
     let overlay = move || over_video(store);
@@ -214,7 +219,10 @@ pub(crate) fn layer(store: ChannelsListStore, kit: Kit, touch: TouchHook) -> imp
                     touch.notify();
                     store.close();
                 })
-                .child(when(move || !overlay(), move || preview_info(store, size))),
+                .child(when(
+                    move || open() && !overlay(),
+                    move || preview_info(store, size, body),
+                )),
         )
 }
 
@@ -456,7 +464,7 @@ fn more_room(store: ChannelsListStore, kit: Kit) -> f32 {
     }
 }
 
-fn preview_info(store: ChannelsListStore, size: Scale) -> impl IntoElement {
+fn preview_info(store: ChannelsListStore, size: Scale, body: PreviewBody) -> impl IntoElement {
     let info = computed(move || store.preview_info());
     let top = move || {
         let w = crate::kit::viewport::size();
@@ -467,29 +475,12 @@ fn preview_info(store: ChannelsListStore, size: Scale) -> impl IntoElement {
     view()
         .pt(move || px(top()))
         .px(px(40.0))
-        .gap(px(6.0))
         .pointer_events(PointerEvents::None)
-        .child(list_rows::small(
-            size,
-            move || {
-                info.with(|i| {
-                    i.as_ref()
-                        .map_or_else(String::new, |i| i.channel_line.clone())
-                })
-            },
-            HEADER_TIMES,
-        ))
-        .child(
-            text(move || info.with(|i| i.as_ref().map_or_else(String::new, |i| i.title.clone())))
-                .font_family(SANS)
-                .font_weight(MEDIUM)
-                .text_size(move || size.text_px(TITLE))
-                .text_color(rgb(BRIGHT_TEXT)),
-        )
-        .child(
-            text(move || info.with(|i| i.as_ref().map_or_else(String::new, |i| i.times.clone())))
-                .font_family(SANS)
-                .text_size(move || size.text_px(HEADER_TIMES))
-                .text_color(rgb(BRIGHT_TEXT)),
-        )
+        .child(body.content(PreviewKind::List(size), move || {
+            info.with(|i| {
+                i.as_ref()
+                    .map(|i| (i.channel_line.clone(), i.title.clone(), i.times.clone()))
+                    .unwrap_or_default()
+            })
+        }))
 }

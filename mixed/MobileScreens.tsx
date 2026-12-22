@@ -17,10 +17,11 @@ import { missingFavoritesChrome } from "./MissingFavorites";
 import { MultiviewMenu } from "./Multiview";
 import { Toast, pictureMode } from "./Notifications";
 import { ParentalChrome } from "./Parental";
-import { PlayBar } from "./PlayBar";
+import { PlayBar, playBarHeader } from "./PlayBar";
 import { PlayerPanels } from "./PlayerPanels";
 import { playerInfoChrome } from "./PlayerInfo";
 import { playerStatusChrome } from "./PlayerStatus";
+import { channelPreviewChrome } from "./ChannelPreview";
 import { renderVodDetail } from "./Vod";
 import { Rail, railFrame } from "./Rail";
 import { guideInspectChrome } from "./GuideInspect";
@@ -139,10 +140,13 @@ export async function mountMobileScreens({
         renderSearchHistory={search.history}
         renderSearchResults={search.results}
         renderVodBrowse={vodBrowseText}
+        supportsSportsSchedule={true}
         renderSports={sportsChrome}
+        renderPlayBarHeader={playBarHeader}
         playBar={<View testID="tsx-play-bar-host" style={{ width: "100%" }}>{() => PlayBar(playBar())}</View>}
         playerPanel={<View testID="tsx-player-panel-host">{() => PlayerPanels(playerPanel())}</View>}
         renderPlayerStatus={playerStatusChrome}
+        renderChannelPreview={channelPreviewChrome}
         renderPlayerInfo={playerInfoChrome}
         multiviewMenu={<View testID="tsx-multiview-menu">{() => MultiviewMenu(multiview())}</View>}
         gameCheck={<View testID="tsx-game-check" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, pointerEvents: "box-none" }}>{() => GameCheck(gameCheck())}</View>}
@@ -167,6 +171,7 @@ export async function mountMobileScreens({
           </View>
         }
         renderVodDetail={renderVodDetail}
+        supportsRecordingSections={true}
         renderRecordings={recordingsChrome}
         primarySettingsOnly={true}
         recoveryDialog={<View>{() => Confirmation(recoveryDialog(), DialogPilot.sendRecovery)}</View>}

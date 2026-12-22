@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 test "$(cat nsh.rev)" = "$(git -C ../nsh-patina rev-parse HEAD)"
 source mixed/env.sh
-unset PATINA_LAB_SLOTS PATINA_NATIVE_PLAYER_INFO PATINA_PLAYER_PANELS_PROBE
+unset PATINA_LAB_SLOTS PATINA_NATIVE_PLAYER_INFO PATINA_PLAYER_PANELS_PROBE PATINA_NATIVE_CHANNEL_PREVIEW
 python3 mixed/retirement.py
 python3 mixed/retirement_test.py
 python3 mixed/parity.py
@@ -108,7 +108,12 @@ recovery=(
     corrupt_library_recovery::wrong_key_shows_credential_store_retry_and_never_offers_start_fresh
     corrupt_library_recovery::corrupt_library_restore_backup_rejects_bad_archive_then_restores_valid_library
 )
+sports_schedule=(
+    sports_pl_clubs::a_certified_empty_week_jumps_to_the_next_fixture_day
+    sports_pl_hub::opening_league_requests_its_fixtures_and_failure_focuses_retry
+)
 lab=(
+    "${sports_schedule[@]}"
     "${peer_library[@]}"
     cov_data_player::a_replaced_source_cannot_change_desktop_stream_information
     "${editors[@]}"
@@ -146,8 +151,10 @@ lab=(
     desktop_workflows::mixed_peer_remote_editor_and_custom_groups_isolate_and_reopen
     rate_match::mixed_rate_match_trial_countdown_accepts_keep_across_ticks
     play_bar_controls::mixed_play_bar_routes_transport_more_and_overlay_close
+    play_bar_controls::mixed_play_bar_header_shows_current_next_and_pause_without_duplicate_metadata
     play_bar_customization::tv_customizes_the_bar_and_opens_search_from_more
     desktop_workflows::a_secondary_window_touch_zap_keeps_its_banner_after_switch_delay
+    touch_zap::channel_preview_copy_follows_swipe_and_list_lifetimes
     desktop_workflows::mixed_player_info_actions_follow_focus_and_reject_retired_sessions
     multiview_by_device::a_dimmed_info_multiview_action_explains_the_limit_and_opens_when_available
     cov_mpv_pip_window::the_pip_windows_controls_follow_the_pointer
@@ -177,6 +184,8 @@ lab=(
     personalization_appearance::the_about_update_action_keeps_manual_downloads_viewer_initiated
     vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot
     desktop_workflows::recordings_controls_follow_the_reused_surface_and_close_only_their_own_window_panel
+    desktop_workflows::mixed_recording_return_banner_preserves_native_list_and_player
+    recorder_startup::the_first_launch_after_upgrading_runs_nothing_scheduled_and_tells_the_viewer_once
     desktop_workflows::quit_confirmation_covers_the_recording_delete_backdrop
     desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows
     desktop_workflows::native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_identity
@@ -195,7 +204,7 @@ lab=(
 if [ "$(uname -s)" = Linux ]; then
     lab+=(app_updates::copying_a_verified_linux_install_command_leaves_the_download_action_open)
 fi
-mobile_shared=("${library[@]}" search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer)
+mobile_shared=("${library[@]}" "${sports_schedule[@]}" search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer)
 navigation=tablet_journey::tablet_welcome_rail_and_menu_route_through_the_primary_surface
 mobile_parity=(
     tablet_journey::touch_alone_plays_a_channel_and_a_past_program_and_returns
@@ -214,6 +223,7 @@ PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" 
 # These fixtures retain their own declared device shapes; the tablet journey
 # and Android display scenarios below exercise platform-specific boundaries.
 mobile_playback_slots=(
+    touch_zap::channel_preview_copy_follows_swipe_and_list_lifetimes
     multiview_heard::mixed_multiview_menu_routes_focus_sound_and_rejects_a_reused_tile_command
     sports_watch::mixed_game_check_routes_typed_answers_and_replaces_candidate_safely
     casting::pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes

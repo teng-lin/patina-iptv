@@ -45,9 +45,12 @@ pub(crate) fn channel(i: usize) -> String {
 #[derive(Clone, Default, Debug)]
 pub(crate) struct Desktop {
     props: HashMap<NodeId, HashMap<String, Value>>,
+    // Retain the history even if a later batch restores the original source.
+    source_changes: HashMap<NodeId, usize>,
     pub(crate) badge_accessibility: [Option<bool>; 3],
     titles: HashMap<String, String>,
     quit: bool,
+    list_text_icons: std::collections::HashSet<NodeId>,
 }
 
 pub(crate) type Observed = Recorded<Desktop>;
@@ -287,6 +290,8 @@ fn start_with_store(
     let control = app.engine().control().clone();
     let mut windows = HashMap::<NodeId, String>::new();
     let mut players = Vec::new();
+    let icon_color = format!("#{:06X}", iptv_app::theme::LIST_TEXT);
+    let encoded_color = icon_color.replace('#', "%23");
     app.observe(move |_, batch| {
         let mut ready = Vec::new();
         observed.record(|observed| {
@@ -299,7 +304,14 @@ fn start_with_store(
                     MountItem::ComponentProps { id, props: changed } => {
                         let entry = props.entry(*id).or_default();
                         for (name, value) in changed {
-                            entry.insert(name.to_string(), value.clone().unwrap_or(Value::Null));
+                            let value = value.clone().unwrap_or(Value::Null);
+                            if name.as_ref() == "source"
+                                && players.contains(id)
+                                && entry.get("source").unwrap_or(&Value::Null) != &value
+                            {
+                                *observed.source_changes.entry(*id).or_default() += 1;
+                            }
+                            entry.insert(name.to_string(), value);
                         }
                         // Generated playback: acknowledge each load as a host would.
                         if players.contains(id)
@@ -314,6 +326,21 @@ fn start_with_store(
                     MountItem::Delete { id } => {
                         props.remove(id);
                         players.retain(|player| player != id);
+                        observed.list_text_icons.remove(id);
+                    }
+                    MountItem::Image { id, source, .. } => {
+                        if source.as_ref().is_some_and(|image| {
+                            image.uri.contains(&encoded_color)
+                                || image.data.as_ref().is_some_and(|data| {
+                                    data.bytes()
+                                        .windows(icon_color.len())
+                                        .any(|part| part == icon_color.as_bytes())
+                                })
+                        }) {
+                            observed.list_text_icons.insert(*id);
+                        } else {
+                            observed.list_text_icons.remove(id);
+                        }
                     }
                     MountItem::ViewProps { props, .. } => {
                         if let Some(index) = props
@@ -3635,6 +3662,277 @@ fn mixed_settings_pages_route_other_and_cancel_vpn_import() {
     step(app.press("id:tsx-settings >> id:row-vpn.setup_phone"));
     step(app.press("id:vpn-phone-setup >> role:button[Cancel]"));
     step(app.wait_for("id:tsx-settings >> id:row-vpn.enter_link"));
+}
+
+/// The TSX banner belongs to the live recording in this window. The
+/// native list survives confirmation and returning to the existing player.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_recording_return_banner_preserves_native_list_and_player() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    use iptv_core::recording::{JobId, Status};
+    let media = iptv_runtime::recordings::media_directory(&home.data_dir());
+    let mut fixture = start_with_store(
+        home,
+        |_| {},
+        3,
+        2,
+        Os::Linux,
+        |store| {
+            let id = JobId(890);
+            assert!(
+                store
+                    .transition_recording(id, Status::Scheduled, Status::Completed, 18800, "")
+                    .unwrap()
+            );
+            std::fs::create_dir_all(&media).unwrap();
+            std::fs::write(media.join("890.ts"), vec![0x47; 18800]).unwrap();
+            assert!(
+                store
+                    .transition_recording(JobId(891), Status::Scheduled, Status::Canceled, 0, "")
+                    .unwrap()
+            );
+        },
+    );
+    let app = &mut fixture.app;
+    let main = "id:app-ui";
+    let library = "id:app-ui >> id:recordings-screen";
+    let banner = format!("{library} >> id:tsx-recordings >> id:recording-return-to-player");
+    let dialog = format!("{library} >> id:tsx-recordings >> id:recording-delete-confirmation");
+    let deadline = Duration::from_secs(10);
+    step(app.press_key("mod+n"));
+    let peer = "id:auxiliary-player-1";
+    step(app.wait_for(&format!("{peer} >> id:guide-ui")));
+    open_window_rail_item(app, main, "Recordings");
+    step(app.wait_for(&format!("{library} >> id:recording-job")));
+    assert!(
+        !app.screen()
+            .matches("id:recording-return-to-player")
+            .unwrap()
+    );
+    step(app.press(&format!(
+        "{library} >> label:/^[^·]+ · Generated recording 01 ·/"
+    )));
+    step(app.wait_for_gone(library, deadline));
+    let playing = fixture
+        .seen
+        .wait(app, "recording source published", deadline, |state| {
+            state.has_published_source(0) && state.prop(0, "source")["live"] == false
+        });
+    let player = playing.player(0).expect("recorded source has a player");
+    let source = playing.prop(0, "source");
+    let changes = playing.source_changes[&player];
+    let opens = iptv_app::player_opens(0);
+    let tunes = iptv_app::tune_requests(0);
+    step(app.press(&format!("{main} >> label:Video")));
+    step(app.press(&format!("{main} >> id:play-bar-back")));
+    step(app.wait_for(&format!("{banner} >> text:Generated recording 01")));
+    assert_eq!(
+        app.screen().count("id:recording-return-to-player").unwrap(),
+        1
+    );
+    assert!(
+        app.screen()
+            .matches(&format!("{library} >> role:button[Return to playback]"))
+            .unwrap()
+    );
+    let list_id = |app: &Headless| {
+        let lists: Vec<_> = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .filter(|node| node.test_id.as_deref() == Some("recordings-list"))
+            .collect();
+        assert_eq!(lists.len(), 1);
+        lists[0].id
+    };
+    let list = list_id(app);
+    let row_bounds = app.screen().layout(&banner).unwrap().unwrap().bounds;
+    let list_bounds = app
+        .screen()
+        .layout("id:recordings-list")
+        .unwrap()
+        .unwrap()
+        .bounds;
+    assert_eq!(row_bounds.origin.x, list_bounds.origin.x);
+    assert_eq!(row_bounds.size.width, list_bounds.size.width);
+    let replay = std::env::var_os("PATINA_RECORDINGS_REPLAY").is_some();
+    if replay {
+        step(app.press(&format!("{library} >> id:recordings-save-return")));
+        step(app.wait_for(&format!("{library} >> id:recordings-return-saved")));
+    }
+    let label = format!("{banner} >> text:Return to playback");
+    let title = format!("{banner} >> text:Generated recording 01");
+    let icon = format!("{banner} >> id:recording-return-icon");
+    let panel = app
+        .screen()
+        .view_style(&banner)
+        .unwrap()
+        .unwrap()
+        .background_color
+        .unwrap();
+    assert_eq!(panel, 0x2B343EFF);
+    assert!(iptv_app::theme::contrast(iptv_app::theme::LIST_TEXT, panel >> 8) >= 3.0);
+    fixture.seen.wait_with_screen(
+        app,
+        "the return icon uses the native list text color",
+        deadline,
+        |screen, state| {
+            screen.layout_nodes().iter().any(|node| {
+                node.test_id.as_deref() == Some("recording-return-icon")
+                    && state.list_text_icons.contains(&node.id)
+            })
+        },
+    );
+    assert_eq!(
+        app.screen().span_style(&label).unwrap().color,
+        nsh_core::Color((iptv_app::theme::LIST_TEXT << 8) | 0xff)
+    );
+    assert_eq!(
+        app.screen().span_style(&title).unwrap().color,
+        nsh_core::Color(0xFFFFFF00 | u32::from(iptv_app::theme::TEXT_SECONDARY_ALPHA))
+    );
+    let initial_text = app.screen().span_style(&label).unwrap().font_size.0;
+    let initial_icon = app
+        .screen()
+        .layout(&icon)
+        .unwrap()
+        .unwrap()
+        .bounds
+        .size
+        .width
+        .0;
+    let initial_height = app
+        .screen()
+        .layout(&banner)
+        .unwrap()
+        .unwrap()
+        .bounds
+        .size
+        .height
+        .0;
+    assert!((initial_text - 14.0).abs() < 0.05);
+    assert!((initial_icon - 21.0).abs() < 0.05);
+    assert!((initial_height - 49.0).abs() < 0.05);
+
+    step(app.set_viewport(Size::new(px(1920.0), px(1080.0))));
+    step(
+        app.wait_until("full-sized recording banner", deadline, |screen| {
+            screen
+                .span_style(&label)
+                .is_ok_and(|style| (style.font_size.0 - 16.0).abs() < 0.05)
+                && screen.layout(&icon).is_ok_and(|layout| {
+                    layout.is_some_and(|item| (item.bounds.size.width.0 - 24.0).abs() < 0.05)
+                })
+                && screen.layout(&banner).is_ok_and(|layout| {
+                    layout.is_some_and(|item| (item.bounds.size.height.0 - 56.0).abs() < 0.05)
+                })
+        }),
+    );
+    assert_eq!(list_id(app), list);
+    if replay {
+        step(app.wait_for(&format!("{library} >> id:recordings-return-stamp-stable")));
+    }
+
+    // Change the app's actual text preference in a peer while the main
+    // Recordings mount stays live, so no close/reopen can mask a stale style.
+    open_window_rail_item(app, peer, "Settings");
+    step(app.press("id:tsx-peer >> id:page-appearance"));
+    step(app.press("id:tsx-peer >> id:row-appearance.font_size"));
+    step(app.press("id:tsx-peer >> id:option-2"));
+    wait_for_saved_global_setting(
+        app,
+        &fixture._home,
+        "appearance.font_size",
+        Setting::choice("large"),
+    );
+    step(
+        app.wait_until("large recording banner type", deadline, |screen| {
+            screen
+                .span_style(&label)
+                .is_ok_and(|style| (style.font_size.0 - 18.4).abs() < 0.05)
+                && screen
+                    .span_style(&title)
+                    .is_ok_and(|style| (style.font_size.0 - 18.4).abs() < 0.05)
+        }),
+    );
+    assert_eq!(list_id(app), list);
+    if replay {
+        step(app.wait_for(&format!("{library} >> id:recordings-return-stamp-stable")));
+    }
+    step(app.press(&format!(
+        "{library} >> label:/^Delete recording · Generated recording 02/"
+    )));
+    step(app.wait_for(&format!("{dialog} >> role:button[Cancel]")));
+    assert!(
+        app.screen()
+            .layout_nodes()
+            .iter()
+            .all(|node| node.test_id.as_deref() != Some("recording-return-to-player"))
+    );
+    assert!(
+        app.screen()
+            .accessibility(Some(&format!("{library} >> id:recording-job >> nth=0")))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(list_id(app), list);
+    if replay {
+        step(app.press(&format!("{library} >> id:recordings-replay-return")));
+        step(app.wait_for(&format!("{library} >> id:recordings-return-replayed")));
+        assert!(app.screen().matches(&dialog).unwrap());
+        assert_eq!(list_id(app), list);
+    }
+    step(app.press(&format!("{dialog} >> role:button[Cancel]")));
+    step(app.wait_for(&format!("{banner} >> text:Generated recording 01")));
+    assert_eq!(list_id(app), list);
+    let source_changed = |state: &Desktop| {
+        state.player(0) != Some(player)
+            || state.prop(0, "source") != source
+            || state.source_changes.get(&player) != Some(&changes)
+    };
+    fixture
+        .seen
+        .never("recording source changed before Return", source_changed);
+    step(app.press(&banner));
+    step(app.wait_for_gone(library, deadline));
+    step(app.wait_for(&format!(
+        "{main} >> id:play-bar-panel >> text:Generated recording 01"
+    )));
+    // The returned player must accept a fresh native timeline for the original
+    // token. Dismissing the list alone does not acknowledge the player.
+    let token = source["token"].as_u64().expect("recording source token");
+    let accepted = iptv_app::watch_playback_continuation(
+        0,
+        iptv_app::PlaybackContinuation::TimelineAccepted {
+            token,
+            seek_id: 0,
+            ms: 1_000,
+        },
+    );
+    app.engine().control().dispatch_event(
+        player,
+        EventKind::NativeEvent,
+        EventPayload::Native {
+            name: "timeline".into(),
+            data: json!({"token": token, "seekId": 0, "ms": 1_000, "durationMs": 120_000, "seekable": true}),
+        },
+    );
+    step(app.wait_outside(
+        "original recording accepts the returned timeline",
+        deadline,
+        || accepted.load(std::sync::atomic::Ordering::Acquire),
+    ));
+    assert!(app.settle(), "apply the acknowledged timeline's batches");
+    assert_eq!(iptv_app::tune_requests(0), tunes);
+    assert_eq!(iptv_app::player_opens(0), opens);
+    fixture.seen.never(
+        "Return changed or replaced the recorded source",
+        source_changed,
+    );
 }
 
 /// The higher quit confirmation must remove the Recordings scrim as well as the card.

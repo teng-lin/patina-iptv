@@ -66,6 +66,19 @@ export interface CastPairingFrame {
   buttonTextSize: number;
 }
 
+/** Already localized and privacy-filtered text. There is no command or content ID. */
+export interface ChannelPreviewFrame {
+  channel: string;
+  title: string;
+  times: string;
+  swipe: boolean;
+  channelSize: number;
+  titleSize: number;
+  textColor: string;
+  secondaryColor: string;
+  fontFamily: string;
+}
+
 export interface ChooserChoice {
   index: number;
   label: string;
@@ -789,6 +802,23 @@ export interface PlayBarGroup {
   items: (PlayBarItem)[];
 }
 
+export interface PlayBarHeaderFrame {
+  channel: string;
+  separator: boolean;
+  title: string;
+  next?: string | null;
+  status?: string | null;
+  statusBackground: string;
+  pausedVerification?: string | null;
+  resolution?: string | null;
+  fps?: string | null;
+  titleSize: number;
+  detailSize: number;
+  badgeSize: number;
+  secondaryColor: string;
+  badgeBackground: string;
+}
+
 export interface PlayBarItem {
   id: string;
   title: string;
@@ -1039,6 +1069,40 @@ export interface RecordingsFrame {
   focusedBusy: boolean;
   actions: (RecordingsActionItem)[];
   confirm?: RecordingsDeleteConfirm | null;
+  nowPlaying?: RecordingsNowPlaying | null;
+  retiredNotice?: RecordingsRetiredNotice | null;
+  sectionStyle: RecordingsSectionStyle;
+}
+
+export interface RecordingsNowPlaying {
+  title: string;
+  returnLabel: string;
+  action: number;
+}
+
+export interface RecordingsRetiredNotice {
+  title: string;
+  description: string;
+  lines: string;
+}
+
+/** Visual facts for the two native-equivalent library sections. Only the paint pass reads them, independently of semantic command identity. */
+export interface RecordingsSectionStyle {
+  actionHeight: number;
+  horizontalInset: number;
+  playingGap: number;
+  playingIconSize: number;
+  retiredVerticalInset: number;
+  retiredGap: number;
+  fontFamily: string;
+  bodySize: number;
+  labelSize: number;
+  captionSize: number;
+  panelColor: string;
+  windowColor: string;
+  textColor: string;
+  secondaryColor: string;
+  playIconMarkup: string;
 }
 
 export interface RecoveryButton {
@@ -1154,6 +1218,16 @@ export interface SettingsSurface {
   surface: number;
 }
 
+export interface SportsBodyStyle {
+  scale: number;
+  titleSize: number;
+  controlSize: number;
+  controlHeight: number;
+  fontFamily: string;
+  controlBackground: string;
+  controlColor: string;
+}
+
 export interface SportsCommand {
   surface: number;
   mount: number;
@@ -1175,6 +1249,9 @@ export interface SportsFrame {
   okHint: string;
   fixtureStatus: string;
   emptyMessage: string;
+  nextSchedule?: SportsScheduleLine | null;
+  /** Set only when the existing Sports renderer is placed above the native grid. */
+  bodyStyle?: SportsBodyStyle | null;
   scoresVisible: boolean;
   back: number;
   preview: SportsPreview;
@@ -1245,6 +1322,12 @@ export interface SportsRailItem {
   background: string;
   height: number;
   sideMargin: number;
+}
+
+export interface SportsScheduleLine {
+  label: string;
+  action: number;
+  selected: boolean;
 }
 
 export interface UpdatesButton {
@@ -1446,6 +1529,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerRail?: JSX.Element;
   peerRail2?: JSX.Element;
   peerRail3?: JSX.Element;
+  supportsSportsSchedule?: boolean | null;
   renderSports?: (value: SportsFrame) => JSX.Element;
   renderSportsPreview?: (value: SportsFrame) => JSX.Element;
   renderSportsRail?: (value: SportsFrame) => JSX.Element;
@@ -1453,6 +1537,7 @@ export interface MixedRootProps extends ComponentHostProps {
   renderMissingFavoritesBanner?: (value: MissingFavoritesBannerFrame) => JSX.Element;
   renderExitConfirmation?: (value: PassiveToastFrame) => JSX.Element;
   renderPlayerStatus?: (value: PlayerStatusFrame) => JSX.Element;
+  renderChannelPreview?: (value: ChannelPreviewFrame) => JSX.Element;
   renderPlayerInfo?: (value: PlayerInfoFrame) => JSX.Element;
   renderPipControls?: (value: PipControlsFrame) => JSX.Element;
   guideSources?: JSX.Element;
@@ -1464,6 +1549,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerGuideSources3?: JSX.Element;
   peerGuideSourcesModal3?: JSX.Element;
   multiviewMenu?: JSX.Element;
+  supportsRecordingSections?: boolean | null;
   renderRecordings?: (value: RecordingsFrame) => JSX.Element;
   renderGuideAssignTitle?: (value: PickerChromeFrame) => JSX.Element;
   renderGuideAssignActions?: (value: PickerChromeFrame) => JSX.Element;
@@ -1473,6 +1559,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerPlayBar?: JSX.Element;
   peerPlayBar2?: JSX.Element;
   peerPlayBar3?: JSX.Element;
+  renderPlayBarHeader?: (value: PlayBarHeaderFrame) => JSX.Element;
   renderSettings?: (value: SettingsSurface) => JSX.Element;
   /** Mobile entries only acquire a Settings frame for the primary surface. */
   primarySettingsOnly?: boolean | null;

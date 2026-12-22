@@ -1,5 +1,4 @@
-//! Versioned display data for the Recordings mixed-pilot control bar and
-//! destructive delete confirmation dialog.
+//! Versioned display data for Recordings chrome and destructive confirmation.
 //!
 //! Action indices are scoped to one projection; `JobId` and `DeleteChoice`
 //! stay private on the Rust side.
@@ -7,7 +6,7 @@
 use iptv_core::recording::Status;
 use nsh_core::prelude::*;
 
-use super::super::{action_label, action_selected, status, translated_reason};
+use super::super::{action_label, action_selected, retired_lines, status, translated_reason};
 use super::{Action, Model};
 use crate::kit::i18n::tr;
 
@@ -46,6 +45,41 @@ pub struct RecordingsDeleteConfirm {
     pub confirm_selected: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct RecordingsNowPlaying {
+    pub title: String,
+    pub return_label: String,
+    pub action: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct RecordingsRetiredNotice {
+    pub title: String,
+    pub description: String,
+    pub lines: String,
+}
+
+/// Visual facts for the two native-equivalent library sections. Only the
+/// paint pass reads them, independently of semantic command identity.
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct RecordingsSectionStyle {
+    pub action_height: f32,
+    pub horizontal_inset: f32,
+    pub playing_gap: f32,
+    pub playing_icon_size: f32,
+    pub retired_vertical_inset: f32,
+    pub retired_gap: f32,
+    pub font_family: String,
+    pub body_size: f32,
+    pub label_size: f32,
+    pub caption_size: f32,
+    pub panel_color: String,
+    pub window_color: String,
+    pub text_color: String,
+    pub secondary_color: String,
+    pub play_icon_markup: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct RecordingsFrame {
     pub surface: u32,
@@ -63,14 +97,29 @@ pub struct RecordingsFrame {
     pub focused_busy: bool,
     pub actions: Vec<RecordingsActionItem>,
     pub confirm: Option<RecordingsDeleteConfirm>,
+    pub now_playing: Option<RecordingsNowPlaying>,
+    pub retired_notice: Option<RecordingsRetiredNotice>,
+    pub section_style: RecordingsSectionStyle,
 }
 
 impl Model {
-    pub(crate) fn paint_focus(self, frame: &mut RecordingsFrame) {
+    pub(crate) fn paint_frame(self, frame: &mut RecordingsFrame) {
         let (selected_action, confirm_selected) =
             self.store.read_screen(|s| (s.action, s.delete_selected));
         if let Some(confirm) = &mut frame.confirm {
             confirm.confirm_selected = confirm_selected;
+        }
+        // The notice has no commands, so its publication only repaints the frame.
+        if frame.confirm.is_none() && self.store.read_screen(|s| !s.retired.is_empty()) {
+            frame.retired_notice = Some(RecordingsRetiredNotice {
+                title: tr("Scheduled recording was removed").to_owned(),
+                description: tr("These schedules were canceled. Recordings already made are kept.")
+                    .to_owned(),
+                lines: retired_lines(self.store),
+            });
+        }
+        if frame.now_playing.is_some() || frame.retired_notice.is_some() {
+            frame.section_style = self.section_style.get();
         }
         for (index, action) in frame.actions.iter_mut().enumerate() {
             action.selected = action_selected(selected_action, index);
@@ -184,6 +233,14 @@ impl Model {
                     });
                 }
             }
+        }
+
+        if let Some((id, title)) = store.playing_recorded() {
+            frame.now_playing = Some(RecordingsNowPlaying {
+                title,
+                return_label: tr("Return to playback").to_owned(),
+                action: register(Action::ReturnToPlayer(id)),
+            });
         }
 
         Projection { frame, actions }

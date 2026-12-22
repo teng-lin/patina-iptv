@@ -5,13 +5,12 @@
 use iptv_presentation::touch_zap::{Outcome, Swipe};
 use nsh_core::prelude::*;
 
+use crate::kit::channel_preview::{PreviewBody, PreviewKind};
 use crate::kit::facts::Kit;
-use crate::kit::fonts::OSD_TEXT;
 use crate::stores::panels::PanelsStore;
 use crate::theme::RADIUS_LARGE;
 use crate::tint;
 
-const WHITE: u32 = 0xFFFFFF;
 const PANEL_ALPHA: u8 = 0xE0;
 /// The preview banner's height, about: it is centered on the finger.
 const PREVIEW_HEIGHT: f32 = 76.0;
@@ -177,7 +176,7 @@ pub(crate) fn actions() -> Vec<nsh_core::AccessibilityActionDef> {
 /// The banner a swipe drags over the video, centered on the finger: the
 /// channel's number and name and its program on air. Faint until the
 /// swipe has gone far enough to change channel.
-pub(crate) fn layer(store: PanelsStore, kit: Kit) -> impl IntoElement {
+pub(crate) fn layer(store: PanelsStore, kit: Kit, body: PreviewBody) -> impl IntoElement {
     let hooks = store.hooks();
     let takes_swipes = hooks.takes_swipes.clone();
     let preview = computed(move || store.swipe_preview().filter(|_| takes_swipes()));
@@ -190,11 +189,9 @@ pub(crate) fn layer(store: PanelsStore, kit: Kit) -> impl IntoElement {
     when(
         move || preview.with(Option::is_some),
         move || {
-            let channel = move || preview.get().map_or(0, |p| p.channel);
             let channel_number = channel_number.clone();
             let channel_name = channel_name.clone();
-            let channel_privacy = score_privacy.clone();
-            let listing_privacy = score_privacy.clone();
+            let score_privacy = score_privacy.clone();
             let guide_data = guide_data.clone();
             let catalog = catalog.clone();
             let focus_now = focus_now.clone();
@@ -222,7 +219,6 @@ pub(crate) fn layer(store: PanelsStore, kit: Kit) -> impl IntoElement {
                     view()
                         .max_w(px(560.0))
                         .mx(px(24.0))
-                        .gap(px(4.0))
                         .px(px(20.0))
                         .py(px(12.0))
                         .rounded(px(RADIUS_LARGE))
@@ -234,37 +230,32 @@ pub(crate) fn layer(store: PanelsStore, kit: Kit) -> impl IntoElement {
                                 0.7
                             }
                         })
-                        .child(
-                            text(move || {
-                                let channel = channel();
-                                crate::kit::listing_labels::channel_label(
-                                    &channel_name(channel),
-                                    channel_number(channel),
-                                    channel_privacy(),
-                                )
-                            })
-                            .test_id("swipe-preview-channel")
-                            .number_of_lines(1)
-                            .text_size(px(OSD_TEXT))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(WHITE)),
-                        )
-                        .child(
-                            text(move || {
+                        .child(body.content(PreviewKind::Swipe, {
+                            let labels = computed(move || {
+                                let Some(current) = preview.get() else {
+                                    return Default::default();
+                                };
                                 guide_data();
-                                let channel = channel();
+                                let channel = current.channel;
+                                let privacy = score_privacy();
                                 let catalog = catalog();
                                 let now = focus_now();
-                                crate::kit::listing_labels::listing_with_privacy(
-                                    catalog.listing(channel, catalog.program_at(channel, now)),
-                                    false,
-                                    listing_privacy(),
+                                (
+                                    crate::kit::listing_labels::channel_label(
+                                        &channel_name(channel),
+                                        channel_number(channel),
+                                        privacy,
+                                    ),
+                                    crate::kit::listing_labels::listing_with_privacy(
+                                        catalog.listing(channel, catalog.program_at(channel, now)),
+                                        false,
+                                        privacy,
+                                    ),
+                                    String::new(),
                                 )
-                            })
-                            .number_of_lines(1)
-                            .text_size(px(OSD_TEXT))
-                            .text_color(rgb(WHITE)),
-                        ),
+                            });
+                            move || labels.get()
+                        })),
                 )
         },
     )

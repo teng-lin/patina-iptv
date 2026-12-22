@@ -15,6 +15,7 @@ pub(crate) mod pilot;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     Close,
+    ReturnToPlayer(JobId),
     Row(JobId, RecordingAction),
     CancelDelete(DeleteChoice),
     ConfirmDelete(DeleteChoice),
@@ -24,11 +25,20 @@ pub(crate) enum Action {
 pub(crate) struct Model {
     pub(super) store: RecordingsStore,
     covered: Memo<bool>,
+    pub(super) section_style: Memo<pilot::RecordingsSectionStyle>,
 }
 
 impl Model {
-    pub(crate) fn mount(store: RecordingsStore, covered: Memo<bool>) -> Self {
-        Self { store, covered }
+    pub(crate) fn mount(
+        store: RecordingsStore,
+        covered: Memo<bool>,
+        section_style: Memo<pilot::RecordingsSectionStyle>,
+    ) -> Self {
+        Self {
+            store,
+            covered,
+            section_style,
+        }
     }
 
     pub(crate) fn visible(self) -> bool {
@@ -38,6 +48,16 @@ impl Model {
     pub(crate) fn apply(self, action: Action) {
         match action {
             Action::Close => self.store.close(),
+            Action::ReturnToPlayer(id) => {
+                if self
+                    .store
+                    .playing_recorded()
+                    .is_some_and(|(playing, _)| playing == id)
+                    && self.store.read_screen(|s| s.delete_choice().is_none())
+                {
+                    self.store.return_to_player();
+                }
+            }
             Action::Row(id, action) => self.store.perform(id, action),
             Action::CancelDelete(choice) => self.store.cancel_delete(choice),
             Action::ConfirmDelete(choice) => self.store.confirm_delete(choice),
@@ -121,7 +141,11 @@ mod test_support {
                 );
                 let covered = signal(false);
                 (
-                    Model::mount(store, computed(move || covered.get())),
+                    Model::mount(
+                        store,
+                        computed(move || covered.get()),
+                        computed(Default::default),
+                    ),
                     covered,
                 )
             });

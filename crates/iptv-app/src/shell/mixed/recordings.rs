@@ -25,7 +25,7 @@ impl Panel for Model {
         Model::visible(self)
     }
     fn paint(self, frame: &mut Self::Frame) {
-        self.paint_focus(frame);
+        self.paint_frame(frame);
     }
     fn project(self) -> Self::Projection {
         Model::project(self)
@@ -452,7 +452,11 @@ mod tests {
                 .with(store)
                 .with(parental)
                 .provide();
-            bind(0, super::Model::mount(store, computed(covered)), touch);
+            bind(
+                0,
+                super::Model::mount(store, computed(covered), computed(Default::default)),
+                touch,
+            );
             parental
         });
         harness.open_actions();

@@ -5,7 +5,7 @@
 //! while a screen reader runs (`iptv_presentation::play_bar`). A TV opens the
 //! same bar with OK or Menu and traverses its controls with the D-pad.
 
-mod info;
+pub(crate) mod info;
 #[cfg(feature = "mixed-screens")]
 pub(crate) mod mixed;
 mod progress;
@@ -213,18 +213,20 @@ pub fn layer(
     touch: TouchHook,
     back_action: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    layer_with_actions(
-        store,
-        kit,
-        touch,
-        back_action,
-        |store, kit, touch, layout| native_actions(store, kit, touch, layout).into_element(),
-    )
+    layer_with_controls(store, kit, touch, back_action, native_controls)
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy)]
+pub(crate) struct MixedControls {
+    pub(crate) surface: usize,
+    pub(crate) actions: Prop<Option<Slot>>,
+    pub(crate) header: Prop<Option<Renderer<info::PlayBarHeaderFrame>>>,
 }
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
-    slot: Option<Prop<Option<Slot>>>,
+    controls: Option<MixedControls>,
     bind: impl Fn(mixed::Model) + Copy + 'static,
     ui_visible: impl Fn() -> bool + Copy + 'static,
     store: PlayBarStore,
@@ -232,19 +234,24 @@ pub(crate) fn mixed_layer(
     touch: TouchHook,
     back_action: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    let Some(slot) = slot else {
+    let Some(MixedControls {
+        surface,
+        actions,
+        header: renderer,
+    }) = controls
+    else {
         return layer(store, kit, touch, back_action).into_element();
     };
-    layer_with_actions(
+    layer_with_controls(
         store,
         kit,
         touch,
         back_action,
-        move |store, kit, touch, layout| {
+        move |store, kit, touch, layout, header| {
             let apple_picker = store.hooks().apple_airplay_picker;
-            when(
+            let actions = when(
                 move || {
-                    slot.get().is_some()
+                    actions.get().is_some()
                         && !(layout.with(|l| l.row.contains(&Control::AirPlay)) && apple_picker())
                 },
                 move || {
@@ -255,22 +262,28 @@ pub(crate) fn mixed_layer(
                         layout,
                         computed(ui_visible),
                     ));
-                    slot.place(|slot| slot.w_full().h(px(target())))
+                    actions.place(|slot| slot.w_full().h(px(target())))
                 },
             )
-            .otherwise(move || native_actions(store, kit, touch, layout))
-            .into_element()
+            .otherwise(move || native_actions(store, kit, touch, layout));
+            view()
+                .gap(px(PANEL_GAP))
+                .child(info::mixed(header, renderer, surface))
+                .child(actions)
+                .into_element()
         },
     )
     .into_element()
 }
 
-fn layer_with_actions(
+fn layer_with_controls(
     store: PlayBarStore,
     kit: Kit,
     touch: TouchHook,
     back_action: impl Fn() -> bool + Copy + 'static,
-    actions: impl Fn(PlayBarStore, Kit, TouchHook, Memo<Layout>) -> AnyElement + Copy + 'static,
+    controls_view: impl Fn(PlayBarStore, Kit, TouchHook, Memo<Layout>, info::Header) -> AnyElement
+    + Copy
+    + 'static,
 ) -> impl IntoElement {
     let hooks = store.hooks();
     let shows_hook = hooks.shows.clone();
@@ -293,7 +306,7 @@ fn layer_with_actions(
                     move || back_controls(),
                     move || back(store, kit, touch, back_action),
                 ))
-                .child(bar(store, kit, touch, actions))
+                .child(bar(store, kit, touch, controls_view))
         },
     )
 }
@@ -350,7 +363,9 @@ fn bar(
     store: PlayBarStore,
     kit: Kit,
     touch: TouchHook,
-    actions: impl Fn(PlayBarStore, Kit, TouchHook, Memo<Layout>) -> AnyElement + Copy + 'static,
+    controls_view: impl Fn(PlayBarStore, Kit, TouchHook, Memo<Layout>, info::Header) -> AnyElement
+    + Copy
+    + 'static,
 ) -> impl IntoElement {
     when(
         move || store.strip_open(),
@@ -358,9 +373,9 @@ fn bar(
     )
     .otherwise(move || {
         when(crate::kit::scale::phone, move || {
-            bar_now(store, kit, touch, actions)
+            bar_now(store, kit, touch, controls_view)
         })
-        .otherwise(move || bar_now(store, kit, touch, actions))
+        .otherwise(move || bar_now(store, kit, touch, controls_view))
     })
 }
 
@@ -368,7 +383,9 @@ fn bar_now(
     store: PlayBarStore,
     kit: Kit,
     touch: TouchHook,
-    actions: impl Fn(PlayBarStore, Kit, TouchHook, Memo<Layout>) -> AnyElement + Copy + 'static,
+    controls_view: impl Fn(PlayBarStore, Kit, TouchHook, Memo<Layout>, info::Header) -> AnyElement
+    + Copy
+    + 'static,
 ) -> impl IntoElement {
     let hooks = store.hooks();
     // Hidden, the bar is unmounted: forget its height, which a resize or a
@@ -427,13 +444,32 @@ fn bar_now(
                 .bg(panel)
                 .on_mouse_enter(move |_: &MouseEvent| store.command(PlayBarCommand::Hover(true)))
                 .on_mouse_leave(move |_: &MouseEvent| store.command(PlayBarCommand::Hover(false)))
-                .child(info::header(store))
-                .child(actions(store, kit, touch, controls))
+                .child(controls_view(
+                    store,
+                    kit,
+                    touch,
+                    controls,
+                    info::Header::new(store),
+                ))
                 .child(when(
                     move || show_timeline(),
                     move || progress::line(store, kit),
                 )),
         )
+}
+
+fn native_controls(
+    store: PlayBarStore,
+    kit: Kit,
+    touch: TouchHook,
+    controls: Memo<Layout>,
+    header: info::Header,
+) -> AnyElement {
+    view()
+        .gap(px(PANEL_GAP))
+        .child(info::native(header))
+        .child(native_actions(store, kit, touch, controls))
+        .into_element()
 }
 
 fn native_actions(store: PlayBarStore, kit: Kit, touch: TouchHook, controls: Memo<Layout>) -> View {

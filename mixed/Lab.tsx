@@ -14,10 +14,11 @@ import { missingFavoritesChrome } from "./MissingFavorites";
 import { MultiviewMenu } from "./Multiview";
 import { ParentalChrome } from "./Parental";
 import { pipControlsChrome } from "./PipControls";
-import { PlayBar } from "./PlayBar";
+import { PlayBar, playBarHeader } from "./PlayBar";
 import { PlayerPanels } from "./PlayerPanels";
 import { playerInfoChrome } from "./PlayerInfo";
 import { playerStatusChrome } from "./PlayerStatus";
+import { channelPreviewChrome } from "./ChannelPreview";
 import { playlistsHeaderChrome, playlistsModalChrome } from "./Playlists";
 import { guideHeaderRenderers } from "./GuideHeader";
 import { recordingsChrome } from "./Recordings";
@@ -255,12 +256,14 @@ mount(() => {
         renderSearchResults={search.results}
         renderVodBrowse={vodBrowseText}
         renderVodDetail={renderVodDetail}
+        supportsSportsSchedule={true}
         renderSports={sportsChrome}
         renderSportsPreview={sportsPreviewChrome}
         renderSportsRail={sportsRailChrome}
         renderGuideInspect={guideInspectChrome}
         renderMissingFavoritesBanner={missingFavoritesChrome}
         renderPlayerStatus={playerStatusChrome}
+        renderChannelPreview={channelPreviewChrome}
         renderPlayerInfo={playerInfoChrome}
         renderPipControls={pipControlsChrome}
         guideSources={<View testID="tsx-guide-sources">{() => GuideSourcesHeader(mainGuideSources())}</View>}
@@ -271,8 +274,10 @@ mount(() => {
         peerGuideSourcesModal2={<View testID="tsx-peer-guide-sources-modal-2" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(peerGuideSources2())}</View>}
         peerGuideSources3={<View testID="tsx-peer-guide-sources-3">{() => GuideSourcesHeader(peerGuideSources3())}</View>}
         peerGuideSourcesModal3={<View testID="tsx-peer-guide-sources-modal-3" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(peerGuideSources3())}</View>}
+        supportsRecordingSections={true}
         renderRecordings={recordingsChrome}
         multiviewMenu={<View testID="tsx-multiview-menu">{() => MultiviewMenu(multiview())}</View>}
+        renderPlayBarHeader={playBarHeader}
         playBar={<View style={{width:"100%"}}>{() => PlayBar(playBarMain())}</View>}
         peerPlayBar={<View style={{width:"100%"}}>{() => PlayBar(playBarPeer())}</View>}
         peerPlayBar2={<View style={{width:"100%"}}>{() => PlayBar(playBarPeer2())}</View>}

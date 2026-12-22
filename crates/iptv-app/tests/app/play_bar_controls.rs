@@ -92,6 +92,16 @@ fn with_bar(
     settings: Settings,
     check: impl FnOnce(&mut crate::Headless, &Players),
 ) {
+    with_bar_prepared(home, shape, settings, |_, _| {}, check);
+}
+
+fn with_bar_prepared(
+    home: crate::isolated::Home,
+    shape: Shape,
+    settings: Settings,
+    prepare: impl FnOnce(&std::path::Path, iptv_store_sqlite::SourceId),
+    check: impl FnOnce(&mut crate::Headless, &Players),
+) {
     let mut settings = settings;
     settings.set("guide.autoplay", Value::Bool(false)).unwrap();
     settings
@@ -99,7 +109,7 @@ fn with_bar(
         .unwrap();
     let (stream, server) = crate::recordings::local_capture();
     let playlist = format!(
-        "#EXTM3U\n#EXTINF:-1 group-title=\"News\",Local A\n{stream}\n#EXTINF:-1 group-title=\"News\",Zulu\n{stream}\n"
+        "#EXTM3U\n#EXTINF:-1 tvg-id=\"one\" group-title=\"News\",Local A\n{stream}\n#EXTINF:-1 group-title=\"News\",Zulu\n{stream}\n"
     );
     let players = Players::default();
     let observed = players.clone();
@@ -107,7 +117,7 @@ fn with_bar(
         home,
         settings,
         &playlist,
-        |_, _| {},
+        prepare,
         |config| {
             config.environment.idiom = shape.idiom;
             config.environment.os = shape.os;
@@ -398,6 +408,97 @@ fn a_desktop_bar_with_search_on_and_record_multiview_and_display_off() {
             "preferences",
         );
     });
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_play_bar_header_shows_current_next_and_pause_without_duplicate_metadata() {
+    let Some(home) = isolated!() else { return };
+    let guide = home.path().join("play-header.xml");
+    let now = crate::support::now();
+    let xml = crate::support::guide(now, &[("one", "Local A", "Generated current show")]);
+    let start = iptv_epg::format_xmltv_time(now + 1800);
+    let stop = iptv_epg::format_xmltv_time(now + 3600);
+    std::fs::write(
+        &guide,
+        xml.replace(
+            "</tv>",
+            &format!(
+                "<programme channel=\"one\" start=\"{start}\" stop=\"{stop}\"><title>Generated next show</title></programme></tv>"
+            ),
+        ),
+    )
+    .unwrap();
+    with_bar_prepared(
+        home,
+        DESKTOP,
+        Settings::new(),
+        |path, source| {
+            crate::isolated::open_database(path)
+                .unwrap()
+                .set_guide_sources(
+                    source,
+                    &[iptv_store_sqlite::GuideSource {
+                        feed: iptv_epg::FeedId(1001),
+                        provider_index: None,
+                        url: iptv_providers::SecretUrl::new(guide.to_string_lossy()),
+                        name: None,
+                        enabled: true,
+                        shift_minutes: 0,
+                    }],
+                )
+                .unwrap();
+        },
+        |app, _| {
+            let mixed_actions = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+            let mixed_header =
+                mixed_actions && std::env::var_os("PATINA_PLAY_HEADER_MISSING").is_none();
+            let header = if mixed_header {
+                "id:play-bar-panel >> id:tsx-play-bar-header"
+            } else {
+                "id:play-bar-panel"
+            };
+            let title = format!("{header} >> text:Generated current show");
+            let next = format!("{header} >> text:/Generated next show/");
+            step(app.wait_for_within(&title, Duration::from_secs(20)));
+            step(app.wait_for(&next));
+            let screen = app.screen();
+            assert_eq!(
+                screen
+                    .accessibility(Some(&format!("{header} >> id:bar-title")))
+                    .unwrap()
+                    .unwrap()
+                    .label
+                    .as_deref(),
+                Some("Generated current show")
+            );
+            assert_eq!(
+                screen
+                    .layout_nodes()
+                    .iter()
+                    .filter(|node| { !node.hidden && node.test_id.as_deref() == Some("bar-title") })
+                    .count(),
+                1,
+            );
+            assert_eq!(
+                screen.matches("id:tsx-play-bar-header").unwrap(),
+                mixed_header
+            );
+            assert!(screen.matches(&format!("{header} >> text:LIVE")).unwrap());
+            let toggle = if mixed_actions {
+                "id:tsx-play-bar >> id:play-bar-play-pause"
+            } else {
+                "id:play-bar-panel >> id:play-bar-play-pause"
+            };
+            step(app.press(toggle));
+            step(app.wait_for(&format!("{header} >> text:PAUSED")));
+            step(app.set_viewport(Size::new(px(680.0), px(800.0))));
+            step(app.wait_for_gone(&next, WAIT));
+            step(app.wait_for(&title));
+            step(app.set_viewport(Size::new(px(DESKTOP.size.0), px(DESKTOP.size.1))));
+            step(app.wait_for(&next));
+        },
+    );
 }
 
 #[cfg(feature = "mixed-pilot")]

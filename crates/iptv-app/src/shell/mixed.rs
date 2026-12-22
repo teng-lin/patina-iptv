@@ -104,6 +104,9 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub peer_rail_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
+    // Older bundles expose the header callback but cannot draw the full screen.
+    pub supports_sports_schedule: Prop<Option<bool>>,
+    #[cfg(feature = "mixed-screens")]
     pub render_sports: Prop<Option<Renderer<sports::SportsFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub render_sports_preview: Prop<Option<Renderer<sports::SportsFrame>>>,
@@ -118,6 +121,9 @@ pub struct MixedRootProps {
     pub render_exit_confirmation: Prop<Option<Renderer<crate::kit::toast::PassiveToastFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub render_player_status: Prop<Option<Renderer<player_panels::PlayerStatusFrame>>>,
+    #[cfg(feature = "mixed-screens")]
+    pub render_channel_preview:
+        Prop<Option<Renderer<crate::kit::channel_preview::ChannelPreviewFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub render_player_info: Prop<Option<Renderer<player_panels::PlayerInfoFrame>>>,
     #[cfg(feature = "mixed-screens")]
@@ -141,6 +147,9 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub multiview_menu: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
+    // Older bundles expose the header callback but cannot draw the full screen.
+    pub supports_recording_sections: Prop<Option<bool>>,
+    #[cfg(feature = "mixed-screens")]
     pub render_recordings: Prop<Option<Renderer<recordings::Frame>>>,
     #[cfg(feature = "mixed-screens")]
     pub render_guide_assign_title:
@@ -162,6 +171,9 @@ pub struct MixedRootProps {
     pub peer_play_bar_2: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub peer_play_bar_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub render_play_bar_header:
+        Prop<Option<Renderer<crate::playback::play_bar::info::PlayBarHeaderFrame>>>,
     pub render_settings: Prop<Option<Renderer<SettingsSurface>>>,
     /// Mobile entries only acquire a Settings frame for the primary surface.
     pub primary_settings_only: Prop<Option<bool>>,
@@ -742,15 +754,23 @@ pub(crate) use multiview::rows as multiview_rows;
 pub(crate) use play_bar::bind as bind_play_bar;
 
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn play_bar_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+pub(crate) fn play_bar_controls(
+    surface: usize,
+) -> Option<crate::playback::play_bar::MixedControls> {
     let props = global::<Option<MixedRootProps>>().get_untracked()?;
-    match surface {
-        0 => Some(props.play_bar),
-        1 => Some(props.peer_play_bar),
-        2 => Some(props.peer_play_bar_2),
-        3 => Some(props.peer_play_bar_3),
-        _ => None,
-    }
+    let actions = [
+        props.play_bar,
+        props.peer_play_bar,
+        props.peer_play_bar_2,
+        props.peer_play_bar_3,
+    ]
+    .get(surface)
+    .copied()?;
+    Some(crate::playback::play_bar::MixedControls {
+        surface,
+        actions,
+        header: props.render_play_bar_header,
+    })
 }
 
 #[cfg(feature = "mixed-screens")]
@@ -767,6 +787,23 @@ pub(crate) fn player_status_renderer(
         let props = config.as_ref()?;
         (surface == 0 || props.primary_settings_only.get_untracked() != Some(true))
             .then_some(props.render_player_status)
+    })
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn channel_preview_body(surface: usize) -> crate::kit::channel_preview::PreviewBody {
+    global::<Option<MixedRootProps>>().with_untracked(|config| {
+        config
+            .as_ref()
+            .filter(|props| {
+                surface == 0 || props.primary_settings_only.get_untracked() != Some(true)
+            })
+            .map_or_else(Default::default, |props| {
+                crate::kit::channel_preview::PreviewBody::mixed(
+                    surface,
+                    props.render_channel_preview,
+                )
+            })
     })
 }
 
@@ -850,6 +887,7 @@ pub(crate) fn sports_renderers() -> Option<crate::screens::sports_view::SportsRe
     global::<Option<MixedRootProps>>().with_untracked(|config| {
         config
             .as_ref()
+            .filter(|props| props.supports_sports_schedule.get_untracked() == Some(true))
             .map(|props| crate::screens::sports_view::SportsRenderers {
                 header: props.render_sports,
                 preview: props.render_sports_preview,
@@ -934,8 +972,12 @@ pub(crate) fn game_check_slot(primary: bool) -> Option<Prop<Option<Slot>>> {
 pub(crate) use recordings::bind as bind_recordings;
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn recordings_renderer() -> Option<Prop<Option<Renderer<recordings::Frame>>>> {
-    global::<Option<MixedRootProps>>()
-        .with_untracked(|config| config.as_ref().map(|props| props.render_recordings))
+    global::<Option<MixedRootProps>>().with_untracked(|config| {
+        config
+            .as_ref()
+            .filter(|props| props.supports_recording_sections.get_untracked() == Some(true))
+            .map(|props| props.render_recordings)
+    })
 }
 
 #[cfg(feature = "mixed-screens")]

@@ -113,6 +113,7 @@ SCREENS_TSX_SOURCES = (
     "Confirmation.tsx",
     "EditorButton.tsx",
     "CastPairing.tsx",
+    "ChannelPreview.tsx",
     "GameCheck.tsx",
     "Multiview.tsx",
     "Notifications.tsx",

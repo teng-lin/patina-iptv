@@ -62,7 +62,7 @@ EDITOR_PEER_MARKERS = ("guideAssignPeer", "channelPickerPeer")
 PLAYBACK_TSX = (
     "PlayBar.tsx", "PlayerPanels.tsx", "PlayerStatus.tsx", "PlayerInfo.tsx", "Multiview.tsx",
     "Notifications.tsx", "ToastBubble.tsx",
-    "GameCheck.tsx", "CastPairing.tsx", "Parental.tsx", "Vod.tsx",
+    "GameCheck.tsx", "CastPairing.tsx", "ChannelPreview.tsx", "Parental.tsx", "Vod.tsx",
 )
 PLAYBACK_PILOTS = (
     "PlayBarPilot", "PlayerPanelsPilot", "MultiviewPilot", "NotificationsPilot",

@@ -407,8 +407,19 @@ fn pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes() {
         airplay: true,
         ..Default::default()
     };
-    let mut fixture = select_generated_tv(home, &fake);
+    let mut fixture = start_generated_tv(home, &fake);
     let app = &mut fixture.app;
+    open_cast(app);
+    let title = "id:play-bar-panel >> id:bar-title";
+    let panel_height = |screen: &nsh_testing::Screen| {
+        screen.layout_nodes().iter().find_map(|node| {
+            (node.test_id.as_deref() == Some("play-bar-panel") && !node.hidden)
+                .then_some(node.bounds.size.height)
+        })
+    };
+    step(app.wait_for(title));
+    let before_cover = panel_height(app.screen()).expect("Play Bar is laid out");
+    pick_generated_tv(app, true);
     let pin = if mixed {
         "id:native-cast-pin-host >> id:cast-pairing-pin"
     } else {
@@ -428,6 +439,16 @@ fn pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes() {
         assert!(!app.screen().matches("id:tsx-cast-pairing-card").unwrap());
     }
     step(app.wait_for(pin));
+    if mixed {
+        step(app.wait_for_gone("id:tsx-play-bar", Duration::from_secs(5)));
+    }
+    let covered = app.screen();
+    assert!(
+        covered.matches(title).unwrap(),
+        "the header stays laid out behind pairing"
+    );
+    assert!(covered.accessibility(Some(title)).unwrap().is_none());
+    assert_eq!(panel_height(covered), Some(before_cover));
     assert!(iptv_app::player_has_source(0));
     assert_eq!(*fake.events.lock().unwrap(), ["pairing"]);
     step(app.press(cancel));

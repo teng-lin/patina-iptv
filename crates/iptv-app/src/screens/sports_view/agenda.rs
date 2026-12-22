@@ -9,8 +9,7 @@ use nsh_core::prelude::*;
 
 use super::hub_event_time;
 use super::{
-    Preview, control, display_title, empty, group_label, preview_card, secondary,
-    timeline::team_logo,
+    Preview, control, display_title, group_label, preview_card, secondary, timeline::team_logo,
 };
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{LIST_ITEM, MEDIUM, SANS, text_size_to_fit, text_width};
@@ -161,18 +160,17 @@ pub(super) fn content(
                     #[cfg(feature = "mixed-screens")]
                     chrome,
                 ))
-                .child(super::timeline::next_schedule_line(store, touch, size))
-                .child(
-                    when(
-                        move || entries.with(Vec::is_empty),
-                        move || {
-                            when(
-                                move || store.hub_header().next_schedule.is_none(),
-                                move || empty(store, size),
-                            )
-                        },
-                    )
-                    .otherwise(move || {
+                .child(super::schedule_body(
+                    store,
+                    touch,
+                    size,
+                    move || entries.with(Vec::is_empty),
+                    #[cfg(feature = "mixed-screens")]
+                    chrome,
+                ))
+                .child(when(
+                    move || !entries.with(Vec::is_empty),
+                    move || {
                         list(
                             move || entries.with(Vec::len),
                             move |at| {
@@ -193,8 +191,8 @@ pub(super) fn content(
                         .element_ref(&list_ref)
                         .estimated_item_size(move || px((76.0 * size.get()).max(72.0)))
                         .flex_1()
-                    }),
-                ),
+                    },
+                )),
         )
 }
 

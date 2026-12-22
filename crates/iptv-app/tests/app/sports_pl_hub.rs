@@ -252,7 +252,15 @@ fn opening_league_requests_its_fixtures_and_failure_focuses_retry() {
     wait_for_premier_league_fetch(app, before, "selected league starts fetching");
     release_premier_league_fixtures(false);
     wait_selected(app, "id:sports-screen >> role:button[Try again]");
-    step(app.wait_for("text:Matches couldn't be loaded. Your channels still work."));
+    let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let empty = if mixed {
+        "id:tsx-sports-body >> id:sports-empty"
+    } else {
+        "id:sports-empty"
+    };
+    step(app.wait_for(&format!(
+        "{empty} >> text:Matches couldn't be loaded. Your channels still work."
+    )));
     let prior = premier_league_fixture_requests();
     release_premier_league_fixtures(true);
     step(app.run_for(Duration::from_secs(2)));
@@ -260,8 +268,29 @@ fn opening_league_requests_its_fixtures_and_failure_focuses_retry() {
     step(app.wait_outside("Try again requests fixtures", WAIT, || {
         premier_league_fixture_requests() > prior
     }));
-    step(app.wait_for("id:sports-next-schedule"));
+    let next = if mixed {
+        "id:tsx-sports-body >> id:sports-next-schedule"
+    } else {
+        "id:sports-next-schedule"
+    };
+    step(app.wait_for(next));
+    step(app.wait_for_gone("id:sports-empty", WAIT));
     assert!(!app.screen().matches("id:sports-team-row").unwrap());
+    assert_eq!(app.screen().count("id:sports-next-schedule").unwrap(), 1);
+
+    // The same command appears above the native agenda after a narrow resize.
+    step(app.set_viewport(Size::new(px(580.0), px(1280.0))));
+    let next = format!("id:sports-agenda >> {next}");
+    step(app.wait_for(&next));
+    let target = app.screen().layout(&next).unwrap().unwrap();
+    assert!(!target.hidden && !target.clipped);
+    assert!(target.bounds.size.height >= px(48.0));
+    step(app.press(&next));
+    step(app.wait_for_gone("id:sports-next-schedule", WAIT));
+    step(app.wait_for(&format!(
+        "id:sports-agenda-events >> role:button[/{THORNWICK}/]"
+    )));
+    step(app.wait_for_gone("id:sports-empty", WAIT));
 }
 
 #[test]

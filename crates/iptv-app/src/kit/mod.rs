@@ -2,6 +2,7 @@
 //! view mode, artwork loading, toasts, list rows, overlays, and input helpers.
 
 pub(crate) mod backup_words;
+pub(crate) mod channel_preview;
 pub(crate) mod clock;
 pub(crate) mod content_image;
 pub(crate) mod facts;

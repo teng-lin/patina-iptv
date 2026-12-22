@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source mixed/env.sh
-unset PATINA_LAB_SLOTS PATINA_NATIVE_PLAYER_INFO
+unset PATINA_LAB_SLOTS PATINA_NATIVE_PLAYER_INFO PATINA_NATIVE_CHANNEL_PREVIEW
 bin=$(app_binary target/mixed/build.jsonl)
 dir="$PWD/target/pilot-results"
 mkdir -p "$dir"
@@ -73,6 +73,41 @@ PATINA_STALE_PROBE=1 PATINA_MIXED_BUNDLE="$dir/probe/bundle.js" "$bin" --exact "
 sed '/guide={<NativeGuideGrid/d; /channels={<NativeChannelList/d' mixed/Lab.tsx >"$dir/no-native-slots.tsx"
 "$cli" build "$dir/no-native-slots.tsx" -o "$dir/no-native-slots"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/no-native-slots/bundle.js" "$bin" --exact "$settings" desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows --test-threads=1
+
+# The same mounted journey requires the typed copy and the native omission fallback.
+preview_workflow=touch_zap::channel_preview_copy_follows_swipe_and_list_lifetimes
+check_workflows "$bin" "$preview_workflow"
+sed '/^[[:space:]]*renderChannelPreview={/d' mixed/Lab.tsx >"$dir/no-channel-preview.tsx"
+"$cli" build "$dir/no-channel-preview.tsx" -o "$dir/no-channel-preview"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/no-channel-preview/bundle.js" \
+    "$bin" --exact "$preview_workflow" >"$dir/no-channel-preview.log" 2>&1; then
+    echo "Missing renderChannelPreview escaped mounted preview verification" >&2
+    exit 1
+fi
+grep -Fq 'id:swipe-preview >> id:tsx-channel-preview >> text:/Zap Channel 4$/` showing never happened' "$dir/no-channel-preview.log"
+PATINA_NATIVE_CHANNEL_PREVIEW=1 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/no-channel-preview/bundle.js" \
+    "$bin" --exact "$preview_workflow"
+if env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" \
+    "$bin" --exact "$preview_workflow" >"$dir/false-native-channel-preview.log" 2>&1; then
+    echo "Mounted channel preview passed as a native fallback" >&2
+    exit 1
+fi
+grep -Fq "swipe preview renderer admission" "$dir/false-native-channel-preview.log"
+
+# Legacy header callbacks did not render the schedule or the recording notice.
+# Leave the callbacks mounted but fail if either is asked to render new sections.
+sed -e '/supportsSportsSchedule=/d' -e '/supportsRecordingSections=/d' \
+    -e 's/renderSports={sportsChrome}/renderSports={() => null}/' \
+    -e 's/renderRecordings={recordingsChrome}/renderRecordings={() => null}/' \
+    mixed/Lab.tsx >"$dir/legacy-sections.tsx"
+"$cli" build "$dir/legacy-sections.tsx" -o "$dir/legacy-sections"
+legacy_sections=(
+    sports_pl_clubs::a_certified_empty_week_jumps_to_the_next_fixture_day
+    recorder_startup::the_first_launch_after_upgrading_runs_nothing_scheduled_and_tells_the_viewer_once
+)
+check_workflows "$bin" "${legacy_sections[@]}"
+env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$dir/legacy-sections/bundle.js" \
+    "$bin" --test-threads=1 --exact "${legacy_sections[@]}"
 
 # Replay a captured TSX menu press after its tile's player slot has been reused.
 # Use the native Sports hub to reach its context menu's Add to multiview.
@@ -294,7 +329,7 @@ PATINA_LAB_SLOTS=1 PATINA_PEER_LIBRARY_REPLAY=1 PATINA_MIXED_BUNDLE="$peer_libra
     "$bin" --exact desktop_workflows::peer_wizard_renderer_is_window_local_and_rejects_a_retired_mount \
     desktop_workflows::peer_backup_renderer_is_window_local_and_rejects_a_retired_mount --test-threads=1
 
-# Replay a captured confirmation after Cancel or a window closes and its surface is reused.
+# Replay a captured confirmation after Cancel or surface reuse, and Return during confirmation.
 recordings_probe="$dir/recordings-confirm-probe"
 mkdir -p "$recordings_probe/test-fixtures"
 cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$recordings_probe/"
@@ -306,6 +341,7 @@ sed -e 's|import { recordingsChrome } from "./Recordings";|import { recordingsCo
 "$cli" build "$recordings_probe/Lab.tsx" -o "$recordings_probe/bundle"
 recordings_peers=(
     desktop_workflows::recordings_controls_follow_the_reused_surface_and_close_only_their_own_window_panel
+    desktop_workflows::mixed_recording_return_banner_preserves_native_list_and_player
     desktop_workflows::recordings_replacement_window_rejects_the_retired_confirmation
 )
 check_workflows "$bin" "${recordings_peers[@]}"
@@ -495,6 +531,14 @@ for platform in ipad android; do
     env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
         PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
 done
+
+# The original Play Bar action slot works without the optional display renderer.
+play_header_dir=$(mktemp -d "$PWD/target/mixed/play-header.XXXXXX")
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$play_header_dir/"
+sed '/^[[:space:]]*renderPlayBarHeader={/d' mixed/Lab.tsx >"$play_header_dir/Lab.tsx"
+"$cli" build "$play_header_dir/Lab.tsx" -o "$play_header_dir/bundle"
+PATINA_LAB_SLOTS=1 PATINA_PLAY_HEADER_MISSING=1 PATINA_MIXED_BUNDLE="$play_header_dir/bundle/bundle.js" \
+    "$bin" --exact play_bar_controls::mixed_play_bar_header_shows_current_next_and_pause_without_duplicate_metadata
 
 # The mobile bundle still routes Welcome and typed Search with native navigation.
 sed -E '/^[[:space:]]*(rail|renderMenu|renderPlaylistMenu)=\{/d' mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"

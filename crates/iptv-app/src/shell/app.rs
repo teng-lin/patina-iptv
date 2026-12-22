@@ -1189,6 +1189,10 @@ fn ui_layers(
     let surface = stores.player.surface();
     let primary_surface = surface == 0;
     #[cfg(feature = "mixed-screens")]
+    let preview_body = crate::mixed::channel_preview_body(surface);
+    #[cfg(not(feature = "mixed-screens"))]
+    let preview_body = crate::kit::channel_preview::PreviewBody::default();
+    #[cfg(feature = "mixed-screens")]
     let panel_actions = move || {
         let identity = computed(move || {
             let stream = ui.run(use_context::<player::Player>)?.main();
@@ -1283,7 +1287,7 @@ fn ui_layers(
                 .inset_0()
                 .pointer_events(PointerEvents::BoxNone)
                 .accessibility_elements_hidden(move || input::InputOwner::game_check(ui))
-                .child(touch_zap::layer(panels, kit))
+                .child(touch_zap::layer(panels, kit, preview_body))
                 .child({
                     #[cfg(feature = "mixed-screens")]
                     {
@@ -1366,12 +1370,12 @@ fn ui_layers(
             #[cfg(feature = "mixed-screens")]
             {
                 crate::mixed::channels(primary_surface, move || {
-                    channels_view::layer(channels_list, kit, touch).into_element()
+                    channels_view::layer(channels_list, kit, touch, preview_body).into_element()
                 })
             }
             #[cfg(not(feature = "mixed-screens"))]
             {
-                channels_view::layer(channels_list, kit, touch)
+                channels_view::layer(channels_list, kit, touch, preview_body)
             }
         })
         .child({
@@ -1462,7 +1466,7 @@ fn ui_layers(
             #[cfg(feature = "mixed-screens")]
             {
                 play_bar::mixed_layer(
-                    crate::mixed::play_bar_slot(surface),
+                    crate::mixed::play_bar_controls(surface),
                     move |model| crate::mixed::bind_play_bar(surface, model),
                     shown,
                     play_bar,
