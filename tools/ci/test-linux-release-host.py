@@ -234,7 +234,7 @@ class ReleaseHost(unittest.TestCase):
                 log.unlink(missing_ok=True)
                 result = subprocess.run(
                     ["/bin/bash", str(ci / "notices.sh"), *profile],
-                    env=env, capture_output=True, text=True,
+                    env=env, capture_output=True, text=True, timeout=30,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 calls = [json.loads(line) for line in log.read_text().splitlines()]
