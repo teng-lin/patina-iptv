@@ -4,11 +4,25 @@ use nsh_core::prelude::*;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 
+#[derive(Default)]
+struct Away {
+    tokens: BTreeSet<u64>,
+    next_token: u64,
+}
+
 thread_local! {
-    /// The windows (by player surface) whose guide is away from now. Older
-    /// days go only once none is: a player window's guide scrolled into an
-    /// older day keeps it while the main window's returns to now (#459).
-    static AWAY: RefCell<BTreeSet<usize>> = const { RefCell::new(BTreeSet::new()) };
+    /// The window registrations (by monotonic token) whose guide is away from
+    /// now. Older days go only once none is: a player window's guide scrolled
+    /// into an older day keeps it while the main window's returns to now (#459).
+    static AWAY: RefCell<Away> = Default::default();
+}
+
+fn next_away_token() -> u64 {
+    AWAY.with(|away| {
+        let mut away = away.borrow_mut();
+        away.next_token += 1;
+        away.next_token
+    })
 }
 
 /// The main window: keeps the archive playing's day held, and drops the
@@ -50,31 +64,38 @@ fn archive_day(
 /// window's own): while it shows another time than now, the older days
 /// stay.
 pub fn bind_window(owner: Owner, surface: usize) {
+    let token = next_away_token();
     effect(move || {
         crate::root::shared::data_version(owner);
         let focus = crate::root::guide::focus(owner);
         let home = focus.window == home_window(focus.now);
-        untracked(|| set_away(surface, !home));
+        untracked(|| set_away(token, !home));
     });
     // A player window closing while away no longer holds them. The main
     // window goes with the app (and its runtime): it only forgets itself.
+    cleanup_away(token, surface);
+}
+
+fn cleanup_away(token: u64, surface: usize) {
     cleanup(move || {
         if surface == 0 {
-            AWAY.with(|set| set.borrow_mut().remove(&surface));
+            AWAY.with(|away| {
+                away.borrow_mut().tokens.remove(&token);
+            });
         } else {
-            set_away(surface, false);
+            set_away(token, false);
         }
     });
 }
 
-fn set_away(surface: usize, away: bool) {
-    let evict = AWAY.with(|set| {
-        let mut set = set.borrow_mut();
+fn set_away(token: u64, away: bool) {
+    let evict = AWAY.with(|state| {
+        let mut state = state.borrow_mut();
         if away {
-            set.insert(surface);
+            state.tokens.insert(token);
             false
         } else {
-            set.remove(&surface) && set.is_empty()
+            state.tokens.remove(&token) && state.tokens.is_empty()
         }
     });
     if evict {
@@ -130,6 +151,43 @@ mod tests {
 
             crate::root::player::command(ui, PlayerCommand::SetPlaying(None));
             assert_eq!(held(), None, "a catch-up mode with no channel holds no day");
+            fx.dispose();
+        });
+    }
+
+    #[test]
+    fn late_cleanup_on_reused_surface_preserves_replacement_away_pin() {
+        with_fixture(|fx| {
+            AWAY.with(|away| away.borrow_mut().tokens.clear());
+
+            // Separate owners: late cleanup of owner_a preserves owner_b's pin.
+            let (owner_a, ()) = nsh_core::element::create_root(|| {
+                let token = next_away_token();
+                set_away(token, true);
+                cleanup_away(token, 1);
+            });
+            let (owner_b, token_b) = nsh_core::element::create_root(|| {
+                let token = next_away_token();
+                set_away(token, true);
+                cleanup_away(token, 1);
+                token
+            });
+            owner_a.dispose();
+            assert!(AWAY.with(|away| away.borrow().tokens.contains(&token_b)));
+
+            // Same owner: a replacement pin registered under the same Owner
+            // survives owner_b's cleanup.
+            let token_c = owner_b.run(|| {
+                let token = next_away_token();
+                set_away(token, true);
+                token
+            });
+            owner_b.dispose();
+            assert!(AWAY.with(|away| away.borrow().tokens.contains(&token_c)));
+            assert!(AWAY.with(|away| !away.borrow().tokens.contains(&token_b)));
+
+            set_away(token_c, false);
+            assert!(AWAY.with(|away| away.borrow().tokens.is_empty()));
             fx.dispose();
         });
     }
