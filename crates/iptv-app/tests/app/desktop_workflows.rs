@@ -4201,7 +4201,7 @@ fn wizard_entry_add_back_and_cancellation() {
     } else {
         "id:wizard-welcome"
     };
-    step(app.wait_for(welcome));
+    step(app.wait_for_first_run_wizard(welcome));
     assert_eq!(
         app.screen()
             .matches("id:tsx-wizard >> id:wizard-welcome")
