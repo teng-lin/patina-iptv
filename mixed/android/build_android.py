@@ -139,6 +139,8 @@ def check_app_entry(
             "channelPickerTitle=", "channelPickerActions=",
             "MenuPilot.menuFrame(", "MenuPilot.playlistMenuFrame(", "MenuPilot.descriptionFrame(",
             "menu=", "playlistMenu=", "description=", "renderDescription=",
+            "customGroups=", "customGroupsFrame(",
+            "remoteEditor=", "RemoteEditorPilot.frame(",
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
         required_tokens = (

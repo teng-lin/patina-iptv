@@ -216,6 +216,8 @@ class AndroidMixedChecksTest(unittest.TestCase):
             '      renderGuideAssignActions={guide.actions}\n'
             '      renderChannelPickerTitle={channel.title}\n'
             '      renderChannelPickerActions={channel.actions}\n'
+            '      renderCustomGroups={customGroupsChrome}\n'
+            '      renderRemoteEditor={remoteEditorChrome}\n'
             '      renderSearchTitle={search.title}\n'
             '      renderSearchControls={search.controls}\n'
             '      renderSearchHint={search.hint}\n'
@@ -236,6 +238,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'renderSearchHint; renderSearchHistory; renderSearchResults; '
             'renderGuideAssignTitle; renderGuideAssignActions; renderChannelPickerTitle; renderChannelPickerActions; '
             'renderMenu; renderPlaylistMenu; '
+            'renderCustomGroups; renderRemoteEditor; '
             + "; ".join((*MOBILE_PILOTS, *(json.dumps(id_) for id_ in mod.MOBILE_SLOTS.values()))),
             encoding="utf-8",
         )
@@ -409,7 +412,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "renderGuideInspect"):
                 mod.check_bundle_stage(stage, screens=True)
 
-            for stale in ("get guideInspect(){}", "get searchTitle(){}"):
+            for stale in ("get guideInspect(){}", "get customGroups(){}", "get remoteEditor(){}", "get searchTitle(){}"):
                 with self.subTest(stale=stale):
                     bundle.write_text(original + f" {stale}", encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, "stale renderer prop"):

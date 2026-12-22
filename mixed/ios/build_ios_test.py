@@ -132,6 +132,7 @@ class ArtifactIdentity(unittest.TestCase):
             "renderGuideAssignTitle; renderGuideAssignActions; "
             "renderChannelPickerTitle; renderChannelPickerActions; "
             "renderMenu; renderPlaylistMenu; "
+            "renderCustomGroups; renderRemoteEditor; "
             + "; ".join((*MOBILE_PILOTS, *(f"`{id_}`" for id_ in MOBILE_SLOTS.values())))
         )
         with tempfile.TemporaryDirectory() as scratch:
@@ -161,7 +162,7 @@ class ArtifactIdentity(unittest.TestCase):
                     js.write_text(screens.replace(literal, ""))
                     with self.assertRaisesRegex(ValueError, f"missing {marker}"):
                         build_ios.check_bundle(bundle, screens=True)
-            for stale in ("get guideInspect(){}", "get searchTitle(){}", "guideInspect:ae"):
+            for stale in ("get guideInspect(){}", "get customGroups(){}", "get remoteEditor(){}", "get searchTitle(){}", "guideInspect:ae"):
                 with self.subTest(stale=stale):
                     js.write_text(f"{screens} {stale}")
                     with self.assertRaisesRegex(ValueError, "stale renderer prop"):

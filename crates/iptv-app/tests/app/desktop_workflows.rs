@@ -4185,3 +4185,135 @@ fn mixed_menus_playlist_menu_and_description_route_across_windows_and_preserve_g
         Duration::from_secs(5),
     ));
 }
+
+/// Per-window typed renderers for Remote Editor and Custom Groups mount
+/// simultaneously on main (`surface 0`) and peer (`surface 1`), stay isolated
+/// across actions and closes, and reopen cleanly.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_peer_remote_editor_and_custom_groups_isolate_and_reopen() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none()
+        || std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
+    {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+
+    // Open a secondary desktop window (surface 1).
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:guide-ui"));
+
+    // 1. Remote Editor: open simultaneously in main and peer windows.
+    open_window_rail_item(app, "id:app-ui", "Settings");
+    step(app.wait_for("id:tsx-settings >> id:page-remote"));
+    step(app.press("id:tsx-settings >> id:page-remote"));
+    step(app.wait_for("id:tsx-settings >> id:row-remote.customize"));
+    step(app.press("id:tsx-settings >> id:row-remote.customize"));
+    step(app.wait_for("id:app-ui >> id:tsx-remote-editor"));
+
+    open_window_rail_item(app, "id:auxiliary-player-1", "Settings");
+    step(app.wait_for("id:tsx-peer >> id:page-remote"));
+    step(app.press("id:tsx-peer >> id:page-remote"));
+    step(app.wait_for("id:tsx-peer >> id:row-remote.customize"));
+    step(app.press("id:tsx-peer >> id:row-remote.customize"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:tsx-remote-editor"));
+
+    // Both surfaces are mounted simultaneously.
+    assert!(
+        app.screen()
+            .matches("id:app-ui >> id:tsx-remote-editor")
+            .unwrap()
+    );
+    assert!(
+        app.screen()
+            .matches("id:auxiliary-player-1 >> id:tsx-remote-editor")
+            .unwrap()
+    );
+
+    // Closing peer Remote Editor leaves main Remote Editor open; reopening peer works cleanly.
+    step(app.press("id:auxiliary-player-1 >> id:tsx-remote-editor-close"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-1 >> id:tsx-remote-editor",
+        Duration::from_secs(5),
+    ));
+    assert!(
+        app.screen()
+            .matches("id:app-ui >> id:tsx-remote-editor")
+            .unwrap()
+    );
+
+    step(app.press("id:tsx-peer >> id:row-remote.customize"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:tsx-remote-editor"));
+    step(app.press("id:auxiliary-player-1 >> id:tsx-remote-editor-close"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-1 >> id:tsx-remote-editor",
+        Duration::from_secs(5),
+    ));
+    step(app.press("id:app-ui >> id:tsx-remote-editor-close"));
+    step(app.wait_for_gone("id:app-ui >> id:tsx-remote-editor", Duration::from_secs(5)));
+
+    // 2. Custom Groups: open simultaneously in main and peer windows via Settings -> Playlists -> Manage playlists.
+    step(app.press("id:tsx-settings >> id:page-playlists"));
+    step(app.wait_for("id:tsx-settings >> text:Manage playlists"));
+    step(app.press("id:tsx-settings >> text:Manage playlists"));
+    step(app.wait_for("id:app-ui >> id:playlists-list >> id:playlist-row"));
+    step(app.press("id:app-ui >> id:playlists-list >> id:playlist-row"));
+    step(app.wait_for("id:app-ui >> id:playlist-actions-list >> role:button[Custom groups]"));
+    step(app.press("id:app-ui >> id:playlist-actions-list >> role:button[Custom groups]"));
+    step(app.wait_for("id:app-ui >> id:tsx-custom-groups"));
+
+    step(app.press("id:tsx-peer >> id:page-playlists"));
+    step(app.wait_for("id:tsx-peer >> text:Manage playlists"));
+    step(app.press("id:tsx-peer >> text:Manage playlists"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:playlists-list >> id:playlist-row"));
+    step(app.press("id:auxiliary-player-1 >> id:playlists-list >> id:playlist-row"));
+    step(app.wait_for(
+        "id:auxiliary-player-1 >> id:playlist-actions-list >> role:button[Custom groups]",
+    ));
+    step(
+        app.press(
+            "id:auxiliary-player-1 >> id:playlist-actions-list >> role:button[Custom groups]",
+        ),
+    );
+    step(app.wait_for("id:auxiliary-player-1 >> id:tsx-custom-groups"));
+
+    // Both surfaces are mounted simultaneously.
+    assert!(
+        app.screen()
+            .matches("id:app-ui >> id:tsx-custom-groups")
+            .unwrap()
+    );
+    assert!(
+        app.screen()
+            .matches("id:auxiliary-player-1 >> id:tsx-custom-groups")
+            .unwrap()
+    );
+
+    // Closing peer Custom Groups leaves main Custom Groups open; reopening peer works cleanly.
+    step(app.press("id:auxiliary-player-1 >> id:custom-groups-close"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-1 >> id:tsx-custom-groups",
+        Duration::from_secs(5),
+    ));
+    assert!(
+        app.screen()
+            .matches("id:app-ui >> id:tsx-custom-groups")
+            .unwrap()
+    );
+
+    step(
+        app.press(
+            "id:auxiliary-player-1 >> id:playlist-actions-list >> role:button[Custom groups]",
+        ),
+    );
+    step(app.wait_for("id:auxiliary-player-1 >> id:tsx-custom-groups"));
+    step(app.press("id:auxiliary-player-1 >> id:custom-groups-close"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-1 >> id:tsx-custom-groups",
+        Duration::from_secs(5),
+    ));
+    step(app.press("id:app-ui >> id:custom-groups-close"));
+    step(app.wait_for_gone("id:app-ui >> id:tsx-custom-groups", Duration::from_secs(5)));
+}

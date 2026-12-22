@@ -1,15 +1,17 @@
 // Ordinary UI for the Remote/Keyboard bindings editor.
 // OS key capture, D-pad/keyboard focus, Back, and binding persistence stay native in Rust.
-import { Text, View } from "nsh";
+import { nativeModule, Text, View } from "nsh";
 import type { RemoteEditorCommand, RemoteEditorFrame, RemoteEditorRowFrame } from "./native";
 import { PATINA_THEME } from "./settingsTheme";
+
+const { RemoteEditorPilot } = nativeModule<typeof import("./native")>("patina/desktop");
 
 type Send = (command: RemoteEditorCommand) => void;
 
 export function RemoteEditor(frame: RemoteEditorFrame, send: Send) {
   if (!frame.open || !frame.mount) return null;
-  const { mount, version, scale } = frame;
-  const fire = (action: number) => send({ mount, version, action });
+  const { surface, mount, version, scale } = frame;
+  const fire = (action: number) => send({ surface, mount, version, action });
 
   const actionButton = (
     id: string | undefined,
@@ -175,6 +177,15 @@ export function RemoteEditor(frame: RemoteEditorFrame, send: Send) {
           </View>
         </View>
       ) : null}
+    </View>
+  );
+}
+
+// Rust supplies one frame from the window that places this editor.
+export function remoteEditorChrome(frame: RemoteEditorFrame) {
+  return (
+    <View testID="tsx-remote-editor-host" style={{ flex: 1 }}>
+      {RemoteEditor(frame, (cmd) => RemoteEditorPilot.send(cmd))}
     </View>
   );
 }

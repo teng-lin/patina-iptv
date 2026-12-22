@@ -25,14 +25,9 @@ pub(crate) use crate::stores::custom_groups::{OrdinaryAction, OrdinaryControls};
 #[cfg(feature = "mixed-screens")]
 pub(crate) use pilot::{CustomGroupsFrame, Model};
 
-/// Optional renderer supplied by the desktop composition root.
+/// Optional per-window renderer supplied by the desktop/mobile composition root.
 #[cfg(feature = "mixed-screens")]
-#[derive(Clone, Copy)]
-pub(crate) struct CustomGroupsSlot {
-    pub(crate) slot: Prop<Option<Slot>>,
-    pub(crate) is_primary: fn() -> bool,
-    pub(crate) bind: fn(Model, TouchHook),
-}
+pub(crate) type CustomGroupsRenderer = Prop<Option<Renderer<CustomGroupsFrame>>>;
 
 /// Under the screen's title: what copying and moving do.
 const CAPTION: &str = crate::kit::i18n::key(
@@ -256,19 +251,88 @@ pub(crate) fn layer(
             let facts = computed(move || store.view());
             let contents_hidden =
                 move || facts.with(|v| v.as_ref().is_some_and(|v| v.editing.is_some()));
-            #[cfg(feature = "mixed-screens")]
-            let pilot = use_context::<CustomGroupsSlot>()
-                .filter(|pilot| (pilot.is_primary)() && pilot.slot.get_untracked().is_some());
-            #[cfg(feature = "mixed-screens")]
-            let projected = pilot.is_some();
-            #[cfg(not(feature = "mixed-screens"))]
-            let projected = false;
-            let split_at = move || {
-                #[cfg(feature = "mixed-screens")]
-                if projected {
-                    return facts.with(|v| v.as_ref().map_or(0, |v| v.ordinary_len));
+            let controls = element_ref();
+            let members = element_ref();
+            effect(move || {
+                if let Some(v) = facts.get() {
+                    if let Some(at) = v.focused_control {
+                        controls.scroll_to_index(at as u32, percentage(0.5), px(0.0), false);
+                    } else if let Some(at) = v.focused_member_index {
+                        members.scroll_to_index(at as u32, percentage(0.5), px(0.0), false);
+                    }
                 }
-                0
+            });
+            let rows = move || facts.with(|v| v.as_ref().map_or(0, |v| v.controls_len));
+            let pitch = crate::kit::list_rows::pitch(size, crate::kit::list_rows::ROW);
+            ui_kit::screen_kit(kit, size)
+                .test_id("custom-groups-screen")
+                .accessibility_elements_hidden(covered)
+                .child(
+                    view()
+                        .accessibility_elements_hidden(contents_hidden)
+                        .child(native_chrome(store, facts, kit, touch, size)),
+                )
+                .child(
+                    list(rows, move |at| {
+                        control_row(store, kit, touch, size, at.index())
+                    })
+                    .test_id("custom-groups-list")
+                    .element_ref(&controls)
+                    .accessibility_elements_hidden(contents_hidden)
+                    .estimated_item_size(pitch)
+                    .h(move || {
+                        let on_members =
+                            facts.with(|v| v.as_ref().is_some_and(|v| v.on_members_page));
+                        px(size.of(if on_members { 260.0 } else { 480.0 }))
+                    }),
+                )
+                .child(when(
+                    move || facts.with(|v| v.as_ref().is_some_and(|v| v.on_members_page)),
+                    move || {
+                        list(
+                            move || facts.with(|v| v.as_ref().map_or(0, |v| v.members_len)),
+                            move |at| member_row(store, kit, touch, size, at),
+                        )
+                        .test_id("custom-members-list")
+                        .element_ref(&members)
+                        .accessibility_elements_hidden(contents_hidden)
+                        .estimated_item_size(pitch)
+                        .flex_1()
+                    },
+                ))
+                .child(when(contents_hidden, move || {
+                    entry_sheet(store, kit, touch)
+                }))
+        },
+    )
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn mixed_layer(
+    render: Option<CustomGroupsRenderer>,
+    bind: impl Fn(Model) -> Memo<CustomGroupsFrame> + Copy + 'static,
+    store: CustomGroupsStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> AnyElement {
+    let Some(render) = render else {
+        return layer(store, kit, touch, covered).into_element();
+    };
+    let size = Scale::new();
+    when(
+        move || store.is_open(),
+        move || {
+            let facts = computed(move || store.view());
+            let contents_hidden =
+                move || facts.with(|v| v.as_ref().is_some_and(|v| v.editing.is_some()));
+            let projected = computed(move || render.get().is_some());
+            let split_at = move || {
+                if projected.get() {
+                    facts.with(|v| v.as_ref().map_or(0, |v| v.ordinary_len))
+                } else {
+                    0
+                }
             };
             let controls = element_ref();
             let members = element_ref();
@@ -283,16 +347,18 @@ pub(crate) fn layer(
                     }
                 }
             });
-            let native = || native_chrome(store, facts, kit, touch, size).into_element();
-            #[cfg(feature = "mixed-screens")]
-            let chrome = if let Some(pilot) = pilot {
-                (pilot.bind)(Model::new(store, facts, kit, size, covered), touch);
-                pilot.slot.place(|content| content).into_element()
-            } else {
-                native()
-            };
-            #[cfg(not(feature = "mixed-screens"))]
-            let chrome = native();
+            let chrome = when(projected, move || {
+                let frame = bind(Model::new(store, facts, kit, size, covered));
+                dynamic(move || {
+                    let render = render.get()?;
+                    let frame = frame.get();
+                    (!frame.title.is_empty()).then(|| {
+                        let key = format!("{}:{}", frame.surface, frame.mount);
+                        render.render(key, frame)
+                    })
+                })
+            })
+            .otherwise(move || native_chrome(store, facts, kit, touch, size));
             let rows = move || {
                 let offset = split_at();
                 facts.with(|v| {
@@ -310,11 +376,12 @@ pub(crate) fn layer(
                         .child(chrome),
                 )
                 .child(when(
-                    move || !projected || rows() > 0,
+                    move || !projected.get() || rows() > 0,
                     move || {
-                        let offset = untracked(split_at);
+                        let is_projected = projected.get_untracked();
+                        let initial_offset = untracked(split_at);
                         let groups = list(rows, move |at| {
-                            control_row(store, kit, touch, size, offset + at.index())
+                            control_row(store, kit, touch, size, split_at() + at.index())
                         })
                         .test_id("custom-groups-list")
                         .element_ref(&controls)
@@ -324,16 +391,16 @@ pub(crate) fn layer(
                             let on_members =
                                 facts.with(|v| v.as_ref().is_some_and(|v| v.on_members_page));
                             let height = size.of(if on_members { 260.0 } else { 480.0 });
-                            if projected {
+                            if projected.get() {
                                 px((height - pitch().0 * split_at() as f32 - size.of(12.0))
                                     .max(0.0))
                             } else {
                                 px(height)
                             }
                         });
-                        if projected
+                        if is_projected
                             && let Some(index) = facts.with_untracked(|v| {
-                                v.as_ref()?.focused_control?.checked_sub(offset)
+                                v.as_ref()?.focused_control?.checked_sub(initial_offset)
                             })
                         {
                             groups.initial_scroll_index(index)
@@ -361,4 +428,5 @@ pub(crate) fn layer(
                 }))
         },
     )
+    .into_element()
 }

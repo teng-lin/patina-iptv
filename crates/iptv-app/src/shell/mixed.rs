@@ -58,7 +58,7 @@ const _: () = assert!(
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
-    pub custom_groups: Prop<Option<Slot>>,
+    pub render_custom_groups: Prop<Option<Renderer<custom_groups::Frame>>>,
     #[cfg(feature = "mixed-screens")]
     pub guide: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -167,7 +167,7 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub playlists_modal: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
-    pub remote_editor: Prop<Option<Slot>>,
+    pub render_remote_editor: Prop<Option<Renderer<remote_editor::RemoteEditorFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub wizard: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -208,12 +208,6 @@ pub struct MixedRootProps {
 
 #[component]
 pub fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
-    #[cfg(feature = "mixed-screens")]
-    provide_context(crate::library_ui::custom_groups::CustomGroupsSlot {
-        slot: props.custom_groups,
-        is_primary: || nsh_core::element::desktop::current_window().id() == "main",
-        bind: custom_groups::bind,
-    });
     #[cfg(feature = "mixed-screens")]
     provide_context(crate::screens::updates_view::UpdatesNotesSlot {
         slot: props.updates_notes,
@@ -302,20 +296,21 @@ pub(crate) fn guide(primary: bool, render: impl Fn() -> AnyElement + 'static) ->
 }
 
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn remote_editor_slot(
-    primary: bool,
-    model: crate::shell::remote_editor::RemoteEditorModel,
-    touch: crate::kit::facts::TouchHook,
-    fallback: impl FnOnce() -> View,
-) -> AnyElement {
-    if primary
-        && let Some(props) = global::<Option<MixedRootProps>>().get_untracked()
-        && props.remote_editor.get_untracked().is_some()
-    {
-        remote_editor::bind(model, touch);
-        return props.remote_editor.place(|s| s.flex_1());
-    }
-    fallback().into_element()
+pub(crate) use custom_groups::bind as bind_custom_groups;
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn custom_groups_renderer()
+-> Option<crate::library_ui::custom_groups::CustomGroupsRenderer> {
+    global::<Option<MixedRootProps>>()
+        .with_untracked(|config| config.as_ref().map(|props| props.render_custom_groups))
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) use remote_editor::{RemoteEditorFrame, bind as bind_remote_editor};
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn remote_editor_renderer() -> Option<crate::shell::remote_editor::RemoteEditorRenderer>
+{
+    global::<Option<MixedRootProps>>()
+        .with_untracked(|config| config.as_ref().map(|props| props.render_remote_editor))
 }
 
 pub fn registry() -> Registry {

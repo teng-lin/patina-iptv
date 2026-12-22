@@ -98,12 +98,14 @@ export interface CustomGroupsAction {
 }
 
 export interface CustomGroupsCommand {
+  surface: number;
   mount: number;
   version: number;
   action: number;
 }
 
 export interface CustomGroupsFrame {
+  surface: number;
   mount: number;
   version: number;
   title: string;
@@ -725,12 +727,14 @@ export interface RecordingsFrame {
 }
 
 export interface RemoteEditorCommand {
+  surface: number;
   mount: number;
   version: number;
   action: number;
 }
 
 export interface RemoteEditorFrame {
+  surface: number;
   mount: number;
   version: number;
   open: boolean;
@@ -893,7 +897,7 @@ export interface WizardRow {
 }
 
 export interface MixedRootProps extends ComponentHostProps {
-  customGroups?: JSX.Element;
+  renderCustomGroups?: (value: CustomGroupsFrame) => JSX.Element;
   guide?: JSX.Element;
   renderGuideHeader?: (value: GuideSurface) => JSX.Element;
   renderGuideRuler?: (value: GuideSurface) => JSX.Element;
@@ -946,7 +950,7 @@ export interface MixedRootProps extends ComponentHostProps {
   guideRepair?: JSX.Element;
   playlists?: JSX.Element;
   playlistsModal?: JSX.Element;
-  remoteEditor?: JSX.Element;
+  renderRemoteEditor?: (value: RemoteEditorFrame) => JSX.Element;
   wizard?: JSX.Element;
   quitDialog?: JSX.Element;
   recoveryDialog?: JSX.Element;
@@ -994,7 +998,6 @@ export interface ChooserPilotModule {
 export declare const ChooserPilot: ChooserPilotModule;
 
 export interface CustomGroupsPilotModule {
-  frame(): Promise<Accessor<CustomGroupsFrame>>;
   send(command: CustomGroupsCommand): void;
 }
 
@@ -1094,7 +1097,6 @@ export interface RecordingsPilotModule {
 export declare const RecordingsPilot: RecordingsPilotModule;
 
 export interface RemoteEditorPilotModule {
-  frame(): Promise<Accessor<RemoteEditorFrame>>;
   send(command: RemoteEditorCommand): void;
 }
 
