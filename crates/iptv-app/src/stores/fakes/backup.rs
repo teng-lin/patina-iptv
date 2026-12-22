@@ -324,6 +324,35 @@ fn backup_review_stays_open_when_the_restore_lease_is_busy() {
 
 #[cfg(feature = "mixed-screens")]
 #[test]
+fn backup_review_busy_retry_allows_cancel_and_rejects_stale_schedule() {
+    with_store(|_owner, store, state, tasks| {
+        store.request_restore();
+        let id = store.review_id().unwrap();
+        let view = store.view().unwrap();
+        state.allow_session.set(false);
+
+        assert!(!store.choose(id, RestoreChoice::Schedule));
+        tasks.poll_all();
+        assert_eq!(store.review_id(), Some(id));
+        assert_eq!(store.view(), Some(view));
+
+        assert!(store.choose(id, RestoreChoice::Cancel));
+        tasks.poll_all();
+        assert_eq!(store.review_id(), None);
+        assert!(!store.is_open());
+
+        state.allow_session.set(true);
+        assert!(!store.choose(id, RestoreChoice::Schedule));
+        tasks.poll_all();
+        assert_eq!(
+            &*state.calls.borrow(),
+            &["begin_backup", "select_import", "begin_backup"]
+        );
+    });
+}
+
+#[cfg(feature = "mixed-screens")]
+#[test]
 fn backup_review_preserves_a_restore_scheduled_while_waiting() {
     with_store(|_owner, store, state, tasks| {
         store.request_restore();

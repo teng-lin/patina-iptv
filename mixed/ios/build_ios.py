@@ -19,7 +19,7 @@ from preflight import NSH, ROOT, SHIPPED_FEATURES, app_feature_problems, fixture
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
     DESKTOP_NAVIGATION_MARKERS, EDITOR_PEER_MARKERS, EDITOR_RENDERER_PROPS, EDITOR_TSX,
-    LIBRARY_PEER_MARKERS, LIBRARY_TSX, NAVIGATION_TSX, slot_bundle_problems,
+    LIBRARY_PEER_MARKERS, LIBRARY_RENDERER_MARKERS, LIBRARY_TSX, NAVIGATION_TSX, slot_bundle_problems,
 )
 
 
@@ -39,10 +39,9 @@ SCREENS_MARKERS = (
     "SearchPilot", "RecordingsPilot", "SportsPilot", "tsx-search-title",
     "tsx-search-results", "tsx-sports", "tsx-recordings",
     "renderRecordings",
-    "renderGuideInspect",
     "renderSearchTitle", "renderSearchControls", "renderSearchHint",
     "renderSearchHistory", "renderSearchResults",
-    "renderGuideRepair", "renderPlaylists", "renderPlaylistsModal",
+    *LIBRARY_RENDERER_MARKERS,
     *EDITOR_RENDERER_PROPS,
 )
 DESKTOP_MARKERS = ("nsh/desktop", "peerSettings", "peerRecordings", "peerSearch", "NativeGuideGrid",

@@ -135,6 +135,8 @@ def check_app_entry(
             "RecordingsPilot.frame(",
             "guideRepair=", "GuideRepairPilot.frame(",
             "playlists=", "playlistsModal=", "PlaylistsPilot.frame(",
+            "backup=", "BackupPilot.frame(",
+            "wizard=", "WizardPilot.frame(",
             "PickerChrome.guideFrame(", "PickerChrome.channelFrame(",
             "guideAssignTitle=", "guideAssignActions=",
             "channelPickerTitle=", "channelPickerActions=",

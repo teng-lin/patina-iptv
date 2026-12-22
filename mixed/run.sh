@@ -98,9 +98,6 @@ peer_library=(
 )
 lab=(
     "${peer_library[@]}"
-)
-lab=(
-    "${peer_library[@]}"
     "${editors[@]}"
     keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key
     "$playlist_navigation"

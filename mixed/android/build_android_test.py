@@ -329,6 +329,8 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'settings={<View />}',
             "GuideRepairPilot.frame(0)", "guideRepair={<View />}",
             "PlaylistsPilot.frame(0)", "playlists={<View />}", "playlistsModal={<View />}",
+            "BackupPilot.frame(0)", "backup={<View />}",
+            "WizardPilot.frame(0)", "wizard={<View />}",
             'peerGuideSourcesModal={<View />}',
             'guideAssignPeerTitle={<View />}',
             'channelPickerPeerActions={<View />}',

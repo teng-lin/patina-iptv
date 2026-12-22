@@ -146,7 +146,8 @@ while IFS='|' read -r slot workflow selector; do
         -e "/^[[:space:]]*$slot=\{.+\}$/d" \
         mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
     entries=(Lab.tsx ios/Screens.tsx)
-    if [[ "$slot" == renderBackup || "$slot" == renderWizard ]]; then
+    if [[ "$slot" == renderBackup || "$slot" == renderWizard || "$slot" == renderGuideRepair ||
+          "$slot" == renderPlaylists || "$slot" == renderPlaylistsModal ]]; then
         entries+=(android/Screens.tsx)
         android_library_fallbacks+=("$workflow")
     fi
@@ -197,7 +198,7 @@ sed -E '/^[[:space:]]*(guideSources|guideSourcesModal)=\{$/,/^[[:space:]]*\}$/d;
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$library_dir/native-library/bundle.js" \
     "$bin" --exact "${library_fallbacks[@]}" --test-threads=1
 
-sed -E '/^[[:space:]]*render(Backup|Wizard)=\{/d' \
+sed -E '/^[[:space:]]*(guideSources|guideSourcesModal)=\{$/,/^[[:space:]]*\}$/d; /render(Backup|GuideInspect|GuideRepair|Playlists|PlaylistsModal|Wizard)=/d' \
     mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
 "$cli" build "$library_dir/android/Screens.tsx" -o "$library_dir/native-library-android"
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$library_dir/native-library-android/bundle.js" \
