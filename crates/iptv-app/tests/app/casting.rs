@@ -418,7 +418,7 @@ fn pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes() {
         })
     };
     step(app.wait_for(title));
-    let before_cover = panel_height(&app.screen()).expect("Play Bar is laid out");
+    let before_cover = panel_height(app.screen()).expect("Play Bar is laid out");
     pick_generated_tv(app, true);
     let pin = if mixed {
         "id:native-cast-pin-host >> id:cast-pairing-pin"
@@ -448,7 +448,7 @@ fn pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes() {
         "the header stays laid out behind pairing"
     );
     assert!(covered.accessibility(Some(title)).unwrap().is_none());
-    assert_eq!(panel_height(&covered), Some(before_cover));
+    assert_eq!(panel_height(covered), Some(before_cover));
     assert!(iptv_app::player_has_source(0));
     assert_eq!(*fake.events.lock().unwrap(), ["pairing"]);
     step(app.press(cancel));

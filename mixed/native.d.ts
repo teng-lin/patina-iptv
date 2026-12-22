@@ -802,6 +802,23 @@ export interface PlayBarGroup {
   items: (PlayBarItem)[];
 }
 
+export interface PlayBarHeaderFrame {
+  channel: string;
+  separator: boolean;
+  title: string;
+  next?: string | null;
+  status?: string | null;
+  statusBackground: string;
+  pausedVerification?: string | null;
+  resolution?: string | null;
+  fps?: string | null;
+  titleSize: number;
+  detailSize: number;
+  badgeSize: number;
+  secondaryColor: string;
+  badgeBackground: string;
+}
+
 export interface PlayBarItem {
   id: string;
   title: string;
@@ -1521,6 +1538,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerPlayBar?: JSX.Element;
   peerPlayBar2?: JSX.Element;
   peerPlayBar3?: JSX.Element;
+  renderPlayBarHeader?: (value: PlayBarHeaderFrame) => JSX.Element;
   renderSettings?: (value: SettingsSurface) => JSX.Element;
   /** Mobile entries only acquire a Settings frame for the primary surface. */
   primarySettingsOnly?: boolean | null;
