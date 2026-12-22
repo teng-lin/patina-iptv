@@ -1,6 +1,7 @@
 //! In-memory [`PlaylistsPort`] fake and unit tests for [`PlaylistsStore`].
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::task::{Context, Waker};
 
@@ -17,6 +18,7 @@ use crate::stores::ports::{BoxFuture, KeyboardPort, TaskPort};
 
 pub(crate) struct FakePlaylistsState {
     pub(crate) playlists: RefCell<Vec<Playlist>>,
+    pub(crate) sources: RefCell<BTreeMap<SourceId, Source>>,
     pub(crate) now_unix: Cell<i64>,
     pub(crate) files_available: Cell<bool>,
     pub(crate) on_demand: Cell<bool>,
@@ -32,6 +34,7 @@ impl Default for FakePlaylistsState {
     fn default() -> Self {
         Self {
             playlists: RefCell::new(Vec::new()),
+            sources: RefCell::new(BTreeMap::new()),
             now_unix: Cell::new(1_700_000_000),
             files_available: Cell::new(true),
             on_demand: Cell::new(true),
@@ -152,8 +155,8 @@ impl PlaylistsPort for FakePlaylistsPort {
             }
         })
     }
-    fn source_details(&self, _id: SourceId) -> Option<Source> {
-        None
+    fn source_details(&self, id: SourceId) -> Option<Source> {
+        self.state.sources.borrow().get(&id).cloned()
     }
     fn try_details(&self, id: SourceId, _source: Source) {
         self.state

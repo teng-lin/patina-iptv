@@ -120,3 +120,35 @@ script never emits positive rollout evidence.
 - **Not covered here**: `fpm` (`deb`/`rpm`/`pacman`) and `linuxdeploy`
   AppImage bundling (require CI tools not installed globally), live assistive
   technology (AT-SPI/Orca), and real IME composition.
+
+## Opt-in packaged Settings interaction (Linux)
+
+Use a previously built Settings-only optimized release artifact and its existing
+package archive. Keep the sibling builder manifest and bundle with the binary.
+The checker copies and verifies the input bytes, requires the extracted binary
+to match the builder exactly, and rechecks the pinned packaged mpv dependency.
+
+```sh
+python3 mixed/linux/interaction_check.py \
+  --binary target/mixed-desktop-release/patina \
+  --archive target/mixed-linux-release-check/release-XXXX/Patina-mixed-release-linux-x86_64.tar.gz
+```
+
+This local check requires bubblewrap with user/network/PID namespace support,
+Xvfb, X11 and XTest libraries, system Python with PyGObject and AT-SPI 2, D-Bus,
+gnome-keyring and Mesa's software EGL implementation. The AT-SPI launcher is
+expected at `/usr/lib/at-spi-bus-launcher`. Unsupported or missing prerequisites
+fail the check. It runs inside a private offline sandbox with a fresh profile,
+private display and buses, and no access to the host's home or desktop sockets.
+Only use locally built, trusted archives.
+
+It imports one synthetic local playlist, restarts on the populated guide, and
+uses accessible names plus XTest clicks to open Settings / Appearance / Video
+showing through screens. It verifies the draft and Cancel leave 65% on disk,
+Keep writes 70%, and a fresh app process opens the row and editor with 70%.
+Successful output includes `PERSISTED_VALUE=70` and
+`RESTART_EDITOR_VALUE=70`. It uses no Cargo build or live provider and produces
+no rollout or rollback evidence. Temporary files are removed on exit.
+
+Run the focused argument/artifact checks with
+`python3 -m unittest mixed/linux/interaction_check_test.py`.

@@ -4,6 +4,7 @@
 //! and typed Close/Back action indices cross into TSX. Raw XMLTV links,
 //! credentials, source/channel/candidate identities, and cursors stay in Rust.
 
+use iptv_library::inspection::{CandidateRef, ChannelRef};
 use iptv_presentation::library::guide_inspect::Mode;
 use nsh_core::prelude::*;
 
@@ -12,14 +13,30 @@ use super::{Action, Model};
 use crate::kit::guide_source::inspection_error_text;
 use crate::kit::i18n::tr;
 
+/// Private state identity kept in Rust so mode, subject/candidate, typing, and
+/// cover transitions always advance the projection version even when visible
+/// header copy is unchanged.
+#[derive(Clone, Default, PartialEq, Eq)]
+struct StateKey {
+    mode: Option<Mode>,
+    subject: Option<ChannelRef>,
+    selected: Option<CandidateRef>,
+    typing: bool,
+    interactive: bool,
+}
+
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Projection {
     pub(crate) frame: GuideInspectFrame,
     actions: Vec<Action>,
+    state: StateKey,
 }
 
 impl Projection {
     pub(crate) fn resolve(&self, index: u32) -> Option<impl FnOnce(Model) + use<>> {
+        if !self.state.interactive {
+            return None;
+        }
         let action = self.actions.get(index.checked_sub(1)? as usize)?.clone();
         Some(move |model: Model| model.apply(action))
     }
@@ -51,46 +68,59 @@ impl Model {
             return Projection::default();
         }
         let store = self.store;
+        let interactive = self.interactive();
         let back_controls = self.back_controls.get();
-        let Some((mode, window_label, busy, error, current_summary, empty_samples)) = store
-            .read_screen(|s| {
-                let window_label = format!(
-                    "{} — {}",
-                    time_label(store, s.window.from),
-                    time_label(store, s.window.to)
-                );
-                let error = s
-                    .error
-                    .clone()
-                    .map(|err| inspection_error_text(err).to_owned())
-                    .unwrap_or_default();
-                let current_summary = if s.mode == Mode::Candidates && !s.current.is_empty() {
-                    format!(
-                        "{}: {}",
-                        tr("Current"),
-                        s.current
-                            .iter()
-                            .map(|p| p.title.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" · ")
-                    )
-                } else {
-                    String::new()
-                };
-                let empty_samples = if s.mode == Mode::Samples && s.samples.is_empty() {
-                    tr("No programs in this interval").to_owned()
-                } else {
-                    String::new()
-                };
-                (
-                    s.mode,
-                    window_label,
-                    s.busy,
-                    error,
-                    current_summary,
-                    empty_samples,
+        let Some((
+            mode,
+            subject,
+            selected,
+            typing,
+            window_label,
+            busy,
+            error,
+            current_summary,
+            empty_samples,
+        )) = store.read_screen(|s| {
+            let window_label = format!(
+                "{} — {}",
+                time_label(store, s.window.from),
+                time_label(store, s.window.to)
+            );
+            let error = s
+                .error
+                .clone()
+                .map(|err| inspection_error_text(err).to_owned())
+                .unwrap_or_default();
+            let current_summary = if s.mode == Mode::Candidates && !s.current.is_empty() {
+                format!(
+                    "{}: {}",
+                    tr("Current"),
+                    s.current
+                        .iter()
+                        .map(|p| p.title.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" · ")
                 )
-            })
+            } else {
+                String::new()
+            };
+            let empty_samples = if s.mode == Mode::Samples && s.samples.is_empty() {
+                tr("No programs in this interval").to_owned()
+            } else {
+                String::new()
+            };
+            (
+                s.mode,
+                s.subject.clone(),
+                s.selected.clone(),
+                s.typing,
+                window_label,
+                s.busy,
+                error,
+                current_summary,
+                empty_samples,
+            )
+        })
         else {
             return Projection::default();
         };
@@ -101,12 +131,12 @@ impl Model {
             u32::try_from(actions.len()).expect("guide inspect action count fits in u32")
         };
 
-        let (close_label, close) = if back_controls {
+        let (close_label, close) = if interactive && back_controls {
             (tr("Close").to_owned(), register(Action::Close))
         } else {
             (String::new(), 0)
         };
-        let (back_label, back) = if back_controls && mode != Mode::Audit {
+        let (back_label, back) = if interactive && back_controls && mode != Mode::Audit {
             (tr("Back").to_owned(), register(Action::Back))
         } else {
             (String::new(), 0)
@@ -133,6 +163,16 @@ impl Model {
             ..GuideInspectFrame::default()
         };
 
-        Projection { frame, actions }
+        Projection {
+            frame,
+            actions,
+            state: StateKey {
+                mode: Some(mode),
+                subject,
+                selected,
+                typing,
+                interactive,
+            },
+        }
     }
 }

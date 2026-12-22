@@ -316,7 +316,11 @@ fn guide_inspect_fixture(
         config.environment.os = nsh_core::platform::Os::Linux;
         config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     }
-    let _ = crate::headless::mount_mixed_bundle(&mut config);
+    let mounted = crate::headless::mount_mixed_bundle(&mut config);
+    assert!(
+        mounted || std::env::var_os("PATINA_MIXED_BUNDLE").is_none(),
+        "requested bundle must mount"
+    );
     let mut t = T::new_controlled(config);
     t.wait("text:/Synthetic Viewer/", 10);
 
@@ -327,6 +331,10 @@ fn guide_inspect_fixture(
 #[test]
 fn mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount() {
     if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        assert!(
+            std::env::var_os("PATINA_LAB_SLOTS").is_none(),
+            "PATINA_LAB_SLOTS=1 requires PATINA_MIXED_BUNDLE; refusing silent skip"
+        );
         return;
     }
     let Some(home) = isolated!() else {
@@ -392,14 +400,13 @@ fn mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount() {
     t.press("id:tsx-guide-inspect >> id:guide-inspect-back");
     t.gone("id:tsx-guide-inspect >> id:guide-inspect-back", 5);
 
-    // Covering overlay (GuideRepair history) hides TSX panel; closing it uncovers with fresh version.
+    // Covering overlay (GuideRepair history) keeps TSX header mounted (no layout jump)
+    // while fencing interactive Close/Back controls; closing it restores Close.
     t.press("id:guide-inspection-screen >> text:Recent guide repairs");
-    let repair_close = "id:tsx-guide-repair >> id:guide-repair-close";
-    t.wait(repair_close, 5);
-    t.gone("id:tsx-guide-inspect >> id:guide-inspect-pilot-header", 5);
-    t.press(repair_close);
-    t.gone(repair_close, 5);
     t.wait("id:tsx-guide-inspect >> id:guide-inspect-pilot-header", 5);
+    t.gone("id:tsx-guide-inspect >> id:guide-inspect-close", 5);
+    t.key("backspace");
+    t.wait("id:tsx-guide-inspect >> id:guide-inspect-close", 5);
 
     // Close via TSX Close affordance and remount cleanly.
     t.press("id:tsx-guide-inspect >> id:guide-inspect-close");
@@ -608,6 +615,10 @@ fn guide_inspect_composition_is_window_local_and_survives_surface_reuse() {
 #[test]
 fn mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal() {
     if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        assert!(
+            std::env::var_os("PATINA_LAB_SLOTS").is_none(),
+            "PATINA_LAB_SLOTS=1 requires PATINA_MIXED_BUNDLE; refusing silent skip"
+        );
         return;
     }
     let Some(home) = isolated!() else {
@@ -693,19 +704,46 @@ fn mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal() {
 
     // TSX header mounts inside guide-sources-screen with title, hint, and Close.
     t.wait(
-        "id:guide-sources-screen >> id:tsx-guide-sources >> id:guide-sources-title",
+        "id:app-ui >> id:guide-sources-screen >> id:tsx-guide-sources >> id:guide-sources-title",
         5,
     );
-    t.wait("id:tsx-guide-sources >> id:guide-sources-hint", 5);
-    t.wait("id:tsx-guide-sources >> id:guide-sources-close", 5);
+    t.wait(
+        "id:app-ui >> id:tsx-guide-sources >> id:guide-sources-hint",
+        5,
+    );
+    t.wait(
+        "id:app-ui >> id:tsx-guide-sources >> id:guide-sources-close",
+        5,
+    );
 
-    // Tapping a native source row opens the TSX Actions modal with masked URL.
+    // Native edit sheet (+ Add a guide source) keeps TSX header mounted while fencing Close.
+    t.press("id:app-ui >> id:guide-data-list >> text:+ Add a guide source");
+    t.wait(
+        "id:app-ui >> id:tsx-guide-sources >> id:guide-sources-pilot-header",
+        5,
+    );
+    t.gone(
+        "id:app-ui >> id:tsx-guide-sources >> id:guide-sources-close",
+        5,
+    );
+    t.press("id:app-ui >> id:guide-sources-screen >> text:Cancel");
+    t.wait(
+        "id:app-ui >> id:tsx-guide-sources >> id:guide-sources-close",
+        5,
+    );
+
+    // Tapping a native source row opens the TSX Actions modal with minimized URL (no path/query leakage).
     t.press("id:guide-data-list >> text:1.  Synthetic guide");
     t.wait("id:tsx-guide-sources-modal >> id:guide-source-actions", 5);
-    t.wait("id:tsx-guide-sources-modal >> text:/token=•••/", 5);
+    t.wait(
+        "id:tsx-guide-sources-modal >> text:/127\\.0\\.0\\.1:\\d+\\/…/",
+        5,
+    );
     assert!(
-        !t.shows("id:tsx-guide-sources-modal >> text:/secret-query-tok/"),
-        "TSX modal must never leak raw query token"
+        !t.shows("id:tsx-guide-sources-modal >> text:/secret-query-tok/")
+            && !t.shows("id:tsx-guide-sources-modal >> text:/guide\\.xml/")
+            && !t.shows("id:tsx-guide-sources-modal >> text:/token=/"),
+        "TSX modal must never leak URL path or query parameters"
     );
     t.gone("id:tsx-guide-sources >> id:guide-sources-close", 5);
 
@@ -728,15 +766,17 @@ fn mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal() {
     t.gone("id:guide-source-clear", 5);
     t.wait("id:tsx-guide-sources >> id:guide-sources-close", 5);
 
-    // Opening Guide Inspection covers Guide Sources; closing it uncovers Guide Sources.
+    // Opening Guide Inspection covers Guide Sources: TSX header stays mounted (no layout jump)
+    // while Close is fenced; closing Guide Inspection restores Close.
     t.press("id:guide-data-list >> text:Inspect guide coverage");
     t.wait("id:tsx-guide-inspect >> id:guide-inspect-title", 5);
-    t.gone("id:tsx-guide-sources >> id:guide-sources-pilot-header", 5);
+    t.wait("id:tsx-guide-sources >> id:guide-sources-pilot-header", 5);
+    t.gone("id:tsx-guide-sources >> id:guide-sources-close", 5);
     t.press("id:tsx-guide-inspect >> id:guide-inspect-close");
     t.gone("id:guide-inspection-screen", 5);
-    t.wait("id:tsx-guide-sources >> id:guide-sources-pilot-header", 5);
+    t.wait("id:tsx-guide-sources >> id:guide-sources-close", 5);
 
-    // Close Guide Sources via TSX Close affordance.
-    t.press("id:tsx-guide-sources >> id:guide-sources-close");
-    t.gone("id:guide-sources-screen", 5);
+    // Close Guide Sources via TSX Close.
+    t.press("id:app-ui >> id:tsx-guide-sources >> id:guide-sources-close");
+    t.gone("id:app-ui >> id:guide-sources-screen", 5);
 }

@@ -243,6 +243,57 @@ mod tests {
     }
 
     #[test]
+    fn stale_back_rejected_after_mode_change_with_identical_visible_copy() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let h = Harness::open(0);
+        // Enter Candidates mode with empty `current` so visible header copy matches Link.
+        h.store.activate(Row::Channel(ChannelRef {
+            source: SourceId(7),
+            content: iptv_providers::ContentId::from_stored("ch-amber"),
+        }));
+        let cand_frame = current_frame(0);
+        assert!(cand_frame.open);
+        assert_eq!(cand_frame.current_summary, "");
+        assert!(cand_frame.back > 0);
+        assert_eq!(
+            h.store.read_screen(|s| s.mode),
+            Some(iptv_presentation::library::guide_inspect::Mode::Candidates)
+        );
+
+        // Transition Candidates -> Link: visible strings match, yet private StateKey.mode
+        // must bump version and reject the stale Back captured in Candidates.
+        h.store.activate(Row::NewLink);
+        let link_frame = current_frame(0);
+        assert!(link_frame.open);
+        assert_eq!(link_frame.current_summary, "");
+        assert_eq!(link_frame.empty_samples, "");
+        assert!(
+            link_frame.version > cand_frame.version,
+            "Candidates -> Link transition must bump version even when visible text matches"
+        );
+        assert_eq!(
+            h.store.read_screen(|s| s.mode),
+            Some(iptv_presentation::library::guide_inspect::Mode::Link)
+        );
+        dispatch(GuideInspectCommand {
+            surface: cand_frame.surface,
+            mount: cand_frame.mount,
+            version: cand_frame.version,
+            action: cand_frame.back,
+        });
+        assert_eq!(
+            h.store.read_screen(|s| s.mode),
+            Some(iptv_presentation::library::guide_inspect::Mode::Link),
+            "stale Back from Candidates must not fire in Link mode"
+        );
+        assert_eq!(h.touches.get(), 0);
+
+        h.dispose();
+    }
+
+    #[test]
     fn covered_fences_commands_and_uncovered_mints_fresh_version() {
         let rt = Runtime::default();
         let _entered = rt.enter();
@@ -256,11 +307,19 @@ mod tests {
         let h = Harness::open(surface);
         let before = current_frame(surface);
         assert!(before.open);
+        assert!(before.close > 0);
 
-        // Covering overlay (e.g. GuideRepair) hides TSX projection and rejects stale commands.
+        // Covering overlay (e.g. GuideRepair) keeps TSX header mounted (open=true)
+        // so native body does not shift, while fencing Close/Back and rejecting stale commands.
         h.covered.set(true);
         let while_covered = current_frame(surface);
-        assert!(!while_covered.open);
+        assert!(
+            while_covered.open,
+            "covered GuideInspect header must stay mounted to prevent layout jump"
+        );
+        assert_eq!(while_covered.close, 0);
+        assert_eq!(while_covered.back, 0);
+        assert!(while_covered.version > before.version);
         dispatch(GuideInspectCommand {
             surface: before.surface,
             mount: before.mount,
@@ -278,7 +337,8 @@ mod tests {
         let after = current_frame(surface);
         assert!(after.open);
         assert_eq!((after.surface, after.mount), (before.surface, before.mount));
-        assert!(after.version > before.version);
+        assert!(after.close > 0);
+        assert!(after.version > while_covered.version);
         dispatch(GuideInspectCommand {
             surface: before.surface,
             mount: before.mount,

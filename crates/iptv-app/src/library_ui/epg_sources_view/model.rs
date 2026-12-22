@@ -46,12 +46,16 @@ impl Model {
 
     pub(crate) fn visible(self) -> bool {
         self.store.is_open()
+    }
+
+    pub(crate) fn interactive(self) -> bool {
+        self.store.is_open()
             && !self.covered.get()
             && !self.store.view().is_some_and(|v| v.editing_kind.is_some())
     }
 
     pub(crate) fn apply(self, action: Action) {
-        if !self.visible() {
+        if !self.interactive() {
             return;
         }
         let Some(view) = self.store.view() else {

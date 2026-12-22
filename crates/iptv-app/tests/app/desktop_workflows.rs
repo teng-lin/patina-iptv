@@ -3524,68 +3524,183 @@ fn wizard_entry_add_back_and_cancellation() {
     );
 }
 
-/// Positive + covered negative control for the opt-in Playlists TSX header and
-/// main action group (`mixed/Playlists.tsx`, `PlaylistsPilot`).
+/// Positive + covered negative control for the opt-in Playlists TSX header,
+/// non-duplicated action group, and modal sheet overlay (`mixed/Playlists.tsx`,
+/// `PlaylistsPilot`), plus native fallback when lab slots are omitted.
 #[cfg(feature = "mixed-pilot")]
 #[test]
 fn mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet() {
-    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
-        return;
-    }
+    let mixed_bundle = std::env::var_os("PATINA_MIXED_BUNDLE").is_some();
+    let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
     let Some(home) = isolated!() else { return };
     let mut fixture = start_without_recordings(home);
     let app = &mut fixture.app;
 
-    // Open Settings -> Playlists -> Manage playlists.
-    open_window_rail_item(app, "id:app-ui", "Settings");
-    step(app.press("id:tsx-settings >> id:page-playlists"));
-    let manage = "id:tsx-settings >> text:Manage playlists";
-    step(app.wait_for(manage));
-    step(app.press(manage));
+    // Open Settings -> Playlists and disable the shown playlist so RuntimeEvent::OpenPlaylists
+    // opens the full Playlists screen (Origin::Direct, with + Add playlist and All playlists).
+    let checkbox = if mixed_bundle {
+        open_window_rail_item(app, "id:app-ui", "Settings");
+        step(app.press("id:tsx-settings >> id:page-playlists"));
+        "id:tsx-settings >> role:checkbox[/^Generated desktop playlist/]"
+    } else {
+        step(app.open_settings_playlists());
+        "id:settings-content >> role:checkbox[/^Generated desktop playlist/]"
+    };
+    step(app.wait_for(checkbox));
+    step(app.press(checkbox));
+
+    step(app.wait_for("id:playlists-screen"));
+    step(app.wait_for("id:playlists-list >> id:playlist-row"));
+
+    if !mixed {
+        // Native fallback: no TSX Playlists slots mounted; native list owns Add & All playlists.
+        assert_eq!(app.screen().count("id:tsx-playlists").unwrap(), 0);
+        assert_eq!(app.screen().count("id:tsx-playlists-modal").unwrap(), 0);
+        assert_eq!(
+            app.screen()
+                .count("id:playlists-list >> text:+ Add playlist")
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            app.screen()
+                .count("id:playlists-list >> id:playlists-all")
+                .unwrap(),
+            1
+        );
+        step(app.press("id:playlists-screen >> role:button[Close]"));
+        step(app.wait_for_gone("id:playlists-screen", Duration::from_secs(5)));
+        return;
+    }
 
     // Positive: TSX header, status summary, hint, close button, and native scrolling list all mount.
     step(app.wait_for("id:tsx-playlists >> id:playlists-pilot-header"));
     step(app.wait_for("id:tsx-playlists >> id:playlists-status-summary"));
     step(app.wait_for("id:tsx-playlists >> id:playlists-pilot-hint"));
     step(app.wait_for("id:tsx-playlists >> id:playlists-close"));
-    step(app.wait_for("id:playlists-list >> id:playlist-row"));
+
+    // No duplicated controls: Add and All playlists live exclusively in the TSX header action
+    // group (count == 1 across the screen, count == 0 inside the native playlists-list).
+    assert_eq!(
+        app.screen()
+            .count("id:playlists-screen >> role:button[+ Add playlist]")
+            .unwrap(),
+        1,
+        "Add playlist must have exactly one actionable button"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:tsx-playlists >> id:playlists-action-add")
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:playlists-list >> text:+ Add playlist")
+            .unwrap(),
+        0,
+        "native list must not duplicate + Add playlist in mixed mode"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:playlists-screen >> role:button[All playlists]")
+            .unwrap(),
+        1,
+        "All playlists must have exactly one actionable button"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:tsx-playlists >> id:playlists-action-all")
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:playlists-list >> id:playlists-all")
+            .unwrap(),
+        0,
+        "native list must not duplicate All playlists in mixed mode"
+    );
+
+    // Record header and list vertical layout before opening a sheet.
+    let list_y_before = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|n| n.test_id.as_deref() == Some("playlists-list"))
+        .expect("playlists-list laid out")
+        .bounds
+        .origin
+        .y
+        .0;
 
     // Modal isolation + contextual sheets in mounted JS:
-    // 1. Tapping a playlist row opens the TSX actions sheet; header Close is unmounted/isolated.
+    // 1. Tapping a playlist row opens the TSX actions sheet in the dedicated modal slot;
+    //    the header stays mounted so playlists-list does not jump upward, while header
+    //    controls are covered and fenced from accessibility/presses.
     step(app.press("id:playlists-list >> id:playlist-row"));
-    step(app.wait_for("id:tsx-playlists >> id:playlist-management-panel"));
-    step(app.wait_for("id:tsx-playlists >> id:playlist-actions-list"));
+    step(app.wait_for("id:tsx-playlists-modal >> id:playlist-actions-card"));
+    step(app.wait_for("id:tsx-playlists-modal >> id:playlist-actions-list"));
+
+    let nodes_during_sheet = app.screen().layout_nodes();
+    let header_during_sheet = nodes_during_sheet
+        .iter()
+        .find(|n| n.test_id.as_deref() == Some("playlists-pilot-header"))
+        .expect("playlists-pilot-header must remain mounted behind the sheet scrim");
+    assert!(
+        header_during_sheet.bounds.size.height.0 > 0.0,
+        "playlists-pilot-header must keep non-zero height behind the sheet scrim"
+    );
+    let list_y_during_sheet = nodes_during_sheet
+        .iter()
+        .find(|n| n.test_id.as_deref() == Some("playlists-list"))
+        .expect("playlists-list remains laid out behind sheet")
+        .bounds
+        .origin
+        .y
+        .0;
+    assert!(
+        (list_y_during_sheet - list_y_before).abs() < 1.0,
+        "playlists-list must not shift vertically when a sheet opens (before={list_y_before}, during={list_y_during_sheet})"
+    );
     assert!(
         app.press_now("id:tsx-playlists >> id:playlists-close")
             .is_err(),
         "header Close must not be pressable while a contextual sheet is open"
     );
+    assert!(
+        app.press_now("id:tsx-playlists >> id:playlists-action-add")
+            .is_err(),
+        "header Add must not be pressable while a contextual sheet is open"
+    );
 
     // 2. Delete opens the TSX confirmation sheet (not immediate deletion); Keep it returns to Actions.
-    step(app.press("id:tsx-playlists >> id:playlist-actions-list >> role:button[Delete]"));
-    step(app.wait_for("id:tsx-playlists >> id:playlist-delete-confirmation"));
-    step(app.press("id:tsx-playlists >> id:playlist-confirm-keep"));
-    step(app.wait_for("id:tsx-playlists >> id:playlist-management-panel"));
+    step(app.press("id:tsx-playlists-modal >> id:playlist-actions-list >> role:button[Delete]"));
+    step(app.wait_for("id:tsx-playlists-modal >> id:playlist-delete-confirmation"));
+    step(app.press("id:tsx-playlists-modal >> id:playlist-confirm-keep"));
+    step(app.wait_for("id:tsx-playlists-modal >> id:playlist-actions-card"));
 
     // 3. Rename opens the native text-entry sheet (inputs stay native) and hides the TSX sheet behind it.
-    step(app.press("id:tsx-playlists >> id:playlist-actions-list >> role:button[Rename]"));
+    step(app.press("id:tsx-playlists-modal >> id:playlist-actions-list >> role:button[Rename]"));
     step(app.wait_for("text:Playlist name"));
     assert!(
-        app.press_now("id:tsx-playlists >> id:playlist-management-panel")
+        app.press_now("id:tsx-playlists-modal >> id:playlist-actions-card")
             .is_err(),
         "TSX actions sheet must be covered/hidden while native text input is open"
     );
-    step(app.press("id:playlists-task >> role:button[Cancel]"));
+    step(app.press("id:playlists-screen >> role:button[Cancel]"));
     step(app.wait_for_gone("text:Playlist name", Duration::from_secs(5)));
-    step(app.wait_for("id:tsx-playlists >> id:playlist-management-panel"));
+    step(app.wait_for("id:tsx-playlists-modal >> id:playlist-actions-card"));
 
-    // 4. Backdrop dismiss closes the contextual sheet; then TSX Close closes Playlists.
-    step(app.press("id:tsx-playlists >> id:playlists-sheet-backdrop"));
-    step(app.wait_for_gone("id:playlist-management-panel", Duration::from_secs(5)));
-    if !app.screen().matches("id:playlists-screen").unwrap() {
-        step(app.press(manage));
-        step(app.wait_for("id:tsx-playlists >> id:playlists-close"));
-    }
+    // 4. Back dismisses the contextual sheet; then TSX header actions and Close work cleanly.
+    step(app.back());
+    step(app.wait_for_gone("id:playlist-actions-card", Duration::from_secs(5)));
+    step(app.wait_for("id:tsx-playlists >> id:playlists-action-add"));
+    step(app.press("id:tsx-playlists >> id:playlists-action-add"));
+    step(app.wait_for("text:Library setup"));
+    step(app.back());
+    step(app.wait_for_gone("text:Library setup", Duration::from_secs(5)));
+    step(app.wait_for("id:tsx-playlists >> id:playlists-close"));
     step(app.press("id:tsx-playlists >> id:playlists-close"));
     step(app.wait_for_gone("id:playlists-screen", Duration::from_secs(5)));
 }

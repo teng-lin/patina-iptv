@@ -4,13 +4,22 @@
 //! archive basenames (never raw paths or credentials), focus state, and
 //! projection-scoped action indices cross the JS bridge.
 
-use std::path::Path;
-
 use nsh_core::prelude::*;
 
 use crate::kit::facts::Kit;
 use crate::kit::i18n::tr;
 use crate::stores::backup::{BackupStore, RestoreChoice};
+
+/// Extracts a safe display basename across both POSIX (`/`) and Windows (`\`)
+/// path separators, rejecting empty, `.`, and `..` segments.
+pub(crate) fn sanitize_backup_filename(raw: &str) -> Option<String> {
+    let trimmed = raw.trim_end_matches(['/', '\\']);
+    let base = trimmed.rsplit(['/', '\\']).next()?;
+    if base.is_empty() || base == "." || base == ".." {
+        return None;
+    }
+    Some(base.to_owned())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
@@ -73,14 +82,8 @@ impl Model {
         let schedule_id = register(Action::Choose(id, RestoreChoice::Schedule));
         let cancel_id = register(Action::Choose(id, RestoreChoice::Cancel));
 
-        // Never expose raw filesystem paths to JS: keep only the display basename.
-        let safe_name = view
-            .filename
-            .as_deref()
-            .and_then(|raw| Path::new(raw).file_name())
-            .and_then(|name| name.to_str())
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned);
+        // Never expose raw filesystem paths (POSIX or Windows) to JS: keep only the display basename.
+        let safe_name = view.filename.as_deref().and_then(sanitize_backup_filename);
 
         let (row_title, row_subtitle) = match safe_name {
             Some(name) => (name, tr("Patina backup").to_owned()),
