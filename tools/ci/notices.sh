@@ -36,6 +36,7 @@ cargo about generate --fail --locked --config about.toml tools/ci/notices.hbs ${
 cargo metadata --locked --format-version 1 ${feature_args[@]+"${feature_args[@]}"} | python3 tools/ci/component-inventory.py Cargo.lock > target/notices/components.json
 cp LICENSE crates/iptv-app/fonts/OFL.txt crates/iptv-cast/NOTICE-pyatv.md target/notices/
 cp vendor/nsh-tv/LICENSE vendor/nsh-tv/README.md target/notices/nsh-tv/
+cp vendor/meow-dns/LICENSE target/notices/meow-dns-MIT.txt
 python3 tools/ci/crypto-native-notices.py target/notices/native-crypto
 # Candidate builds move the native shard before generating notices.
 # Keep its NDK attribution with the inventory through the release merge.
