@@ -36,7 +36,7 @@ check_workflows() {
     listing=$("$suite" --list)
     for workflow in "$@"; do
         if ! grep -Fxq "$workflow: test" <<< "$listing"; then
-            echo "Missing Settings workflow $workflow" >&2
+            echo "Missing mixed workflow $workflow" >&2
             return 1
         fi
     done

@@ -25,7 +25,6 @@ TARGETS = {
 }
 APP_FEATURES = {
     "default": set(),
-    "mixed-ui": {"mixed-ui"},
     "mixed-screens": {"mixed-ui", "mixed-screens"},
     "mixed-pilot": {"mixed-ui", "mixed-screens", "mixed-pilot", "test-support", "work-ledger"},
 }
