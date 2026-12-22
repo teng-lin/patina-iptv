@@ -1,6 +1,6 @@
 # TSX builds
 
-Linux and Windows release packages use embedded Screens by default. On Linux build and verify
+Linux, Windows, Android and iOS release packages use embedded Screens by default. On Linux build and verify
 with `PATINA_LINUX_RENDERER=rust` for a [native rollback](rollout.md#linux-package-selection).
 On Windows set `PATINA_WINDOWS_RENDERER=rust` for the installer and its verification to use Rust.
 Plain Cargo builds, the Tizen NSH host and the terminal app keep their Rust interfaces.

@@ -1,3 +1,9 @@
+# iOS device packages
+
+The stock device build embeds MobileScreens. To roll back to native views,
+export `PATINA_IOS_RENDERER=rust` before running `tools/ci/prepare-ios.sh`.
+The simulator pilot below remains separate from device qualification.
+
 # TSX pilots on the iOS simulator
 
 This opt-in builder targets Apple Silicon Macs with Xcode, the arm64 iOS
