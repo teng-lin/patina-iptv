@@ -80,3 +80,49 @@ Before recommending a staged switch on a platform, run and record an isolated ro
 4. **Discard the disposable profile** and record the command log / verification artifact path in the platform's rollback evidence JSON passed to `python3 mixed/rollout.py --platform <name> --rollback-evidence <path> --require-eligible`.
 
 > **Launch smoke checks are not rollback evidence**: Two-phase launch smoke scripts (such as `mixed/linux/rollback_check.py`) that only start and terminate both binaries without driving playlist import, forward/native settings edits, persisted readback, and post-edit restart must **never** emit positive rollback evidence (`tested: true` / `reverted_to_rust_renderer: true` / `isolated_package_fallback_verified: true`) or cite source script paths as run evidence. Keep unexecuted checks explicitly unverified until the full steps above are run and recorded.
+
+## Linux release-host qualification candidate (opt-in build)
+
+The Linux release and reusable package checks select `PATINA_LINUX_RENDERER=rust`.
+The manual Package checks workflow also defaults to Rust. Set its
+`linux_screens` input to true to qualify the embedded host on Linux.
+This does not publish or sign a release.
+The actual installer script `tools/ci/package-linux.sh` also defaults to `rust`
+when that variable is unset. NSH still produces the native runner and its package
+metadata. The local qualification selector `mixed-screens` builds the production
+`iptv-app` release executable with `mixed/Lab.tsx` embedded, validates its Cargo
+metadata and exact payload, and substitutes it in the NSH-generated staging tree
+before the real DEB, RPM, Arch and AppImage packaging steps. The packaged binary
+uses the current package identity, asset directory, standalone limits and login
+item options. No Settings-only pilot artifact is accepted for this build.
+
+In an isolated Linux packaging checkout/environment with the release tooling,
+pinned Rust/NSH and runtime prerequisites already installed, set `VERSION` as
+for the ordinary release package, `NSH` to the pinned CLI, and a private absolute
+`CARGO_TARGET_DIR`. Then run:
+
+```sh
+export PATINA_LINUX_RENDERER=mixed-screens
+bash tools/ci/package-linux.sh
+# Run in an ephemeral Ubuntu runner/container: installs the generated DEB.
+bash tools/ci/check-linux-packages.sh
+```
+
+The candidate uses the same package ID and version mapping as the native build,
+so qualify only in an isolated profile and package environment. Copy the candidate
+packages and `target/linux/release-host/artifact.json` and `bundle.js` to an
+independent evidence directory before rebuilding another renderer in the same
+checkout. The package marker and exact embedded payload are checked in staging,
+then each extracted package and the installed DEB must match the corresponding
+staged executable after RPATH changes. The DEB check requests reinstall so a
+same-version native rollback replaces the candidate rather than keeping it. Notices and the dependency audit include
+the additional production `mixed-screens` feature graph.
+
+To produce the native rollback packages, unset `PATINA_COMPILED_UI`,
+`PATINA_LINUX_RELEASE_HOST` and `PATINA_ANDROID_MIXED_UI`, set
+`PATINA_LINUX_RENDERER=rust`, and rerun the same package and check scripts. Native
+staging rejects an embedded profile or external UI bytecode. The build selector
+is not a user setting or a runtime switch. The full isolated forward/reverse
+persistence workflow described above remains mandatory; package extraction and
+smoke checks alone do not establish rollback or release-host eligibility. The
+retirement inventory and rollout policy remain unchanged by this candidate path.
