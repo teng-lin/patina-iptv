@@ -122,7 +122,9 @@ impl Runtime {
             });
         };
         let reserved = match request.kind {
-            ViewingKind::Live => self.reserve_live_viewing(request.surface, source, key),
+            ViewingKind::Live => {
+                self.reserve_live_viewing_for_admission(request.surface, source, key)
+            }
             ViewingKind::Archive => self.reserve_viewing(request.surface, source),
         };
         if !reserved {
@@ -192,6 +194,16 @@ impl Runtime {
             && !self.parental_is_blocked(target)
         {
             self.parental_unblocked_channel_played();
+        }
+        #[cfg(feature = "native")]
+        if request.kind == ViewingKind::Live
+            && request.source.is_some()
+            && held.surface == request.surface
+            && let Some(revision) = held.revision
+            && let Some(target) = request.target
+            && target.kind == ContentKind::Live
+        {
+            self.mark_live_viewing_committed(held.surface, revision, target);
         }
         Ok(Committed(()))
     }

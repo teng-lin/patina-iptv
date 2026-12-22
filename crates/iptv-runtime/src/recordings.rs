@@ -154,7 +154,15 @@ struct Lease {
     limit: u32,
     input: Option<Arc<shared::Incoming>>,
     pending: Option<u64>,
+    live: Option<LiveViewing>,
 }
+
+#[derive(Clone)]
+struct LiveViewing {
+    channel: String,
+    committed: bool,
+}
+
 impl Lease {
     fn connection(&self) -> Option<u64> {
         self.input.as_ref().map(|input| input.id).or(self.pending)
@@ -286,6 +294,7 @@ impl Data {
                 .unwrap_or(u32::MAX),
             input: None,
             pending: None,
+            live: None,
         }
     }
     fn capacity(&self, source: i64, replacing: Option<usize>) -> bool {
@@ -1617,6 +1626,44 @@ impl Runtime {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .close_source(surface, &source.url)
     }
+    pub(crate) fn mark_live_viewing_committed(
+        &self,
+        surface: usize,
+        revision: u64,
+        target: &iptv_core::parental::Target,
+    ) {
+        if self.recordings.is_detached() {
+            return;
+        }
+        let mut data = self.recordings.shared().lock();
+        if data.viewer_revision.get(&surface) == Some(&revision)
+            && let Some(lease) = data.viewers.get_mut(&surface)
+            && lease.source == target.source
+            && let Some(live) = &mut lease.live
+            && live.channel == target.id
+        {
+            live.committed = true;
+        }
+    }
+
+    pub(crate) fn committed_live_uses_grant(&self, target: &iptv_core::parental::Target) -> bool {
+        !self.recordings.is_detached()
+            && target.kind == iptv_core::parental::ContentKind::Live
+            && self
+                .recordings
+                .shared()
+                .lock()
+                .viewers
+                .values()
+                .any(|lease| {
+                    lease.source == target.source
+                        && lease
+                            .live
+                            .as_ref()
+                            .is_some_and(|live| live.committed && live.channel == target.id)
+                })
+    }
+
     pub(crate) fn recording_uses_grant(&self, target: &iptv_core::parental::Target) -> bool {
         !self.recordings.is_detached()
             && self

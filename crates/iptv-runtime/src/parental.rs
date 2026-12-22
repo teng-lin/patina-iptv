@@ -564,7 +564,7 @@ impl Runtime {
     /// another target's grant belongs to its own authorization lifetime.
     pub fn parental_release_recording_grant(&self, target: &Target) {
         #[cfg(feature = "native")]
-        if self.recording_uses_grant(target) {
+        if self.recording_uses_grant(target) || self.committed_live_uses_grant(target) {
             return;
         }
         let granted = {
