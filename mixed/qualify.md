@@ -36,6 +36,20 @@ Dispatch **Windows package check** on the candidate revision with `ui_mode=mixed
 a separate installer-screens cache. It fetches the checksum-pinned NSH CLI,
 checks the locked Windows normal feature graph, builds the optimized desktop
 screens executable, and passes that artifact to the real Inno staging recipe.
+For a branch carrying this change while the default branch still exposes only
+the repetitions input, use explicit CLI inputs and select the published branch
+(or tag) that contains the new workflow version:
+
+```sh
+gh workflow run windows-package-check.yml --ref <candidate-branch> -f ui_mode=mixed-screens -f repetitions=1
+```
+
+The workflow must already exist on the default branch, as it does here. Check
+that the selected run's commit matches the candidate and its build step logs
+`Windows installer renderer: mixed-screens`. An interactive default-branch
+form may omit the new input. If dispatch is rejected, no Windows proof has
+been collected.
+
 The installer is isolated under `target/windows-screens-qualification/installer`.
 The default `native` mode and the release selection remain unchanged.
 

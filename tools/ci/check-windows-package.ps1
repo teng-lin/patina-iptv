@@ -6,12 +6,27 @@ $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 if ([bool]$InstallerPath -ne [bool]$ScreensArtifact) { throw 'Screens smoke requires both installer and artifact paths.' }
 $manifest = $null
 if ($ScreensArtifact) {
-    $manifest = Get-Content -LiteralPath $ScreensArtifact -Raw | ConvertFrom-Json
+    # Only launch the installer produced by the isolated qualification step.
+    if ($env:VERSION -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-beta\.[1-9]\d*)?$') {
+        throw 'Screens smoke requires the validated workspace VERSION.'
+    }
+    $expectedInstaller = [IO.Path]::GetFullPath((Join-Path $root "target/windows-screens-qualification/installer/Patina-$env:VERSION-windows-x86_64-setup.exe"))
+    $expectedArtifact = [IO.Path]::GetFullPath((Join-Path $root 'target/mixed-desktop-screens-release/artifact.json'))
+    if ([IO.Path]::GetFullPath($InstallerPath) -ne $expectedInstaller -or
+        [IO.Path]::GetFullPath($ScreensArtifact) -ne $expectedArtifact) {
+        throw 'Screens smoke requires the isolated qualification installer and builder manifest.'
+    }
+    $candidate = Get-Item -LiteralPath $expectedInstaller
+    if ($candidate -isnot [IO.FileInfo] -or ($candidate.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Screens installer must be a regular executable file.'
+    }
+    $manifest = Get-Content -LiteralPath $expectedArtifact -Raw | ConvertFrom-Json
     if ($manifest.profile -ne 'release' -or $manifest.entry -ne 'mixed/Lab.tsx' -or
-        $manifest.binary -ne 'patina.exe' -or $manifest.binary_sha256 -notmatch '^[a-f0-9]{64}$' -or
-        $manifest.features -notcontains 'mixed-screens' -or $manifest.features -contains 'test-support' -or
-        $manifest.features -contains 'mixed-pilot') { throw 'Invalid screens release manifest.' }
-    $installers = @(Get-Item -LiteralPath $InstallerPath)
+        $manifest.binary -ne 'patina.exe' -or $manifest.binary_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+        $manifest.debug_assertions -ne $false -or $manifest.opt_level -notin @('1', '2', '3', 's', 'z') -or
+        @($manifest.features).Count -ne 2 -or $manifest.features -cnotcontains 'mixed-ui' -or
+        $manifest.features -cnotcontains 'mixed-screens') { throw 'Invalid screens release manifest.' }
+    $installers = @($candidate)
 } else {
     $installers = @(Get-ChildItem -Path "$root/dist/Patina-*-windows-x86_64-setup.exe")
 }

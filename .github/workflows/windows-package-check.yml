@@ -54,7 +54,8 @@ jobs:
         run: |
           if ($env:SMOKE_REPETITIONS -notmatch '^[1-5]$') { throw 'Repetitions must be an integer from 1 to 5.' }
           $count = [int]$env:SMOKE_REPETITIONS
-          if ($env:UI_MODE -notin @('native', 'mixed-screens')) { throw 'Unknown installer renderer.' }
+          if ($env:UI_MODE -cnotin @('native', 'mixed-screens')) { throw 'Unknown installer renderer.' }
+          Write-Host "Windows installer renderer: $env:UI_MODE at $env:GITHUB_SHA"
           $screens = $env:UI_MODE -eq 'mixed-screens'
           if ($screens) {
             $env:CARGO_TARGET_DIR = Join-Path $PWD 'target'

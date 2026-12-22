@@ -141,6 +141,11 @@ class Workflows(unittest.TestCase):
         self.assertEqual(triggers.count("default: native"), 2)
         self.assertIn("          - mixed-screens", triggers)
         run = text.split("      - name: Build and exercise the installer\n", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("UI_MODE: ${{ inputs.ui_mode }}", run)
+        self.assertLess(run.index("$env:UI_MODE -cnotin @('native', 'mixed-screens')"),
+                        run.index("mixed/build_desktop.py"))
+        self.assertIn("Windows installer renderer: $env:UI_MODE at $env:GITHUB_SHA", run)
+        self.assertNotIn("${{", run.split("        run: |", 1)[1])
         self.assertIn("mixed/build_desktop.py --release --screens", run)
         self.assertIn("fetch-cli $env:NSH_CLI --platform Windows-X64", run)
         self.assertIn("mixed/check-features.py --target x86_64-pc-windows-msvc --tier mixed-screens --online", run)
