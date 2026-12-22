@@ -20,16 +20,7 @@ MIXED_DIR = REPO_ROOT / "mixed"
 
 
 def find_nsh_cli() -> Path:
-    env = os.environ.get("PATINA_NSH")
-    if env:
-        return Path(env)
-    for candidate in (
-        REPO_ROOT.parent / "nsh-patina" / "target" / "release" / "nsh",
-        Path.home() / "src" / "nsh-patina" / "target" / "release" / "nsh",
-    ):
-        if candidate.is_file():
-            return candidate
-    return REPO_ROOT.parent / "nsh-patina" / "target" / "release" / "nsh"
+    return Path(os.environ.get("NSH_CLI", REPO_ROOT.parent / "nsh-patina/target/release/nsh"))
 
 
 HARNESS_JS = r"""

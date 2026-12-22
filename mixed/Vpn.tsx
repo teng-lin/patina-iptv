@@ -1,4 +1,5 @@
-import { cleanup, signal, Scroll, Text, View } from "nsh";
+import { editorIdentity } from "./editorIdentity";
+import { signal, Scroll, Text, View } from "nsh";
 import { Input } from "nsh/base";
 
 import type { Command, Frame, Item, SettingsBridgeModule } from "./native";
@@ -13,20 +14,7 @@ export function VpnLinkSheet(props: { read: () => Frame; api: SettingsBridgeModu
   const read = () => props.read();
   const opened = read();
   const input = signal(opened.initial);
-  let live = true;
-  cleanup(() => {
-    live = false;
-  });
-
-  function matches(p: Frame) {
-    return (
-      live &&
-      p.form === "vpn-link" &&
-      p.surface === opened.surface &&
-      p.mount === opened.mount &&
-      p.subject === opened.subject
-    );
-  }
+  const matches = editorIdentity(opened);
 
   function send(kind: "commit" | "dismiss", submit = false) {
     const p = read();

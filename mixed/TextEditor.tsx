@@ -1,4 +1,5 @@
-import { type InputRef, type JSX, cleanup, computed, effect, signal, Text, View } from "nsh";
+import { editorIdentity } from "./editorIdentity";
+import { type InputRef, type JSX, computed, effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { Frame, SettingsBridgeModule } from "./native";
 import { PATINA_THEME, SETTINGS_LAYOUT } from "./settingsTheme";
@@ -31,18 +32,7 @@ function TextSheet(props: { read: () => Frame; api: SettingsBridgeModule }) {
   const editedAfterSubmit = signal(false);
   let input: InputRef | null = null;
   let seenCommit = opened.commitRequest;
-  let live = true;
-  cleanup(() => { live = false; });
-
-  function matches(p: Frame) {
-    return (
-      live &&
-      p.form === "text" &&
-      p.surface === opened.surface &&
-      p.mount === opened.mount &&
-      p.subject === opened.subject
-    );
-  }
+  const matches = editorIdentity(opened);
 
   function send(kind: "commit" | "dismiss", input = "", submit = false) {
     const p = read();
