@@ -2895,12 +2895,8 @@ name = "iptv-web"
 version = "0.3.0-alpha.1"
 dependencies = [
  "futures-channel",
- "iptv-core",
- "iptv-epg",
- "iptv-guide",
  "iptv-import",
  "iptv-providers",
- "iptv-search",
  "log",
  "serde_json",
  "url",

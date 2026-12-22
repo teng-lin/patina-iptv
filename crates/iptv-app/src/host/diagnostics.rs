@@ -335,9 +335,6 @@ pub(crate) const fn platform_label(platform: iptv_core::capabilities::Platform) 
 /// Whether `general.send_logs` has a working user-facing delivery transport on
 /// this host (save picker, non-stub share sheet, or system clipboard).
 pub(crate) fn export_offered(host: iptv_core::capabilities::Host, create_picker: bool) -> bool {
-    if cfg!(all(target_family = "wasm", feature = "browser-package")) {
-        return false;
-    }
     #[cfg(target_os = "android")]
     {
         let _ = create_picker;
@@ -475,34 +472,22 @@ mod wasm_support {
         if record.level() > log::Level::Info {
             return;
         }
-        #[cfg(not(feature = "browser-package"))]
-        {
-            #[link(wasm_import_module = "nsh")]
-            unsafe extern "C" {
-                #[link_name = "log"]
-                fn js_log(level: u32, message: *const u8, len: usize);
-            }
-            let message = record.args().to_string();
-            // SAFETY: `message` bytes remain valid across the synchronous JS import call.
-            unsafe {
-                js_log(record.level() as u32, message.as_ptr(), message.len());
-            }
+        #[link(wasm_import_module = "nsh")]
+        unsafe extern "C" {
+            #[link_name = "log"]
+            fn js_log(level: u32, message: *const u8, len: usize);
+        }
+        let message = record.args().to_string();
+        // SAFETY: `message` bytes remain valid across the synchronous JS import call.
+        unsafe {
+            js_log(record.level() as u32, message.as_ptr(), message.len());
         }
     }
 
     pub(super) fn install(logger: &'static DiagnosticLogger) {
-        // In a browser package (`browser-package`), leave the host's worker
-        // logger in place since diagnostic export is hidden there.
-        #[cfg(feature = "browser-package")]
-        {
-            let _ = logger;
-        }
-        #[cfg(not(feature = "browser-package"))]
-        {
-            logger.set_roots([super::super::web::DIAGNOSTIC_DIR.to_owned()]);
-            if log::set_logger(logger).is_ok() {
-                log::set_max_level(log::LevelFilter::Info);
-            }
+        logger.set_roots([super::super::web::DIAGNOSTIC_DIR.to_owned()]);
+        if log::set_logger(logger).is_ok() {
+            log::set_max_level(log::LevelFilter::Info);
         }
     }
 

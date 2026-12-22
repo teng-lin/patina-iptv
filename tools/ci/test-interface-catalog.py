@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check English fallbacks in packaged catalogs and release validation."""
+"""Check translation columns and release validation."""
 from pathlib import Path
 import subprocess
 import sys
@@ -8,7 +8,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PACKER = ROOT / "tools/ci/catalog.py"
+CHECKER = ROOT / "tools/ci/catalog.py"
 LANGUAGES = ROOT / "crates/iptv-presentation/src/i18n.rs"
 
 
@@ -18,24 +18,15 @@ class CatalogTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.messages = self.root / "messages.tsv"
-        self.output = self.root / "package"
 
     def run_catalog(self, *options):
         return subprocess.run(
-            [sys.executable, PACKER, self.messages, LANGUAGES, *options],
-            capture_output=True, text=True,
+            [sys.executable, CHECKER, self.messages, LANGUAGES, *options],
+            capture_output=True, text=True, timeout=30,
         )
 
-    def test_english_only_and_partial_rows_package_with_stable_column_positions(self):
+    def test_english_only_and_partial_rows_preserve_column_positions(self):
         self.messages.write_text("Synthetic label\nSynthetic choice\t\tChoix fictif\n", encoding="utf-8")
-        self.run_catalog(self.output).check_returncode()
-        self.assertEqual(
-            (self.output / "en.tsv").read_text(encoding="utf-8"), "Synthetic label\nSynthetic choice\n"
-        )
-        self.assertEqual((self.output / "es.tsv").read_text(encoding="utf-8"), "")
-        self.assertEqual(
-            (self.output / "fr.tsv").read_text(encoding="utf-8"), "Synthetic choice\tChoix fictif\n"
-        )
         report = self.run_catalog("--check")
         self.assertEqual(report.returncode, 0, report.stderr)
         self.assertIn("1: Synthetic label (es, fr,", report.stdout)
@@ -62,7 +53,7 @@ class CatalogTests(unittest.TestCase):
     def test_release_workflow_runs_catalog_require_complete(self):
         release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         self.assertIn("python3 tools/ci/catalog.py --require-complete", release)
-        self.assertTrue(PACKER.is_file())
+        self.assertTrue(CHECKER.is_file())
 
 
 if __name__ == "__main__":

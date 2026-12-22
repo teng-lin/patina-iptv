@@ -369,7 +369,6 @@ root/play_bar.rs	strip_open	builder-or-workflow	-
 root/play_bar.rs	tapped	builder-or-workflow	-
 root/play_bar.rs	used	command	-
 root/play_bar.rs	visible_height	builder-or-workflow	-
-root/player.rs	backdrop_clear	builder-or-workflow	-
 root/player.rs	build_player_store_with	builder-or-workflow	-
 root/player.rs	build_secondary_player_store_with	builder-or-workflow	-
 root/player.rs	can_return	decision	-

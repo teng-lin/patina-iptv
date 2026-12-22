@@ -61,7 +61,6 @@ epg_sources	EpgSourcesHooks::settings_is_open	settings
 favorites_editor	FavoritesEditorHooks::current_guide_list	guide
 favorites_editor	FavoritesEditorHooks::with_favorites	shared
 guide	GuideHooks::activate_entry	guide
-guide	GuideHooks::backdrop_clear	playback
 guide	GuideHooks::browse_activity	playback
 guide	GuideHooks::browse_dragged	playback
 guide	GuideHooks::catalog	shared
@@ -109,7 +108,6 @@ guide	GuideHooks::open_rail	guide
 guide	GuideHooks::open_sports	guide
 guide	GuideHooks::open_timeline_context	shell
 guide	GuideHooks::overlay_alpha_setting	settings
-guide	GuideHooks::player_rect	playback
 guide	GuideHooks::playing_channel	playback
 guide	GuideHooks::pointer_input	shell
 guide	GuideHooks::rail_items	guide
@@ -122,7 +120,6 @@ guide	GuideHooks::single_playlist_name	shared
 guide	GuideHooks::surface_bg	shell
 guide	GuideHooks::tap_entry	guide
 guide	GuideHooks::tap_rail	guide
-guide	GuideHooks::video_under_page	shell
 guide	GuideHooks::visible_entries	guide
 guide	GuideHooks::want_page	shared
 guide	GuideHooks::watch_focused	root::live_tune

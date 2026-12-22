@@ -72,6 +72,21 @@ class MemberDependencies(unittest.TestCase):
             {("synthetic-app", "1.0.0"): {self.STORE},
              ("synthetic-unpackaged", "1.0.0"): {self.CODEC}})
 
+    def test_iptv_web_is_validated_with_default_metadata_and_rejects_stale_bridge_edges(self):
+        self.assertEqual(
+            checks.METADATA_COMMAND,
+            ("cargo", "metadata", "--locked", "--format-version", "1"),
+        )
+        self.assertNotIn("iptv-web", checks.UNPACKAGED_MEMBERS)
+        core = ("iptv-core", "1.0.0", None)
+        packaged = [
+            {"name": "iptv-web", "version": "1.0.0", "dependencies": ["iptv-core", "iptv-nav"]},
+            {"name": "iptv-core", "version": "1.0.0"},
+            {"name": "iptv-nav", "version": "1.0.0"},
+        ]
+        with self.assertRaisesRegex(SystemExit, r"iptv-web \(-iptv-nav 1\.0\.0\)"):
+            checks.validate_member_dependencies(packaged, {("iptv-web", "1.0.0"): {core}})
+
 
 class AndroidScreensRunnerLock(unittest.TestCase):
     def test_requires_android_screens_bridge_and_generated_runner_packages(self):

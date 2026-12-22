@@ -517,7 +517,7 @@ class Plan(unittest.TestCase):
                          ["cargo", "clippy", "--locked", "-p", "iptv-runtime", "--no-default-features", *wasm])
         self.assertEqual(self.by_name["app-wasm"], ["cargo", "clippy", "--locked", "-p", "iptv-app", *wasm])
         self.assertEqual(self.by_name["web-adapters-wasm"],
-                         ["cargo", "clippy", "--locked", "-p", "iptv-web", "--no-default-features", *wasm])
+                         ["cargo", "clippy", "--locked", "-p", "iptv-web", *wasm])
         self.assertEqual(self.by_name["runtime-portable-tests"],
                          ["cargo", "test", "--locked", "-p", "iptv-runtime", "--no-default-features", "--lib",
                           "--", "--format=pretty"])
