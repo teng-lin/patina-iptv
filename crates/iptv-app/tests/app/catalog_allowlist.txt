@@ -435,7 +435,6 @@ iptv-runtime/src/publish.rs	the publish was canceled
 iptv-runtime/src/stored.rs	the guide publish did not finish
 iptv-runtime/src/stored.rs	the guide publish started twice
 iptv-app/src/kit/startup.rs	guide shown
-iptv-app/src/kit/fonts.rs	the page's
 iptv-app/src/wiring/performance_probe.rs	guide frame
 iptv-core/src/import_limits.rs	decoded byte budget exceeded
 iptv-core/src/import_limits.rs	import {:?} limit exceeded ({})
