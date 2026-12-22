@@ -1195,4 +1195,184 @@ mod tests {
 
         owner.dispose();
     }
+
+    #[test]
+    fn covered_overlay_and_inline_editor_suppress_focus_painting_and_retire_stale_stamps() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let state = Rc::new(FakePlaylistsState::default());
+        state
+            .playlists
+            .borrow_mut()
+            .push(sample_playlist(1, "Alpha"));
+        let touches = Rc::new(Cell::new(0usize));
+        let touches_hook = Rc::clone(&touches);
+        let state_for_root = Rc::clone(&state);
+        let covered = signal(false);
+
+        let (owner, (store, input)) = create_root(move || {
+            let store = PlaylistsStore::new(
+                FakePlaylistsPort {
+                    state: state_for_root,
+                },
+                ReadyTasks,
+                NoKeyboard,
+                PlaylistsHooks {
+                    request_settings_access: Rc::new(|done| done()),
+                    settings_guarded: Rc::new(|done| done()),
+                    picks_files: Rc::new(|| true),
+                    wizard_is_open: Rc::new(|| false),
+                    open_add_wizard: Rc::new(|| {}),
+                    open_custom_groups: Rc::new(|_| {}),
+                    open_epg_sources: Rc::new(|_| {}),
+                    open_organization: Rc::new(|_| {}),
+                    open_playlist_order: Rc::new(|_| {}),
+                    return_to_browse: Rc::new(|| {}),
+                },
+            );
+            let input = signal(crate::Input::Keys);
+            let kit = Kit::new(
+                ThemeFacts::new(signal(crate::theme::Theme::default())),
+                InputFacts::new(input),
+            );
+            let _frame = bind(
+                0,
+                Model::mount(store, kit, move || covered.get()),
+                TouchHook::new(move || touches_hook.set(touches_hook.get() + 1)),
+            );
+            (store, input)
+        });
+        store.sync_library(LibrarySync {
+            shown: Some(SourceId(1)),
+            all: false,
+            activity: BTreeMap::new(),
+        });
+        store.open();
+
+        // 1. Layer::List: focus is painted when uncovered under Keys, cleared when covered,
+        //    and restored with a new version on uncover.
+        store.key(iptv_nav::Action::MoveDown);
+        let list_open = current_frame(0);
+        assert!(list_open.open && !list_open.covered);
+        assert!(
+            list_open.actions.iter().any(|a| a.focused),
+            "focused list action must paint before cover"
+        );
+        let stale_list_add = list_open
+            .actions
+            .iter()
+            .find(|a| a.id == "playlists-action-add")
+            .expect("Add action")
+            .action;
+
+        covered.set(true);
+        let list_covered = current_frame(0);
+        assert!(list_covered.covered);
+        assert!(
+            list_covered.actions.iter().all(|a| !a.focused),
+            "covered overlay must suppress focus painting on disabled Layer::List actions"
+        );
+        dispatch(PlaylistsCommand {
+            surface: list_open.surface,
+            mount: list_open.mount,
+            version: list_open.version,
+            action: stale_list_add,
+        });
+        assert_eq!(
+            touches.get(),
+            0,
+            "stale pre-cover list command must not touch"
+        );
+
+        covered.set(false);
+        let list_uncovered = current_frame(0);
+        assert!(!list_uncovered.covered);
+        assert!(list_uncovered.version > list_open.version);
+        assert!(
+            list_uncovered.actions.iter().any(|a| a.focused),
+            "uncovering must restore focus painting in Layer::List"
+        );
+        dispatch(PlaylistsCommand {
+            surface: list_open.surface,
+            mount: list_open.mount,
+            version: list_open.version,
+            action: stale_list_add,
+        });
+        assert_eq!(
+            touches.get(),
+            0,
+            "pre-cover list command must stay retired after uncover"
+        );
+
+        // 2. Layer::Actions: covering overlay and inline rename editor both suppress focus
+        //    painting on disabled sheet actions and retire stale stamps.
+        store.tap(Item::Playlist(SourceId(1)));
+        let actions_open = current_frame(0);
+        assert_eq!(actions_open.sheet_kind, "actions");
+        assert!(actions_open.sheet_actions.iter().any(|a| a.focused));
+        let delete_act = actions_open
+            .sheet_actions
+            .iter()
+            .find(|a| a.title == "Delete")
+            .expect("Delete action")
+            .action;
+
+        covered.set(true);
+        let actions_covered = current_frame(0);
+        assert!(actions_covered.covered);
+        assert!(
+            actions_covered.sheet_actions.iter().all(|a| !a.focused),
+            "covered overlay must suppress focus painting on Layer::Actions"
+        );
+        covered.set(false);
+        assert!(current_frame(0).sheet_actions.iter().any(|a| a.focused));
+
+        // Inline rename sets `editing == true` -> `frame.covered == true`.
+        store.act(
+            SourceId(1),
+            iptv_presentation::library::playlists::Act::Rename,
+        );
+        let actions_editing = current_frame(0);
+        assert!(actions_editing.covered);
+        assert!(
+            actions_editing.sheet_actions.iter().all(|a| !a.focused),
+            "inline rename editor must suppress focus painting on Layer::Actions"
+        );
+        dispatch(PlaylistsCommand {
+            surface: actions_open.surface,
+            mount: actions_open.mount,
+            version: actions_open.version,
+            action: delete_act,
+        });
+        assert_eq!(
+            current_frame(0).sheet_kind,
+            "actions",
+            "stale Delete command must not open Confirm while inline rename is active"
+        );
+        store.cancel_edit();
+        let actions_after_edit = current_frame(0);
+        assert!(!actions_after_edit.covered);
+        assert!(actions_after_edit.sheet_actions.iter().any(|a| a.focused));
+
+        // 3. Layer::Confirm: covering overlay suppresses focus painting on Keep/Delete.
+        store.act(
+            SourceId(1),
+            iptv_presentation::library::playlists::Act::Delete,
+        );
+        let confirm_open = current_frame(0);
+        assert_eq!(confirm_open.sheet_kind, "confirm");
+        assert!(confirm_open.sheet_actions[0].focused);
+        covered.set(true);
+        let confirm_covered = current_frame(0);
+        assert!(confirm_covered.covered);
+        assert!(
+            confirm_covered.sheet_actions.iter().all(|a| !a.focused),
+            "covered overlay must suppress focus painting on Layer::Confirm"
+        );
+        covered.set(false);
+        assert!(current_frame(0).sheet_actions[0].focused);
+        let _ = input;
+
+        owner.dispose();
+    }
 }

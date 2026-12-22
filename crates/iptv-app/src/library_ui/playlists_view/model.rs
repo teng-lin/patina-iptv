@@ -172,7 +172,7 @@ impl Model {
     }
 
     pub(crate) fn paint_focus(self, frame: &mut PlaylistsFrame) {
-        if !frame.open || !self.kit.keys_shown() {
+        if !frame.open || frame.covered || !self.kit.keys_shown() {
             return;
         }
         if !frame.hint.is_empty() {
