@@ -16,6 +16,13 @@ HOST = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(HOST)
 
 
+def screens_bundle():
+    from mixed.build_desktop import SCREENS_REQUIRED_RENDERERS
+
+    bindings = ",".join(f'{name}: () => "{marker}"' for name, marker in SCREENS_REQUIRED_RENDERERS.items())
+    return f'const profile="tsx-root-mixed-screens-v1", renderers={{{bindings}}};'.encode()
+
+
 class ReleaseHost(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -72,7 +79,7 @@ class ReleaseHost(unittest.TestCase):
         self.assertEqual(env["CARGO_TARGET_DIR"], str(self.root / "cargo"))
 
     def fake_candidate(self):
-        bundle = b'const profile="tsx-root-mixed-screens-v1";'
+        bundle = screens_bundle()
         payload = b"\x7fELF " + HOST.RELEASE_MARKER + b" " + bundle
         self.evidence.mkdir()
         (self.evidence / "bundle.js").write_bytes(bundle)
@@ -264,7 +271,7 @@ class ReleaseHost(unittest.TestCase):
         output = cargo_target / "release" / "iptv-app"
         output.parent.mkdir(parents=True)
         calls = []
-        bundle = b'const profile="tsx-root-mixed-screens-v1";'
+        bundle = screens_bundle()
         revision = (ROOT / "nsh.rev").read_text().strip()
 
         def run(cmd, **kwargs):
