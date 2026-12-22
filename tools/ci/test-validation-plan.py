@@ -1884,6 +1884,11 @@ class ScopedCiInputs(unittest.TestCase):
         self.assertEqual((plan["macos_host"], plan["macos_app"]), ("host", True))
         self.assertEqual(v.gate(plan, Aggregate.successful_needs(plan)), [])
 
+    def test_mixed_settings_smoke_runner_selects_only_host_lane(self):
+        plan = v.select(["tools/ci/mixed-settings-smoke.py", "tools/ci/test-mixed-settings-smoke.py"])
+        self.assertEqual([lane for lane in v.LANES if plan[lane]], ["host"])
+        self.assertEqual(v.gate(plan, Aggregate.successful_needs(plan)), [])
+
     def test_scoped_inputs_with_any_other_ci_input_select_every_pr_lane(self):
         for other in ("tools/ci/apt-install.sh", ".github/workflows/validation.yml", "tools/ci/pins.py"):
             for scoped in v.SCOPED_CI:

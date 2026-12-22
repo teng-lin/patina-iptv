@@ -266,7 +266,7 @@ def plan(root=ROOT, release=False, tier="full", host="linux", test_threads=None,
     )
     if host == "linux":
         # Both preview examples include this module. One example owns the routine test run.
-        steps.append({**step("preview-source-tests", "cargo", "test", *test_args,
+        steps.append({**step("preview-source-tests", "cargo", "test", *app_harness_args,
                              "--example", "guide_window_preview", "--", "--format=pretty", "preview_source::tests::"),
                       "required_suites": ["preview_source::"]})
         # The web core crate built for WebAssembly.

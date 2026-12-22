@@ -169,10 +169,16 @@ class Parts(unittest.TestCase):
         for tier in ("pr", "full"):
             app_steps = {check["name"]: check["argv"] for check in checks.plan(tier=tier, host="linux", part="app")}
             core_steps = {check["name"]: check["argv"] for check in checks.plan(tier=tier, host="linux", part="core")}
-            for name in ("app-tests", "busy-guide-navigation", "busy-store-reader",
+            whole_steps = {check["name"]: check["argv"] for check in checks.plan(tier=tier, host="linux")}
+            for name in ("app-tests", "preview-source-tests", "busy-guide-navigation", "busy-store-reader",
                          "native-gtk-lifecycle", "native-gtk-back-input"):
                 argv = app_steps[name]
                 self.assertEqual(argv[argv.index("--features") + 1], checks.MIXED_APP_FEATURES, (tier, name))
+            self.assertEqual(
+                whole_steps["preview-source-tests"][whole_steps["preview-source-tests"].index("--features") + 1],
+                checks.COVERAGE_FEATURES,
+                tier,
+            )
             self.assertEqual(
                 core_steps["core-tests"][core_steps["core-tests"].index("--features") + 1],
                 checks.COVERAGE_FEATURES,

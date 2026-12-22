@@ -28,7 +28,8 @@ CI = (".github/workflows/**", ".github/actions/**", "tools/ci/validation-plan.py
       "tools/ci/pins.py", "tools/ci/apt-install.sh", "tools/ci/linux-packages.txt", "tools/ci/locked-build-env.sh",
       "tools/ci/locked-cargo.py", "tools/check.sh",
       "tools/ci/build-inventory.py", "tools/ci/build-provenance.py", "tools/ci/release-plan.py", "tools/ci/signing-config.py",
-      "tools/ci/signing-policy.json", "tools/ci/publish-release.py", "tools/ci/native-candidates.json", "tools/ci/native_candidates.py", "tools/ci/run-xvfb.py")
+      "tools/ci/signing-policy.json", "tools/ci/publish-release.py", "tools/ci/native-candidates.json", "tools/ci/native_candidates.py", "tools/ci/run-xvfb.py",
+      "tools/ci/mixed-settings-smoke.py")
 # Called leaf workflows have their own coverage. Other called/shared workflows
 # exercise every PR lane; workflows outside the call graph receive helper checks.
 LANE_WORKFLOWS = {
@@ -130,6 +131,7 @@ METADATA = (".github/ISSUE_TEMPLATE/**", ".github/pull_request_template.md", ".g
 SCOPED_CI = {
     "tools/ci/validation-plan.py": (),
     "tools/ci/check-plan.py": ("host", "windows"),
+    "tools/ci/mixed-settings-smoke.py": ("host",),
 }
 # Every file a workspace version bump rewrites (docs/release.md).
 VERSION_FILES = ("Cargo.toml", "Cargo.lock", "crates/iptv-app/nsh.json", "mixed/android/screens/nsh.json",
