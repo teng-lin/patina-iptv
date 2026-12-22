@@ -1010,21 +1010,25 @@ mod tests {
         main_owner.dispose();
     }
 
-    #[test]
-    fn focus_cursor_moves_keep_command_version_stable_while_sequential_confirm_reopen_fences_stale()
-    {
-        let rt = Runtime::default();
-        let _entered = rt.enter();
+    struct FocusFixture {
+        store: PlaylistsStore,
+        input: Signal<crate::Input>,
+        covered: Signal<bool>,
+        touches: Rc<Cell<usize>>,
+        add_opened: Rc<Cell<usize>>,
+        state: Rc<FakePlaylistsState>,
+    }
+
+    fn open_for_focus(playlists: Vec<Playlist>) -> (nsh_core::element::Owner, FocusFixture) {
         let state = Rc::new(FakePlaylistsState::default());
-        *state.playlists.borrow_mut() =
-            vec![sample_playlist(1, "Alpha"), sample_playlist(2, "Beta")];
+        *state.playlists.borrow_mut() = playlists;
         let add_opened = Rc::new(Cell::new(0usize));
         let add_flag = Rc::clone(&add_opened);
         let touches = Rc::new(Cell::new(0usize));
         let touches_hook = Rc::clone(&touches);
         let state_for_root = Rc::clone(&state);
 
-        let (owner, (store, input)) = create_root(move || {
+        let (owner, (store, input, covered)) = create_root(move || {
             let store = PlaylistsStore::new(
                 FakePlaylistsPort {
                     state: state_for_root,
@@ -1044,6 +1048,7 @@ mod tests {
                     return_to_browse: Rc::new(|| {}),
                 },
             );
+            let covered = signal(false);
             let input = signal(crate::Input::Keys);
             let kit = Kit::new(
                 ThemeFacts::new(signal(crate::theme::Theme::default())),
@@ -1051,10 +1056,10 @@ mod tests {
             );
             let _frame = bind(
                 0,
-                Model::mount(store, kit, || false),
+                Model::mount(store, kit, move || covered.get()),
                 TouchHook::new(move || touches_hook.set(touches_hook.get() + 1)),
             );
-            (store, input)
+            (store, input, covered)
         });
         store.sync_library(LibrarySync {
             shown: Some(SourceId(1)),
@@ -1063,7 +1068,39 @@ mod tests {
         });
         store.open();
 
-        // 1. Finding 1: In Layer::List, moving keyboard focus across header actions updates
+        (
+            owner,
+            FocusFixture {
+                store,
+                input,
+                covered,
+                touches,
+                add_opened,
+                state,
+            },
+        )
+    }
+
+    #[test]
+    fn focus_cursor_moves_keep_command_version_stable_while_sequential_confirm_reopen_fences_stale()
+    {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let (
+            owner,
+            FocusFixture {
+                store,
+                input,
+                add_opened,
+                state,
+                ..
+            },
+        ) = open_for_focus(vec![
+            sample_playlist(1, "Alpha"),
+            sample_playlist(2, "Beta"),
+        ]);
+
+        // In Layer::List, moving keyboard focus across header actions updates
         //    the painted highlight without bumping `version`, so a queued pointer press on
         //    `+ Add playlist` still dispatches.
         let list_before = current_frame(0);
@@ -1088,7 +1125,7 @@ mod tests {
         });
         assert_eq!(add_opened.get(), 1);
 
-        // 2. Finding 1 in Layer::Actions and Layer::Confirm: moving keyboard focus
+        // In Layer::Actions and Layer::Confirm: moving keyboard focus
         //    repaints `focused` when keys_shown is true, keeps `version` stable so queued
         //    pointer presses still dispatch, and preserves Rust keyboard Select semantics.
         store.tap(Item::Playlist(SourceId(1)));
@@ -1137,7 +1174,7 @@ mod tests {
         assert!(!confirm_pointer.sheet_actions[0].focused);
         assert!(!confirm_pointer.sheet_actions[1].focused);
 
-        // 3. Finding 2 disproof: Real sequential dismiss (Back) followed by reopen (Delete)
+        // A sequential dismiss (Back) followed by reopen (Delete)
         //    advances `version` across the intermediate Actions layer, rejecting stale Confirm.
         let stale_confirm_delete = confirm_v1.sheet_actions[1].action;
         store.key(iptv_nav::Action::Back);
@@ -1200,54 +1237,15 @@ mod tests {
     fn covered_overlay_and_inline_editor_suppress_focus_painting_and_retire_stale_stamps() {
         let rt = Runtime::default();
         let _entered = rt.enter();
-        let state = Rc::new(FakePlaylistsState::default());
-        state
-            .playlists
-            .borrow_mut()
-            .push(sample_playlist(1, "Alpha"));
-        let touches = Rc::new(Cell::new(0usize));
-        let touches_hook = Rc::clone(&touches);
-        let state_for_root = Rc::clone(&state);
-        let covered = signal(false);
-
-        let (owner, (store, input)) = create_root(move || {
-            let store = PlaylistsStore::new(
-                FakePlaylistsPort {
-                    state: state_for_root,
-                },
-                ReadyTasks,
-                NoKeyboard,
-                PlaylistsHooks {
-                    request_settings_access: Rc::new(|done| done()),
-                    settings_guarded: Rc::new(|done| done()),
-                    picks_files: Rc::new(|| true),
-                    wizard_is_open: Rc::new(|| false),
-                    open_add_wizard: Rc::new(|| {}),
-                    open_custom_groups: Rc::new(|_| {}),
-                    open_epg_sources: Rc::new(|_| {}),
-                    open_organization: Rc::new(|_| {}),
-                    open_playlist_order: Rc::new(|_| {}),
-                    return_to_browse: Rc::new(|| {}),
-                },
-            );
-            let input = signal(crate::Input::Keys);
-            let kit = Kit::new(
-                ThemeFacts::new(signal(crate::theme::Theme::default())),
-                InputFacts::new(input),
-            );
-            let _frame = bind(
-                0,
-                Model::mount(store, kit, move || covered.get()),
-                TouchHook::new(move || touches_hook.set(touches_hook.get() + 1)),
-            );
-            (store, input)
-        });
-        store.sync_library(LibrarySync {
-            shown: Some(SourceId(1)),
-            all: false,
-            activity: BTreeMap::new(),
-        });
-        store.open();
+        let (
+            owner,
+            FocusFixture {
+                store,
+                covered,
+                touches,
+                ..
+            },
+        ) = open_for_focus(vec![sample_playlist(1, "Alpha")]);
 
         // 1. Layer::List: focus is painted when uncovered under Keys, cleared when covered,
         //    and restored with a new version on uncover.
@@ -1371,7 +1369,6 @@ mod tests {
         );
         covered.set(false);
         assert!(current_frame(0).sheet_actions[0].focused);
-        let _ = input;
 
         owner.dispose();
     }
