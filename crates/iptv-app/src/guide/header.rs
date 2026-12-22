@@ -486,7 +486,7 @@ pub(crate) fn header(store: GuideStore, kit: Kit, touch: TouchHook) -> impl Into
 #[cfg(feature = "mixed-screens")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn mixed_header(
-    render: Option<Renderer<model::pilot::GuideSurface>>,
+    render: Prop<Option<Renderer<model::pilot::GuideSurface>>>,
     bind: impl FnOnce(model::Model) -> Memo<model::pilot::GuideHeaderFrame>,
     ruler: model::RulerBinding,
     hidden: impl Fn() -> bool + Copy + 'static,
@@ -522,23 +522,25 @@ pub(crate) fn mixed_header(
             })
         })
     });
-    let render = render.map(stored);
     let header = header_shell(store, kit, touch, size, move || {
-        if let Some(render) = render {
-            dynamic(move || {
-                let surface = lease.get()?;
-                Some(render.with(|render| {
-                    render
-                        .render(surface.key(), surface)
-                        .flex_1()
-                        .min_h(px(0.0))
-                        .overflow_hidden()
-                }))
-            })
-            .into_element()
-        } else {
-            details(store, kit, touch, program, settled, size).into_element()
-        }
+        when(
+            move || render.get().is_some(),
+            move || {
+                dynamic(move || {
+                    let render = render.get()?;
+                    let surface = lease.get()?;
+                    Some(
+                        render
+                            .render(surface.key(), surface)
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .overflow_hidden(),
+                    )
+                })
+            },
+        )
+        .otherwise(move || details(store, kit, touch, program, settled, size))
+        .into_element()
     });
     (header.into_element(), lease)
 }
@@ -887,5 +889,131 @@ mod description_regressions {
             super::channel_labels(&collapsed, 9, None),
             (String::new(), String::new())
         );
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn mixed_header_reacts_to_runtime_renderer_replacement_and_native_fallback() {
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts, TouchHook};
+        use crate::stores::guide::{GuideHooks, GuideStore};
+        use crate::test_support::headless::Headless;
+        use iptv_presentation::lists::ChannelList;
+        use nsh_core::prelude::*;
+
+        #[component]
+        fn HeaderSwapFixture() -> impl IntoElement {
+            let now = 1_800_000_000;
+            let schedule = Rc::new(EpgSchedule::new(
+                vec![(
+                    "News".into(),
+                    vec![GuideChannel {
+                        key: ChannelKey::new("ch-1"),
+                        name: "Synthetic Channel One".into(),
+                        number: 1,
+                        catchup_days: 0,
+                    }],
+                )],
+                iptv_epg::GuideStore::new(),
+                now,
+            ));
+            let list = Rc::new(ChannelList::new(0, vec![0]));
+            let schedule_for_view = Rc::clone(&schedule);
+            let list_for_view = Rc::clone(&list);
+            let store = GuideStore::new(
+                list,
+                GuideHooks {
+                    catalog: Rc::new(move || Rc::clone(&schedule) as Rc<dyn Schedule>),
+                    list_view: Rc::new(move || {
+                        iptv_presentation::lists::ListView::new(
+                            Rc::clone(&schedule_for_view) as Rc<dyn Schedule>,
+                            Rc::clone(&list_for_view),
+                        )
+                    }),
+                    ..GuideHooks::default()
+                },
+            );
+            let kit = Kit::new(
+                ThemeFacts::new(signal(crate::theme::Theme::default())),
+                InputFacts::new(signal(crate::Input::Pointer)),
+            );
+            let touch = TouchHook::new(|| {});
+            let r1 = Renderer::new(|s: &super::model::pilot::GuideSurface| {
+                view()
+                    .test_id("tsx-guide-header-v1")
+                    .child(text(format!("v1:surface:{}", s.surface)))
+            });
+            let r2 = Renderer::new(|s: &super::model::pilot::GuideSurface| {
+                view()
+                    .test_id("tsx-guide-header-v2")
+                    .child(text(format!("v2:surface:{}", s.surface)))
+            });
+            let active = signal(0u8);
+            let r1_for_prop = r1.clone();
+            let r2_for_prop = r2.clone();
+            let prop = Prop::bind(move || match active.get() {
+                0 => Some(r1_for_prop.clone()),
+                1 => Some(r2_for_prop.clone()),
+                _ => None,
+            });
+            let (header_el, _lease) = super::mixed_header(
+                prop,
+                move |m| crate::mixed::bind_guide_header(1, m, touch),
+                super::model::RulerBinding::new(),
+                || false,
+                || false,
+                store,
+                kit,
+                touch,
+            );
+            view()
+                .w(px(1280.0))
+                .h(px(400.0))
+                .flex_col()
+                .child(
+                    view()
+                        .flex_row()
+                        .child(
+                            text("swap-v2")
+                                .test_id("swap-v2")
+                                .on_press(move || active.set(1)),
+                        )
+                        .child(
+                            text("swap-native")
+                                .test_id("swap-native")
+                                .on_press(move || active.set(2)),
+                        )
+                        .child(
+                            text("swap-v1")
+                                .test_id("swap-v1")
+                                .on_press(move || active.set(0)),
+                        ),
+                )
+                .child(header_el)
+        }
+
+        let config =
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<HeaderSwapFixture>());
+        let mut app = Headless::start_controlled(config).unwrap();
+
+        // 1. Initial mounted renderer v1.
+        app.wait_for("id:tsx-guide-header-v1 >> text:v1:surface:1")
+            .unwrap();
+        assert!(!app.screen().matches("id:tsx-guide-header-v2").unwrap());
+
+        // 2. Runtime replacement Some(r1) -> Some(r2) updates immediately.
+        app.press("id:swap-v2").unwrap();
+        app.wait_for("id:tsx-guide-header-v2 >> text:v2:surface:1")
+            .unwrap();
+        assert!(!app.screen().matches("id:tsx-guide-header-v1").unwrap());
+
+        // 3. Runtime removal Some(r2) -> None falls back to native details immediately.
+        app.press("id:swap-native").unwrap();
+        app.wait_for("text:Synthetic Channel One").unwrap();
+        assert!(!app.screen().matches("id:tsx-guide-header-v2").unwrap());
+
+        // 4. Runtime re-mount None -> Some(r1) restores renderer v1.
+        app.press("id:swap-v1").unwrap();
+        app.wait_for("id:tsx-guide-header-v1 >> text:v1:surface:1")
+            .unwrap();
     }
 }

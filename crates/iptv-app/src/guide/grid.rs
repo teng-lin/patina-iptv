@@ -79,9 +79,9 @@ pub(crate) fn guide(
         touch,
         rows,
         #[cfg(feature = "mixed-screens")]
-        false,
+        computed(|| false),
         #[cfg(feature = "mixed-screens")]
-        false,
+        computed(|| false),
         #[cfg(feature = "mixed-screens")]
         None,
         #[cfg(feature = "mixed-screens")]
@@ -92,8 +92,8 @@ pub(crate) fn guide(
 #[cfg(feature = "mixed-screens")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn mixed_guide(
-    tsx_ruler_label: bool,
-    tsx_empty_state: bool,
+    tsx_ruler_label: Memo<bool>,
+    tsx_empty_state: Memo<bool>,
     ruler_binding: Option<crate::guide::header::model::RulerBinding>,
     missing_banner: Option<missing_favorites::BannerHost>,
     store: GuideStore,
@@ -119,8 +119,8 @@ fn guide_inner(
     kit: Kit,
     touch: TouchHook,
     rows: ElementRef,
-    #[cfg(feature = "mixed-screens")] tsx_ruler_label: bool,
-    #[cfg(feature = "mixed-screens")] tsx_empty_state: bool,
+    #[cfg(feature = "mixed-screens")] tsx_ruler_label: Memo<bool>,
+    #[cfg(feature = "mixed-screens")] tsx_empty_state: Memo<bool>,
     #[cfg(feature = "mixed-screens")] ruler_binding: Option<
         crate::guide::header::model::RulerBinding,
     >,
@@ -325,13 +325,15 @@ fn guide_inner(
         ))
         .child({
             #[cfg(feature = "mixed-screens")]
-            if tsx_empty_state {
-                view().into_element()
-            } else {
-                empty_state(store, kit, touch, size).into_element()
+            {
+                when(move || tsx_empty_state.get(), view)
+                    .otherwise(move || empty_state(store, kit, touch, size))
+                    .into_element()
             }
             #[cfg(not(feature = "mixed-screens"))]
-            empty_state(store, kit, touch, size).into_element()
+            {
+                empty_state(store, kit, touch, size).into_element()
+            }
         })
         .child(hint_card(store, kit));
     // Favorites missing from their playlists' latest updates: a line above

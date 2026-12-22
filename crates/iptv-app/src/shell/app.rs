@@ -1971,9 +1971,13 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                     #[cfg(feature = "mixed-screens")]
                     {
                         let (ruler, empty, lease) = guide_chrome
-                            .map_or((None, None, None), |(r, e, lease)| (r, e, Some(lease)));
-                        let has_ruler = ruler.is_some();
-                        let has_empty = empty.is_some();
+                            .map_or((None, None, None), |(r, e, lease)| {
+                                (Some(r), Some(e), Some(lease))
+                            });
+                        let has_ruler =
+                            computed(move || ruler.is_some_and(|prop| prop.get().is_some()));
+                        let has_empty =
+                            computed(move || empty.is_some_and(|prop| prop.get().is_some()));
                         let missing_banner = guide_surface.and_then(|surface| {
                             crate::mixed::missing_favorites_renderer().map(|renderer| {
                                 grid::missing_favorites::BannerHost {
@@ -2007,71 +2011,83 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                             }
                         };
                         let grid_host = crate::mixed::guide(primary_surface, render);
-                        if has_ruler || has_empty {
+                        if let Some((ruler, empty, lease)) =
+                            ruler.zip(empty).zip(lease).map(|((r, e), l)| (r, e, l))
+                        {
                             view()
                                 .flex_1()
                                 .child(grid_host)
-                                .children(ruler.zip(lease).map(|(render, lease)| {
-                                    view()
-                                        .test_id("guide-ruler-layer")
-                                        .absolute()
-                                        .top(px(0.0))
-                                        .left(px(0.0))
-                                        .w(move || px(grid::channel_width()))
-                                        .h(move || {
-                                            px(size.whole(crate::kit::guide_appearance::RULER_H))
-                                        })
-                                        .accessibility_elements_hidden(move || {
-                                            (guide_store.hooks().guide_order_open)()
-                                        })
-                                        .pointer_events(move || {
-                                            (guide_store.hooks().guide_chrome_pointer_events)()
-                                        })
-                                        .flex_row()
-                                        .items_center()
-                                        .px(move || size.px(16.0))
-                                        .child(dynamic(move || {
-                                            let surface = lease.get()?;
-                                            Some(
-                                                render
-                                                    .render(surface.key(), surface)
-                                                    .flex_1()
-                                                    .h_full()
-                                                    .min_w(px(0.0)),
-                                            )
-                                        }))
-                                }))
-                                .children(empty.zip(lease).map(|(render, lease)| {
-                                    view()
-                                        .test_id("guide-empty-layer")
-                                        .absolute()
-                                        .top(move || {
-                                            px(size.whole(crate::kit::guide_appearance::RULER_H)
-                                                + crate::kit::guide_appearance::SEPARATOR_H)
-                                        })
-                                        .bottom(px(0.0))
-                                        .left(px(0.0))
-                                        .right(px(0.0))
-                                        .accessibility_elements_hidden(move || {
-                                            (guide_store.hooks().guide_order_open)()
-                                        })
-                                        .pointer_events(PointerEvents::BoxNone)
-                                        .child(dynamic(move || {
-                                            if guide_store.list_len() != 0
-                                                || guide_store.facts().game_guide.is_some()
-                                            {
-                                                return None;
-                                            }
-                                            let surface = lease.get()?;
-                                            Some(
-                                                render
-                                                    .render(surface.key(), surface)
-                                                    .absolute()
-                                                    .inset_0()
-                                                    .pointer_events(PointerEvents::BoxNone),
-                                            )
-                                        }))
-                                }))
+                                .child(when(
+                                    move || ruler.get().is_some(),
+                                    move || {
+                                        view()
+                                            .test_id("guide-ruler-layer")
+                                            .absolute()
+                                            .top(px(0.0))
+                                            .left(px(0.0))
+                                            .w(move || px(grid::channel_width()))
+                                            .h(move || {
+                                                px(size
+                                                    .whole(crate::kit::guide_appearance::RULER_H))
+                                            })
+                                            .accessibility_elements_hidden(move || {
+                                                (guide_store.hooks().guide_order_open)()
+                                            })
+                                            .pointer_events(move || {
+                                                (guide_store.hooks().guide_chrome_pointer_events)()
+                                            })
+                                            .flex_row()
+                                            .items_center()
+                                            .px(move || size.px(16.0))
+                                            .child(dynamic(move || {
+                                                let render = ruler.get()?;
+                                                let surface = lease.get()?;
+                                                Some(
+                                                    render
+                                                        .render(surface.key(), surface)
+                                                        .flex_1()
+                                                        .h_full()
+                                                        .min_w(px(0.0)),
+                                                )
+                                            }))
+                                    },
+                                ))
+                                .child(when(
+                                    move || empty.get().is_some(),
+                                    move || {
+                                        view()
+                                            .test_id("guide-empty-layer")
+                                            .absolute()
+                                            .top(move || {
+                                                px(size
+                                                    .whole(crate::kit::guide_appearance::RULER_H)
+                                                    + crate::kit::guide_appearance::SEPARATOR_H)
+                                            })
+                                            .bottom(px(0.0))
+                                            .left(px(0.0))
+                                            .right(px(0.0))
+                                            .accessibility_elements_hidden(move || {
+                                                (guide_store.hooks().guide_order_open)()
+                                            })
+                                            .pointer_events(PointerEvents::BoxNone)
+                                            .child(dynamic(move || {
+                                                if guide_store.list_len() != 0
+                                                    || guide_store.facts().game_guide.is_some()
+                                                {
+                                                    return None;
+                                                }
+                                                let render = empty.get()?;
+                                                let surface = lease.get()?;
+                                                Some(
+                                                    render
+                                                        .render(surface.key(), surface)
+                                                        .absolute()
+                                                        .inset_0()
+                                                        .pointer_events(PointerEvents::BoxNone),
+                                                )
+                                            }))
+                                    },
+                                ))
                                 .into_element()
                         } else {
                             grid_host
