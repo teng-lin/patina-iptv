@@ -1,6 +1,6 @@
 # Screens package defaults and rollback
 
-Linux, Windows, Android and iOS packages select the embedded Screens renderer by default. The selection
+Linux, macOS, Windows, Android and iOS packages select the embedded Screens renderer by default. The selection
 happens at build time. Plain Linux `cargo run` still starts the native app.
 An embedded default does not certify a release or permit deletion of fallback code.
 The rollout checker reports `hold-release` for an embedded target with missing
@@ -60,7 +60,7 @@ If a staged release switch on any platform shows a regression (input, IME, acces
    git revert --no-edit <switch-commit-sha>
    ```
 2. **Verify build wiring returns to `AppSource::Rust`**:
-   - Desktop (`linux` / `macos` / `windows`): ensure release packaging (`tools/package-macos.sh`, `tools/package-windows.ps1`, `.github/workflows/release.yml`, `.github/workflows/unsigned-candidate.yml`) builds **without** `--features mixed-ui` and **without** `PATINA_COMPILED_UI`.
+   - Desktop: set `PATINA_LINUX_RENDERER=rust`, `PATINA_MACOS_RENDERER=rust` or `PATINA_WINDOWS_RENDERER=rust` on the matching host for packaging and verification.
    - Android (`android`): set `PATINA_ANDROID_RENDERER=rust` for host sync, notices and Gradle. Rebuild every ABI with the same selection and verify native startup.
    - iOS (`ios`): set `PATINA_IOS_RENDERER=rust` before preparing the unsigned app and use the same selection for verification.
 3. **Verify inventory and native renderer integrity**:

@@ -96,23 +96,30 @@
         "tools/ci/package-macos.sh",
         "tools/bundle-macos.py",
         ".github/workflows/package-check.yml",
-        ".github/workflows/release.yml"
+        ".github/workflows/release.yml",
+        "tools/ci/macos-release-host.py"
       ],
       "marker_checks": [
         {
           "path": "crates/iptv-app/src/main.rs",
           "substring": "#[cfg(target_os = \"macos\")]"
+        },
+        {
+          "path": "tools/package-macos.sh",
+          "substring": "PATINA_MACOS_RENDERER-mixed-screens"
         }
       ],
-      "settings_renderer": "rust-native",
-      "compile_status": "rust-native",
-      "artifact_status": "rust-native",
-      "runtime_status": "rust-native",
+      "settings_renderer": "tsx-embedded",
+      "compile_status": "tsx-verified",
+      "artifact_status": "tsx-unverified",
+      "runtime_status": "tsx-unverified",
       "retirement_ready": false,
-      "evidence_paths": [],
+      "evidence_paths": [
+        "tools/ci/test-macos-release-host.py"
+      ],
       "blocking_evidence": [
-        "tools/package-macos.sh and release workflows build standard Rust App without mixed-ui/PATINA_COMPILED_UI",
-        "No macOS embedded TSX app bundle or notarized artifact verification"
+        "Ad hoc staging does not qualify a Developer ID signed and notarized app.",
+        "Installed startup, update and rollback verification remain outstanding."
       ]
     },
     {
