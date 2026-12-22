@@ -161,6 +161,10 @@ const WHITE: u32 = 0xFFFFFF;
 /// A button's fill at rest.
 const BUTTON_ALPHA: u8 = RESTING_ALPHA * 2;
 
+pub(crate) fn button_resting_fill() -> Rgba {
+    tint(WHITE, BUTTON_ALPHA)
+}
+
 /// Secondary text's color (descriptions, hints, headings).
 pub fn secondary() -> Rgba {
     Mark::Plain.secondary()
@@ -245,7 +249,7 @@ pub(crate) fn button_kit(
         .rounded(px(RADIUS))
         .bg(move || match mark() {
             Mark::Focused => Mark::Focused.bg(),
-            _ => tint(WHITE, BUTTON_ALPHA),
+            _ => button_resting_fill(),
         })
         .on_press(move || {
             touch.notify();
