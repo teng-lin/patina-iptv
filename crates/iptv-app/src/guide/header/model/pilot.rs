@@ -87,12 +87,6 @@ impl Model {
 
     pub(crate) fn project(self) -> Projection {
         if !self.visible() {
-            self.program_target.with(|state| {
-                if state.0.is_some() {
-                    state.0 = None;
-                    state.1 = state.1.wrapping_add(1);
-                }
-            });
             return Projection::default();
         }
         let store = self.store;
