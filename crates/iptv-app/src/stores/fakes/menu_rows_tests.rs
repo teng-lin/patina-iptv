@@ -508,17 +508,6 @@ fn menu_store(port: RecordedMenuPort, hooks: MenuHooks) -> MenuStore {
     )
 }
 
-fn run_fixture<C: Component>(ready_selector: &str)
-where
-    C::Props: Default,
-{
-    let root = Root::of::<C>();
-    let mut app =
-        crate::test_support::headless::Headless::start(nsh_engine::EngineConfig::new(root))
-            .unwrap();
-    app.wait_for(ready_selector).unwrap();
-}
-
 fn run_controlled_fixture<C: Component>(ready_selector: &str)
 where
     C::Props: Default,
@@ -1824,7 +1813,7 @@ fn DesktopPopupFixture(props: DesktopPopupProps) -> impl IntoElement {
 
 #[test]
 fn menu_store_recorded_rows_match_baseline_table() {
-    run_fixture::<TableFixture>("text:Table recorded");
+    run_controlled_fixture::<TableFixture>("text:Table recorded");
 
     let recorded = std::mem::take(&mut *TABLE_RESULTS.lock().unwrap());
     assert_eq!(recorded.len(), 29);
@@ -1835,7 +1824,7 @@ fn menu_store_recorded_rows_match_baseline_table() {
 
 #[test]
 fn menu_store_description_view_matches_baseline() {
-    run_fixture::<DescriptionFixture>("text:Description recorded");
+    run_controlled_fixture::<DescriptionFixture>("text:Description recorded");
 
     let (main_view, sec_view) = DESC_RESULTS.lock().unwrap().take().unwrap();
     let expected = DescriptionSnapshot {
@@ -1905,7 +1894,7 @@ fn program_menu_remembers_its_airing_once_before_opening_details() {
 
 #[test]
 fn recordings_and_favorites_activations_pin_hooks_args_order_and_close() {
-    run_fixture::<ActivationFixture>("text:Activations recorded");
+    run_controlled_fixture::<ActivationFixture>("text:Activations recorded");
 
     let actual = std::mem::take(&mut *ACTIVATION_RESULTS.lock().unwrap());
     let expected = vec![
@@ -2352,7 +2341,7 @@ fn LateMenuReplyFixture() -> impl IntoElement {
 
 #[test]
 fn guide_menu_targets_and_focus_survive_only_a_compatible_catalog_reply() {
-    run_fixture::<LateMenuReplyFixture>("text:Late menu replies checked");
+    run_controlled_fixture::<LateMenuReplyFixture>("text:Late menu replies checked");
 }
 
 struct RecordedNotices(Rc<RefCell<Vec<StoreNotice>>>);
