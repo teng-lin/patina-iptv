@@ -64,32 +64,41 @@ pub(crate) struct Projection {
     pub(crate) frame: Frame,
     actions: Vec<Action>,
     editor_conflict_revision: u64,
+    pub(crate) interactive: bool,
 }
 
 impl Projection {
     pub(crate) fn resolve(&self, index: u32, input: String) -> Option<impl FnOnce(Model) + use<>> {
+        if !self.interactive {
+            return None;
+        }
         let action = self.actions.get(index.checked_sub(1)? as usize)?.clone();
-        Some(move |model: Model| match action {
-            Action::Editor(Edit::CommitText) => {
-                model.apply(Action::Editor(Edit::SetText(input)));
-                model.apply(Action::Editor(Edit::Commit));
+        Some(move |model: Model| {
+            if model.is_covered_untracked() {
+                return;
             }
-            Action::Editor(Edit::VpnLink) => {
-                if model.store.is_open_untracked() {
-                    model
-                        .store
-                        .editor_action(EditorAction::Vpn(VpnAction::SetLinkText(input)));
-                    model
-                        .store
-                        .editor_action(EditorAction::Vpn(VpnAction::SubmitLink));
+            match action {
+                Action::Editor(Edit::CommitText) => {
+                    model.apply(Action::Editor(Edit::SetText(input)));
+                    model.apply(Action::Editor(Edit::Commit));
                 }
-            }
-            Action::Editor(Edit::VpnBlocked(blocked)) => {
-                if !model.store.is_open_untracked() && model.store.vpn_overlay().1.is_some() {
-                    Edit::VpnBlocked(blocked).apply(model.store);
+                Action::Editor(Edit::VpnLink) => {
+                    if model.store.is_open_untracked() {
+                        model
+                            .store
+                            .editor_action(EditorAction::Vpn(VpnAction::SetLinkText(input)));
+                        model
+                            .store
+                            .editor_action(EditorAction::Vpn(VpnAction::SubmitLink));
+                    }
                 }
+                Action::Editor(Edit::VpnBlocked(blocked)) => {
+                    if !model.store.is_open_untracked() && model.store.vpn_overlay().1.is_some() {
+                        Edit::VpnBlocked(blocked).apply(model.store);
+                    }
+                }
+                other => model.apply(other),
             }
-            other => model.apply(other),
         })
     }
 }
@@ -192,11 +201,25 @@ impl Model {
         self
     }
 
+    pub(crate) fn with_cover(mut self, covered: impl Fn() -> bool + 'static) -> Self {
+        self.covered = Some(computed(covered));
+        self
+    }
+
+    fn is_covered(self) -> bool {
+        self.covered.is_some_and(|covered| covered.get())
+    }
+
+    fn is_covered_untracked(self) -> bool {
+        self.covered.is_some_and(|covered| covered.get_untracked())
+    }
+
     pub(crate) fn visible(self) -> bool {
         supports_mixed(self.store)
     }
     pub(crate) fn project(self) -> Projection {
         let store = self.store;
+        let interactive = !self.is_covered();
         let (_, blocked, vpn_editor) = store.vpn_overlay();
         let mut actions = Vec::new();
         let mut register = |action| {
@@ -258,6 +281,7 @@ impl Model {
             return Projection {
                 frame: f,
                 actions,
+                interactive,
                 ..Projection::default()
             };
         }
@@ -286,6 +310,7 @@ impl Model {
                     return Projection {
                         frame: f,
                         actions,
+                        interactive,
                         ..Projection::default()
                     };
                 }
@@ -349,6 +374,7 @@ impl Model {
                     return Projection {
                         frame: f,
                         actions,
+                        interactive,
                         ..Projection::default()
                     };
                 }
@@ -491,6 +517,7 @@ impl Model {
             frame: f,
             actions,
             editor_conflict_revision,
+            interactive,
         }
     }
 }
@@ -903,6 +930,57 @@ mod tests {
                     .stored("general.udp_proxy", &iptv_settings::Target::Global),
                 Some(&iptv_settings::Value::text("127.0.0.1:8080"))
             );
+        });
+    }
+
+    #[test]
+    fn covered_vpn_blocked_banner_retains_frame_and_fences_actions() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (_owner, ()) = nsh_core::element::create_root(|| {
+            let rig = Rig::new(VpnState::Blocked, false);
+            rig.script(|cmd| match cmd {
+                VpnCommand::Retry => Some(("Retry".into(), VpnReply::Done)),
+                _ => None,
+            });
+            let covered = signal(false);
+            let model = rig.model.with_cover(move || covered.get());
+
+            let before = model.project();
+            assert_eq!(before.frame.form, "vpn-blocked");
+            assert!(before.interactive);
+            let retry_action = before
+                .frame
+                .options
+                .iter()
+                .find(|o| o.id == "vpn-blocked-retry")
+                .expect("retry option")
+                .action;
+
+            // Covering (e.g. Parental/QuitConfirm/Leave) retains vpn-blocked frame
+            // while fencing both while-covered projections and batched pre-cover resolve.
+            covered.set(true);
+            let while_covered = model.project();
+            assert_eq!(while_covered.frame.form, "vpn-blocked");
+            assert_eq!(
+                while_covered.frame.options.len(),
+                before.frame.options.len()
+            );
+            assert!(!while_covered.interactive);
+            assert!(while_covered.resolve(retry_action, String::new()).is_none());
+            // Even a pre-cover projection closure checks is_covered_untracked().
+            before.resolve(retry_action, String::new()).unwrap()(model);
+            assert!(
+                rig.sent.get().is_empty(),
+                "covered vpn-blocked must not dispatch Retry"
+            );
+
+            // Uncovering restores interactivity for fresh projections.
+            covered.set(false);
+            let after = model.project();
+            assert!(after.interactive);
+            after.resolve(retry_action, String::new()).unwrap()(model);
+            assert_eq!(rig.sent.get(), vec!["Retry"]);
         });
     }
 }

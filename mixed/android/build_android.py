@@ -13,10 +13,10 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
-    EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS,
-    LIBRARY_RENDERER_PROP, MOBILE_SLOT_BRIDGE_DEPS, LIBRARY_VIEW_SLOTS, MOBILE_VIEW_SLOTS,
-    DESKTOP_NAVIGATION_MARKERS, MOBILE_MARKERS, MOBILE_SLOTS, NAVIGATION_FRAME_CALLS,
-    slot_bundle_problems,
+    DESKTOP_NAVIGATION_MARKERS, EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, EDITOR_RENDERER_PROPS,
+    LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS, LIBRARY_RENDERER_PROP, LIBRARY_VIEW_SLOTS,
+    MOBILE_MARKERS, MOBILE_SLOT_BRIDGE_DEPS, MOBILE_SLOTS, MOBILE_VIEW_SLOTS,
+    NAVIGATION_FRAME_CALLS, slot_bundle_problems,
 )
 
 ANDROID_DIR = ROOT / "mixed/android"
@@ -130,6 +130,12 @@ def check_app_entry(
             "searchHistory=",
             "searchResults=",
             "guideInspect=", "GuideInspectPilot.frame(",
+            "settings=",
+            "recordings=",
+            "RecordingsPilot.frame(",
+            "PickerChrome.guideFrame(", "PickerChrome.channelFrame(",
+            "guideAssignTitle=", "guideAssignActions=",
+            "channelPickerTitle=", "channelPickerActions=",
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
         required_tokens = (
@@ -139,14 +145,16 @@ def check_app_entry(
             "./Recordings",
             "./Sports",
             "SettingsBridge.frame(0)",
-            "RecordingsPilot.frame(0)",
+            "recordingsChrome",
             "sportsFrame(0)",
             "SearchPilot.send",
             "searchChromeRenderers",
+            "pickerChromeRenderers",
             "MixedRoot",
             "tsx-settings",
             "tsx-sports",
-            "tsx-recordings",
+            "renderSettings=",
+            "renderRecordings=",
             "renderSearchTitle=",
             "renderSearchControls=",
             "renderSearchHint=",
@@ -157,6 +165,7 @@ def check_app_entry(
             *EDITOR_FRAME_CALLS,
             *NAVIGATION_FRAME_CALLS,
             *(f"{slot}=" for slot in MOBILE_VIEW_SLOTS),
+            *(f"{prop}=" for prop in EDITOR_RENDERER_PROPS),
         )
         label = "Android screens entry"
         checked_source = combined
@@ -170,7 +179,13 @@ def check_app_entry(
             "guide=",
             "channels=",
             "sports=",
+            "settings=",
             "recordings=",
+            "renderRecordings=",
+            "recordingsChrome",
+            "RecordingsPilot.frame(",
+            "guideInspect=",
+            "GuideInspectPilot.frame(",
             "searchTitle=",
             "searchControls=",
             "searchHint=",
@@ -193,6 +208,7 @@ def check_app_entry(
             "../TextEditor",
             "SettingsBridge.frame(0)",
             "MixedRoot",
+            "renderSettings=",
             "tsx-settings",
         )
         label = "Android Settings-only entry"
@@ -237,12 +253,15 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "tsx-search-title",
             "tsx-search-results",
             "tsx-search-status",
+            "renderSettings",
+            "renderRecordings",
+            "renderGuideInspect",
             "renderSearchTitle",
             "renderSearchControls",
             "renderSearchHint",
             "renderSearchHistory",
             "renderSearchResults",
-            "renderGuideInspect",
+            *EDITOR_RENDERER_PROPS,
         )
         forbidden_tokens = (
             "nsh/desktop",
@@ -254,14 +273,24 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
     else:
-        required_tokens = ("patina/desktop", "SettingsBridge", "MixedRoot", "tsx-settings")
+        required_tokens = (
+            "patina/desktop",
+            "SettingsBridge",
+            "MixedRoot",
+            "renderSettings",
+            "tsx-settings",
+        )
         forbidden_tokens = (
             "nsh/desktop",
             "peerSettings",
+            "peerRecordings",
             "peerSearch",
+            "RecordingsPilot",
+            "renderRecordings",
+            "renderGuideInspect",
             "SearchPilot",
             "renderSearchTitle",
-            "renderGuideInspect",
+            *EDITOR_RENDERER_PROPS,
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
     for required in required_tokens:

@@ -13,6 +13,8 @@ pub(crate) struct Model {
     store: SettingsStore,
     #[cfg(feature = "mixed-ui")]
     kit: Option<crate::kit::facts::Kit>,
+    #[cfg(feature = "mixed-ui")]
+    covered: Option<Memo<bool>>,
     pub(super) rows: Memo<Vec<SettingsRowView>>,
     pub(super) pages: Memo<(Vec<SettingsPageView>, Option<usize>, bool)>,
 }
@@ -38,6 +40,8 @@ impl Model {
             store,
             #[cfg(feature = "mixed-ui")]
             kit: None,
+            #[cfg(feature = "mixed-ui")]
+            covered: None,
             rows: computed(move || store.rows_view()),
             pages: computed(move || store.pages_view()),
         }

@@ -9,9 +9,9 @@ import { Rail, railFrame } from "./Rail";
 import { guideInspectChrome } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
-import { pickerChrome } from "./PickerChrome";
+import { pickerChromeRenderers } from "./PickerChrome";
 import { PlaylistsHeader, PlaylistsModal } from "./Playlists";
-import { Recordings } from "./Recordings";
+import { recordingsChrome } from "./Recordings";
 import { RemoteEditor } from "./RemoteEditor";
 import { Sports, sportsFrame } from "./Sports";
 import { Wizard } from "./Wizard";
@@ -22,14 +22,14 @@ import { SettingsBridge, Settings, Pages } from "./Settings";
 
 const {
   BackupPilot, GuideRepairPilot, GuideSourcesPilot, MenuPilot,
-  MixedRoot, PickerChrome, PlaylistsPilot, RecordingsPilot, RemoteEditorPilot, SearchPilot, WizardPilot,
+  MixedRoot, PlaylistsPilot, RemoteEditorPilot, SearchPilot, WizardPilot,
 } = nativeModule<typeof import("./native")>("patina/desktop");
 
 export async function mountMobileScreens() {
   const [
     backup, guideRepair, guideSources, playlists, wizard,
-    sportsMain, mainRecordings, mainSettings,
-    guideAssign, channelPicker, customGroups, remoteEditor,
+    sportsMain, mainSettings,
+    customGroups, remoteEditor,
     rail, menu, playlistMenu,
   ] = await Promise.all([
     BackupPilot.frame(0),
@@ -38,10 +38,7 @@ export async function mountMobileScreens() {
     PlaylistsPilot.frame(0),
     WizardPilot.frame(0),
     sportsFrame(0),
-    RecordingsPilot.frame(0),
     SettingsBridge.frame(0),
-    PickerChrome.guideFrame(0),
-    PickerChrome.channelFrame(0),
     customGroupsFrame(),
     RemoteEditorPilot.frame(),
     railFrame(0),
@@ -55,8 +52,8 @@ export async function mountMobileScreens() {
   const sendRemote = (command: RemoteEditorCommand) => RemoteEditorPilot.send(command);
   mount(() => {
     const search = searchChromeRenderers(sendSearch);
-    const guide = pickerChrome(guideAssign, true);
-    const channel = pickerChrome(channelPicker, false);
+    const guide = pickerChromeRenderers(true);
+    const channel = pickerChromeRenderers(false);
     return (
       <MixedRoot
         rail={<View style={{ flex: 1 }}>{() => Rail(rail())}</View>}
@@ -96,10 +93,10 @@ export async function mountMobileScreens() {
             {() => Wizard(wizard())}
           </View>
         }
-        guideAssignTitle={guide.title}
-        guideAssignActions={guide.actions}
-        channelPickerTitle={channel.title}
-        channelPickerActions={channel.actions}
+        renderGuideAssignTitle={guide.title}
+        renderGuideAssignActions={guide.actions}
+        renderChannelPickerTitle={channel.title}
+        renderChannelPickerActions={channel.actions}
         customGroups={<View>{() => CustomGroups(customGroups())}</View>}
         remoteEditor={<View style={{ flex: 1 }}>{() => RemoteEditor(remoteEditor(), sendRemote)}</View>}
         renderSearchTitle={search.title}
@@ -112,15 +109,13 @@ export async function mountMobileScreens() {
             {() => Sports(sportsMain())}
           </View>
         }
-        recordings={
-          <View testID="tsx-recordings">
-            {() => Recordings(mainRecordings())}
-          </View>
-        }
-        settings={
-          <View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>
-            {editorFor(mainSettings, SettingsBridge, Settings, Pages)}
-          </View>
+        renderRecordings={recordingsChrome}
+        renderSettings={({ surface }) =>
+          surface === 0 ? (
+            <View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>
+              {editorFor(mainSettings, SettingsBridge, Settings, Pages)}
+            </View>
+          ) : null
         }
       />
     );

@@ -118,6 +118,7 @@ def verify(repo_root: Path, matrix_path: Path) -> list[str]:
         repo_root / "crates/iptv-app/src/shell/mixed.rs"
     ).read_text(encoding="utf-8")
     app_tsx_src = (repo_root / "mixed/App.tsx").read_text(encoding="utf-8")
+    settings_tsx_src = (repo_root / "mixed/Settings.tsx").read_text(encoding="utf-8")
     multiview_src = (
         repo_root / "crates/iptv-core/src/multiview.rs"
     ).read_text(encoding="utf-8")
@@ -204,14 +205,22 @@ def verify(repo_root: Path, matrix_path: Path) -> list[str]:
             f"window_slots surfaces {[s['surface'] for s in slots]} != 0..{max_surfaces}"
         )
     for slot in slots:
+        surface = slot["surface"]
         rprop = slot["rust_prop"]
         tprop = slot["tsx_prop"]
         tid = slot["test_id"]
         if f"pub {rprop}:" not in shell_mixed_src:
-            errors.append(f"window_slot {slot['surface']}: pub {rprop} missing in shell/mixed.rs")
-        if f"{tprop}={{" not in app_tsx_src or f'testID="{tid}"' not in app_tsx_src:
+            errors.append(f"window_slot {surface}: pub {rprop} missing in shell/mixed.rs")
+        has_prop = f"{tprop}={{" in app_tsx_src
+        has_frame = f"SettingsBridge.frame({surface})" in app_tsx_src
+        has_tid = (
+            f'testID="{tid}"' in app_tsx_src
+            or f'"{tid}"' in settings_tsx_src
+            or (surface >= 2 and "`tsx-peer-${surface}`" in settings_tsx_src)
+        )
+        if not (has_prop and has_frame and has_tid):
             errors.append(
-                f"window_slot {slot['surface']}: {tprop} / testID={tid} missing in mixed/App.tsx"
+                f"window_slot {surface}: {tprop} / frame({surface}) / testID={tid} missing in mixed/App.tsx or mixed/Settings.tsx"
             )
 
     # 6. Workflows: every referenced Rust & mixed workflow must exist in tests/app and mixed/run.sh.

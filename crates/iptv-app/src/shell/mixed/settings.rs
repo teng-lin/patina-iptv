@@ -28,7 +28,9 @@ fn commit_request(surface: usize) -> u32 {
 /// Forwards hardware OK (`Action::Select`) to a mounted TSX text editor so it
 /// commits its live draft instead of letting Rust commit a stale text buffer.
 pub(crate) fn forward_text_ok(surface: usize) -> bool {
-    let owns_text = Sessions::<Model>::inspect(surface, |p| p.frame.form == "text") == Some(true);
+    let owns_text =
+        Sessions::<Model>::inspect(surface, |p| p.interactive && p.frame.form == "text")
+            == Some(true);
     if !owns_text {
         return false;
     }
@@ -63,6 +65,11 @@ impl Panel for Model {
 pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) {
     Sessions::bind(surface, model, Some(touch))
 }
+#[derive(Clone, Debug, PartialEq, Eq, JsObject)]
+pub struct SettingsSurface {
+    pub surface: u32,
+}
+
 #[derive(JsObject)]
 pub struct Command {
     pub surface: u32,
@@ -390,6 +397,134 @@ mod tests {
                 Some(&iptv_settings::Value::text("127.0.0.1:8080"))
             );
             assert_eq!(frame1.get().commit_request, 0);
+        });
+        root.dispose();
+    }
+
+    #[test]
+    fn covered_settings_retains_frame_and_fences_stale_commands_and_text_ok() {
+        let rt = nsh_core::element::Runtime::default();
+        let _guard = rt.enter();
+        let touches = Rc::new(std::cell::Cell::new(0usize));
+        let touches_for_hook = Rc::clone(&touches);
+        let (root, ()) = nsh_core::element::create_root(move || {
+            let values = signal(Arc::new(Settings::default()));
+            let port = fake_settings::FakeSettingsPort::new(values);
+            port.offered
+                .with(|o| o.push(("general.udp_proxy", Offer::Advanced)));
+            let store = SettingsStore::new(port, NoTasks, Quiet, Quiet, fake_settings::hooks());
+            let covered = signal(false);
+            store.open();
+            let model = Model::mount(store).with_cover(move || covered.get());
+            bind(
+                0,
+                model,
+                crate::kit::facts::TouchHook::new(move || {
+                    touches_for_hook.set(touches_for_hook.get() + 1);
+                }),
+            );
+            let frame0 = Sessions::<Model>::frame(0);
+
+            // Uncovered Settings accepts legitimate non-covering actions.
+            let initial = frame0.get();
+            assert_eq!(initial.form, "pages");
+            assert_ne!(initial.close, 0);
+            let adv_page = initial
+                .pages
+                .iter()
+                .find(|p| p.id == "page-advanced")
+                .expect("advanced page item");
+            command(&initial, adv_page.action, "").dispatch(InputSource::Press);
+            assert_eq!(touches.get(), 1);
+
+            let before_cover = frame0.get();
+            assert_eq!(before_cover.form, "pages");
+            let udp_row = before_cover
+                .rows
+                .iter()
+                .find(|r| r.id == "row-general.udp_proxy")
+                .expect("udp_proxy row");
+
+            // Covering Settings (e.g. Parental PIN, Playlists, Recordings) retains
+            // visual layout (form/rows/pages stay intact) while bumping version and
+            // rejecting both pre-cover and while-covered commands.
+            covered.set(true);
+            let while_covered = frame0.get();
+            assert_eq!(while_covered.form, "pages");
+            assert_eq!(while_covered.title, before_cover.title);
+            assert_eq!(while_covered.pages.len(), before_cover.pages.len());
+            assert_eq!(while_covered.rows.len(), before_cover.rows.len());
+            assert!(
+                while_covered.version > before_cover.version,
+                "covering must retire the pre-cover stamp version"
+            );
+
+            // Pre-cover stale close & row commands are rejected while covered.
+            command(&before_cover, before_cover.close, "").dispatch(InputSource::Press);
+            command(&before_cover, udp_row.action, "").dispatch(InputSource::Press);
+            // Commands captured while covered are also rejected.
+            command(&while_covered, while_covered.close, "").dispatch(InputSource::Press);
+            assert!(store.is_open());
+            assert_eq!(frame0.get().form, "pages");
+            assert_eq!(touches.get(), 1, "fenced commands must not notify touch");
+
+            // Uncovering bumps version again so pre-cover and while-covered stamps
+            // stay permanently retired, while a fresh command succeeds.
+            covered.set(false);
+            let after_cover = frame0.get();
+            assert!(
+                after_cover.version > while_covered.version,
+                "uncovering must mint a fresh version"
+            );
+            command(&before_cover, before_cover.close, "").dispatch(InputSource::Press);
+            command(&while_covered, while_covered.close, "").dispatch(InputSource::Press);
+            assert!(
+                store.is_open(),
+                "stale stamps must stay retired after uncover"
+            );
+            assert_eq!(touches.get(), 1);
+
+            // Open Settings' own non-covering text editor; forward_text_ok works
+            // uncovered, is fenced when covered, and resumes when uncovered.
+            let fresh_row = after_cover
+                .rows
+                .iter()
+                .find(|r| r.id == "row-general.udp_proxy")
+                .expect("udp_proxy row after uncover");
+            command(&after_cover, fresh_row.action, "").dispatch(InputSource::Press);
+            assert_eq!(frame0.get().form, "text");
+            assert!(forward_text_ok(0));
+
+            // Even inside a single reactive batch where cover flips before any
+            // intermediate frame read, stale submit must not commit.
+            let text_before_cover = frame0.get();
+            nsh_core::element::batch(|| {
+                covered.set(true);
+                assert!(!forward_text_ok(0));
+                command(
+                    &text_before_cover,
+                    text_before_cover.commit,
+                    "127.0.0.1:8080",
+                )
+                .dispatch(InputSource::Submit);
+            });
+            assert_eq!(
+                values
+                    .get()
+                    .stored("general.udp_proxy", &iptv_settings::Target::Global),
+                None,
+                "batched cover must fence stale text submit"
+            );
+            assert_eq!(frame0.get().form, "text");
+
+            covered.set(false);
+            assert!(forward_text_ok(0));
+            let text_after_cover = frame0.get();
+            command(&text_after_cover, text_after_cover.dismiss, "").dispatch(InputSource::Press);
+            let pages_final = frame0.get();
+            assert_eq!(pages_final.form, "pages");
+            command(&pages_final, pages_final.close, "").dispatch(InputSource::Press);
+            assert!(!store.is_open());
         });
         root.dispose();
     }

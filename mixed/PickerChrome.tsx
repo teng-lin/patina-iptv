@@ -86,14 +86,18 @@ export function PickerActions(panel: PickerChromeFrame, guide: boolean, send: Se
 
 // Each host mounts the title and actions around its original native content.
 // Rust supplies the localized labels, focus, and allowed commands.
-export function pickerChrome(frame: () => PickerChromeFrame, guide: boolean) {
+export function pickerChromeRenderers(guide: boolean) {
   const send: Send = command => guide ? PickerChrome.guideSend(command) : PickerChrome.channelSend(command);
   return {
-    title: <View testID={guide ? "tsx-guide-assign-title" : "tsx-channel-picker-title"}>
-      {() => PickerTitle(frame(), guide)}
-    </View>,
-    actions: <View testID={guide ? "tsx-guide-assign-actions" : "tsx-channel-picker-actions"}>
-      {() => PickerActions(frame(), guide, send)}
-    </View>,
+    title: (frame: PickerChromeFrame) => (
+      <View testID={guide ? "tsx-guide-assign-title" : "tsx-channel-picker-title"}>
+        {PickerTitle(frame, guide)}
+      </View>
+    ),
+    actions: (frame: PickerChromeFrame) => (
+      <View testID={guide ? "tsx-guide-assign-actions" : "tsx-channel-picker-actions"}>
+        {PickerActions(frame, guide, send)}
+      </View>
+    ),
   };
 }

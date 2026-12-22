@@ -1,14 +1,12 @@
 //! NSH transport for the Recordings mixed-pilot control bar.
 //!
-//! One slot per supported surface, one mount lease per opening. Commands are
+//! One mount lease per opening. Commands are
 //! resolved strictly against the `(surface, mount, version)` projection that
 //! emitted them.
 
 use crate::kit::facts::TouchHook;
-use crate::screens::recordings_view::model::{
-    Model,
-    pilot::{Projection, RecordingsFrame as Frame},
-};
+pub(crate) use crate::screens::recordings_view::model::pilot::RecordingsFrame as Frame;
+use crate::screens::recordings_view::model::{Model, pilot::Projection};
 use nsh_core::prelude::*;
 
 #[derive(JsObject)]
@@ -38,8 +36,9 @@ impl Panel for Model {
         }
     }
 }
-pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) {
+pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) -> Memo<Frame> {
     Sessions::bind(surface, model, Some(touch));
+    Sessions::<Model>::frame(surface as u32)
 }
 fn dispatch(command: RecordingsCommand) {
     let RecordingsCommand {
@@ -61,9 +60,6 @@ fn dispatch(command: RecordingsCommand) {
 pub struct RecordingsPilot;
 #[module]
 impl RecordingsPilot {
-    pub fn frame(surface: u32, _cx: &mut ModuleCx) -> Memo<Frame> {
-        Sessions::<Model>::frame(surface)
-    }
     pub fn send(command: RecordingsCommand, _cx: &mut ModuleCx) {
         dispatch(command);
     }
@@ -174,8 +170,20 @@ mod tests {
             "Delete must wait for confirmation"
         );
 
-        // While the native confirmation owns input, no TSX controls are live.
-        assert!(!current_frame(0).open);
+        // While the TSX delete confirmation owns input, header/row actions are retired
+        // and only Cancel/Confirm actions for the active DeleteChoice are offered.
+        let confirm_frame = current_frame(0);
+        assert!(confirm_frame.open);
+        assert_eq!(confirm_frame.close, 0);
+        assert!(confirm_frame.actions.is_empty());
+        assert!(confirm_frame.version > replaced.version);
+        let confirm = confirm_frame
+            .confirm
+            .clone()
+            .expect("TSX delete confirmation projected");
+        assert!(!confirm.confirm_selected);
+
+        // Stale pre-confirm Close and Delete commands must be rejected.
         let before_stale = touches.get();
         dispatch(RecordingsCommand {
             surface: replaced.surface,
@@ -193,12 +201,19 @@ mod tests {
         assert!(harness.is_open());
         assert_eq!(touches.get(), before_stale);
 
-        // Native Cancel restores the library without deleting the job.
-        harness.cancel_confirmation();
+        // TSX Cancel restores the library without deleting the job.
+        dispatch(RecordingsCommand {
+            surface: confirm_frame.surface,
+            mount: confirm_frame.mount,
+            version: confirm_frame.version,
+            action: confirm.cancel_action,
+        });
         assert!(!harness.has_delete_confirmation());
         assert_eq!(harness.visible_count(), 1);
+        assert!(current_frame(0).confirm.is_none());
 
-        // Requesting delete again and confirming deletes the recording.
+        // Requesting delete again: stale confirm from the first confirmation must be rejected,
+        // while the fresh TSX Confirm deletes the recording.
         harness.open_actions();
         let after_cancel = current_frame(0);
         let delete_again = after_cancel
@@ -214,8 +229,28 @@ mod tests {
             action: delete_again,
         });
         assert!(harness.has_delete_confirmation());
-        assert!(!current_frame(0).open);
-        harness.confirm_delete();
+        let confirm_frame_2 = current_frame(0);
+        let confirm_2 = confirm_frame_2
+            .confirm
+            .clone()
+            .expect("second TSX delete confirmation projected");
+        assert!(confirm_frame_2.version > confirm_frame.version);
+        dispatch(RecordingsCommand {
+            surface: confirm_frame.surface,
+            mount: confirm_frame.mount,
+            version: confirm_frame.version,
+            action: confirm.confirm_action,
+        });
+        assert!(
+            harness.has_delete_confirmation(),
+            "stale ConfirmDelete from earlier DeleteChoice must be rejected"
+        );
+        dispatch(RecordingsCommand {
+            surface: confirm_frame_2.surface,
+            mount: confirm_frame_2.mount,
+            version: confirm_frame_2.version,
+            action: confirm_2.confirm_action,
+        });
         assert!(!harness.has_delete_confirmation());
         assert_eq!(harness.visible_count(), 0);
         assert!(harness.calls().iter().any(|c| c == "delete_recording(2)"));
@@ -543,9 +578,10 @@ mod tests {
         });
         assert!(harness.has_delete_confirmation());
         assert_eq!(touches.get(), 1);
+        let confirm_frame = current_frame(0);
         assert!(
-            !current_frame(0).open,
-            "native delete confirmation retires TSX mount"
+            confirm_frame.confirm.is_some() && confirm_frame.actions.is_empty(),
+            "TSX delete confirmation replaces action strip and retires row actions"
         );
 
         harness.dispose();

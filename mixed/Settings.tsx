@@ -1,5 +1,6 @@
 import { nativeModule, Scroll, Text, View } from "nsh";
-import type { Frame, Item, MixedRootProps } from "./native";
+import type { Frame, Item, MixedRootProps, SettingsSurface } from "./native";
+import { editorFor } from "./TextEditor";
 import { Vpn } from "./Vpn";
 import { PATINA_THEME, SETTINGS_LAYOUT } from "./settingsTheme";
 import { SettingsPagesLayout, revealAfterLayout } from "./SettingsPageView";
@@ -7,12 +8,25 @@ import { SettingsPagesLayout, revealAfterLayout } from "./SettingsPageView";
 export const { SettingsBridge, MixedRoot: RootHost } =
   nativeModule<typeof import("./native")>("patina/desktop");
 // The NSH registry also serves Rust control fixtures with optional slots.
-// Every Settings slot in the desktop bundle is mandatory.
-type SettingsSlots = Extract<keyof MixedRootProps, "settings" | `peerSettings${string}`>;
+// The typed Settings renderer in the desktop bundle is mandatory.
 type DesktopProps = MixedRootProps & {
-  [K in SettingsSlots]: import("nsh").JSX.Element;
+  renderSettings: NonNullable<MixedRootProps["renderSettings"]>;
 };
 export const MixedRoot: (props: DesktopProps) => ReturnType<typeof RootHost> = RootHost;
+
+export function settingsRenderer(frames: readonly (() => Frame)[]) {
+  return ({ surface }: SettingsSurface) => {
+    const read = frames[surface];
+    if (!read) return null;
+    const testID =
+      surface === 0 ? "tsx-settings" : surface === 1 ? "tsx-peer" : `tsx-peer-${surface}`;
+    return (
+      <View testID={testID} style={{ flex: 1, pointerEvents: "box-none" }}>
+        {editorFor(read, SettingsBridge, Settings, Pages)}
+      </View>
+    );
+  };
+}
 
 function sender(panel: Frame) {
   return (action: number, _id?: string) => {
