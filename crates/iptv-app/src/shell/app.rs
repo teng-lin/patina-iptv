@@ -13,12 +13,12 @@ use crate::kit::i18n::{self, tr, trf};
 use crate::kit::playlists_words::PlaylistActivity;
 use crate::kit::{fonts, keyboard, overlay::Overlay, startup, toast};
 use crate::library_ui::{
-    backup, custom_groups, epg_sources_view, guide_assign_view, guide_inspect_view,
-    guide_repair_view, organization_view, playlists_view, wizard_view,
+    backup, custom_groups, epg_sources_view, guide_inspect_view, guide_repair_view,
+    organization_view, playlists_view, wizard_view,
 };
 use crate::playback::{
-    browse_playback, interruption, multiview, multiview_picker, multiview_view, pip, pip_window,
-    play_bar, player, player_panels, player_windows, touch_zap, video,
+    browse_playback, interruption, multiview, multiview_view, pip, pip_window, play_bar, player,
+    player_panels, player_windows, touch_zap, video,
 };
 use crate::screens::channels_view;
 use crate::screens::{
@@ -61,6 +61,7 @@ use crate::wiring::{data, device_wiring, runtime_wiring, settings, settings_wiri
 #[cfg(feature = "test-support")]
 use crate::wiring::{guide_window_walkthrough, performance_probe};
 use crate::{IOS, Input, ViewMode};
+use crate::{library_ui::guide_assign_view, playback::multiview_picker};
 
 #[component]
 pub fn App() -> impl IntoElement {
@@ -1279,9 +1280,25 @@ fn ui_layers(
                 channels_view::layer(channels_list, kit, touch)
             }
         })
-        .child(multiview_picker::layer(multiview, kit, touch, move || {
-            Overlay::ChannelPicker.accessibility_covered(ui)
-        }))
+        .child({
+            let covered = move || Overlay::ChannelPicker.accessibility_covered(ui);
+            #[cfg(feature = "mixed-screens")]
+            {
+                let surface = stores.player.surface();
+                multiview_picker::mixed::layer(
+                    crate::mixed::picker_slots(surface, false),
+                    move |model| crate::mixed::bind_channel_picker(surface, model, touch),
+                    multiview,
+                    kit,
+                    touch,
+                    covered,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                multiview_picker::layer(multiview, kit, touch, covered)
+            }
+        })
         .child({
             let covered = move || Overlay::Search.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]
@@ -1375,12 +1392,25 @@ fn ui_layers(
                 recordings_view::layer(recordings, kit, touch, covered)
             }
         })
-        .child(guide_assign_view::layer(
-            guide_assign,
-            kit,
-            touch,
-            move || Overlay::GuideAssign.accessibility_covered(ui),
-        ))
+        .child({
+            let covered = move || Overlay::GuideAssign.accessibility_covered(ui);
+            #[cfg(feature = "mixed-screens")]
+            {
+                let surface = stores.player.surface();
+                guide_assign_view::mixed::layer(
+                    crate::mixed::picker_slots(surface, true),
+                    move |model| crate::mixed::bind_guide_assign(surface, model, touch),
+                    guide_assign,
+                    kit,
+                    touch,
+                    covered,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                guide_assign_view::layer(guide_assign, kit, touch, covered)
+            }
+        })
         // The playlists screen opens over settings, a guide sources screen
         // over both.
         .child({

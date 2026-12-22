@@ -15,14 +15,34 @@ use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 use crate::kit::ui_kit::entry::{self, KitSheet};
 use crate::stores::custom_groups::{
-    ControlFact, CustomGroupsStatus, CustomGroupsStore, CustomGroupsSummary,
+    ControlFact, CustomGroupsStatus, CustomGroupsStore, CustomGroupsSummary, CustomGroupsView,
 };
+
+#[cfg(feature = "mixed-screens")]
+mod pilot;
+#[cfg(feature = "mixed-screens")]
+pub(crate) use crate::stores::custom_groups::{OrdinaryAction, OrdinaryControls};
+#[cfg(feature = "mixed-screens")]
+pub(crate) use pilot::{CustomGroupsFrame, Model};
+
+/// Optional renderer supplied by the desktop composition root.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy)]
+pub(crate) struct CustomGroupsSlot {
+    pub(crate) slot: Prop<Option<Slot>>,
+    pub(crate) is_primary: fn() -> bool,
+    pub(crate) bind: fn(Model, TouchHook),
+}
 
 /// Under the screen's title: what copying and moving do.
 const CAPTION: &str = crate::kit::i18n::key(
     "Copy adds membership. Move transfers between custom groups. \
      Channels and provider groups are retained.",
 );
+
+fn caption() -> &'static str {
+    tr(CAPTION)
+}
 
 /// A group's row: its name and how many channels it has.
 fn group_label(name: &str, channels: u32) -> String {
@@ -108,7 +128,7 @@ fn control_label(fact: ControlFact) -> String {
     }
 }
 
-fn entry_sheet(store: CustomGroupsStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
+fn entry_sheet(store: CustomGroupsStore, kit: Kit, touch: TouchHook) -> View {
     let filter = store
         .view()
         .is_some_and(|v| v.editing == Some(Text::Filter));
@@ -137,6 +157,7 @@ fn entry_sheet(store: CustomGroupsStore, kit: Kit, touch: TouchHook) -> impl Int
             cancel: Rc::new(move || store.cancel_text()),
         },
     )
+    .test_id("custom-groups-editor")
 }
 
 /// Row `at` of the page's controls (its actions and the groups).
@@ -145,20 +166,15 @@ fn control_row(
     kit: Kit,
     touch: TouchHook,
     size: Scale,
-    at: Position,
+    at: usize,
 ) -> impl IntoElement {
-    let label = move || {
-        store
-            .control_at(at.index())
-            .map(control_label)
-            .unwrap_or_default()
-    };
-    let focused = move || store.focused_control() == Some(at.index());
+    let label = move || store.control_at(at).map(control_label).unwrap_or_default();
+    let focused = move || store.focused_control() == Some(at);
     ui_kit::action_kit(kit, touch, size, label, focused, 0xFFFFFF, move || {
-        store.act(at.index())
+        store.act(at)
     })
     .role(AccessibilityRole::Button)
-    .test_id(&format!("custom-control-{}", at.index()))
+    .test_id(&format!("custom-control-{at}"))
 }
 
 /// Row `at` of the members shown: its name, checked while selected. A
@@ -196,6 +212,37 @@ fn member_row(
         .test_id(&format!("custom-member-{}", at.index()))
 }
 
+fn native_chrome(
+    store: CustomGroupsStore,
+    facts: Memo<Option<CustomGroupsView>>,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+) -> View {
+    view()
+        .gap(move || size.px(12.0))
+        .child(ui_kit::header_kit(
+            kit,
+            touch,
+            size,
+            tr("Custom groups"),
+            move || store.close(),
+        ))
+        .child(ui_kit::caption(size, caption()))
+        .child(ui_kit::body(size, move || {
+            facts
+                .get()
+                .map(|v| status_text(v.status))
+                .unwrap_or_default()
+        }))
+        .child(ui_kit::heading(size, move || {
+            facts
+                .get()
+                .map(|v| summary_text(v.summary))
+                .unwrap_or_default()
+        }))
+}
+
 pub(crate) fn layer(
     store: CustomGroupsStore,
     kit: Kit,
@@ -203,81 +250,109 @@ pub(crate) fn layer(
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
     let size = Scale::new();
-    let contents_hidden = move || store.view().is_some_and(|v| v.editing.is_some());
     when(
         move || store.is_open(),
         move || {
+            let facts = computed(move || store.view());
+            let contents_hidden =
+                move || facts.with(|v| v.as_ref().is_some_and(|v| v.editing.is_some()));
+            #[cfg(feature = "mixed-screens")]
+            let pilot = use_context::<CustomGroupsSlot>()
+                .filter(|pilot| (pilot.is_primary)() && pilot.slot.get_untracked().is_some());
+            #[cfg(feature = "mixed-screens")]
+            let projected = pilot.is_some();
+            #[cfg(not(feature = "mixed-screens"))]
+            let projected = false;
+            let split_at = move || {
+                #[cfg(feature = "mixed-screens")]
+                if projected {
+                    return facts.with(|v| v.as_ref().map_or(0, |v| v.ordinary_len));
+                }
+                0
+            };
             let controls = element_ref();
             let members = element_ref();
             effect(move || {
-                if let Some(v) = store.view() {
+                if let Some(v) = facts.get() {
                     if let Some(at) = v.focused_control {
-                        controls.scroll_to_index(at as u32, percentage(0.5), px(0.0), false);
+                        if let Some(at) = at.checked_sub(split_at()) {
+                            controls.scroll_to_index(at as u32, percentage(0.5), px(0.0), false);
+                        }
                     } else if let Some(at) = v.focused_member_index {
                         members.scroll_to_index(at as u32, percentage(0.5), px(0.0), false);
                     }
                 }
             });
+            let native = || native_chrome(store, facts, kit, touch, size).into_element();
+            #[cfg(feature = "mixed-screens")]
+            let chrome = if let Some(pilot) = pilot {
+                (pilot.bind)(Model::new(store, facts, kit, size, covered), touch);
+                pilot.slot.place(|content| content).into_element()
+            } else {
+                native()
+            };
+            #[cfg(not(feature = "mixed-screens"))]
+            let chrome = native();
+            let rows = move || {
+                let offset = split_at();
+                facts.with(|v| {
+                    v.as_ref()
+                        .map_or(0, |v| v.controls_len.saturating_sub(offset))
+                })
+            };
+            let pitch = crate::kit::list_rows::pitch(size, crate::kit::list_rows::ROW);
             ui_kit::screen_kit(kit, size)
                 .test_id("custom-groups-screen")
                 .accessibility_elements_hidden(covered)
                 .child(
-                    ui_kit::header_kit(kit, touch, size, tr("Custom groups"), move || {
-                        store.close()
-                    })
-                    .accessibility_elements_hidden(contents_hidden),
-                )
-                .child(
-                    ui_kit::caption(size, tr(CAPTION))
-                        .accessibility_elements_hidden(contents_hidden),
-                )
-                .child(
-                    ui_kit::body(size, move || {
-                        store
-                            .view()
-                            .map(|v| status_text(v.status))
-                            .unwrap_or_default()
-                    })
-                    .accessibility_elements_hidden(contents_hidden),
-                )
-                .child(
-                    ui_kit::heading(size, move || {
-                        store
-                            .view()
-                            .map(|v| summary_text(v.summary))
-                            .unwrap_or_default()
-                    })
-                    .accessibility_elements_hidden(contents_hidden),
-                )
-                .child(
-                    list(
-                        move || store.view().map(|v| v.controls_len).unwrap_or(0),
-                        move |at| control_row(store, kit, touch, size, at),
-                    )
-                    .element_ref(&controls)
-                    .accessibility_elements_hidden(contents_hidden)
-                    .estimated_item_size(crate::kit::list_rows::pitch(
-                        size,
-                        crate::kit::list_rows::ROW,
-                    ))
-                    .h(move || {
-                        let on_members = store.view().is_some_and(|v| v.on_members_page);
-                        size.px(if on_members { 260.0 } else { 480.0 })
-                    }),
+                    view()
+                        .accessibility_elements_hidden(contents_hidden)
+                        .child(chrome),
                 )
                 .child(when(
-                    move || store.view().is_some_and(|v| v.on_members_page),
+                    move || !projected || rows() > 0,
+                    move || {
+                        let offset = untracked(split_at);
+                        let groups = list(rows, move |at| {
+                            control_row(store, kit, touch, size, offset + at.index())
+                        })
+                        .test_id("custom-groups-list")
+                        .element_ref(&controls)
+                        .accessibility_elements_hidden(contents_hidden)
+                        .estimated_item_size(pitch)
+                        .h(move || {
+                            let on_members =
+                                facts.with(|v| v.as_ref().is_some_and(|v| v.on_members_page));
+                            let height = size.of(if on_members { 260.0 } else { 480.0 });
+                            if projected {
+                                px((height - pitch().0 * split_at() as f32 - size.of(12.0))
+                                    .max(0.0))
+                            } else {
+                                px(height)
+                            }
+                        });
+                        if projected
+                            && let Some(index) = facts.with_untracked(|v| {
+                                v.as_ref()?.focused_control?.checked_sub(offset)
+                            })
+                        {
+                            groups.initial_scroll_index(index)
+                        } else {
+                            groups
+                        }
+                    },
+                ))
+                .child(when(
+                    move || facts.with(|v| v.as_ref().is_some_and(|v| v.on_members_page)),
                     move || {
                         list(
-                            move || store.view().map(|v| v.members_len).unwrap_or(0),
+                            move || facts.with(|v| v.as_ref().map_or(0, |v| v.members_len)),
                             move |at| member_row(store, kit, touch, size, at),
                         )
+                        .test_id("custom-members-list")
                         .element_ref(&members)
                         .accessibility_elements_hidden(contents_hidden)
-                        .estimated_item_size(crate::kit::list_rows::pitch(
-                            size,
-                            crate::kit::list_rows::ROW,
-                        ))
+                        .estimated_item_size(pitch)
                         .flex_1()
                     },
                 ))

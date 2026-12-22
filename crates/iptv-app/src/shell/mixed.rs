@@ -1,5 +1,7 @@
 //! Desktop UI integration. The Rust root still owns windows and player surfaces.
 #[cfg(feature = "mixed-screens")]
+mod custom_groups;
+#[cfg(feature = "mixed-screens")]
 use std::rc::Rc;
 #[cfg(feature = "mixed-screens")]
 mod backup;
@@ -10,9 +12,13 @@ mod guide_repair;
 #[cfg(feature = "mixed-screens")]
 mod guide_sources;
 #[cfg(feature = "mixed-screens")]
+mod pickers;
+#[cfg(feature = "mixed-screens")]
 mod playlists;
 #[cfg(feature = "mixed-screens")]
 mod recordings;
+#[cfg(feature = "mixed-screens")]
+mod remote_editor;
 #[cfg(feature = "mixed-screens")]
 mod search;
 mod session;
@@ -35,6 +41,8 @@ const _: () = assert!(
 
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct MixedRootProps {
+    #[cfg(feature = "mixed-screens")]
+    pub custom_groups: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub guide: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -73,6 +81,38 @@ pub struct MixedRootProps {
     pub peer_recordings_2: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub peer_recordings_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_peer_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_peer_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_peer_2_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_peer_2_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_peer_3_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_peer_3_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_peer_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_peer_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_peer_2_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_peer_2_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_peer_3_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_peer_3_actions: Prop<Option<Slot>>,
     pub settings: Prop<Option<Slot>>,
     pub peer_settings: Prop<Option<Slot>>,
     pub peer_settings_2: Prop<Option<Slot>>,
@@ -128,11 +168,19 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub playlists_modal: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
+    pub remote_editor: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
     pub wizard: Prop<Option<Slot>>,
 }
 
 #[component]
 pub fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
+    #[cfg(feature = "mixed-screens")]
+    provide_context(crate::library_ui::custom_groups::CustomGroupsSlot {
+        slot: props.custom_groups,
+        is_primary: || nsh_core::element::desktop::current_window().id() == "main",
+        bind: custom_groups::bind,
+    });
     #[cfg(feature = "mixed-screens")]
     provide_context(crate::screens::updates_view::UpdatesNotesSlot {
         slot: props.updates_notes,
@@ -220,6 +268,23 @@ pub(crate) fn guide(primary: bool, render: impl Fn() -> AnyElement + 'static) ->
     render()
 }
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn remote_editor_slot(
+    primary: bool,
+    model: crate::shell::remote_editor::RemoteEditorModel,
+    touch: crate::kit::facts::TouchHook,
+    fallback: impl FnOnce() -> View,
+) -> AnyElement {
+    if primary
+        && let Some(props) = global::<Option<MixedRootProps>>().get_untracked()
+        && props.remote_editor.get_untracked().is_some()
+    {
+        remote_editor::bind(model, touch);
+        return props.remote_editor.place(|s| s.flex_1());
+    }
+    fallback().into_element()
+}
+
 pub fn registry() -> Registry {
     let mut r = Registry::ui_set("patina/desktop");
     r.register::<MixedRoot>().module::<SettingsBridge>();
@@ -227,13 +292,16 @@ pub fn registry() -> Registry {
     r.register::<NativeChannelList>()
         .register::<NativeGuideGrid>()
         .module::<backup::BackupPilot>()
+        .module::<custom_groups::CustomGroupsPilot>()
         .module::<guide_inspect::GuideInspectPilot>()
         .module::<guide_repair::GuideRepairPilot>()
         .module::<guide_sources::GuideSourcesPilot>()
+        .module::<pickers::PickerChrome>()
         .module::<playlists::PlaylistsPilot>()
+        .module::<recordings::RecordingsPilot>()
+        .module::<remote_editor::RemoteEditorPilot>()
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
-        .module::<recordings::RecordingsPilot>()
         .module::<updates::UpdatesPilot>()
         .module::<wizard::WizardPilot>();
     r
@@ -383,6 +451,47 @@ pub(crate) fn wizard_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     primary_slot(surface, |p| p.wizard)
 }
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) use pickers::{bind_channel as bind_channel_picker, bind_guide as bind_guide_assign};
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn picker_slots(
+    surface: usize,
+    guide: bool,
+) -> Option<crate::kit::picker_chrome::Slots> {
+    let props = global::<Option<MixedRootProps>>().get_untracked()?;
+    let (title, actions) = match (guide, surface) {
+        (true, 0) => (props.guide_assign_title, props.guide_assign_actions),
+        (true, 1) => (
+            props.guide_assign_peer_title,
+            props.guide_assign_peer_actions,
+        ),
+        (true, 2) => (
+            props.guide_assign_peer_2_title,
+            props.guide_assign_peer_2_actions,
+        ),
+        (true, 3) => (
+            props.guide_assign_peer_3_title,
+            props.guide_assign_peer_3_actions,
+        ),
+        (false, 0) => (props.channel_picker_title, props.channel_picker_actions),
+        (false, 1) => (
+            props.channel_picker_peer_title,
+            props.channel_picker_peer_actions,
+        ),
+        (false, 2) => (
+            props.channel_picker_peer_2_title,
+            props.channel_picker_peer_2_actions,
+        ),
+        (false, 3) => (
+            props.channel_picker_peer_3_title,
+            props.channel_picker_peer_3_actions,
+        ),
+        _ => return None,
+    };
+    Some(crate::kit::picker_chrome::Slots { title, actions })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,11 +531,14 @@ mod tests {
                 modules,
                 vec![
                     "BackupPilot",
+                    "CustomGroupsPilot",
                     "GuideInspectPilot",
                     "GuideRepairPilot",
                     "GuideSourcesPilot",
+                    "PickerChrome",
                     "PlaylistsPilot",
                     "RecordingsPilot",
+                    "RemoteEditorPilot",
                     "SearchPilot",
                     "SettingsBridge",
                     "SportsPilot",

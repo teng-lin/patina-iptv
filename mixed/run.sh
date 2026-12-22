@@ -66,7 +66,16 @@ desktop=(
     desktop_workflows::secondary_window_opens_settings_and_syncs_preferences_independently
 )
 lab=(
+    cov_sources_assign::choosing_a_channels_guide_data
+    multiview_menu::changing_picker_group_or_query_reveals_selection_after_touch_scrolling
+    keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key
     desktop_workflows::recordings_keyboard_action_cursor_highlights_target_and_isolates_windows
+    interface_languages::custom_groups_and_guide_assignment_speak_the_interface_language
+    personalization_groups::a_group_edit_finishes_after_its_editor_is_closed_during_write_contention
+    personalization_groups::copy_channels_from_the_guide_is_scoped_to_its_group
+    personalization_groups::custom_groups_filter_select_copy_move_rename_delete_and_restore_focus
+    personalization_groups::synced_blocked_custom_group_requests_local_pin_setup_and_completes_with_fresh_grant
+    personalization_groups::unblocked_custom_group_without_pin_needs_no_prompt
     desktop_workflows::search_chrome_is_independent_across_desktop_windows_and_surface_reuse
     search_history::search_tabs_switch_between_native_channel_and_program_rows
     search_history::keyboard_search_keeps_the_editor_and_reaches_named_results_at_narrow_width

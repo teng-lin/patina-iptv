@@ -60,6 +60,50 @@ export interface Command {
   input: string;
 }
 
+export interface CustomGroupsAction {
+  action: number;
+  id: string;
+  label: string;
+  focused: boolean;
+  background: string;
+  color: string;
+}
+
+export interface CustomGroupsCommand {
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface CustomGroupsFrame {
+  mount: number;
+  version: number;
+  title: string;
+  caption: string;
+  status: string;
+  summary: string;
+  close?: string | null;
+  font: string;
+  titleSize: number;
+  captionSize: number;
+  bodySize: number;
+  summarySize: number;
+  itemSize: number;
+  buttonSize: number;
+  gap: number;
+  rowHeight: number;
+  rowMargin: number;
+  rowPadding: number;
+  actionsHeight: number;
+  closeHeight: number;
+  closePadding: number;
+  closeBackground: string;
+  radius: number;
+  text: string;
+  secondary: string;
+  actions: (CustomGroupsAction)[];
+}
+
 export interface Frame {
   panelBg: string;
   altBg: string;
@@ -218,6 +262,37 @@ export interface Item {
   delete: number;
 }
 
+export interface PickerAction {
+  action: number;
+  title: string;
+  detail: string;
+  current: boolean;
+  focused: boolean;
+  disabled: boolean;
+}
+
+export interface PickerChromeCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface PickerChromeFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  open: boolean;
+  scale: number;
+  textScale: number;
+  accent: string;
+  title: string;
+  info: string;
+  hint: string;
+  currentLabel: string;
+  actions: (PickerAction)[];
+}
+
 export interface PlaylistsActionItem {
   id: string;
   title: string;
@@ -302,6 +377,43 @@ export interface RecordingsFrame {
   focusedStatus: string;
   focusedBusy: boolean;
   actions: (RecordingsActionItem)[];
+}
+
+export interface RemoteEditorCommand {
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface RemoteEditorFrame {
+  mount: number;
+  version: number;
+  open: boolean;
+  title: string;
+  closeLabel: string;
+  closeAction: number;
+  caption: string;
+  status: string;
+  rows: (RemoteEditorRowFrame)[];
+  confirmOpen: boolean;
+  confirmQuestion: string;
+  confirmCancelLabel: string;
+  confirmAcceptLabel: string;
+  confirmAcceptFocused: boolean;
+  confirmCancelAction: number;
+  confirmAcceptAction: number;
+  scale: number;
+  titleTextSize: number;
+  bodyTextSize: number;
+  captionTextSize: number;
+  rowTextSize: number;
+}
+
+export interface RemoteEditorRowFrame {
+  id: string;
+  label: string;
+  focused: boolean;
+  action: number;
 }
 
 export interface SearchChoice {
@@ -432,6 +544,7 @@ export interface WizardRow {
 }
 
 export interface MixedRootProps extends ComponentHostProps {
+  customGroups?: JSX.Element;
   guide?: JSX.Element;
   channels?: JSX.Element;
   sports?: JSX.Element;
@@ -451,6 +564,22 @@ export interface MixedRootProps extends ComponentHostProps {
   peerRecordings?: JSX.Element;
   peerRecordings2?: JSX.Element;
   peerRecordings3?: JSX.Element;
+  guideAssignTitle?: JSX.Element;
+  guideAssignActions?: JSX.Element;
+  guideAssignPeerTitle?: JSX.Element;
+  guideAssignPeerActions?: JSX.Element;
+  guideAssignPeer2Title?: JSX.Element;
+  guideAssignPeer2Actions?: JSX.Element;
+  guideAssignPeer3Title?: JSX.Element;
+  guideAssignPeer3Actions?: JSX.Element;
+  channelPickerTitle?: JSX.Element;
+  channelPickerActions?: JSX.Element;
+  channelPickerPeerTitle?: JSX.Element;
+  channelPickerPeerActions?: JSX.Element;
+  channelPickerPeer2Title?: JSX.Element;
+  channelPickerPeer2Actions?: JSX.Element;
+  channelPickerPeer3Title?: JSX.Element;
+  channelPickerPeer3Actions?: JSX.Element;
   settings?: JSX.Element;
   peerSettings?: JSX.Element;
   peerSettings2?: JSX.Element;
@@ -480,6 +609,7 @@ export interface MixedRootProps extends ComponentHostProps {
   guideRepair?: JSX.Element;
   playlists?: JSX.Element;
   playlistsModal?: JSX.Element;
+  remoteEditor?: JSX.Element;
   wizard?: JSX.Element;
 }
 
@@ -502,6 +632,13 @@ export interface BackupPilotModule {
 
 export declare const BackupPilot: BackupPilotModule;
 
+export interface CustomGroupsPilotModule {
+  frame(): Promise<Accessor<CustomGroupsFrame>>;
+  send(command: CustomGroupsCommand): void;
+}
+
+export declare const CustomGroupsPilot: CustomGroupsPilotModule;
+
 export interface GuideInspectPilotModule {
   frame(surface: number): Promise<Accessor<GuideInspectFrame>>;
   send(command: GuideInspectCommand): void;
@@ -523,6 +660,15 @@ export interface GuideSourcesPilotModule {
 
 export declare const GuideSourcesPilot: GuideSourcesPilotModule;
 
+export interface PickerChromeModule {
+  guideFrame(surface: number): Promise<Accessor<PickerChromeFrame>>;
+  channelFrame(surface: number): Promise<Accessor<PickerChromeFrame>>;
+  guideSend(command: PickerChromeCommand): void;
+  channelSend(command: PickerChromeCommand): void;
+}
+
+export declare const PickerChrome: PickerChromeModule;
+
 export interface PlaylistsPilotModule {
   frame(surface: number): Promise<Accessor<PlaylistsFrame>>;
   send(command: PlaylistsCommand): void;
@@ -536,6 +682,13 @@ export interface RecordingsPilotModule {
 }
 
 export declare const RecordingsPilot: RecordingsPilotModule;
+
+export interface RemoteEditorPilotModule {
+  frame(): Promise<Accessor<RemoteEditorFrame>>;
+  send(command: RemoteEditorCommand): void;
+}
+
+export declare const RemoteEditorPilot: RemoteEditorPilotModule;
 
 export interface SearchPilotModule {
   frame(surface: number): Promise<Accessor<SearchHeaderFrame>>;
