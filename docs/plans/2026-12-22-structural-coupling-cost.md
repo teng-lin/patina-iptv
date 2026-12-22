@@ -132,6 +132,136 @@ A small authorization function deserves attention even if it seldom changes.
    forwarding, runtime coordination and tests with the caller obligations
    removed. Reject an extraction that merely moves the dependency elsewhere.
 
+## Our answers for Patina
+
+These are provisional judgments for the tree at `13350f5fd`. The change
+sample covers migration PRs, many deliberately large. Use it to locate
+work worth studying. An ordinary maintenance baseline is still missing.
+
+### 1. How expensive is a typical change?
+
+**The range is wide. We lack a baseline for routine feature work.** Of
+46 first-parent PR merges since #1343, 29 changed at least one file in
+`crates/*/src/**/*.rs` (including files directly under `src`) or
+`mixed/**/*.tsx`. Within those 29, the median was 13 such paths and the
+nearest-rank 90th percentile was 53. These are file counts, including inline
+tests. They do not measure time or independent policy decisions.
+
+[The Updates focus fix](https://github.com/teng-lin/patina-iptv/pull/1382)
+touched one TSX file and one Rust scenario test. The
+[library migration](https://github.com/teng-lin/patina-iptv/pull/1369)
+touched 63 paths in the sample. Treating those tasks as equivalent would
+make a poor estimate of future maintenance cost.
+
+### 2. How much must a contributor understand?
+
+**A visual fix can be local. Playback still demands cross-module knowledge.**
+In [Live TV entry](../../crates/iptv-app/src/root/live_tune.rs), `Tune::start`
+checks the surface and Cast, cancels pending external playback and checks
+the guide. A contributor reading only
+[shared admission](../../crates/iptv-app/src/root/live_tune/admission.rs)
+would miss that order and its effects on refusals. They also need to trace
+[Sports](../../crates/iptv-app/src/root/sports_tune.rs) and paths after a wait.
+This is a concrete discovery cost. We have no measured onboarding times.
+
+### 3. Can either side change independently?
+
+**Yes for some presentation changes. Extending capabilities still spans
+the boundary.** The Updates change demonstrates reuse of an existing frame.
+Of 20 PRs touching TSX, 18 also touched Rust under `crates/*/src`.
+One of the two exceptions, #1350, touched a mobile Rust bridge outside that
+directory. Those figures describe building the interface. They cannot tell
+us how often an established component will need new Rust code for a redesign.
+Try a layout change and a backend change independently before generalizing.
+
+### 4. Who owns the truth?
+
+**Ownership is clearest when we distinguish the displayed target from
+permission to act.** The [session layer](../../crates/iptv-app/src/shell/mixed/session.rs)
+checks the surface, mount and projection. The feature defines target
+identity. The Rust operation must still check current authorization and
+resource ownership after a delay. A frame may remain visually identical
+after a replacement. The earlier window publication trial showed the risk
+of asking several writers to maintain a second copy of the same state.
+
+### 5. Can important behavior be tested independently?
+
+**Some decisions can. Proving caller behavior still takes integrated tests.**
+[Score privacy](../../crates/iptv-presentation/src/sports/score_privacy.rs)
+can be tested with facts. Entry evaluation reads the bound runtime and
+window state. Testing that Live TV and Sports agree on refusal precedence
+requires their actual entry points. Keep the small decision test, then
+mutate the rule and check that each caller's companion test fails.
+Measure setup time before treating a test as too expensive.
+
+### 6. Can contributors work in parallel?
+
+**Yes on separate views. Registration and composition are shared editing
+points.** Across the 46 PRs, `shell/mixed.rs` appeared in 18,
+`shell/app.rs` in 16, `mixed/Lab.tsx` in 15 and `mixed/MobileScreens.tsx`
+in 11. The first two paths are under `crates/iptv-app/src/`.
+Review these files when scheduling concurrent UI work. A file appearing
+in many PRs does not prove simultaneous edits, conflicts or lost time.
+
+### 7. How easy is it to add or remove a feature?
+
+**Adding a consumer is feasible. Removing a renderer is still expensive.**
+Regular windows reuse the same composition and the app now has two renderers.
+At the checkpoint the native Settings retirement check still listed 15
+blockers, including missing evidence and active consumers. The PIN subtraction
+experiment also showed why removing a prompt cannot remove enforcement.
+Start with one small overlay and inventory its real consumers, including tests,
+previews, unsupported hosts and rollback builds.
+
+### 8. When is decoupling worth the cost?
+
+**When it removes a recurring obligation or prevents a demonstrated failure.**
+The window experiment would have made four writers responsible for manual
+synchronization. Rejecting it was justified. The higher-value next experiment
+is to change tune refusal precedence through both entry points while retaining
+cancellation semantics. Compare the number of decisions and caller
+obligations before and after. Leave a stable dependency alone when the
+only observable benefit is a smaller graph.
+
+### Reproducing the change sample
+
+Run from the repository root. Each PR is compared with its first parent.
+The filter includes inline tests and excludes separate Rust test directories,
+platform bridges outside the crates tree, generated declarations and tooling.
+Inspect the full diff before attributing a change to a particular layer.
+
+```python
+from collections import Counter
+from math import ceil
+from statistics import median
+from subprocess import check_output
+import re
+
+
+def git(*args):
+    return check_output(["git", *args], text=True).splitlines()
+
+
+changes = []
+touches = Counter()
+tsx_prs = 0
+both = 0
+merges = git("log", "--first-parent", "--format=%H",
+             "--grep=^Merge pull request #", "8030341d4..13350f5fd")
+for sha in merges:
+    paths = git("diff", "--name-only", sha + "^1", sha)
+    rust = {p for p in paths if re.fullmatch(r"crates/[^/]+/src/.*\.rs", p)}
+    tsx = {p for p in paths if p.startswith("mixed/") and p.endswith(".tsx")}
+    if rust or tsx:
+        changes.append(len(rust | tsx))
+        touches.update(rust | tsx)
+    tsx_prs += bool(tsx)
+    both += bool(tsx and rust)
+print(len(merges), len(changes), tsx_prs, both)
+print(median(changes), sorted(changes)[ceil(0.9 * len(changes)) - 1])
+print(touches.most_common(4))
+```
+
 ## Measure engineering outcomes
 
 Use the existing [refactoring scorecard](../architecture.md#refactoring-scorecard).
