@@ -19,14 +19,14 @@ for format in deb rpm pacman; do
     pacman) tar --zstd -xf "$prefix.pkg.tar.zst" -C "$scratch/$format" ;;
   esac
   python3 tools/ci/linux-release-host.py verify "$renderer" "$scratch/$format/opt/patina" "$evidence" \
-    --reference "$PWD/target/linux-root/opt/patina"
+    --reference "$PWD/target/linux-root/opt/patina" --package-format "$format"
   rm -rf "${scratch:?}/$format"
 done
 mkdir -p "$scratch/appimage"
 chmod +x "$prefix.AppImage"
 (cd "$scratch/appimage" && env -u APPIMAGE_EXTRACT_AND_RUN "$prefix.AppImage" --appimage-extract > /dev/null)
 python3 tools/ci/linux-release-host.py verify "$renderer" "$scratch/appimage/squashfs-root/usr/bin" "$evidence" \
-  --reference "$PWD/target/Patina.AppDir/usr/bin"
+  --reference "$PWD/target/Patina.AppDir/usr/bin" --package-format appimage
 rm -rf "$scratch"
 trap - EXIT
 dpkg-deb --info "$prefix.deb"
@@ -39,7 +39,7 @@ else
   sudo apt-get install --reinstall -y "$prefix.deb"
 fi
 python3 tools/ci/linux-release-host.py verify "$renderer" /opt/patina "$evidence" \
-  --reference "$PWD/target/linux-root/opt/patina"
+  --reference "$PWD/target/linux-root/opt/patina" --package-format deb
 icon=com.hantekllc.iptvrs
 grep -Fxq "Icon=$icon" "/usr/share/applications/$icon.desktop"
 python3 - "/usr/share/icons/hicolor/256x256/apps/$icon.png" <<'PY'
