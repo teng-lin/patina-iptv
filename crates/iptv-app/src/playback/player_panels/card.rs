@@ -11,7 +11,7 @@ use crate::kit::playback_schedule::PlaybackSchedule;
 use iptv_core::guide::{Airing, Listing, Program};
 use iptv_core::sports::leagues::GameNoun;
 use iptv_presentation::panels::Line;
-use iptv_presentation::player_info::{StreamFormat, badges, minutes_left, rates};
+use iptv_presentation::player_info::{badges, minutes_left, rates};
 use nsh_core::prelude::*;
 
 use super::WHITE;
@@ -217,50 +217,321 @@ fn panel_game(store: PanelsStore) -> Option<PanelGame> {
     (hooks.game)()
 }
 
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "mixed-screens", derive(JsObject))]
+pub struct PlayerInfoHeader {
+    pub channel: String,
+    pub channel_lines: u32,
+    pub title: String,
+    pub title_lines: u32,
+    pub game: Option<String>,
+    pub kickoff: Option<String>,
+    pub badges: Vec<String>,
+    pub show_badges: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "mixed-screens", derive(JsObject))]
+pub struct PlayerInfoFooter {
+    pub next: Option<String>,
+    pub rates: Option<String>,
+}
+
+/// Read-only copy from the window's Panels store. The logo loader and the
+/// transport-driven timeline stay in the native card between these sections.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, PartialEq, JsObject)]
+pub struct PlayerInfoFrame {
+    pub header: Option<PlayerInfoHeader>,
+    pub footer: Option<PlayerInfoFooter>,
+    pub detail_size: f32,
+    pub title_size: f32,
+    pub badge_size: f32,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl PlayerInfoFrame {
+    fn new(header: Option<PlayerInfoHeader>, footer: Option<PlayerInfoFooter>) -> Self {
+        Self {
+            header,
+            footer,
+            detail_size: OSD_DETAIL,
+            title_size: OSD_TITLE,
+            badge_size: OSD_BADGE,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct InfoBody {
+    #[cfg(feature = "mixed-screens")]
+    renderer: Option<Prop<Option<Renderer<PlayerInfoFrame>>>>,
+    #[cfg(feature = "mixed-screens")]
+    surface: usize,
+}
+
+impl InfoBody {
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn mixed(surface: usize, renderer: Prop<Option<Renderer<PlayerInfoFrame>>>) -> Self {
+        Self {
+            renderer: Some(renderer),
+            surface,
+        }
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    fn place(
+        self,
+        part: &'static str,
+        frame: impl Fn() -> PlayerInfoFrame + Copy + 'static,
+        native: impl Fn() -> View + 'static,
+    ) -> AnyElement {
+        let Some(renderer) = self.renderer else {
+            return native().into_element();
+        };
+        when(
+            move || renderer.get().is_some(),
+            move || {
+                let key = format!("player-info:{part}:{}", self.surface);
+                dynamic(move || {
+                    renderer.get().map(|render| {
+                        render
+                            .render(key.clone(), frame())
+                            .pointer_events(PointerEvents::None)
+                    })
+                })
+            },
+        )
+        .otherwise(native)
+        .into_element()
+    }
+
+    fn header(self, copy: Memo<PlayerInfoHeader>) -> AnyElement {
+        let native = move || native_header(copy);
+        #[cfg(feature = "mixed-screens")]
+        {
+            self.place(
+                "header",
+                move || PlayerInfoFrame::new(Some(copy.get()), None),
+                native,
+            )
+        }
+        #[cfg(not(feature = "mixed-screens"))]
+        {
+            native().into_element()
+        }
+    }
+
+    fn footer(self, copy: Memo<PlayerInfoFooter>) -> AnyElement {
+        let native = move || native_footer(copy);
+        #[cfg(feature = "mixed-screens")]
+        {
+            self.place(
+                "footer",
+                move || PlayerInfoFrame::new(None, Some(copy.get())),
+                native,
+            )
+        }
+        #[cfg(not(feature = "mixed-screens"))]
+        {
+            native().into_element()
+        }
+    }
+}
+
+fn kickoff_line(store: PanelsStore, kickoff: i64) -> String {
+    let start = crate::kit::clock::label(kickoff, crate::kit::clock::wall_unix());
+    (store.hooks().replay_labels)()
+        .and_then(|replay| replay.league)
+        .map(|league| crate::kit::sports_words::StartWording::for_league(&league))
+        .filter(|wording| *wording == crate::kit::sports_words::StartWording::MatchKickoff)
+        .map_or_else(
+            || format!("{} · {start}", crate::kit::i18n::tr("Start time")),
+            |wording| wording.header_time(start.clone()),
+        )
+}
+
+fn header_copy(
+    store: PanelsStore,
+    game: Memo<Option<PanelGame>>,
+    replay: Memo<Option<crate::kit::listing_labels::ReplayLabels>>,
+    kickoff: Memo<Option<i64>>,
+) -> PlayerInfoHeader {
+    let hooks = store.hooks();
+    let channel = program(store).0;
+    let game = game.get();
+    let replay = replay.get();
+    let label = game
+        .as_ref()
+        .map(|game| game.fixture.channel.as_str())
+        .or_else(|| replay.as_ref().map(|replay| replay.channel.as_str()));
+    let title = if let Some(game) = &game {
+        game.fixture.title.clone()
+    } else {
+        (hooks.recorded_info)()
+            .map(|(title, _)| title)
+            .unwrap_or_else(|| {
+                let listing = current_listing(store);
+                match &replay {
+                    Some(replay) => replay.listing(listing),
+                    None => crate::kit::listing_labels::listing_with_privacy(
+                        listing,
+                        false,
+                        (hooks.score_privacy)(),
+                    ),
+                }
+            })
+    };
+    let kickoff = kickoff.get().map(|kickoff| kickoff_line(store, kickoff));
+    let mut format = (hooks.stream_format)();
+    // On Sports cards report fps only once, in the rates line when present.
+    if game.is_some() && rates_line(store).is_some() {
+        format.fps = 0.0;
+    }
+    let mut badges = badges(&format);
+    badges.resize(3, String::new());
+    PlayerInfoHeader {
+        channel: number_and_name(store, channel, label),
+        channel_lines: if game.is_some() { 2 } else { 1 },
+        title,
+        title_lines: if game.is_some() || kickoff.is_some() {
+            2
+        } else {
+            1
+        },
+        game: game.as_ref().map(game_status),
+        kickoff,
+        badges,
+        show_badges: (hooks.playing_channel)().is_some(),
+    }
+}
+
+fn native_header(copy: Memo<PlayerInfoHeader>) -> View {
+    view()
+        .gap(px(5.0))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    text(move || copy.with(|header| header.channel.clone()))
+                        .test_id("player-card-channel")
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .number_of_lines(move || copy.with(|header| header.channel_lines))
+                        .text_size(px(OSD_DETAIL))
+                        .text_color(secondary()),
+                )
+                .children((0..3).map(move |index| badge(copy, index))),
+        )
+        .child(
+            text(move || copy.with(|header| header.title.clone()))
+                .test_id("player-card-title")
+                .number_of_lines(move || copy.with(|header| header.title_lines))
+                .text_size(px(OSD_TITLE))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(WHITE)),
+        )
+        .child(when(
+            move || copy.with(|header| header.game.is_some()),
+            move || {
+                text(move || copy.with(|header| header.game.clone()).unwrap_or_default())
+                    .test_id("player-card-game")
+                    .number_of_lines(1)
+                    .text_size(px(OSD_DETAIL))
+                    .text_color(rgb(WHITE))
+            },
+        ))
+        .child(when(
+            move || copy.with(|header| header.kickoff.is_some()),
+            move || {
+                text(move || {
+                    copy.with(|header| header.kickoff.clone())
+                        .unwrap_or_default()
+                })
+                .test_id("player-card-kickoff")
+                .number_of_lines(1)
+                .text_size(px(OSD_DETAIL))
+                .text_color(secondary())
+            },
+        ))
+}
+
+fn native_footer(copy: Memo<PlayerInfoFooter>) -> View {
+    view()
+        .gap(px(5.0))
+        .child(when(
+            move || copy.with(|footer| footer.next.is_some()),
+            move || {
+                text(move || copy.with(|footer| footer.next.clone()).unwrap_or_default())
+                    .test_id("player-card-next")
+                    .role(AccessibilityRole::Text)
+                    .number_of_lines(1)
+                    .text_size(px(OSD_DETAIL))
+                    .text_color(secondary())
+            },
+        ))
+        .child(when(
+            move || copy.with(|footer| footer.rates.is_some()),
+            move || {
+                text(move || copy.with(|footer| footer.rates.clone()).unwrap_or_default())
+                    .test_id("player-rates")
+                    .number_of_lines(1)
+                    .text_size(px(OSD_DETAIL))
+                    .text_color(secondary())
+            },
+        ))
+}
+
 pub(super) fn info_card(
     store: PanelsStore,
     kit: Kit,
     panel: impl Fn() -> Rgba + Copy + 'static,
+    body: InfoBody,
 ) -> impl IntoElement {
     let hooks = store.hooks();
-    let channel = move || program(store).0;
-    let now = move || program(store).1;
-    let catalog_next = hooks.catalog.clone();
-    let stream_format = hooks.stream_format.clone();
-    let format = move || stream_format();
-    let on_demand_logo = hooks.playing_kind.clone();
-    let recorded_title = hooks.recorded_info.clone();
-    let on_demand_next = hooks.playing_kind.clone();
-    let game_title = move || panel_game(store);
-    let game_line = computed(game_title);
+    let game = computed(move || panel_game(store));
     let replay = computed(move || panel_replay(store));
-    let replay_kickoff = hooks.replay_kickoff.clone();
-    let replay_kickoff = computed(move || replay_kickoff());
-    let next = computed(move || {
-        if on_demand_next().is_on_demand() {
-            return None;
+    let kickoff = hooks.replay_kickoff.clone();
+    let kickoff = computed(move || kickoff());
+    let header = computed(move || header_copy(store, game, replay, kickoff));
+    let next = computed({
+        let kind = hooks.playing_kind.clone();
+        let catalog = hooks.catalog.clone();
+        move || {
+            if kind().is_on_demand() {
+                return None;
+            }
+            let (channel, now) = program(store);
+            let catalog = catalog();
+            let p = catalog.program_at(channel, now.end);
+            let listing = catalog.listing(channel, p);
+            let title = crate::kit::listing_labels::next_title(
+                listing,
+                p.start >= now.end,
+                game.with(Option::is_some) || replay.with(Option::is_some),
+                (store.hooks().score_privacy)(),
+            )?;
+            Some(crate::kit::i18n::trf(
+                "Next  {time}  {title}",
+                &[
+                    ("time", (&clock(p.start)).into()),
+                    ("title", (&title).into()),
+                ],
+            ))
         }
-        let p = catalog_next().program_at(channel(), now().end);
-        let listing = catalog_next().listing(channel(), p);
-        let title = crate::kit::listing_labels::next_title(
-            listing,
-            p.start >= now().end,
-            game_line.with(Option::is_some) || replay.with(Option::is_some),
-            (store.hooks().score_privacy)(),
-        )?;
-        Some(crate::kit::i18n::trf(
-            "Next  {time}  {title}",
-            &[
-                ("time", (&clock(p.start)).into()),
-                ("title", (&title).into()),
-            ],
-        ))
     });
+    let footer = computed(move || PlayerInfoFooter {
+        next: next.get(),
+        rates: rates_line(store),
+    });
+    let kind = hooks.playing_kind.clone();
     let logo_url = computed(move || {
-        if on_demand_logo().is_on_demand() {
+        if kind().is_on_demand() {
             None
         } else {
-            logo(store, channel())
+            logo(store, program(store).0)
         }
     });
     view()
@@ -273,7 +544,7 @@ pub(super) fn info_card(
         .rounded(px(RADIUS_LARGE))
         .bg(panel)
         .child(when(
-            move || game_line.with(Option::is_none) || logo_url.with(Option::is_some),
+            move || game.with(Option::is_none) || logo_url.with(Option::is_some),
             move || {
                 view()
                     .w(px(LOGO_W))
@@ -296,127 +567,11 @@ pub(super) fn info_card(
                 .flex_1()
                 .min_w(px(0.0))
                 .gap(px(5.0))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            text(move || {
-                                game_line.with(|game| {
-                                    replay.with(|replay| {
-                                        let label = game
-                                            .as_ref()
-                                            .map(|game| game.fixture.channel.as_str())
-                                            .or_else(|| {
-                                                replay
-                                                    .as_ref()
-                                                    .map(|replay| replay.channel.as_str())
-                                            });
-                                        number_and_name(store, channel(), label)
-                                    })
-                                })
-                            })
-                            .test_id("player-card-channel")
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .number_of_lines(move || {
-                                if game_line.with(Option::is_some) {
-                                    2_u32
-                                } else {
-                                    1
-                                }
-                            })
-                            .text_size(px(OSD_DETAIL))
-                            .text_color(secondary()),
-                        )
-                        .children((0..3).map(move |i| badge(store, format.clone(), i, game_line))),
-                )
-                .child(
-                    text(move || {
-                        if let Some(game) = game_title() {
-                            return game.fixture.title;
-                        }
-                        recorded_title().map(|(title, _)| title).unwrap_or_else(|| {
-                            let listing = current_listing(store);
-                            replay.with(|replay| match replay {
-                                Some(replay) => replay.listing(listing),
-                                None => crate::kit::listing_labels::listing_with_privacy(
-                                    listing,
-                                    false,
-                                    (store.hooks().score_privacy)(),
-                                ),
-                            })
-                        })
-                    })
-                    .test_id("player-card-title")
-                    .number_of_lines(move || {
-                        if game_line.with(Option::is_some) || replay_kickoff.with(Option::is_some) {
-                            2_u32
-                        } else {
-                            1
-                        }
-                    })
-                    .text_size(px(OSD_TITLE))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(WHITE)),
-                )
-                .child(when(
-                    move || game_line.with(Option::is_some),
-                    move || {
-                        text(move || {
-                            game_line.with(|g| g.as_ref().map(game_status).unwrap_or_default())
-                        })
-                        .test_id("player-card-game")
-                        .number_of_lines(1)
-                        .text_size(px(OSD_DETAIL))
-                        .text_color(rgb(WHITE))
-                    },
-                ))
-                .child(dynamic(move || {
-                    replay_kickoff.get().map(|kickoff| {
-                        let start =
-                            crate::kit::clock::label(kickoff, crate::kit::clock::wall_unix());
-                        let start = (hooks.replay_labels)()
-                            .and_then(|replay| replay.league)
-                            .map(|league| {
-                                crate::kit::sports_words::StartWording::for_league(&league)
-                            })
-                            .filter(|wording| {
-                                *wording == crate::kit::sports_words::StartWording::MatchKickoff
-                            })
-                            .map_or_else(
-                                || format!("{} · {start}", crate::kit::i18n::tr("Start time")),
-                                |wording| wording.header_time(start.clone()),
-                            );
-                        text(start)
-                            .test_id("player-card-kickoff")
-                            .number_of_lines(1)
-                            .text_size(px(OSD_DETAIL))
-                            .text_color(secondary())
-                    })
-                }))
+                .child(body.header(header))
                 .child(time_line(store, kit))
                 .child(when(
-                    move || next.with(Option::is_some),
-                    move || {
-                        text(move || next.get().unwrap_or_default())
-                            .test_id("player-card-next")
-                            .role(AccessibilityRole::Text)
-                            .number_of_lines(1)
-                            .text_size(px(OSD_DETAIL))
-                            .text_color(secondary())
-                    },
-                ))
-                .child(when(
-                    move || rates_line(store).is_some(),
-                    move || {
-                        text(move || rates_line(store).unwrap_or_default())
-                            .test_id("player-rates")
-                            .number_of_lines(1)
-                            .text_size(px(OSD_DETAIL))
-                            .text_color(secondary())
-                    },
+                    move || footer.with(|value| value.next.is_some() || value.rates.is_some()),
+                    move || body.footer(footer),
                 )),
         )
 }
@@ -693,42 +848,20 @@ fn game_view(
 
 /// Stream badge `index` (resolution class, frame rate, audio layout), once
 /// the player reported it.
-fn badge(
-    store: PanelsStore,
-    format: impl Fn() -> StreamFormat + Clone + 'static,
-    index: usize,
-    game: Memo<Option<PanelGame>>,
-) -> impl IntoElement {
-    let hooks = store.hooks();
-    let playing_a = hooks.playing_channel.clone();
-    let playing_b = hooks.playing_channel.clone();
-    let value = move || {
-        let mut format = format();
-        // On Sports cards report fps only once, in the rates line when present.
-        if game.with(Option::is_some) && rates_line(store).is_some() {
-            format.fps = 0.0;
-        }
-        badges(&format).get(index).cloned()
-    };
-    let value_px = value.clone();
-    let value_bg = value.clone();
-    text(move || value().unwrap_or_default())
-        .px(move || px(if value_px().is_some() { 6.0 } else { 0.0 }))
+fn badge(copy: Memo<PlayerInfoHeader>, index: usize) -> impl IntoElement {
+    let present = move || copy.with(|header| !header.badges[index].is_empty());
+    let shown = move || copy.with(|header| header.show_badges);
+    text(move || copy.with(|header| header.badges[index].clone()))
+        .test_id(&format!("player-info-badge-{index}"))
+        .px(move || px(if present() { 6.0 } else { 0.0 }))
         .py(px(1.0))
         .rounded(px(4.0))
         .text_size(px(OSD_BADGE))
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(WHITE))
-        .bg(move || {
-            let alpha = if value_bg().is_some() {
-                RESTING_ALPHA * 3
-            } else {
-                0
-            };
-            tint(WHITE, alpha)
-        })
-        .accessibility_elements_hidden(move || playing_a().is_none())
-        .opacity(move || if playing_b().is_some() { 1.0_f32 } else { 0.0 })
+        .bg(move || tint(WHITE, if present() { RESTING_ALPHA * 3 } else { 0 }))
+        .accessibility_elements_hidden(move || !shown() || !present())
+        .opacity(move || if shown() { 1.0_f32 } else { 0.0 })
 }
 
 #[cfg(test)]

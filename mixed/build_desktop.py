@@ -37,6 +37,7 @@ SCREENS_BRIDGE_DEPS = (
     "/screens/vod_view/model.rs",
     *MOBILE_SLOT_BRIDGE_DEPS,
     "/shell/mixed/updates.rs",
+    "/shell/mixed/pip_controls.rs",
 )
 SETTINGS_ONLY_EXCLUDED_DEPS = (
     *SCREENS_BRIDGE_DEPS,

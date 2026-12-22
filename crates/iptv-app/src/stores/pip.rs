@@ -12,6 +12,8 @@ pub(crate) struct PipHooks {
     pub(crate) now_ms: Rc<dyn Fn() -> u64>,
     pub(crate) paused: Rc<dyn Fn() -> bool>,
     pub(crate) video_size: Rc<dyn Fn() -> Option<(u32, u32)>>,
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) playback_identity: Rc<dyn Fn() -> Option<(u64, u64)>>,
     pub(crate) listen_choice: Rc<dyn Fn() -> bool>,
     pub(crate) listen_heard: Rc<dyn Fn() -> bool>,
     pub(crate) listen_sounding: Rc<dyn Fn() -> bool>,
@@ -60,6 +62,11 @@ impl PipStore {
 
     pub(crate) fn video_size(self) -> Option<(u32, u32)> {
         (self.hooks().video_size)()
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn playback_identity(self) -> Option<(u64, u64)> {
+        (self.hooks().playback_identity)()
     }
 
     pub(crate) fn zappable(self) -> bool {
@@ -213,6 +220,8 @@ mod tests {
                     now_ms: Rc::new(|| 0),
                     paused: Rc::new(|| false),
                     video_size: Rc::new(|| None),
+                    #[cfg(feature = "mixed-screens")]
+                    playback_identity: Rc::new(|| None),
                     listen_choice: Rc::new(|| false),
                     listen_heard: Rc::new(|| false),
                     listen_sounding: Rc::new(|| false),

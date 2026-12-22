@@ -27,6 +27,8 @@ SCREENS_BUNDLE = (
     b'const vodBrowseFn = () => View({testID:"tsx-vod-browse-nav"});'
     b'const vodDetailFn = () => View({testID:"tsx-vod-detail"});'
     b'const recordingsFn = () => View({testID:"recording-delete-confirmation"});'
+    b'const pip = () => View({testID:"tsx-pip-controls"});'
+    b'const info = () => View({testID:"tsx-player-info-header"});'
     b'MixedRoot({'
     b'renderBackup:backupFn,'
     b'renderGuideInspect:inspectFn,'
@@ -38,7 +40,7 @@ SCREENS_BUNDLE = (
     b'renderPlayerStatus:status,'
     b'renderStartupRecovery:recovery,'
     b'renderVodBrowse:vodBrowseFn,'
-    b'renderVodDetail:vodDetailFn,renderRecordings:recordingsFn'
+    b'renderVodDetail:vodDetailFn,renderRecordings:recordingsFn,renderPlayerInfo:info,renderPipControls:pip'
     b'});'
 )
 
@@ -351,10 +353,12 @@ class DesktopArtifact(unittest.TestCase):
             (b"renderPlaylistsModal", b"playlistsModalFn", b"tsx-playlists-modal"),
             (b"renderWizard", b"wizardFn", b"tsx-wizard"),
             (b"renderPlayerStatus", b"status", b"tsx-player-status"),
+            (b"renderPlayerInfo", b"info", b"tsx-player-info-header"),
             (b"renderStartupRecovery", b"recovery", b"tsx-startup-recovery"),
             (b"renderVodBrowse", b"vodBrowseFn", b"tsx-vod-browse-nav"),
             (b"renderVodDetail", b"vodDetailFn", b"tsx-vod-detail"),
             (b"renderRecordings", b"recordingsFn", b"recording-delete-confirmation"),
+            (b"renderPipControls", b"pip", b"tsx-pip-controls"),
         ):
             assignment = prop + b":" + binding
             for missing, script in (
@@ -413,10 +417,12 @@ class DesktopArtifact(unittest.TestCase):
         lab = (build_desktop.ROOT / build_desktop.SCREENS_ENTRY).read_text()
         for prop, binding, component in (
             ("renderPlayerStatus", "playerStatusChrome", "PlayerStatus.tsx"),
+            ("renderPlayerInfo", "playerInfoChrome", "PlayerInfo.tsx"),
             ("renderStartupRecovery", "startupRecoveryChrome", "Recovery.tsx"),
             ("renderVodBrowse", "vodBrowseText", "VodBrowse.tsx"),
             ("renderVodDetail", "renderVodDetail", "Vod.tsx"),
             ("renderRecordings", "recordingsChrome", "Recordings.tsx"),
+            ("renderPipControls", "pipControlsChrome", "PipControls.tsx"),
         ):
             with self.subTest(prop=prop):
                 self.assertIn(f"{prop}={{{binding}}}", lab)

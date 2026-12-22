@@ -361,7 +361,11 @@ fn corner(state: Option<&nsh_core::desktop::WindowState>, size: (f32, f32)) -> O
 
 /// The compact controls over a window's video, which stays mounted while
 /// they come and go.
-pub(crate) fn chrome(store: PipStore, touch: TouchHook) -> impl IntoElement {
+pub(crate) fn chrome(
+    #[cfg_attr(not(feature = "mixed-screens"), allow(unused_variables))] surface: usize,
+    store: PipStore,
+    touch: TouchHook,
+) -> impl IntoElement {
     // Escape in the main window while it is compact brings it back (a
     // player window binds its own, `player_windows.rs`). The key is this
     // binding's: no Back goes on to the window it restores
@@ -403,7 +407,23 @@ pub(crate) fn chrome(store: PipStore, touch: TouchHook) -> impl IntoElement {
                 .on_press(move |e: &PressEvent| clicked(store, touch, hover, drags, e.clicks)),
         )
         .child(sound_badge(store))
-        .child(when(move || shown.get(), move || controls(store, touch)))
+        .child({
+            #[cfg(feature = "mixed-screens")]
+            {
+                mixed_controls(
+                    surface,
+                    crate::wiring::navigation::pip_controls_renderer(),
+                    move |model| crate::wiring::navigation::bind_pip_controls(surface, model),
+                    store,
+                    shown,
+                    touch,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                when(move || shown.get(), move || controls(store, touch))
+            }
+        })
 }
 
 /// Whether this window is heard, while there is a choice: a speaker, or
@@ -632,6 +652,224 @@ pub fn size_for(video: Option<(u32, u32)>) -> (f32, f32) {
         .map_or(16.0 / 9.0, |(w, h)| w as f32 / h as f32)
         .clamp(4.0 / 3.0, 21.0 / 9.0);
     (WIDTH, (WIDTH / aspect).round())
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, PartialEq, Default, JsObject)]
+pub struct PipControlsFrame {
+    pub open: bool,
+    pub surface: u32,
+    pub mount: u32,
+    pub version: u32,
+    pub back_label: String,
+    pub back_icon: String,
+    pub close_label: String,
+    pub close_icon: String,
+    pub listen_visible: bool,
+    pub listen_label: String,
+    pub listen_icon: String,
+    pub zappable: bool,
+    pub previous_label: String,
+    pub previous_icon: String,
+    pub play_label: String,
+    pub play_icon: String,
+    pub next_label: String,
+    pub next_icon: String,
+    pub scrim_bg: String,
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PipControlAction {
+    Back = 1,
+    Close = 2,
+    Listen = 3,
+    Previous = 4,
+    PlayPause = 5,
+    Next = 6,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl PipControlAction {
+    pub(crate) fn from_code(code: u32) -> Option<Self> {
+        match code {
+            1 => Some(Self::Back),
+            2 => Some(Self::Close),
+            3 => Some(Self::Listen),
+            4 => Some(Self::Previous),
+            5 => Some(Self::PlayPause),
+            6 => Some(Self::Next),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PipControlsProjection {
+    // A retune can preserve every visible control. Keep its identity in the
+    // command version without sending it to the renderer.
+    playback: Option<(u64, u64)>,
+    pub(crate) listen_visible: bool,
+    pub(crate) zappable: bool,
+    pub(crate) paused: bool,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl PipControlsProjection {
+    pub(crate) fn resolve(
+        self,
+        action: PipControlAction,
+    ) -> Option<impl FnOnce(PipControlsModel) + 'static> {
+        let allowed = match action {
+            PipControlAction::Back | PipControlAction::Close | PipControlAction::PlayPause => true,
+            PipControlAction::Listen => self.listen_visible,
+            PipControlAction::Previous | PipControlAction::Next => self.zappable,
+        };
+        allowed.then_some(move |model: PipControlsModel| {
+            if !model.store.in_window_untracked() {
+                return;
+            }
+            match action {
+                PipControlAction::Back => {
+                    log::info!("iptv pip window: pip-back");
+                    model.touch.notify();
+                    model.store.exit_back_to_app();
+                }
+                PipControlAction::Close => {
+                    log::info!("iptv pip window: pip-close");
+                    model.touch.notify();
+                    model.store.exit_close();
+                }
+                PipControlAction::Listen => {
+                    log::info!("iptv pip window: pip-listen");
+                    model.store.listen_select();
+                }
+                PipControlAction::Previous => {
+                    log::info!("iptv pip window: pip-previous");
+                    model.touch.notify();
+                    model.store.zap(-1);
+                }
+                PipControlAction::PlayPause => {
+                    log::info!("iptv pip window: pip-play");
+                    model.touch.notify();
+                    model.store.toggle_paused();
+                }
+                PipControlAction::Next => {
+                    log::info!("iptv pip window: pip-next");
+                    model.touch.notify();
+                    model.store.zap(1);
+                }
+            }
+        })
+    }
+
+    pub(crate) fn to_frame(self, surface: u32, mount: u32, version: u32) -> PipControlsFrame {
+        let icon = |which: Icon| icons::markup(which).replace("currentColor", "#FFFFFF");
+        PipControlsFrame {
+            open: mount != 0,
+            surface,
+            mount,
+            version,
+            back_label: tr("Back to the app").into(),
+            back_icon: icon(Icon::BackToApp),
+            close_label: tr("Close").into(),
+            close_icon: icon(Icon::Close),
+            listen_visible: self.listen_visible,
+            listen_label: tr("Listen to this").into(),
+            listen_icon: icon(Icon::Volume),
+            zappable: self.zappable,
+            previous_label: tr("Previous channel").into(),
+            previous_icon: icon(Icon::ChannelPrevious),
+            play_label: if self.paused {
+                tr("Play").into()
+            } else {
+                tr("Pause").into()
+            },
+            play_icon: icon(if self.paused { Icon::Play } else { Icon::Pause }),
+            next_label: tr("Next channel").into(),
+            next_icon: icon(Icon::ChannelNext),
+            scrim_bg: "#00000040".into(),
+        }
+    }
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy)]
+pub(crate) struct PipControlsModel {
+    pub(crate) store: PipStore,
+    pub(crate) shown: Signal<bool>,
+    pub(crate) touch: TouchHook,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl PipControlsModel {
+    pub(crate) fn visible(self) -> bool {
+        self.shown.get() && self.store.in_window()
+    }
+
+    pub(crate) fn project(self) -> PipControlsProjection {
+        PipControlsProjection {
+            playback: self.store.playback_identity(),
+            listen_visible: self.store.listen_choice() && !self.store.listen_heard(),
+            zappable: self.store.zappable(),
+            paused: self.store.paused(),
+        }
+    }
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) type PipControlsRenderer = Prop<Option<Renderer<PipControlsFrame>>>;
+
+#[cfg(feature = "mixed-screens")]
+fn mixed_controls(
+    surface: usize,
+    render: Option<PipControlsRenderer>,
+    bind: impl Fn(PipControlsModel) -> Memo<PipControlsFrame> + Copy + 'static,
+    store: PipStore,
+    shown: Signal<bool>,
+    touch: TouchHook,
+) -> AnyElement {
+    let Some(render) = render else {
+        return when(move || shown.get(), move || controls(store, touch)).into_element();
+    };
+    let model = PipControlsModel {
+        store,
+        shown,
+        touch,
+    };
+    view()
+        .absolute()
+        .inset_0()
+        .pointer_events(PointerEvents::BoxNone)
+        .child(
+            when(
+                move || render.get().is_some(),
+                move || {
+                    let frame = bind(model);
+                    dynamic(move || {
+                        let render = render.get()?;
+                        let frame = frame.get();
+                        frame.open.then(|| {
+                            let key = format!("pip-controls:{surface}");
+                            view()
+                                .absolute()
+                                .inset_0()
+                                .pointer_events(PointerEvents::BoxNone)
+                                .child(
+                                    render
+                                        .render(key, frame)
+                                        .absolute()
+                                        .inset_0()
+                                        .pointer_events(PointerEvents::BoxNone),
+                                )
+                        })
+                    })
+                },
+            )
+            .otherwise(move || when(move || shown.get(), move || controls(store, touch))),
+        )
+        .into_element()
 }
 
 #[cfg(test)]

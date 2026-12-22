@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 test "$(cat nsh.rev)" = "$(git -C ../nsh-patina rev-parse HEAD)"
 source mixed/env.sh
-unset PATINA_LAB_SLOTS PATINA_PLAYER_PANELS_PROBE
+unset PATINA_LAB_SLOTS PATINA_NATIVE_PLAYER_INFO PATINA_PLAYER_PANELS_PROBE
 python3 mixed/retirement.py
 python3 mixed/retirement_test.py
 python3 mixed/parity.py
@@ -110,6 +110,7 @@ recovery=(
 )
 lab=(
     "${peer_library[@]}"
+    cov_data_player::a_replaced_source_cannot_change_desktop_stream_information
     "${editors[@]}"
     keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key
     "$playlist_navigation"
@@ -149,6 +150,7 @@ lab=(
     desktop_workflows::a_secondary_window_touch_zap_keeps_its_banner_after_switch_delay
     desktop_workflows::mixed_player_info_actions_follow_focus_and_reject_retired_sessions
     multiview_by_device::a_dimmed_info_multiview_action_explains_the_limit_and_opens_when_available
+    cov_mpv_pip_window::the_pip_windows_controls_follow_the_pointer
     multiview_heard::mixed_multiview_menu_routes_focus_sound_and_rejects_a_reused_tile_command
     guide_player_windows::a_player_windows_star_offers_undo_in_that_window
     guide_player_windows::a_replacement_toast_keeps_its_own_expiry

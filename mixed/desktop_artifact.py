@@ -25,15 +25,21 @@ RECORDINGS_RENDERER = ("renderRecordings", "recording-delete-confirmation")
 REQUIRED_SCREENS_ONLY_RENDERERS = (
     ("renderPlayerStatus", "tsx-player-status"),
     RECORDINGS_RENDERER,
+    ("renderPlayerInfo", "tsx-player-info-header"),
     ("renderStartupRecovery", "tsx-startup-recovery"),
     ("renderVodBrowse", "tsx-vod-browse-nav"),
     ("renderVodDetail", "tsx-vod-detail"),
 )
 
-REQUIRED_SCREENS_RENDERERS = (
+SHARED_SCREENS_RENDERERS = (
     *REQUIRED_LIBRARY_RENDERERS,
     *REQUIRED_SCREENS_ONLY_RENDERERS,
 )
+
+# These bindings are required by desktop distribution, independent of the
+# desktop/iOS/Android startup check.
+REQUIRED_DESKTOP_ONLY_RENDERERS = (("renderPipControls", "tsx-pip-controls"),)
+REQUIRED_SCREENS_RENDERERS = (*SHARED_SCREENS_RENDERERS, *REQUIRED_DESKTOP_ONLY_RENDERERS)
 
 SCREENS_REQUIRED_RENDERERS = dict(REQUIRED_SCREENS_RENDERERS)
 
@@ -101,10 +107,11 @@ def _renderer_binding(text, prop) -> bool | None:
     return found_valid
 
 
-def required_screens_renderer_problems(text):
+def required_screens_renderer_problems(text, *, desktop=False):
     """Check the required Screens bindings and marker literals for every packaged host."""
     problems = []
-    for prop, marker in REQUIRED_SCREENS_RENDERERS:
+    renderers = REQUIRED_SCREENS_RENDERERS if desktop else SHARED_SCREENS_RENDERERS
+    for prop, marker in renderers:
         if not _renderer_binding(text, prop):
             problems.append(f"Missing screens renderer binding: {prop}")
         elif not _has_quoted_literal(text, marker):
@@ -124,7 +131,7 @@ def verify_bundle_payload(text, *, screens=False, subject="desktop"):
         )
 
     if screens:
-        problems = required_screens_renderer_problems(text)
+        problems = required_screens_renderer_problems(text, desktop=True)
         if problems:
             raise ValueError(problems[0])
         for stale in STALE_LIBRARY_SLOT_PROPS:
@@ -138,7 +145,7 @@ def verify_bundle_payload(text, *, screens=False, subject="desktop"):
                 raise ValueError(
                     f"{subject} Settings-only bundle must not contain Library renderer {prop!r} ({marker!r})"
                 )
-        for prop, marker in REQUIRED_SCREENS_ONLY_RENDERERS:
+        for prop, marker in (*REQUIRED_SCREENS_ONLY_RENDERERS, *REQUIRED_DESKTOP_ONLY_RENDERERS):
             if _has_identifier(text, prop) or _has_quoted_literal(text, marker):
                 raise ValueError(
                     f"{subject} Settings-only bundle must not contain screens renderer {prop!r} ({marker!r})"
