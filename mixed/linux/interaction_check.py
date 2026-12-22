@@ -134,7 +134,9 @@ def normalize_sha256(value, label):
 
 def _single_member(members, prefix, label):
     matches = [m for m in members if m.startswith(prefix)]
-    if len(matches) != 1:
+    # bsdtar treats its member argument as a pattern. Only pass literal DEB names.
+    valid_names = {prefix + suffix for suffix in ("", ".gz", ".xz", ".bz2", ".lzma", ".zst")}
+    if len(matches) != 1 or matches[0] not in valid_names:
         raise ValueError(f"Expected exactly one {label} member in DEB, found {matches!r}")
     return matches[0]
 
@@ -160,7 +162,7 @@ def read_deb_control(deb_path, work):
         with tarfile.open(control_tar, "r:*") as archive:
             candidates = [
                 m for m in archive.getmembers()
-                if m.isfile() and m.name.lstrip("./") == "control"
+                if m.isfile() and m.name in ("control", "./control")
             ]
             if len(candidates) != 1:
                 raise ValueError(f"Expected one control file in {deb_path.name}")

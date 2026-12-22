@@ -170,6 +170,15 @@ class InteractionCheckTests(unittest.TestCase):
         )
         return deb_path, hashlib.sha256(deb_path.read_bytes()).hexdigest(), hashlib.sha256(binary_bytes).hexdigest()
 
+    def test_deb_member_must_be_one_exact_archive_name(self):
+        for prefix in ("control.tar", "data.tar"):
+            with self.subTest(prefix=prefix):
+                name = prefix + ".gz"
+                self.assertEqual(interaction_check._single_member([name], prefix, prefix), name)
+                for members in ([name, name], [prefix + ".old"], [prefix + "/nested"], [prefix + "*"]):
+                    with self.subTest(members=members), self.assertRaises(ValueError):
+                        interaction_check._single_member(members, prefix, prefix)
+
     def test_deb_rollback_prepare_validates_deb_pins_and_writes_targets(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
