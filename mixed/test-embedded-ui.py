@@ -152,6 +152,7 @@ fn main() {
             ("renderWizard", "        renderWizard={renderWizard}\n"),
             ("renderPlayerStatus", "        renderPlayerStatus={playerStatusChrome}\n"),
             ("renderStartupRecovery", "        renderStartupRecovery={startupRecoveryChrome}\n"),
+            ("renderRecordings", "        renderRecordings={recordingsChrome}\n"),
         )
         self.assertEqual(
             {prop for prop, _ in required_lines},
@@ -169,6 +170,21 @@ fn main() {
                 self.assertNotEqual(result.returncode, 0, result.stderr)
                 self.assertIn(prop, result.stderr)
                 self.assertEqual(self.output.read_bytes(), b"previous valid stage")
+
+    def test_recordings_header_cannot_satisfy_delete_confirmation_gate(self):
+        for release in (False, True):
+            with self.subTest(release=release):
+                source = self.bundles["screens", release].read_bytes()
+                self.assertIn(b"tsx-recordings", source)
+                self.assertIn(b"recording-delete-confirmation", source)
+                mutated = self.stage / "missing-delete-confirmation.js"
+                mutated.write_bytes(source.replace(
+                    b"recording-delete-confirmation",
+                    b"recording-delete-confirmation-placeholder",
+                ))
+                self.assert_rejected("screens", mutated)
+                with self.assertRaisesRegex(ValueError, "recording-delete-confirmation"):
+                    verify_bundle_file(mutated, screens=True)
 
     def test_nullish_required_renderer_binding_is_rejected(self):
         screens = self.bundles["screens", True].read_bytes()

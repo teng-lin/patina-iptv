@@ -20,8 +20,11 @@ REQUIRED_LIBRARY_RENDERERS = (
     ("renderWizard", "tsx-wizard"),
 )
 
+RECORDINGS_RENDERER = ("renderRecordings", "recording-delete-confirmation")
+
 REQUIRED_SCREENS_ONLY_RENDERERS = (
     ("renderPlayerStatus", "tsx-player-status"),
+    RECORDINGS_RENDERER,
     ("renderStartupRecovery", "tsx-startup-recovery"),
 )
 
@@ -88,9 +91,16 @@ def _renderer_binding(text, prop) -> bool | None:
     return found_valid
 
 
+def renderer_problem(text, prop, marker):
+    if not _renderer_binding(text, prop):
+        return f"Missing screens renderer binding: {prop}"
+    if not _has_quoted_literal(text, marker):
+        return f"Missing screens renderer marker: {marker} ({prop})"
+    return None
+
+
 def verify_bundle_payload(text, *, screens=False, subject="desktop"):
-    """Validate compiled desktop TSX payload against the shared profile and
-    9-prop required-renderer contract matching crates/iptv-app/desktop_bundle.rs."""
+    """Validate the compiled payload against the desktop profile and required renderer contract."""
     expected, unexpected = (
         (SCREENS_PROFILE, SETTINGS_PROFILE) if screens else (SETTINGS_PROFILE, SCREENS_PROFILE)
     )
@@ -101,10 +111,8 @@ def verify_bundle_payload(text, *, screens=False, subject="desktop"):
 
     if screens:
         for prop, marker in REQUIRED_SCREENS_RENDERERS:
-            if not _renderer_binding(text, prop):
-                raise ValueError(f"Missing screens renderer binding: {prop}")
-            if not _has_quoted_literal(text, marker):
-                raise ValueError(f"Missing screens renderer marker: {marker} ({prop})")
+            if problem := renderer_problem(text, prop, marker):
+                raise ValueError(problem)
         for stale in STALE_LIBRARY_SLOT_PROPS:
             if _renderer_binding(text, stale) is not None:
                 raise ValueError(

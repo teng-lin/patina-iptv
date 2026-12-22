@@ -15,6 +15,7 @@ macro_rules! required_screens_renderers {
             }
             screens {
                 render_player_status => ("renderPlayerStatus", "tsx-player-status"),
+                render_recordings => ("renderRecordings", "recording-delete-confirmation"),
                 render_startup_recovery => ("renderStartupRecovery", "tsx-startup-recovery"),
             }
         }

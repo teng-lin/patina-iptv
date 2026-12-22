@@ -1,6 +1,11 @@
 """Slot and bridge expectations shared by the opt-in mixed-screens checks."""
 import re
 
+if __package__:
+    from .desktop_artifact import RECORDINGS_RENDERER, renderer_problem
+else:
+    from desktop_artifact import RECORDINGS_RENDERER, renderer_problem
+
 SPORTS_STALE_MARKERS = ("sportsFrame", "SportsPilot.frame", "peerSports", "tsx-peer-sports")
 
 LIBRARY_TSX = (
@@ -235,7 +240,7 @@ SCREENS_BUNDLE_MARKERS = (
     "tsx-search-results", "tsx-search-status", "tsx-sports", "tsx-recordings",
     "renderSearchTitle", "renderSearchControls", "renderSearchHint",
     "renderSearchHistory", "renderSearchResults", "renderGuideInspect",
-    "renderRecordings", "renderSports", *EDITOR_RENDERER_PROPS,
+    *RECORDINGS_RENDERER, "renderSports", *EDITOR_RENDERER_PROPS,
     *NAVIGATION_RENDERER_PROPS, *PLAYBACK_RENDERER_PROPS, *MOBILE_CONTENT_MARKERS,
 )
 DESKTOP_BUNDLE_MARKERS = (
@@ -323,6 +328,8 @@ def slot_bundle_problems(source, *, screens, android=False):
         for prop in STALE_RENDERER_PROPS
         if re.search(rf"(?<![-\w]){re.escape(prop)}(?![-\w])", source)
     )
+    if screens and (problem := renderer_problem(source, *RECORDINGS_RENDERER)):
+        problems.append(problem)
     problems.extend(primary_settings_only_bundle_problems(source))
     exit_present = any(f"{quote}{ANDROID_EXIT_MARKER}{quote}" in source for quote in ('"', "'", "`"))
     exit_expected = screens and android

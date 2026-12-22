@@ -345,13 +345,13 @@ MOBILE_CHROME
 # Check the actual confirmation in both intact mobile Screens entries.
 recordings_workflow=recordings::tablet_lists_cancels_and_deletes_scheduled_jobs_without_editing_them
 check_workflows "$bin" "$recordings_workflow"
-IPTV_TEST_PLATFORM=ipad IPTV_TEST_DEVICE_SIGNALS=1 PATINA_LAB_SLOTS=1 \
+IPTV_TEST_PLATFORM=ipad IPTV_TEST_DEVICE_SIGNALS=1 PATINA_LAB_SLOTS=1 PATINA_SCREENS_GATE_TEST=present \
     PATINA_MIXED_BUNDLE="$PWD/target/mixed/mobile/bundle.js" "$bin" --exact "$recordings_workflow"
-IPTV_TEST_PLATFORM=android IPTV_TEST_DEVICE_SIGNALS=1 PATINA_LAB_SLOTS=1 \
+IPTV_TEST_PLATFORM=android IPTV_TEST_DEVICE_SIGNALS=1 PATINA_LAB_SLOTS=1 PATINA_SCREENS_GATE_TEST=present \
     PATINA_MIXED_BUNDLE="$PWD/target/mixed/android/bundle.js" "$bin" --exact "$recordings_workflow"
 
-# Dropping a typed renderer must select the complete native implementation.
-# Use the same bundle for the failed TSX selector and the native journey.
+# Exercise the native fallback in the permissive headless registry. The strict
+# Screens startup loop above rejects absent mandatory renderers.
 while IFS='|' read -r slot workflow selector; do
     check_workflows "$bin" "$workflow"
     sed "/^[[:space:]]*$slot={/d" mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"

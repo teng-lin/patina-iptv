@@ -278,7 +278,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
         )
         (stage / "bundle.js").write_text(
             'nativeModule("patina/desktop"); SettingsBridge; RecordingsPilot; SearchPilot; SportsPilot; '
-            'MixedRoot; primarySettingsOnly; renderSettings; renderRecordings; renderGuideInspect; renderSports; "tsx-settings"; "tsx-sports"; "tsx-recordings"; "tsx-search-title"; '
+            'MixedRoot; primarySettingsOnly; renderSettings; ({renderRecordings:recordingsChrome}); renderGuideInspect; renderSports; "tsx-settings"; "tsx-sports"; "tsx-recordings"; "recording-delete-confirmation"; "tsx-search-title"; '
             '"tsx-search-results"; "tsx-search-status"; renderSearchTitle; renderSearchControls; '
             'renderSearchHint; renderSearchHistory; renderSearchResults; renderGuideInspect; '
             'renderMissingFavoritesBanner; renderPlayerStatus; '
@@ -817,6 +817,23 @@ class AndroidMixedChecksTest(unittest.TestCase):
                     settings_bundle.write_text(orig_bundle + f" {bad};", encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, bad):
                         mod.check_bundle_stage(settings_stage, screens=False)
+
+    def test_recordings_requires_live_binding_and_delete_confirmation_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, _, _, stage, _, _, _ = self._write_screens_fixture(Path(tmp))
+            bundle = stage / "bundle.js"
+            source = bundle.read_text(encoding="utf-8")
+            mod.check_bundle_stage(stage, screens=True)
+            for original, changed, expected in (
+                ("renderRecordings:recordingsChrome", "renderRecordings:undefined", "renderRecordings"),
+                ('"recording-delete-confirmation"', '"recording-delete-confirmation-placeholder"',
+                 "recording-delete-confirmation"),
+            ):
+                with self.subTest(changed=changed):
+                    self.assertIn(original, source)
+                    bundle.write_text(source.replace(original, changed), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, expected):
+                        mod.check_bundle_stage(stage, screens=True)
 
     def test_mobile_slot_bridge_deps_include_navigation_parity_and_missing_favorites(self):
         required_deps = (

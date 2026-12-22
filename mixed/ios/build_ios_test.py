@@ -128,8 +128,9 @@ class ArtifactIdentity(unittest.TestCase):
     def test_mobile_bundle_tiers_reject_each_other_and_desktop_symbols(self):
         settings = 'nativeModule("patina/desktop").SettingsBridge; primarySettingsOnly; renderSettings; "tsx-settings";'
         screens = (
-            settings + " SearchPilot; RecordingsPilot; SportsPilot; renderRecordings; renderGuideInspect; "
-            '"tsx-search-title"; "tsx-search-results"; "tsx-search-status"; "tsx-sports"; "tsx-recordings"; '
+            settings + " SearchPilot; RecordingsPilot; SportsPilot; ({renderRecordings:recordingsChrome}); renderGuideInspect; "
+            '"tsx-search-title"; "tsx-search-results"; "tsx-search-status"; "tsx-sports"; '
+            '"tsx-recordings"; "recording-delete-confirmation";'
             "renderSports; renderSearchTitle; renderSearchControls; renderSearchHint; "
             "renderSearchHistory; renderSearchResults; renderGuideInspect; "
             "renderMissingFavoritesBanner; renderPlayerStatus; "
@@ -156,6 +157,16 @@ class ArtifactIdentity(unittest.TestCase):
                 build_ios.check_bundle(bundle, screens=True)
             js.write_text(screens)
             build_ios.check_bundle(bundle, screens=True)
+            for original, changed, expected in (
+                ("renderRecordings:recordingsChrome", "renderRecordings:undefined", "renderRecordings"),
+                ('"recording-delete-confirmation"', '"recording-delete-confirmation-placeholder"',
+                 "recording-delete-confirmation"),
+            ):
+                with self.subTest(changed=changed):
+                    self.assertIn(original, screens)
+                    js.write_text(screens.replace(original, changed))
+                    with self.assertRaisesRegex(ValueError, expected):
+                        build_ios.check_bundle(bundle, screens=True)
             # iOS can carry the shared exit-renderer prop without Android's visual marker.
             js.write_text(screens + ";({playlistMenu:() => null,renderExitConfirmation:undefined});")
             build_ios.check_bundle(bundle, screens=True)

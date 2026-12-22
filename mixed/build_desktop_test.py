@@ -24,6 +24,7 @@ SCREENS_BUNDLE = (
     b'const wizardFn = () => View({testID:"tsx-wizard"});'
     b'const status = () => View({testID:"tsx-player-status"});'
     b'const recovery = () => View({testID:"tsx-startup-recovery"});'
+    b'const recordingsFn = () => View({testID:"recording-delete-confirmation"});'
     b'MixedRoot({'
     b'renderBackup:backupFn,'
     b'renderGuideInspect:inspectFn,'
@@ -33,7 +34,7 @@ SCREENS_BUNDLE = (
     b'renderPlaylistsModal:playlistsModalFn,'
     b'renderWizard:wizardFn,'
     b'renderPlayerStatus:status,'
-    b'renderStartupRecovery:recovery'
+    b'renderStartupRecovery:recovery,renderRecordings:recordingsFn'
     b'});'
 )
 
@@ -347,6 +348,7 @@ class DesktopArtifact(unittest.TestCase):
             (b"renderWizard", b"wizardFn", b"tsx-wizard"),
             (b"renderPlayerStatus", b"status", b"tsx-player-status"),
             (b"renderStartupRecovery", b"recovery", b"tsx-startup-recovery"),
+            (b"renderRecordings", b"recordingsFn", b"recording-delete-confirmation"),
         ):
             assignment = prop + b":" + binding
             for missing, script in (
@@ -406,6 +408,7 @@ class DesktopArtifact(unittest.TestCase):
         for prop, binding, component in (
             ("renderPlayerStatus", "playerStatusChrome", "PlayerStatus.tsx"),
             ("renderStartupRecovery", "startupRecoveryChrome", "Recovery.tsx"),
+            ("renderRecordings", "recordingsChrome", "Recordings.tsx"),
         ):
             with self.subTest(prop=prop):
                 self.assertIn(f"{prop}={{{binding}}}", lab)
