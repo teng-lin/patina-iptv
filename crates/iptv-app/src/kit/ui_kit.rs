@@ -21,6 +21,14 @@ use crate::kit::scale::Scale;
 use crate::theme::{FOCUS_ALPHA, LIST_TEXT, RADIUS, RADIUS_LARGE, RESTING_ALPHA};
 use crate::tint;
 
+pub(crate) fn back_chevron() -> ImageSrc {
+    ImageSrc::svg_markup(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='24' height='24' \
+         fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' \
+         stroke-linejoin='round'><path d='M15 4.5L7.5 12l7.5 7.5'/></svg>",
+    )
+}
+
 /// A round ‹ for pointer and touch navigation: out of the
 /// full-screen player, from the guide to its groups, from the groups to
 /// the rail. `side` across on `bg`, its press reaching `slop` around it,
@@ -32,11 +40,7 @@ pub fn round_back(
     label: impl Fn() -> &'static str + 'static,
     on_press: impl Fn() + 'static,
 ) -> View {
-    let chevron = ImageSrc::svg_markup(
-        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='24' height='24' \
-         fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' \
-         stroke-linejoin='round'><path d='M15 4.5L7.5 12l7.5 7.5'/></svg>",
-    );
+    let chevron = back_chevron();
     round_icon(
         move || side,
         move || slop,
