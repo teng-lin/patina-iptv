@@ -213,14 +213,14 @@ impl TaskPort for ReadyTasks {
     }
 }
 
-struct LogNotices(Rc<FakeParentalState>);
+pub(crate) struct LogNotices(pub(crate) Rc<FakeParentalState>);
 impl NoticePort for LogNotices {
     fn notify(&self, notice: StoreNotice) {
         self.0.notices.borrow_mut().push(notice);
     }
 }
 
-struct NoKeyboard;
+pub(crate) struct NoKeyboard;
 impl KeyboardPort for NoKeyboard {
     fn dismiss_keyboard(&self) {}
 }

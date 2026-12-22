@@ -353,7 +353,17 @@ mod tests {
             let (touch, touches) = VodHarness::touch_hook();
             harness.owner.run(|| bind(0, harness.model, touch));
             let before = current_frame(0);
+            assert_eq!(
+                harness.store.details().selected_episode,
+                Some(first.clone())
+            );
+            // The opposing directions are separate real input actions, with no
+            // intervening frame read. Returning to the original target retires the press.
+            harness.store.key(Action::MoveRight);
+            harness.store.key(Action::MoveLeft);
             assert_eq!(harness.store.details().selected_episode, Some(first));
+            assert!(!dispatch(command(&before, id)), "round-trip stale {id}");
+            let before = current_frame(0);
             harness.store.key(Action::MoveRight);
             assert_eq!(
                 harness.store.details().selected_episode,
@@ -377,8 +387,131 @@ mod tests {
                 harness.state.borrow().plays,
                 [(expected, id == "vod-action-restart")]
             );
+            // Native episode rows select and play their captured keyed episode.
+            // A row press replacing the target must also invalidate queued detail actions.
+            let before_row = current_frame(0);
+            let row = harness.store.episode_at(0).unwrap();
+            let row_key = row.episode.key.clone();
+            harness.store.select_and_play_episode(&row);
+            assert_eq!(
+                harness.store.details().selected_episode,
+                Some(row_key.clone())
+            );
+            assert_eq!(harness.state.borrow().plays.last(), Some(&(row_key, false)));
+            assert!(!dispatch(command(&before_row, "vod-action-restart")));
+            assert_eq!(touches.get(), 1);
             harness.dispose();
         }
+    }
+
+    #[test]
+    fn pending_play_rejects_queued_detail_actions() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let movie = sample_movie("movie", "Generated movie", "Plot");
+        let key = movie.key.clone();
+        let harness = VodHarness::open(vec![movie], Some(0));
+        let (touch, touches) = VodHarness::touch_hook();
+        harness.owner.run(|| bind(0, harness.model, touch));
+        let before = current_frame(0);
+        let already_resolved = harness
+            .model
+            .project()
+            .resolve(command(&before, "vod-action-restart").action)
+            .unwrap();
+        let (reply, pending) = futures_channel::oneshot::channel();
+        harness.state.borrow_mut().play_reply = Some(pending);
+        assert!(dispatch(command(&before, "vod-action-play")));
+        assert!(harness.store.chrome().busy);
+        assert!(!dispatch(command(&before, "vod-action-play")));
+        assert!(!dispatch(command(&before, "vod-action-restart")));
+        assert!(!dispatch(command(&before, "vod-action-block")));
+        assert!(!already_resolved(harness.model));
+        assert!(
+            current_frame(0)
+                .actions
+                .iter()
+                .all(|action| action.action == 0)
+        );
+        assert_eq!(harness.state.borrow().plays, [(key.clone(), false)]);
+        assert_eq!(touches.get(), 1);
+        assert!(harness.state.borrow().reserved_surfaces.is_empty());
+        // Complete with a failure so the detail remains visible and Retry is offered.
+        drop(reply);
+        harness.finish_pending();
+        assert!(!harness.store.chrome().busy);
+        let after = current_frame(0);
+        assert!(!dispatch(command(&before, "vod-action-play")));
+        assert!(
+            after
+                .actions
+                .iter()
+                .any(|action| action.id == "vod-retry" && action.action != 0)
+        );
+        let (reply, pending) = futures_channel::oneshot::channel();
+        harness.state.borrow_mut().play_reply = Some(pending);
+        assert!(dispatch(command(&after, "vod-action-play")));
+        assert!(!dispatch(command(&after, "vod-action-play")));
+        reply.send(()).unwrap();
+        harness.finish_pending();
+        assert_eq!(
+            harness.state.borrow().plays,
+            [(key.clone(), false), (key, false)]
+        );
+        assert_eq!(
+            harness.state.borrow().reserved_surfaces,
+            [(0, iptv_library::SourceId(1))]
+        );
+        assert!(!current_frame(0).visible);
+        assert_eq!(touches.get(), 2);
+        harness.dispose();
+    }
+
+    #[test]
+    fn retry_prompt_cancel_and_reopen_retires_the_previous_press() {
+        use crate::kit::overlay::Overlay;
+        use crate::stores::window::FixtureStores;
+        use iptv_nav::Action;
+        use nsh_core::prelude::computed;
+
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let movie = sample_movie("movie", "Generated movie", "Plot");
+        let key = movie.key.clone();
+        let harness = VodHarness::open(vec![movie], Some(0));
+        let owner = harness.owner;
+        let (touch, touches) = VodHarness::touch_hook();
+        owner.run(|| {
+            FixtureStores::default()
+                .with(harness.store)
+                .with(harness.parental)
+                .provide();
+            let covered = computed(move || Overlay::Vod.accessibility_covered(owner));
+            bind(0, Model::mount_unscaled(harness.store, covered), touch);
+        });
+        let before = current_frame(0);
+        assert!(dispatch(command(&before, "vod-action-play")));
+        // The fake returns a genuine retryable playback failure.
+        assert_eq!(harness.state.borrow().plays, [(key, false)]);
+        let retry = current_frame(0);
+        harness.parental_state.has_pin.set(true);
+        harness.parental_state.check_locked.set(true);
+        assert!(dispatch(command(&retry, "vod-retry")));
+        assert!(harness.parental.is_open());
+        // Cancel through the same store action called by modal input routing.
+        // No intermediary frame read or dispatch forces the covered projection.
+        harness.parental.key(Action::Back);
+        assert!(!harness.parental.is_open());
+        assert!(!dispatch(command(&retry, "vod-retry")));
+        assert_eq!(touches.get(), 2);
+        let fresh = current_frame(0);
+        assert!(dispatch(command(&fresh, "vod-retry")));
+        assert!(harness.parental.is_open());
+        harness.parental.key(Action::Back);
+        assert!(!harness.parental.is_open());
+        assert_eq!(touches.get(), 3);
+        assert_eq!(harness.state.borrow().plays.len(), 1);
+        harness.dispose();
     }
 
     #[test]
@@ -480,6 +613,28 @@ mod tests {
     }
 
     #[test]
+    fn backing_out_and_reselecting_same_title_retires_the_detail_press() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let movie = sample_movie("movie", "Generated movie", "Plot");
+        let key = movie.key.clone();
+        let harness = VodHarness::open(vec![movie], Some(0));
+        let (touch, touches) = VodHarness::touch_hook();
+        harness.owner.run(|| bind(0, harness.model, touch));
+        let before = current_frame(0);
+        harness.store.key(iptv_nav::Action::Back);
+        harness.store.select(key);
+        let reopened = current_frame(0);
+        assert!(reopened.visible);
+        assert_eq!(before.title, reopened.title);
+        assert!(!dispatch(command(&before, "vod-action-block")));
+        assert_eq!(touches.get(), 0);
+        assert!(dispatch(command(&reopened, "vod-action-block")));
+        assert_eq!(touches.get(), 1);
+        harness.dispose();
+    }
+
+    #[test]
     fn peer_details_reject_cross_surface_closed_covered_and_reused_mount_commands() {
         let rt = Runtime::default();
         let _entered = rt.enter();
@@ -572,6 +727,12 @@ mod tests {
         harness.owner.run(|| bind(0, harness.model, touch));
         let before = current_frame(0);
         assert_eq!(harness.store.details().season, 1);
+        harness.store.set_control(Control::Seasons);
+        harness.store.key(iptv_nav::Action::MoveRight);
+        harness.store.key(iptv_nav::Action::MoveLeft);
+        assert_eq!(harness.store.details().season, 1);
+        assert!(!dispatch(command(&before, "vod-season")));
+        let before = current_frame(0);
         assert!(dispatch(command(&before, "vod-season")));
         assert_eq!(harness.store.details().season, 2);
         assert_eq!(harness.store.details().selected_episode, Some(second));

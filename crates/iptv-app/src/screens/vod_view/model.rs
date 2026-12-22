@@ -104,7 +104,7 @@ impl Projection {
 }
 
 // An action token survives visual changes while its exact target is offered.
-// Removing the action or covering the detail page retires the token.
+// Removing the action, covering the detail page, or starting a busy operation retires the token.
 #[derive(Default)]
 struct ActionVersions {
     active: Vec<(u32, DetailAction)>,
@@ -205,6 +205,7 @@ impl Model {
     fn apply(self, action: DetailAction) -> bool {
         if !self.visible()
             || self.covered.get_untracked()
+            || self.store.chrome().busy
             || DetailActionTarget::read(self.store, &self.store.details(), action.control)
                 != Some(action.target)
         {
@@ -268,7 +269,7 @@ impl Model {
         let mut actions = Vec::with_capacity(specs.len());
         let mut action_items = Vec::with_capacity(specs.len());
         for spec in specs {
-            let index = if !covered {
+            let index = if !covered && !chrome.busy {
                 DetailActionTarget::read(self.store, &details, spec.control)
                     .map(|target| {
                         let action = DetailAction {
@@ -333,20 +334,21 @@ mod test_support {
 
     use super::Model;
     use crate::kit::facts::TouchHook;
+    use crate::stores::fakes::parental::{
+        FakeParentalPort, FakeParentalState, LogNotices, NoKeyboard,
+    };
     use crate::stores::fakes::vod::{FakeVodPort, FakeVodState};
+    use crate::stores::parental::{ParentalHooks, ParentalStore};
     use crate::stores::ports::{BoxFuture, TaskPort};
     use crate::stores::vod::{VodHooks, VodStore};
 
-    struct ReadyTasks;
-    impl TaskPort for ReadyTasks {
+    #[derive(Clone, Default)]
+    struct TestTasks(Rc<RefCell<Vec<BoxFuture<()>>>>);
+    impl TaskPort for TestTasks {
         fn spawn(&self, mut task: BoxFuture<()>) {
-            assert!(
-                matches!(
-                    task.as_mut().poll(&mut Context::from_waker(Waker::noop())),
-                    Poll::Ready(())
-                ),
-                "synthetic VOD task must finish inline"
-            );
+            if task.as_mut().poll(&mut Context::from_waker(Waker::noop())) == Poll::Pending {
+                self.0.borrow_mut().push(task);
+            }
         }
     }
 
@@ -357,6 +359,9 @@ mod test_support {
         pub(crate) state: Rc<RefCell<FakeVodState>>,
         pub(crate) blocked_toggles: Rc<Cell<usize>>,
         pub(crate) covered: Signal<bool>,
+        tasks: TestTasks,
+        pub(crate) parental: ParentalStore,
+        pub(crate) parental_state: Rc<FakeParentalState>,
     }
 
     impl VodHarness {
@@ -377,12 +382,28 @@ mod test_support {
             let state_for_root = Rc::clone(&state);
             let blocked_toggles = Rc::new(Cell::new(0usize));
             let blocked_for_hook = Rc::clone(&blocked_toggles);
-            let (owner, (store, covered, model)) = create_root(move || {
+            let tasks = TestTasks::default();
+            let tasks_for_root = tasks.clone();
+            let parental_state = Rc::new(FakeParentalState::default());
+            let state_for_parental = Rc::clone(&parental_state);
+            let (owner, (store, covered, model, parental)) = create_root(move || {
+                let parental = ParentalStore::new(
+                    FakeParentalPort {
+                        state: Rc::clone(&state_for_parental),
+                    },
+                    tasks_for_root.clone(),
+                    LogNotices(state_for_parental),
+                    NoKeyboard,
+                    ParentalHooks::default(),
+                );
                 let store = VodStore::new(
                     0,
                     FakeVodPort(Rc::clone(&state_for_root)),
-                    ReadyTasks,
+                    tasks_for_root,
                     VodHooks {
+                        request_parental: Rc::new(move |target, current, done| {
+                            parental.request_if(target, current, done)
+                        }),
                         source_vods: Rc::new(|_| {
                             vec![SourceVod {
                                 source: 1,
@@ -406,7 +427,7 @@ mod test_support {
                 }
                 let covered = signal(false);
                 let model = Model::mount_unscaled(store, computed(move || covered.get()));
-                (store, covered, model)
+                (store, covered, model, parental)
             });
             Self {
                 owner,
@@ -415,7 +436,22 @@ mod test_support {
                 covered,
                 state,
                 blocked_toggles,
+                tasks,
+                parental,
+                parental_state,
             }
+        }
+
+        pub(crate) fn finish_pending(&self) {
+            let tasks = std::mem::take(&mut *self.tasks.0.borrow_mut());
+            for mut task in tasks {
+                assert!(
+                    task.as_mut()
+                        .poll(&mut Context::from_waker(Waker::noop()))
+                        .is_ready()
+                );
+            }
+            assert!(self.tasks.0.borrow().is_empty());
         }
 
         pub(crate) fn select_card(&self, key: Key) {
@@ -437,6 +473,7 @@ mod test_support {
         }
 
         pub(crate) fn dispose(self) {
+            assert!(self.tasks.0.borrow().is_empty());
             self.owner.dispose();
         }
     }
