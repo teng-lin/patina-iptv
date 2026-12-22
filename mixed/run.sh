@@ -62,6 +62,9 @@ desktop=(
     desktop_workflows::secondary_window_opens_settings_and_syncs_preferences_independently
 )
 lab=(
+    desktop_workflows::search_chrome_is_independent_across_desktop_windows_and_surface_reuse
+    search_history::search_tabs_switch_between_native_channel_and_program_rows
+    search_history::keyboard_search_keeps_the_editor_and_reaches_named_results_at_narrow_width
     app_updates::a_held_release_check_disables_cached_downloads_and_keeps_remote_focus_on_enabled_actions
     desktop_workflows::recordings_controls_follow_the_reused_surface_and_close_only_their_own_window_panel
     desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows
