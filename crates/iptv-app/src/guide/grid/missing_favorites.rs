@@ -26,6 +26,12 @@ pub struct MissingFavoritesBannerFrame {
     pub dismiss_action: u32,
 }
 
+impl MissingFavoritesBannerFrame {
+    pub(crate) fn render_key(&self) -> String {
+        format!("missing-favorites-banner:{}", self.surface)
+    }
+}
+
 /// Private missing keys stay in Rust so replacing the missing set with an
 /// identical visible count/playlist still bumps the revision and fences stale actions.
 #[derive(Clone, PartialEq)]
@@ -148,9 +154,7 @@ pub(crate) fn banner_view<E: IntoElement>(
                 dynamic(move || {
                     let render = host.renderer.get()?;
                     let f = frame.get();
-                    f.visible.then(|| {
-                        render.render(format!("missing-favorites-banner:{}", f.surface), f)
-                    })
+                    f.visible.then(|| render.render(f.render_key(), f))
                 })
             },
         )

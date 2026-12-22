@@ -164,6 +164,7 @@ lab=(
     desktop_workflows::native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_identity
     sports_watch::mixed_sports_renders_events_and_routes_score_visibility
     sports_watch::mixed_sports_renders_header_status_and_routes_hub_controls
+    combined_playlists::covering_a_peer_missing_favorites_banner_keeps_its_surface
     sports_playback::a_hub_opened_over_a_search_covers_it_and_the_search_returns_when_it_closes
     sports_watch::sports_agenda_chrome_keeps_native_rows_and_routes_private_scores
     search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer
@@ -225,10 +226,15 @@ cargo test --locked -p iptv-app --features mixed-pilot --lib shell::mixed::
 probe_dir=$(mktemp -d "$PWD/target/mixed/player-panels-probe.XXXXXX")
 cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$probe_dir/"
 python3 mixed/player-panels-probe.py "$probe_dir/PlayerPanels.tsx"
+# Expose the supplied banner surface on the probe wrapper to check a covered peer.
+sed 's/testID="tsx-missing-favorites-banner"/testID={"tsx-missing-favorites-banner-" + panel.surface}/' \
+    mixed/MissingFavorites.tsx >"$probe_dir/MissingFavorites.tsx"
 "$cli" build "$probe_dir/Lab.tsx" -o "$probe_dir/bundle"
-PATINA_LAB_SLOTS=1 PATINA_PLAYER_PANELS_PROBE=1 PATINA_MIXED_BUNDLE="$probe_dir/bundle/bundle.js" \
+PATINA_LAB_SLOTS=1 PATINA_PLAYER_PANELS_PROBE=1 PATINA_MISSING_FAVORITES_PROBE=1 \
+    PATINA_MIXED_BUNDLE="$probe_dir/bundle/bundle.js" \
     "$bin" --exact desktop_workflows::mixed_player_info_actions_follow_focus_and_reject_retired_sessions \
-        desktop_workflows::secondary_info_panel_commands_follow_its_own_player
+        desktop_workflows::secondary_info_panel_commands_follow_its_own_player \
+        combined_playlists::covering_a_peer_missing_favorites_banner_keeps_its_surface
 # The main Lab slot remains present, while this peer must use native Updates.
 fallback_tmp=$(mktemp mixed/.Lab-without-updates-peer-XXXXXX)
 fallback_entry="$fallback_tmp.tsx"

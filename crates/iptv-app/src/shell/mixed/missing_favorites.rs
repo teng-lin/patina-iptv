@@ -68,8 +68,8 @@ pub(crate) fn bind(
     let stamp = Sessions::<Actions>::frame(surface as u32);
     computed(move || {
         let mut frame = visual.get();
+        frame.surface = surface as u32;
         if let Some(stamp) = stamp.get() {
-            frame.surface = stamp.surface;
             frame.mount = stamp.mount;
             frame.version = stamp.version;
         }
@@ -149,7 +149,7 @@ mod tests {
             let touches = Rc::new(Cell::new(0usize));
             let touches_c = Rc::clone(&touches);
             let frame = bind(
-                0,
+                1,
                 Model::new(
                     store,
                     computed(|| true),
@@ -162,6 +162,7 @@ mod tests {
 
             let initial = frame.get();
             assert!(initial.visible);
+            assert_eq!(initial.surface, 1);
             assert!(initial.show_actions);
             assert_eq!(initial.summary, "1 missing favorites");
             assert_eq!(initial.review_action, ACTION_REVIEW);
@@ -172,6 +173,7 @@ mod tests {
             covered.set(true);
             let while_covered = frame.get();
             assert!(while_covered.visible);
+            assert_eq!(while_covered.surface, initial.surface);
             assert_eq!(while_covered.summary, "1 missing favorites");
             assert_eq!(while_covered.mount, 0);
             send(cmd(&initial, ACTION_REVIEW));
@@ -214,6 +216,55 @@ mod tests {
             assert_eq!(confirms.get(), 1);
         });
         owner.dispose();
+    }
+
+    #[test]
+    fn covered_peers_keep_distinct_banner_keys_and_reject_review_commands() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (root, ()) = nsh_core::element::create_root(|| {
+            let missing = signal(Some(vec![(SourceId(1), "generated-missing".to_owned())]));
+            let covered = signal(false);
+            let windows: Vec<_> = (0..iptv_core::multiview::MAX_SURFACES)
+                .map(|surface| {
+                    let confirms = Rc::new(Cell::new(0));
+                    let store = test_guide(missing, Rc::clone(&confirms), Rc::new(Cell::new(0)));
+                    let frame = bind(
+                        surface,
+                        Model::new(
+                            store,
+                            computed(|| true),
+                            computed(move || surface != 0 && covered.get()),
+                            computed(|| 1.0),
+                            computed(|| 1.0),
+                        ),
+                        TouchHook::new(|| {}),
+                    );
+                    (frame, frame.get(), confirms)
+                })
+                .collect();
+
+            covered.set(true);
+            for (surface, (frame, before, confirms)) in windows.into_iter().enumerate() {
+                let shown = frame.get();
+                assert!(shown.visible);
+                assert_eq!(shown.summary, before.summary);
+                assert_eq!(
+                    shown.render_key(),
+                    format!("missing-favorites-banner:{surface}")
+                );
+                if surface == 0 {
+                    send(cmd(&shown, ACTION_REVIEW));
+                    assert_eq!(confirms.get(), 1);
+                } else {
+                    assert_eq!((shown.mount, shown.version), (0, 0));
+                    send(cmd(&before, ACTION_REVIEW));
+                    send(cmd(&shown, ACTION_REVIEW));
+                    assert_eq!(confirms.get(), 0);
+                }
+            }
+        });
+        root.dispose();
     }
 
     #[test]
