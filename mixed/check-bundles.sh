@@ -577,7 +577,7 @@ if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$playback_dir/no-vod-Lab/bundle.js" \
     echo "Missing VOD detail renderer escaped mounted Lab workflow" >&2
     exit 1
 fi
-grep -Fq '`id:tsx-vod-detail >> id:vod-pilot-detail-header` showing never happened' "$playback_dir/no-vod-Lab.log"
+grep -Fq "\`id:tsx-vod-detail >> id:vod-pilot-detail-header\` showing never happened" "$playback_dir/no-vod-Lab.log"
 PATINA_LAB_SLOTS=1 PATINA_VOD_DETAIL_NATIVE=1 PATINA_MIXED_BUNDLE="$playback_dir/no-vod-Lab/bundle.js" \
     "$bin" --exact "$vod_workflow"
 
@@ -590,7 +590,7 @@ if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$playback_dir/primary-vod-only/bundle
     echo "Primary-only VOD detail renderer escaped peer verification" >&2
     exit 1
 fi
-grep -Fq '`id:auxiliary-player-1 >> id:tsx-vod-detail >> id:vod-pilot-detail-header >> text:Generated Aurora` showing never happened' "$playback_dir/primary-vod-only.log"
+grep -Fq "\`id:auxiliary-player-1 >> id:tsx-vod-detail >> id:vod-pilot-detail-header >> text:Generated Aurora\` showing never happened" "$playback_dir/primary-vod-only.log"
 
 # Omitting Browse must keep the independently mounted Detail renderer usable.
 sed '/^[[:space:]]*renderVodBrowse={/d' mixed/Lab.tsx >"$playback_dir/Lab.tsx"
@@ -600,7 +600,7 @@ if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$playback_dir/no-vod-browse-Lab/bundl
     echo "Missing VOD browse renderer escaped mounted Lab workflow" >&2
     exit 1
 fi
-grep -Fq '`id:auxiliary-player-1 >> id:tsx-vod-browse-heading` showing never happened' "$playback_dir/no-vod-browse-Lab.log"
+grep -Fq "\`id:auxiliary-player-1 >> id:tsx-vod-browse-heading\` showing never happened" "$playback_dir/no-vod-browse-Lab.log"
 PATINA_LAB_SLOTS=1 PATINA_VOD_BROWSE_NATIVE=1 PATINA_MIXED_BUNDLE="$playback_dir/no-vod-browse-Lab/bundle.js" \
     "$bin" --exact "$vod_workflow"
 
