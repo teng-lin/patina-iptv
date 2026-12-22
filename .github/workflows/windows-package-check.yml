@@ -2,12 +2,23 @@ name: Windows package check
 on:
   workflow_call:
     inputs:
+      ui_mode:
+        description: Opt-in mixed-screens installer qualification
+        type: string
+        default: native
       repetitions:
         description: Fresh synthetic installer smoke executions, stopping on the first failure
         type: number
         default: 1
   workflow_dispatch:
     inputs:
+      ui_mode:
+        description: Installer renderer to qualify
+        type: choice
+        options:
+          - native
+          - mixed-screens
+        default: native
       repetitions:
         description: Fresh synthetic installer smoke executions, stopping on the first failure
         type: number
@@ -25,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-windows
         with:
-          profile: installer
+          profile: ${{ inputs.ui_mode == 'mixed-screens' && 'installer-screens' || 'installer' }}
       - name: Set package metadata
         shell: pwsh
         run: python tools/ci/version.py
@@ -39,13 +50,37 @@ jobs:
         env:
           SMOKE_REPETITIONS: ${{ inputs.repetitions }}
           PATINA_VPN: '1'
+          UI_MODE: ${{ inputs.ui_mode }}
         run: |
           if ($env:SMOKE_REPETITIONS -notmatch '^[1-5]$') { throw 'Repetitions must be an integer from 1 to 5.' }
           $count = [int]$env:SMOKE_REPETITIONS
-          ./tools/package-windows.ps1
+          if ($env:UI_MODE -cnotin @('native', 'mixed-screens')) { throw 'Unknown installer renderer.' }
+          Write-Host "Windows installer renderer: $env:UI_MODE at $env:GITHUB_SHA"
+          $screens = $env:UI_MODE -eq 'mixed-screens'
+          if ($screens) {
+            $env:CARGO_TARGET_DIR = Join-Path $PWD 'target'
+            if (Get-Command ninja -ErrorAction SilentlyContinue) { $env:CMAKE_GENERATOR = 'Ninja' }
+            $env:NSH_CLI = Join-Path (Split-Path $env:GITHUB_WORKSPACE -Parent) 'nsh-patina/target/release/nsh.exe'
+            python tools/ci/nsh-release.py fetch-cli $env:NSH_CLI --platform Windows-X64
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned Windows NSH CLI unavailable.' }
+            python mixed/check-features.py --target x86_64-pc-windows-msvc --tier mixed-screens --online
+            if ($LASTEXITCODE -ne 0) { throw 'Mixed-screens feature graph failed.' }
+            python mixed/build_desktop.py --release --screens
+            if ($LASTEXITCODE -ne 0) { throw 'Mixed-screens release build failed.' }
+            $artifact = Join-Path $PWD 'target/mixed-desktop-screens-release'
+            $qualification = Join-Path $PWD 'target/windows-screens-qualification'
+            ./tools/package-windows.ps1 -ScreensArtifactDir $artifact -ScreensDepInfo "$env:CARGO_TARGET_DIR/release/iptv-app.d" -QualificationDir $qualification
+            $installer = Join-Path $qualification "installer/Patina-$env:VERSION-windows-x86_64-setup.exe"
+          } else {
+            ./tools/package-windows.ps1
+          }
           for ($index = 1; $index -le $count; $index++) {
             Write-Host "Synthetic installer smoke $index of $count at $env:GITHUB_SHA"
-            ./tools/ci/check-windows-package.ps1
+            if ($screens) {
+              ./tools/ci/check-windows-package.ps1 -InstallerPath $installer -ScreensArtifact "$artifact/artifact.json"
+            } else {
+              ./tools/ci/check-windows-package.ps1
+            }
           }
       - name: Synthetic first-launch close evidence
         if: always()
@@ -53,6 +88,16 @@ jobs:
         with:
           name: windows-close-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: target/windows-install-smoke/*/diagnostic-*
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Mixed-screens stage evidence
+        if: always() && inputs.ui_mode == 'mixed-screens'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-screens-stage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            target/mixed-desktop-screens-release/artifact.json
+            target/windows-screens-qualification/*.json
           if-no-files-found: warn
           retention-days: 7
       - name: Rust compilation and linking timings

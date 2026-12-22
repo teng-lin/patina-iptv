@@ -14,6 +14,28 @@ import interaction_check
 
 
 class InteractionCheckTests(unittest.TestCase):
+    def test_native_selection_requires_exactly_one_native_release(self):
+        native = {
+            "reason": "compiler-artifact", "target": {"name": "iptv-app", "kind": ["bin"]},
+            "profile": {"opt_level": "3", "debug_assertions": False, "test": False},
+            "manifest_path": str(interaction_check.package_check.ROOT / "crates/iptv-app/Cargo.toml"),
+            "features": [], "executable": "/private/release/iptv-app",
+        }
+        choose = interaction_check.native_artifact
+        self.assertEqual(choose([{}, native]), Path(native["executable"]))
+        for records in ([], [native, native], [dict(native, profile={})],
+                        [dict(native, executable=None)], [dict(native, features=["mixed-ui"])],
+                        [dict(native, features=["test-support"])],
+                        [dict(native, features=["work-ledger"])], [dict(native, manifest_path="/other")],
+                        [dict(native, target={"name": "other", "kind": ["bin"]})]):
+            with self.subTest(records=records), self.assertRaises(ValueError):
+                choose(records)
+
+    def test_rollback_is_explicit_and_in_the_same_sandbox(self):
+        ordinary = interaction_check.sandbox_command(Path("/private/work"))
+        rollback = interaction_check.sandbox_command(Path("/private/work"), rollback=True)
+        self.assertEqual(rollback, [*ordinary, "--rollback"])
+
     def test_rejects_extracted_binary_different_from_verified_builder(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

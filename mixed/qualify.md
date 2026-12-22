@@ -27,3 +27,38 @@ Passing `python3 mixed/qualify.py` proves only that the portable unit fixtures, 
 | `ios` | `retirement_test.py`, `rollout_test.py`, `retirement.py`, `rollout.py` | `unsupported-on-host` (iOS/iPadOS TSX embedding unsupported; requires native Rust Settings renderer) |
 
 Run `python3 mixed/ios/preflight_test.py` separately with a clean pinned NSH sibling and a populated Cargo cache. It checks the locked normal dependency graph for both device and simulator. The portable runner checks the iOS CLI only. A passing graph check leaves actual startup and device behavior unverified.
+
+
+## Windows mixed-screens installer qualification
+
+Dispatch **Windows package check** on the candidate revision with `ui_mode=mixed-screens` and
+`repetitions=1` (up to 5). The existing Windows 2025 job has a two-hour limit and
+a separate installer-screens cache. It fetches the checksum-pinned NSH CLI,
+checks the locked Windows normal feature graph, builds the optimized desktop
+screens executable, and passes that artifact to the real Inno staging recipe.
+For a branch carrying this change while the default branch still exposes only
+the repetitions input, use explicit CLI inputs and select the published branch
+(or tag) that contains the new workflow version:
+
+```sh
+gh workflow run windows-package-check.yml --ref <candidate-branch> -f ui_mode=mixed-screens -f repetitions=1
+```
+
+The workflow must already exist on the default branch, as it does here. Check
+that the selected run's commit matches the candidate and its build step logs
+`Windows installer renderer: mixed-screens`. An interactive default-branch
+form may omit the new input. If dispatch is rejected, no Windows proof has
+been collected.
+
+The installer is isolated under `target/windows-screens-qualification/installer`.
+The default `native` mode and the release selection remain unchanged.
+
+The stage evidence includes the builder manifest, positive preflight, and
+native-inspection negative control. The installed smoke compares the executable
+hash to the manifest, verifies the existing DLL, icon, package, close and uninstall
+contracts and waits for startup phases in a fresh synthetic profile. Collect
+the `windows-screens-stage-*` and `windows-close-evidence-*` artifacts.
+The negative control rejects the mixed executable under native inspection;
+an actual native rollback/upgrade installation, interactive screen behavior,
+physical IME, Narrator/NVDA, signing and publishing require separate evidence.
+The opt-in workflow does not change retirement eligibility.

@@ -262,15 +262,18 @@ class AndroidMixedChecksTest(unittest.TestCase):
         jsonl.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
         return screens_tsx, manifest, shipping, stage, runner_lib, dep, jsonl
 
-    def test_settings_bundle_rejects_mounted_editor_and_navigation_markers(self):
+    def test_settings_bundle_rejects_non_settings_markers(self):
         with tempfile.TemporaryDirectory() as tmp:
             _, _, _, stage, _, _, _ = write_valid_fixture(Path(tmp))
             bundle = stage / "bundle.js"
             settings = bundle.read_text(encoding="utf-8")
-            for marker in (*EDITOR_SLOTS.values(), *NAVIGATION_SLOTS.values()):
+            for marker in (
+                *EDITOR_SLOTS.values(), *NAVIGATION_SLOTS.values(), "RecordingsPilot", "SportsPilot", "renderSearchControls",
+                "NativeGuideGrid", "NativeChannelList", "UpdatesPilot", "tsx-root", "peerRecordings",
+            ):
                 with self.subTest(marker=marker):
                     bundle.write_text(settings + "; " + json.dumps(marker), encoding="utf-8")
-                    with self.assertRaisesRegex(ValueError, f"unexpected {marker}"):
+                    with self.assertRaisesRegex(ValueError, marker):
                         mod.check_bundle_stage(stage)
 
     def test_real_repo_screens_entry_passes_static_checks(self):
@@ -381,10 +384,10 @@ class AndroidMixedChecksTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "stale renderer prop"):
                         mod.check_bundle_stage(stage, screens=True)
 
-            for forbidden in ("NativeGuideGrid", *DESKTOP_NAVIGATION_MARKERS):
-                with self.subTest(forbidden=forbidden):
-                    bundle.write_text(f"{original} {forbidden};", encoding="utf-8")
-                    with self.assertRaisesRegex(ValueError, forbidden):
+            for marker in ("NativeGuideGrid", "NativeChannelList", "UpdatesPilot", *DESKTOP_NAVIGATION_MARKERS):
+                with self.subTest(desktop_marker=marker):
+                    bundle.write_text(original + "; " + json.dumps(marker), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, marker):
                         mod.check_bundle_stage(stage, screens=True)
 
     def test_negative_screens_cargo_rejects_missing_feature_test_flags_and_missing_bridges(self):
