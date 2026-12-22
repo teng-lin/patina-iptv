@@ -189,6 +189,11 @@ STALE_RENDERER_PROPS = (
     "searchHint",
     "searchHistory",
     "searchResults",
+    "guideHeaderDetails",
+    "guideRulerLabel",
+    "guideEmptyState",
+    "playerStatus",
+    "startupRecovery",
 )
 MOBILE_SLOT_BRIDGE_DEPS = (
     "/shell/mixed/backup.rs",
@@ -247,12 +252,13 @@ ANDROID_EXIT_MARKER = "tsx-exit-confirmation"
 
 
 # Source-only restrictions shared by the mobile wrappers. Keep the literal
-# import and prop markers used by the existing packaging checks.
+# import and prop markers used by the existing packaging checks. Keep
+# playlistMenu source-only: it is still a live renderer helper key in JS.
 MOBILE_SOURCE_FORBIDDEN = (
     *DESKTOP_BUNDLE_MARKERS, "<Window", "guide=", "channels=",
     *(f"{prop}=" for prop in (
         *STALE_RENDERER_PROPS, "settings", "recordings", "sports", "backup", "wizard",
-        "menu", "playlistMenu", "description", "guideHeaderDetails", "guideRulerLabel", "guideEmptyState",
+        "menu", "playlistMenu", "description",
     )),
     "SearchPilot.frame(", "RecordingsPilot.frame(", "PickerChrome.guideFrame(",
     "PickerChrome.channelFrame(",

@@ -7,7 +7,7 @@ import unittest
 import build_android as mod
 from mixed.mobile_library import (
     DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, LIBRARY_RENDERER_MARKERS, MOBILE_PILOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS,
-    RECOVERY_BRIDGE_MARKERS, RECOVERY_IDS, RECOVERY_MARKERS, RECOVERY_SOURCE_TOKENS,
+    RECOVERY_BRIDGE_MARKERS, RECOVERY_IDS, RECOVERY_MARKERS, RECOVERY_SOURCE_TOKENS, SPORTS_STALE_MARKERS,
 )
 
 
@@ -115,6 +115,32 @@ class AndroidMixedChecksTest(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "nsh/desktop"):
                 mod.check_app_entry(app_tsx, manifest, shipping)
+
+    def test_settings_source_rejects_shared_mobile_slot_and_frame_restrictions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app_tsx, manifest, shipping, _, _, _, _ = write_valid_fixture(Path(tmp))
+            original = app_tsx.read_text(encoding="utf-8")
+            for prop in (
+                "guideHeaderDetails", "guideRulerLabel", "guideEmptyState",
+                "playerStatus", "startupRecovery", "customGroups", "remoteEditor",
+                "backup", "wizard", "guideRepair", "playlists", "playlistsModal",
+                "missingFavoritesBanner", "vodBrowse", "exitConfirmation",
+            ):
+                with self.subTest(prop=prop):
+                    app_tsx.write_text(original.replace(
+                        "renderSettings=", f"{prop}={{null}}\n    renderSettings="
+                    ), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, f"must not include '{prop}='"):
+                        mod.check_app_entry(app_tsx, manifest, shipping)
+            for call in (
+                "customGroupsFrame()", "RemoteEditorPilot.frame()",
+                "PickerChrome.guideFrame(0)", "PickerChrome.channelFrame(0)",
+                "MenuPilot.menuFrame(0)", "SettingsBridge.frame(1)",
+            ):
+                with self.subTest(call=call):
+                    app_tsx.write_text(original + f"\n{call};\n", encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "must not include"):
+                        mod.check_app_entry(app_tsx, manifest, shipping)
 
     def test_negative_rejects_root_in_mixed_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -314,6 +340,27 @@ class AndroidMixedChecksTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, f"unexpectedly includes {marker!r}"):
                         mod.check_bundle_stage(stage)
 
+    def test_bundle_tiers_reject_migrated_renderer_props(self):
+        for screens, fixture in ((False, write_valid_fixture), (True, self._write_screens_fixture)):
+            with self.subTest(screens=screens), tempfile.TemporaryDirectory() as tmp:
+                _, _, _, stage, _, _, _ = fixture(Path(tmp))
+                bundle = stage / "bundle.js"
+                original = bundle.read_text(encoding="utf-8")
+                mod.check_bundle_stage(stage, screens=screens)
+                if screens:
+                    # The menu renderer's helper member is still live in compiled JS.
+                    bundle.write_text(original + ";({playlistMenu:() => null});", encoding="utf-8")
+                    mod.check_bundle_stage(stage, screens=True)
+                for prop in (
+                    "guideHeaderDetails", "guideRulerLabel", "guideEmptyState",
+                    "playerStatus", "startupRecovery",
+                ):
+                    for binding in (f"get {prop}(){{return null}}", f"{prop}:null"):
+                        with self.subTest(prop=prop, binding=binding):
+                            bundle.write_text(original + f";({{{binding}}});", encoding="utf-8")
+                            with self.assertRaisesRegex(ValueError, f"stale renderer prop {prop}"):
+                                mod.check_bundle_stage(stage, screens=screens)
+
     def test_real_repo_screens_entry_passes_static_checks(self):
         mod.check_app_entry(
             mod.ANDROID_DIR / "Screens.tsx",
@@ -415,6 +462,8 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'menu={<View />}',
             'playlistMenu={<View />}',
             'description={<View />}',
+            'guideHeaderDetails={<View />}', 'guideRulerLabel={<View />}', 'guideEmptyState={<View />}',
+            'playerStatus={<View />}', 'startupRecovery={<View />}',
             *DESKTOP_NAVIGATION_MARKERS,
         ):
             with tempfile.TemporaryDirectory() as tmp:
@@ -547,7 +596,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 "NativeChannelList",
                 "UpdatesPilot",
                 *DESKTOP_NAVIGATION_MARKERS,
-                *mod.SPORTS_STALE_MARKERS,
+                *SPORTS_STALE_MARKERS,
             ):
                 with self.subTest(desktop_marker=marker):
                     bundle.write_text(original + "; " + json.dumps(marker), encoding="utf-8")

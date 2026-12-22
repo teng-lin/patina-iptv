@@ -156,6 +156,9 @@ class ArtifactIdentity(unittest.TestCase):
                 build_ios.check_bundle(bundle, screens=True)
             js.write_text(screens)
             build_ios.check_bundle(bundle, screens=True)
+            # iOS can carry the shared exit-renderer prop without Android's visual marker.
+            js.write_text(screens + ";({playlistMenu:() => null,renderExitConfirmation:undefined});")
+            build_ios.check_bundle(bundle, screens=True)
             with self.assertRaisesRegex(ValueError, "unexpected SearchPilot"):
                 build_ios.check_bundle(bundle)
             for token in (
@@ -184,6 +187,16 @@ class ArtifactIdentity(unittest.TestCase):
                     js.write_text(screens.replace(f'"{control}"', f'"{control}-placeholder"'))
                     with self.assertRaisesRegex(ValueError, f"missing {control}"):
                         build_ios.check_bundle(bundle, screens=True)
+            for screens_mode, original in ((False, settings), (True, screens)):
+                for prop in (
+                    "guideHeaderDetails", "guideRulerLabel", "guideEmptyState",
+                    "playerStatus", "startupRecovery",
+                ):
+                    for binding in (f"get {prop}(){{return null}}", f"{prop}:null"):
+                        with self.subTest(screens=screens_mode, prop=prop, binding=binding):
+                            js.write_text(original + f";({{{binding}}});")
+                            with self.assertRaisesRegex(ValueError, f"stale renderer prop {prop}"):
+                                build_ios.check_bundle(bundle, screens=screens_mode)
             for stale in (
                 "get guideInspect(){}",
                 "get guideAssignTitle(){}",
@@ -330,7 +343,9 @@ class PinnedCompiler(unittest.TestCase):
             wrapper.write_text(original_wrapper)
             build_ios.check_entry_source(source, screens=True, wrapper_path=wrapper)
             for mutation in ("<Window />", "peerPlayBar={null}", "guideAssignTitle={null}",
-                             "missingFavoritesBanner={null}", "vodBrowse={null}", "exitConfirmation={null}"):
+                             "missingFavoritesBanner={null}", "vodBrowse={null}", "exitConfirmation={null}",
+                             "guideHeaderDetails={null}", "guideRulerLabel={null}", "guideEmptyState={null}",
+                             "playerStatus={null}", "startupRecovery={null}"):
                 with self.subTest(mutation=mutation):
                     source.write_text(original + "\n" + mutation)
                     with self.assertRaisesRegex(ValueError, "must not include"):
@@ -348,6 +363,19 @@ class PinnedCompiler(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "must not include"):
                             build_ios.bundle_ui("unused", Path(stage), {}, screens=True)
                         run.assert_not_called()
+
+    def test_settings_source_rejects_migrated_renderer_props(self):
+        original = (build_ios.ROOT / "mixed/android/App.tsx").read_text()
+        with tempfile.TemporaryDirectory() as scratch:
+            source = Path(scratch) / "App.tsx"
+            for prop in (
+                "guideHeaderDetails", "guideRulerLabel", "guideEmptyState",
+                "playerStatus", "startupRecovery",
+            ):
+                with self.subTest(prop=prop):
+                    source.write_text(original.replace("renderSettings=", f"{prop}={{null}}\n    renderSettings="))
+                    with self.assertRaisesRegex(ValueError, f"must not include '{prop}='"):
+                        build_ios.check_entry_source(source)
 
     def test_primary_settings_only_source_and_bundle_mutations_are_rejected(self):
         build_ios.check_entry_source(build_ios.ROOT / "mixed/android/App.tsx", screens=False)
