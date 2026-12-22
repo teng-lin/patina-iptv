@@ -3269,6 +3269,7 @@ fn mixed_game_check_routes_typed_answers_and_replaces_candidate_safely() {
     let opens = iptv_app::player_opens(0);
     step(app.press(first_row));
     wait_open(app, opens);
+    step(app.wait_for("id:tsx-game-check >> id:game-check-no"));
     step(app.wait_for(&format!(
         "id:tsx-game-check >> id:game-check-no >> text:Try {other}"
     )));

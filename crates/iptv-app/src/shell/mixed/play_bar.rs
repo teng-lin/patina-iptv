@@ -108,10 +108,11 @@ mod tests {
 
     #[component]
     fn ProgressProbe() -> impl IntoElement {
-        let (root, (token, elapsed, covered, shown, busy, overflow, calls, touches)) =
+        let (root, (token, paused, elapsed, covered, shown, busy, overflow, calls, touches)) =
             nsh_core::element::create_root(|| {
                 crate::kit::viewport::provide(Size::new(px(480.0), px(720.0)));
                 let token = signal(1u64);
+                let paused = signal(false);
                 let elapsed = signal(0i32);
                 let covered = signal(false);
                 let shown = signal(true);
@@ -139,6 +140,7 @@ mod tests {
                             let _ = elapsed.get();
                             false
                         }),
+                        cast_paused: Rc::new(move || paused.get()),
                         cast_paused_intent: Rc::new(move || busy.get()),
                         layer_accessibility_hidden: Rc::new(move || covered.get()),
                         activate: Rc::new(move |control, _| {
@@ -165,7 +167,7 @@ mod tests {
                 );
                 bind(2, model, Rc::new(|| view().into_element()));
                 (
-                    token, elapsed, covered, shown, busy, overflow, calls, touches,
+                    token, paused, elapsed, covered, shown, busy, overflow, calls, touches,
                 )
             });
         let frame = Sessions::<Model>::frame(2);
@@ -201,9 +203,35 @@ mod tests {
         assert_eq!(calls.borrow().as_slice(), &[Control::PlayPause]);
         assert_eq!(touches.get(), 1);
 
+        // Stale pause/play selections captured before a pause transition must be rejected.
+        paused.set(true);
+        let paused_frame = frame.get();
+        assert!(paused_frame.version > first.version);
+        assert!(
+            paused_frame
+                .groups
+                .iter()
+                .flat_map(|g| &g.items)
+                .any(|item| item.id == "play-bar-play-pause" && item.pressed == Some(false))
+        );
+        assert!(!send(&first, action));
+        paused.set(false);
+        let resumed_frame = frame.get();
+        assert!(resumed_frame.version > paused_frame.version);
+        assert!(
+            resumed_frame
+                .groups
+                .iter()
+                .flat_map(|g| &g.items)
+                .any(|item| item.id == "play-bar-play-pause" && item.pressed == Some(true))
+        );
+        assert!(!send(&paused_frame, action));
+        assert_eq!(calls.borrow().as_slice(), &[Control::PlayPause]);
+        assert_eq!(touches.get(), 1);
+
         busy.set(true);
         let waiting = frame.get();
-        assert!(waiting.version > first.version);
+        assert!(waiting.version > resumed_frame.version);
         assert!(
             waiting
                 .groups
@@ -211,7 +239,7 @@ mod tests {
                 .flat_map(|g| &g.items)
                 .any(|item| item.id == "play-bar-play-pause" && item.busy)
         );
-        assert!(!send(&first, action));
+        assert!(!send(&resumed_frame, action));
         busy.set(false);
         let ready = frame.get();
         token.set(2);

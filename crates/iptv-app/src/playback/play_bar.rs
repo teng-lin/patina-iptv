@@ -14,7 +14,7 @@ mod strip;
 use iptv_presentation::cast::{CastButton, DestinationLook};
 use iptv_presentation::play_bar::Control;
 use iptv_presentation::play_bar::layout::{self as order, Arrangement as Layout, Measures};
-use nsh_core::platform::Idiom;
+use nsh_core::platform::{Idiom, Os};
 use nsh_core::prelude::*;
 use nsh_core::{Checked, TouchEvent};
 
@@ -71,10 +71,12 @@ fn target() -> f32 {
 }
 
 /// Whether the bar has the desktop's own controls (the volume slider, the
-/// window's full screen): a desktop build, not a TV, and not a headless
-/// phone (whose device has neither).
+/// window's full screen): a desktop build, not a TV or simulated mobile
+/// host (whose devices have neither). The headless engine can report a mobile
+/// OS while linking the desktop app.
 pub(crate) fn desktop_controls() -> bool {
-    DESKTOP && idiom() != Idiom::Tv && !crate::kit::scale::phone()
+    let simulated_mobile = cfg!(feature = "test-support") && matches!(os(), Os::Android | Os::Ios);
+    DESKTOP && !simulated_mobile && idiom() != Idiom::Tv && !crate::kit::scale::phone()
 }
 
 /// Keep enough room for the centered transport in tight windows.

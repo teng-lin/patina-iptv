@@ -175,16 +175,31 @@ check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "${mobile_sh
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"
 PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
+# Primary-slot action contracts also run against the two mobile bundles.
+# These fixtures retain their own declared device shapes; the tablet journey
+# and Android display scenarios below exercise platform-specific boundaries.
+mobile_playback_slots=(
+    multiview_heard::mixed_multiview_menu_routes_focus_sound_and_rejects_a_reused_tile_command
+    sports_watch::mixed_game_check_routes_typed_answers_and_replaces_candidate_safely
+    casting::pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes
+    parental::guide_data_mutations_wait_for_pin_and_cancel_keeps_the_store
+    vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot
+)
 for platform in ipad android; do
     mobile_dir=target/mixed/mobile
     mobile_editors=("${editors[@]}" play_bar_controls::mixed_mobile_playback_controls_keep_the_native_player_and_overlays)
     if [ "$platform" = android ]; then
         mobile_dir=target/mixed/android
-        mobile_editors+=(keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key)
+        mobile_editors+=(
+            keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key
+            rate_match::a_stored_setting_on_an_android_tablet_does_nothing
+            rate_match::a_switch_after_the_dwell_and_its_trial
+            rate_match::mixed_rate_match_trial_countdown_accepts_keep_across_ticks
+        )
     fi
     mobile_bundle="$PWD/$mobile_dir/bundle.js"
-    check_workflows "$bin" "${mobile_editors[@]}"
-    PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_shared[@]}"
+    check_workflows "$bin" "${mobile_editors[@]}" "${mobile_playback_slots[@]}"
+    PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_shared[@]}" "${mobile_playback_slots[@]}"
     IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
         PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_editors[@]}" "${mobile_parity[@]}" "$navigation" "$playlist_navigation" "$inspect"
 done

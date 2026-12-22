@@ -29,6 +29,7 @@ use nsh_core::{
 use crate::{
     AppHeadlessExt,
     personalization::{self, Fixture, step},
+    tv_shared_controls::{Players, record_players_into},
 };
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -89,7 +90,7 @@ fn with_bar(
     home: crate::isolated::Home,
     shape: Shape,
     settings: Settings,
-    check: impl FnOnce(&mut crate::Headless),
+    check: impl FnOnce(&mut crate::Headless, &Players),
 ) {
     let mut settings = settings;
     settings.set("guide.autoplay", Value::Bool(false)).unwrap();
@@ -100,6 +101,8 @@ fn with_bar(
     let playlist = format!(
         "#EXTM3U\n#EXTINF:-1 group-title=\"News\",Local A\n{stream}\n#EXTINF:-1 group-title=\"News\",Zulu\n{stream}\n"
     );
+    let players = Players::default();
+    let observed = players.clone();
     let mut fixture: Fixture = personalization::launch_playlist(
         home,
         settings,
@@ -110,9 +113,15 @@ fn with_bar(
             config.environment.os = shape.os;
             config.viewport = Size::new(px(shape.size.0), px(shape.size.1));
         },
-        |_| {},
+        move |app| record_players_into(app, observed),
     );
     let app = &mut fixture.app;
+    if shape.idiom == Idiom::Pad
+        && shape.os == Os::Android
+        && std::env::var_os("IPTV_TEST_DEVICE_SIGNALS").is_some()
+    {
+        crate::device_settings::report(app, "tablet", false, false);
+    }
     step(app.open_guide_groups());
     // The phone's narrow guide cuts the name short, and shorter once the
     // channel plays.
@@ -138,7 +147,7 @@ fn with_bar(
         step(app.press("label:Video"));
     }
     step(app.wait_for("id:play-bar-play-pause"));
-    check(app);
+    check(app, &players);
     drop(fixture);
     server.join().unwrap();
 }
@@ -153,7 +162,7 @@ macro_rules! bar_test {
         #[test]
         fn $name() {
             let Some(home) = isolated!() else { return };
-            with_bar(home, $shape, Settings::new(), |app| {
+            with_bar(home, $shape, Settings::new(), |app, _| {
                 assert_bar(app, $expected, stringify!($name));
             });
         }
@@ -214,29 +223,39 @@ bar_test!(
         "play-bar-cast",
     ]
 );
-bar_test!(
-    a_tablet_bar_for_a_live_channel,
-    TABLET,
-    &[
-        "play-bar-back",
-        "play-bar-mute",
-        "play-bar-volume",
-        "play-bar-picture",
-        "play-bar-tracks",
-        "play-bar-channels",
-        "play-bar-guide",
-        "play-bar-previous-channel",
-        "play-bar-play-pause",
-        "play-bar-next-channel",
-        "play-bar-favorite",
-        "play-bar-details",
-        "play-bar-record",
-        "play-bar-multiview",
-        "play-bar-pip",
-        "play-bar-cast",
-        "play-bar-fullscreen",
-    ]
-);
+const TABLET_CONTROLS: &[&str] = &[
+    "play-bar-back",
+    "play-bar-mute",
+    "play-bar-picture",
+    "play-bar-tracks",
+    "play-bar-channels",
+    "play-bar-guide",
+    "play-bar-previous-channel",
+    "play-bar-play-pause",
+    "play-bar-next-channel",
+    "play-bar-favorite",
+    "play-bar-details",
+    "play-bar-record",
+    "play-bar-multiview",
+    "play-bar-pip",
+    "play-bar-cast",
+];
+#[test]
+fn a_tablet_bar_for_a_live_channel() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("IPTV_TEST_PLATFORM", "android"),
+            ("IPTV_TEST_DEVICE_SIGNALS", "1"),
+        ],
+    ) else {
+        return;
+    };
+    with_bar(home, TABLET, Settings::new(), |app, _| {
+        assert_bar(app, TABLET_CONTROLS, "Android tablet");
+    });
+}
 bar_test!(
     a_desktop_bar_for_a_live_channel,
     DESKTOP,
@@ -264,7 +283,7 @@ bar_test!(
 
 /// The desktop's bar after the window narrows to `width`.
 fn narrowed(home: crate::isolated::Home, width: f32, expected: &[&str], then: &str) {
-    with_bar(home, DESKTOP, Settings::new(), |app| {
+    with_bar(home, DESKTOP, Settings::new(), |app, _| {
         step(app.set_viewport(Size::new(px(width), px(800.0))));
         step(app.wait_for("id:play-bar-more"));
         assert_bar(app, expected, then);
@@ -355,7 +374,7 @@ fn a_desktop_bar_with_search_on_and_record_multiview_and_display_off() {
     ] {
         settings.set(key.as_str(), Value::Bool(on)).unwrap();
     }
-    with_bar(home, DESKTOP, settings, |app| {
+    with_bar(home, DESKTOP, settings, |app, _| {
         assert_bar(
             app,
             &[
@@ -386,7 +405,7 @@ fn a_desktop_bar_with_search_on_and_record_multiview_and_display_off() {
 fn mixed_play_bar_routes_transport_more_and_overlay_close() {
     let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
     let Some(home) = isolated!() else { return };
-    with_bar(home, DESKTOP, Settings::new(), |app| {
+    with_bar(home, DESKTOP, Settings::new(), |app, _| {
         if mixed {
             assert!(
                 app.screen()
@@ -451,36 +470,80 @@ fn mixed_play_bar_routes_transport_more_and_overlay_close() {
 #[cfg(feature = "mixed-pilot")]
 #[test]
 fn mixed_mobile_playback_controls_keep_the_native_player_and_overlays() {
-    let shape = match std::env::var("IPTV_TEST_PLATFORM").as_deref() {
-        Ok("android") => TABLET,
-        Ok("ipad") => Shape {
+    let platform = match std::env::var("IPTV_TEST_PLATFORM") {
+        Ok(platform) if platform == "android" => "android",
+        Ok(platform) if platform == "ipad" => "ipad",
+        Err(std::env::VarError::NotPresent) => "android",
+        Ok(other) => panic!("unsupported IPTV_TEST_PLATFORM={other:?}"),
+        Err(err) => panic!("invalid IPTV_TEST_PLATFORM: {err:?}"),
+    };
+    let shape = if platform == "ipad" {
+        Shape {
             os: Os::Ios,
             ..TABLET
-        },
-        _ => return,
+        }
+    } else {
+        TABLET
     };
     let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
-    let Some(home) = isolated!() else { return };
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("IPTV_TEST_PLATFORM", platform),
+            ("IPTV_TEST_DEVICE_SIGNALS", "1"),
+        ],
+    ) else {
+        return;
+    };
     let mut settings = Settings::new();
     crate::browse_fixture::bind_ok_to_info_card(&mut settings);
-    with_bar(home, shape, settings, |app| {
+    with_bar(home, shape, settings, |app, players| {
         let prefix = if mixed { "id:tsx-play-bar >> " } else { "" };
         let pause = format!("{prefix}id:play-bar-play-pause");
         step(app.wait_for(&pause));
+        if !mixed {
+            assert!(
+                !app.screen().matches("id:tsx-play-bar").unwrap(),
+                "native fallback must not mount TSX play bar"
+            );
+        }
+        // The iPad cannot record live streams; Android tablets can.
+        let expected: Vec<_> = TABLET_CONTROLS
+            .iter()
+            .copied()
+            .filter(|id| platform != "ipad" || *id != "play-bar-record")
+            .collect();
+        assert_bar(app, &expected, platform);
+        let player = players.first_player(app);
+        players.wait(app, "native player starts playing", WAIT, |state| {
+            state.paused.get(&player) == Some(&false)
+        });
         let opened = iptv_app::player_opens(0);
         let before = app.screen().accessibility_state(&pause).unwrap().pressed;
+        assert_eq!(
+            before,
+            Some(nsh_core::Checked::True),
+            "playing channel starts with Pause pressed state"
+        );
         step(app.press(&pause));
         step(app.wait_until("pause reached the player", WAIT, |screen| {
             screen
                 .accessibility_state(&pause)
-                .is_ok_and(|state| state.pressed != before)
+                .is_ok_and(|state| state.pressed == Some(nsh_core::Checked::False))
         }));
+        players.wait(app, "native player receives pause", WAIT, |state| {
+            state.paused.get(&player) == Some(&true)
+        });
         step(app.press(&pause));
         step(app.wait_until("resume reached the player", WAIT, |screen| {
             screen
                 .accessibility_state(&pause)
-                .is_ok_and(|state| state.pressed == before)
+                .is_ok_and(|state| state.pressed == Some(nsh_core::Checked::True))
         }));
+        players.wait(app, "native player receives resume", WAIT, |state| {
+            state.paused.get(&player) == Some(&false)
+        });
         step(app.press(&format!("{prefix}id:play-bar-channels")));
         step(app.wait_for("id:channel-list >> text:/^1  Local A/"));
         step(app.wait_for_gone(&pause, WAIT));
@@ -493,6 +556,12 @@ fn mixed_mobile_playback_controls_keep_the_native_player_and_overlays() {
             "id:player-actions >> text:More controls"
         };
         step(app.wait_for(more));
+        if !mixed {
+            assert!(
+                !app.screen().matches("id:tsx-player-panel").unwrap(),
+                "native fallback must not mount TSX player panel"
+            );
+        }
         step(app.press(more));
         step(app.wait_for("id:player-controls >> text:Picture size · Normal"));
         step(app.press_key("m"));
@@ -504,6 +573,13 @@ fn mixed_mobile_playback_controls_keep_the_native_player_and_overlays() {
         };
         step(app.press_key("9"));
         step(app.wait_for(&format!("{notice} >> text:9")));
+        if !mixed {
+            assert!(
+                !app.screen().matches("id:tsx-toast").unwrap(),
+                "native fallback must not mount TSX toast"
+            );
+        }
+        crate::tv_shared_controls::persistent(app, players, player);
         assert_eq!(iptv_app::player_opens(0), opened);
     });
 }

@@ -163,17 +163,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 mod.check_bundle_stage(stage)
 
     def test_negative_rejects_experimental_lab_dependencies(self):
-        for lab_only in (
-            "/shell/mixed/search.rs",
-            "/shell/mixed/sports.rs",
-            "/shell/mixed/recordings.rs",
-            "/screens/search_view/model.rs",
-            "/screens/recordings_view/model.rs",
-            "/screens/recordings_view/model/pilot.rs",
-            "/screens/sports_view/model.rs",
-            "/screens/sports_view/model/pilot.rs",
-            "/shell/mixed/backup.rs",
-        ):
+        for lab_only in mod.SETTINGS_ONLY_EXCLUDED_DEPS:
             with tempfile.TemporaryDirectory() as tmp:
                 _, _, _, _, _, dep, jsonl = write_valid_fixture(Path(tmp))
                 dep.write_text(
@@ -444,15 +434,18 @@ class AndroidMixedChecksTest(unittest.TestCase):
             records[0]["features"] = ["mixed-ui", "mixed-screens"]
             jsonl.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
             full_dep = dep.read_text(encoding="utf-8")
-            for required in (
-                "/shell/mixed/search.rs",
-                "/shell/mixed/recordings.rs",
-                "/shell/mixed/sports.rs",
-                "/screens/search_view/model.rs",
-                "/screens/recordings_view/model.rs",
-                "/screens/sports_view/model.rs",
-                "/shell/mixed/guide_repair.rs",
-            ):
+            # Keep this independently enumerated: removing a playback bridge
+            # from both the fixture and the checked dependency list must fail.
+            playback_bridges = {
+                "/shell/mixed/play_bar.rs", "/shell/mixed/player_panels.rs",
+                "/shell/mixed/multiview.rs", "/shell/mixed/notifications.rs",
+                "/shell/mixed/game_check.rs", "/shell/mixed/rate_match.rs",
+                "/shell/mixed/cast_pairing.rs", "/shell/mixed/parental.rs",
+                "/shell/mixed/vod.rs",
+            }
+            self.assertLessEqual(playback_bridges, set(mod.SCREENS_BRIDGE_DEPS))
+            self.assertLessEqual(playback_bridges, set(mod.SETTINGS_ONLY_EXCLUDED_DEPS))
+            for required in mod.SCREENS_BRIDGE_DEPS:
                 dep.write_text(full_dep.replace(required, "/removed.rs"), encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "screens bridge dependency"):
                     mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True, screens=True)

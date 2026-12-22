@@ -272,7 +272,8 @@ for platform in ipad android; do
         sed "/^[[:space:]]*$slot={/d" mixed/MobileScreens.tsx >"$playback_dir/MobileScreens.tsx"
         omitted="$playback_dir/no-$slot-$platform"
         "$cli" build "$playback_dir/$entry" -o "$omitted"
-        if IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+        if IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+            PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
             "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
             echo "Missing $slot escaped $platform mounted workflow verification" >&2
             exit 1
@@ -282,6 +283,16 @@ for platform in ipad android; do
         if [ "$slot" = toast ]; then selector='id:tsx-toast-host >> id:tsx-toast >> text:9'; fi
         grep -Fq "\`$selector\` showing never happened" "$omitted.log"
     done
+    # A full bundle with the lab expectation cleared is not a native
+    # fallback. Require the explicit renderer-absence assertion to reject it.
+    full="$PWD/target/mixed/mobile/bundle.js"
+    if [ "$platform" = android ]; then full="$PWD/target/mixed/android/bundle.js"; fi
+    if env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+        PATINA_MIXED_BUNDLE="$full" "$bin" --exact "$workflow" >"$playback_dir/false-native-$platform.log" 2>&1; then
+        echo "Mounted TSX passed as native fallback on $platform" >&2
+        exit 1
+    fi
+    grep -Fq 'native fallback must not mount TSX play bar' "$playback_dir/false-native-$platform.log"
     sed '/^[[:space:]]*playBar={/d; /^[[:space:]]*playerPanel={/d; /^[[:space:]]*toast={/d' mixed/MobileScreens.tsx >"$playback_dir/MobileScreens.tsx"
     omitted="$playback_dir/native-$platform"
     "$cli" build "$playback_dir/$entry" -o "$omitted"
@@ -342,3 +353,39 @@ for platform in ipad android; do
         PATINA_MIXED_BUNDLE="$fallback/bundle.js" "$bin" --exact --test-threads=1 \
         "$tablet_navigation" "$favorites" "$organization" "$sync"
 done
+# The other primary slots use their existing focused workflows. For the
+# Android TV display controls, iPad/tablet capability checks are covered
+# separately by the Android tablet rate-match and mobile play-bar scenarios.
+while IFS='|' read -r slot workflow selector; do
+    for platform in ipad android; do
+        entry=ios/Screens.tsx
+        if [ "$platform" = android ]; then entry=android/Screens.tsx; fi
+        case "$slot:$platform" in
+            rateMatchWarning:ipad|pictureModeTrial:ipad) continue ;;
+        esac
+        case "$slot" in
+            castPairing|parental)
+                sed "/^[[:space:]]*$slot={$/,/^[[:space:]]*}$/d" mixed/MobileScreens.tsx >"$playback_dir/MobileScreens.tsx"
+                ;;
+            *)
+                sed "/^[[:space:]]*$slot={/d" mixed/MobileScreens.tsx >"$playback_dir/MobileScreens.tsx"
+                ;;
+        esac
+        omitted="$playback_dir/no-$slot-$platform"
+        "$cli" build "$playback_dir/$entry" -o "$omitted"
+        if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+            "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
+            echo "Missing $slot escaped $platform primary-slot verification" >&2
+            exit 1
+        fi
+        grep -Fq "\`$selector\` showing never happened" "$omitted.log"
+    done
+done <<'PLAYBACK_SLOTS'
+multiviewMenu|multiview_heard::mixed_multiview_menu_routes_focus_sound_and_rejects_a_reused_tile_command|id:tsx-multiview-menu >> role:menuitem[Listen to this]
+gameCheck|sports_watch::mixed_game_check_routes_typed_answers_and_replaces_candidate_safely|id:tsx-game-check >> id:game-check-no
+castPairing|casting::pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes|id:tsx-cast-pairing-card
+parental|parental::guide_data_mutations_wait_for_pin_and_cancel_keeps_the_store|id:tsx-parental-chrome
+vodDetail|vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot|id:tsx-vod-detail >> id:vod-pilot-detail-header
+rateMatchWarning|rate_match::a_switch_after_the_dwell_and_its_trial|id:rate-match-notice >> id:tsx-toast >> text:/Back cancels/
+pictureModeTrial|rate_match::mixed_rate_match_trial_countdown_accepts_keep_across_ticks|id:tsx-rate-match >> id:keep-picture-mode
+PLAYBACK_SLOTS
