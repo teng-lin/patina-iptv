@@ -1006,7 +1006,7 @@ fn fixture_consent_uses_the_saved_result_and_disabling_hides_fixture_data() {
             store.explore();
             store.key(Action::MoveRight);
             store.key(Action::Select);
-            assert_eq!(store.pane(), Pane::FixtureConsent(1));
+            assert!(matches!(store.pane(), Pane::FixtureConsent(_, 1)));
             assert!(!store.fixture_enabled());
 
             can_save.set(true);

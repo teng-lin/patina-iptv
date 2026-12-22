@@ -107,6 +107,8 @@ pub struct MixedRootProps {
     // Older bundles expose the header callback but cannot draw the full screen.
     pub supports_sports_schedule: Prop<Option<bool>>,
     #[cfg(feature = "mixed-screens")]
+    pub supports_sports_dialogs: Prop<Option<bool>>,
+    #[cfg(feature = "mixed-screens")]
     pub render_sports: Prop<Option<Renderer<sports::SportsFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub render_sports_preview: Prop<Option<Renderer<sports::SportsFrame>>>,
@@ -146,6 +148,10 @@ pub struct MixedRootProps {
     pub peer_guide_sources_modal_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub multiview_menu: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub render_multiview_controls: Prop<
+        Option<Renderer<crate::playback::multiview_view::mixed_controls::MultiviewControlsFrame>>,
+    >,
     #[cfg(feature = "mixed-screens")]
     // Older bundles expose the header callback but cannot draw the full screen.
     pub supports_recording_sections: Prop<Option<bool>>,
@@ -750,6 +756,19 @@ pub(crate) fn rail_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
 use crate::screens::settings_view::SettingsSurface;
 #[cfg(feature = "mixed-screens")]
 pub(crate) use multiview::rows as multiview_rows;
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn multiview_controls(primary: bool) -> crate::playback::multiview_view::Controls {
+    use crate::playback::multiview_view::Controls;
+    if !primary {
+        return Controls::default();
+    }
+    global::<Option<MixedRootProps>>().with_untracked(|props| {
+        props.as_ref().map_or_else(Controls::default, |props| {
+            Controls::mixed(props.render_multiview_controls, multiview::bind_controls)
+        })
+    })
+}
 #[cfg(feature = "mixed-screens")]
 pub(crate) use play_bar::bind as bind_play_bar;
 
@@ -890,6 +909,7 @@ pub(crate) fn sports_renderers() -> Option<crate::screens::sports_view::SportsRe
             .filter(|props| props.supports_sports_schedule.get_untracked() == Some(true))
             .map(|props| crate::screens::sports_view::SportsRenderers {
                 header: props.render_sports,
+                dialogs: props.supports_sports_dialogs,
                 preview: props.render_sports_preview,
                 rail: props.render_sports_rail,
             })

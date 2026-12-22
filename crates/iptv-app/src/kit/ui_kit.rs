@@ -514,6 +514,50 @@ pub(crate) fn field_fill_on(kit: crate::kit::facts::Kit, focused: bool) -> Rgba 
     }
 }
 
+/// Presentation shared by the mixed confirmation bodies.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct DialogButton {
+    pub id: String,
+    pub label: String,
+    pub background: String,
+    pub color: String,
+    pub focused: bool,
+    pub disabled: bool,
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct DialogFrame {
+    pub mount: u32,
+    pub version: u32,
+    pub title: String,
+    pub body: String,
+    pub font_family: String,
+    pub title_size: f32,
+    pub title_color: String,
+    pub title_medium: bool,
+    pub body_size: f32,
+    pub body_color: String,
+    pub button_size: f32,
+    pub button_height: f32,
+    pub button_padding: f32,
+    pub button_radius: f32,
+    pub gap: f32,
+    pub action_gap: f32,
+    pub action_top: f32,
+    pub buttons: Vec<DialogButton>,
+}
+
+pub(crate) fn confirmation_frame(scrim_alpha: u8) -> View {
+    view()
+        .absolute()
+        .inset_0()
+        .items_center()
+        .justify_center()
+        .bg(crate::tint(0, scrim_alpha))
+}
+
 /// A dialog's or sheet's card, `width` dp wide at full size.
 pub(crate) fn dialog_card_kit(kit: crate::kit::facts::Kit, size: Scale, width: f32) -> View {
     view()

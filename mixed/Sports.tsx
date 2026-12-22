@@ -1,13 +1,39 @@
 import { Image, nativeModule, Scroll, Text, View } from "nsh";
 
+import { ConfirmationBody } from "./Confirmation";
 import type { SportsFrame, SportsItem, SportsRailItem } from "./native";
 
 const { SportsPilot } =
   nativeModule<typeof import("./native")>("patina/desktop");
 
+function sendSports(panel: SportsFrame, action: number) {
+  SportsPilot.send({
+    surface: panel.surface,
+    mount: panel.mount,
+    version: panel.version,
+    action,
+  });
+}
+
 export function sportsChrome(panel: SportsFrame) {
   if (panel.bodyStyle) return sportsBody(panel);
 
+  if (panel.dialog) {
+    return ConfirmationBody(
+      panel.dialog,
+      (index) => sendSports(panel, index + 1),
+      {
+        titleID: panel.dialogWatch ? "sports-details-title" : undefined,
+        titleLines: panel.dialogWatch ? 4 : 2,
+        bodyLines: 2,
+        actionRowID: panel.dialogWatch ? "sports-start-over" : undefined,
+        separateLast: panel.dialogWatch,
+        focusable: true,
+        regularButtons: true,
+        buttonLines: 1,
+      },
+    );
+  }
   return (
     <View testID="tsx-sports" style={{ flex: 1 }}>
       {Sports(panel)}
@@ -29,12 +55,7 @@ function sportsBody(panel: SportsFrame) {
           role="button"
           accessibilityLabel={next.label}
           accessibilityState={{ selected: next.selected }}
-          onPress={() => SportsPilot.send({
-            surface: panel.surface,
-            mount: panel.mount,
-            version: panel.version,
-            action: next.action,
-          })}
+          onPress={() => sendSports(panel, next.action)}
           style={{
             minHeight: style.controlHeight,
             paddingHorizontal: 12 * style.scale,
@@ -75,13 +96,7 @@ function sportsBody(panel: SportsFrame) {
 export function sportsPreviewChrome(panel: SportsFrame) {
   if (!panel.visible || panel.agenda) return null;
   const p = panel.preview;
-  const send = (action: number) =>
-    SportsPilot.send({
-      surface: panel.surface,
-      mount: panel.mount,
-      version: panel.version,
-      action,
-    });
+  const send = (action: number) => sendSports(panel, action);
   return (
     <View testID="tsx-sports-preview" style={{ flexShrink: 0 }}>
       <View
@@ -170,13 +185,7 @@ export function sportsPreviewChrome(panel: SportsFrame) {
 export function sportsRailChrome(panel: SportsFrame) {
   if (!panel.visible || panel.agenda || !panel.rail.visible) return null;
   const r = panel.rail;
-  const send = (action: number) =>
-    SportsPilot.send({
-      surface: panel.surface,
-      mount: panel.mount,
-      version: panel.version,
-      action,
-    });
+  const send = (action: number) => sendSports(panel, action);
   const row = (item: SportsRailItem) => (
     <View
       accessible
@@ -245,13 +254,7 @@ export function sportsRailChrome(panel: SportsFrame) {
 
 export function Sports(panel: SportsFrame) {
   if (!panel.visible) return null;
-  const send = (action: number) =>
-    SportsPilot.send({
-      surface: panel.surface,
-      mount: panel.mount,
-      version: panel.version,
-      action,
-    });
+  const send = (action: number) => sendSports(panel, action);
 
   const controlButton = (c: SportsItem, group: boolean) => {
     const options = group ? () => send(c.detailsAction) : undefined;

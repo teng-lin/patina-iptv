@@ -1356,7 +1356,6 @@ screens/sports_view.rs	stores::sports::GuideCoverage
 screens/sports_view.rs	stores::sports::HubHeader
 screens/sports_view.rs	stores::sports::HubHint
 screens/sports_view.rs	stores::sports::Pane
-screens/sports_view.rs	stores::sports::PlaybackIntent
 screens/sports_view.rs	stores::sports::SportsControl
 screens/sports_view.rs	stores::sports::SportsStore
 screens/sports_view/agenda.rs	stores::sports::AgendaAction
@@ -1365,6 +1364,10 @@ screens/sports_view/agenda.rs	stores::sports::ChoiceOrder
 screens/sports_view/agenda.rs	stores::sports::OpenEventFrom
 screens/sports_view/agenda.rs	stores::sports::Pane
 screens/sports_view/agenda.rs	stores::sports::SportsStore
+screens/sports_view/dialog.rs	stores::sports::ConsentOpening
+screens/sports_view/dialog.rs	stores::sports::Pane
+screens/sports_view/dialog.rs	stores::sports::PlaybackIntent
+screens/sports_view/dialog.rs	stores::sports::SportsStore
 screens/sports_view/model.rs	stores::sports::Pane
 screens/sports_view/model.rs	stores::sports::SportsControl
 screens/sports_view/model.rs	stores::sports::SportsStore

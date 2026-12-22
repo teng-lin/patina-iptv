@@ -18,12 +18,7 @@ pub(crate) fn layer(chrome: ChromeStore, kit: Kit, touch: TouchHook) -> impl Int
                 read: prompt,
                 choose: |chrome, choice| (chrome.hooks().quit_confirm_choose)(choice),
             };
-            view()
-                .absolute()
-                .inset_0()
-                .items_center()
-                .justify_center()
-                .bg(crate::tint(0, 190))
+            ui_kit::confirmation_frame(190)
                 .test_id("quit-confirm")
                 .child(
                     ui_kit::dialog_card_kit(kit, size, 560.0)

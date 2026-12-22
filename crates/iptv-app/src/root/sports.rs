@@ -163,7 +163,7 @@ pub(crate) fn search_offered(ui: Owner) -> bool {
 
 fn notice_allowed_on(store: SportsStore) -> bool {
     use crate::stores::sports::Pane;
-    !matches!(store.pane(), Pane::StartOver(..) | Pane::FixtureConsent(_))
+    !matches!(store.pane(), Pane::StartOver(..) | Pane::FixtureConsent(..))
 }
 
 pub(crate) fn watch_notice_allowed(ui: Owner) -> bool {

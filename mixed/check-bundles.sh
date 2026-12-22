@@ -109,6 +109,17 @@ check_workflows "$bin" "${legacy_sections[@]}"
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$dir/legacy-sections/bundle.js" \
     "$bin" --test-threads=1 --exact "${legacy_sections[@]}"
 
+# A schedule-only callback must never receive a Watch or consent question.
+sed '/supportsSportsDialogs=/d' mixed/Lab.tsx >"$dir/schedule-only.tsx"
+"$cli" build "$dir/schedule-only.tsx" -o "$dir/schedule-only"
+native_questions=(
+    sports_ui::fixture_browsing_starts_enabled_and_back_returns_to_setup
+    sports_playback::late_join_watch_live_opens_full_screen_and_back_restores_the_game
+)
+check_workflows "$bin" "${native_questions[@]}"
+env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$dir/schedule-only/bundle.js" \
+    "$bin" --test-threads=1 --exact "${native_questions[@]}"
+
 # Replay a captured TSX menu press after its tile's player slot has been reused.
 # Use the native Sports hub to reach its context menu's Add to multiview.
 python3 mixed/multiview_probe.py "$dir/Multiview.tsx"
@@ -122,6 +133,24 @@ check_workflows "$bin" "${multiview[@]}"
 PATINA_LAB_SLOTS=1 PATINA_MULTIVIEW_PROBE=1 PATINA_MIXED_BUNDLE="$dir/multiview-probe/bundle.js" \
     "$bin" --exact "${multiview[@]}" --test-threads=1
 cp mixed/Multiview.tsx "$dir/"
+
+# The toolbar's rapid presses and captured tile commands use the real TSX transport.
+mkdir -p "$dir/test-fixtures"
+cp mixed/test-fixtures/MultiviewControlsProbe.tsx "$dir/test-fixtures/"
+sed -e '1i\
+import { multiviewControlsProbe } from "./test-fixtures/MultiviewControlsProbe";
+' -e 's/renderMultiviewControls={MultiviewControls}/renderMultiviewControls={multiviewControlsProbe}/' \
+    mixed/Lab.tsx >"$dir/multiview-controls-probe.tsx"
+"$cli" build "$dir/multiview-controls-probe.tsx" -o "$dir/multiview-controls-probe"
+controls_workflows=(
+    multiview_heard::mixed_multiview_controls_reject_rapid_and_retired_actions
+    multiview_heard::mixed_multiview_exit_survives_a_channel_label_refresh
+    multiview_heard::multiview_exit_stays_available_beside_an_update_notice
+)
+check_workflows "$bin" "${controls_workflows[@]}"
+PATINA_LAB_SLOTS=1 PATINA_MULTIVIEW_CONTROLS_PROBE=1 PATINA_SCREENS_GATE_TEST=present \
+    PATINA_MIXED_BUNDLE="$dir/multiview-controls-probe/bundle.js" \
+    "$bin" --exact "${controls_workflows[@]}" --test-threads=1
 
 # A mounted choice outside the scroll viewport is unusable by keyboard.
 sed 's/node.reveal({ vertical, animated: false });/\/\/ Deliberately omit scrolling./' \

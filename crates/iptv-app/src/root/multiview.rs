@@ -20,7 +20,12 @@ pub(crate) fn build_multiview_store(owner: Owner) -> MultiviewStore {
     MultiviewStore::new(MultiviewHooks {
         data_version: Rc::new(move || crate::root::shared::data_version(owner)),
         guide_data: Rc::new(move || crate::root::shared::guide_data(owner)),
-        any_overlay_open: Rc::new(move || crate::wiring::navigation::any_overlay_open(owner)),
+        covered: Rc::new(move || {
+            crate::wiring::navigation::overlay_open(owner, |overlay| {
+                // The update card passes pointer input through outside its bounds.
+                overlay != crate::kit::overlay::Overlay::AppUpdateNotice
+            })
+        }),
         heard: Rc::new(move || crate::root::player_windows::heard_untracked(owner)),
         set_heard: Rc::new(move |heard| crate::root::player_windows::set_heard(owner, heard)),
         window_plays: Rc::new(move |id| crate::root::player_windows::window_plays(owner, id)),

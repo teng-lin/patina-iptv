@@ -11,7 +11,7 @@ import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { menuChromeRenderers } from "./Menu";
 import { pickerChromeRenderers } from "./PickerChrome";
 import { missingFavoritesChrome } from "./MissingFavorites";
-import { MultiviewMenu } from "./Multiview";
+import { MultiviewControls, MultiviewMenu } from "./Multiview";
 import { ParentalChrome } from "./Parental";
 import { pipControlsChrome } from "./PipControls";
 import { PlayBar, playBarHeader } from "./PlayBar";
@@ -257,6 +257,7 @@ mount(() => {
         renderVodBrowse={vodBrowseText}
         renderVodDetail={renderVodDetail}
         supportsSportsSchedule={true}
+        supportsSportsDialogs={true}
         renderSports={sportsChrome}
         renderSportsPreview={sportsPreviewChrome}
         renderSportsRail={sportsRailChrome}
@@ -276,6 +277,7 @@ mount(() => {
         peerGuideSourcesModal3={<View testID="tsx-peer-guide-sources-modal-3" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(peerGuideSources3())}</View>}
         supportsRecordingSections={true}
         renderRecordings={recordingsChrome}
+        renderMultiviewControls={MultiviewControls}
         multiviewMenu={<View testID="tsx-multiview-menu">{() => MultiviewMenu(multiview())}</View>}
         renderPlayBarHeader={playBarHeader}
         playBar={<View style={{width:"100%"}}>{() => PlayBar(playBarMain())}</View>}

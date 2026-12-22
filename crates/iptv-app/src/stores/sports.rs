@@ -249,8 +249,20 @@ pub(crate) enum Pane {
     /// The question before watching a live game with hidden scores; `true`
     /// when Back returns to the game's panel.
     StartOver(Rc<WatchOption>, usize, bool, String),
-    FixtureConsent(usize),
+    FixtureConsent(ConsentOpening, usize),
 }
+
+/// The particular question the viewer was shown, independent of its focus.
+#[derive(Clone, Debug)]
+pub(crate) struct ConsentOpening(Rc<()>);
+
+impl PartialEq for ConsentOpening {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for ConsentOpening {}
 
 /// What a game's panel offers, in its order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -697,8 +709,8 @@ impl SportsStore {
             self.fixture_enabled.set(enabled);
             if self.exploring() {
                 if !enabled {
-                    self.panel.set(Pane::FixtureConsent(0));
-                } else if matches!(self.panel.get_untracked(), Pane::FixtureConsent(_)) {
+                    self.ask_fixture_consent();
+                } else if matches!(self.panel.get_untracked(), Pane::FixtureConsent(..)) {
                     self.panel.set(Pane::Grid);
                 }
             }
@@ -725,19 +737,38 @@ impl SportsStore {
             self.fixture_only.set(true);
             self.show(true);
             if !self.fixture_enabled() {
-                self.panel.set(Pane::FixtureConsent(0));
+                self.ask_fixture_consent();
             }
         }
     }
 
-    pub(crate) fn enable_fixtures(self) {
+    fn ask_fixture_consent(self) {
+        self.panel
+            .set(Pane::FixtureConsent(ConsentOpening(Rc::new(())), 0));
+    }
+
+    pub(crate) fn answer_fixture_consent(self, opening: &ConsentOpening, enable: bool) -> bool {
+        if !matches!(untracked(|| self.panel.try_get()),
+            Some(Pane::FixtureConsent(current, _)) if &current == opening)
+            || !self.is_open_untracked()
+        {
+            return false;
+        }
+        if !enable {
+            return self.back();
+        }
+        if !self.fixture_supported.get_untracked() || self.fixture_enabled.get_untracked() {
+            return false;
+        }
+
         let save = self.hooks.with(|hooks| hooks.fixture_consent.clone());
         if !save() {
-            return;
+            return false;
         }
         self.configure_fixtures(self.fixture_supported.get_untracked(), true);
         self.panel.set(Pane::Grid);
         self.reload();
+        true
     }
 
     fn empty_favorites(self) -> bool {
@@ -2708,18 +2739,23 @@ impl SportsStore {
 
     /// Only the displayed question can play or dismiss. A new opening for
     /// the very same airing gets its own allocation. Focus moves keep it.
-    pub(crate) fn answer_watch(self, question: &Rc<WatchOption>, intent: Option<PlaybackIntent>) {
+    pub(crate) fn answer_watch(
+        self,
+        question: &Rc<WatchOption>,
+        intent: Option<PlaybackIntent>,
+    ) -> bool {
         let Some(Pane::StartOver(active, ..)) = untracked(|| self.panel.try_get()) else {
-            return;
+            return false;
         };
         if !Rc::ptr_eq(&active, question) {
-            return;
+            return false;
         }
         if let Some(intent) = intent {
             self.play((*active).clone(), intent, true);
         } else {
             self.back();
         }
+        true
     }
 
     fn play(self, option: WatchOption, intent: PlaybackIntent, fullscreen: bool) {
@@ -2752,7 +2788,7 @@ impl SportsStore {
             Pane::Rail(_) => return false,
             Pane::ClubGuide | Pane::StartOver(_, _, false, _) => self.panel.set(Pane::Grid),
             Pane::StartOver(option, _, true, _) => self.show_details(option.event.clone(), false),
-            Pane::FixtureConsent(_) => self.close(),
+            Pane::FixtureConsent(..) => self.close(),
         }
         true
     }
@@ -2908,24 +2944,26 @@ impl SportsStore {
                     details,
                     title,
                 )),
-                Action::Select => self.answer_watch(
-                    &option,
-                    Some(if at == 0 {
-                        PlaybackIntent::StartOver
-                    } else {
-                        PlaybackIntent::Live
-                    }),
-                ),
+                Action::Select => {
+                    self.answer_watch(
+                        &option,
+                        Some(if at == 0 {
+                            PlaybackIntent::StartOver
+                        } else {
+                            PlaybackIntent::Live
+                        }),
+                    );
+                }
                 _ => {}
             },
-            Pane::FixtureConsent(at) => match action {
+            Pane::FixtureConsent(opening, at) => match action {
                 Action::MoveLeft | Action::MoveRight => self.panel.set(Pane::FixtureConsent(
+                    opening,
                     neighbor(at, 2, action == Action::MoveRight),
                 )),
-                Action::Select if at == 0 => {
-                    self.back();
+                Action::Select => {
+                    self.answer_fixture_consent(&opening, at == 1);
                 }
-                Action::Select => self.enable_fixtures(),
                 _ => {}
             },
         }

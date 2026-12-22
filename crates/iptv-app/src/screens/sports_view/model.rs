@@ -25,6 +25,7 @@ pub(crate) enum Action {
     ActivateEvent { row: Option<RowKey>, key: EventKey },
     OpenEventDetails { row: Option<RowKey>, key: EventKey },
     Control(SportsControl),
+    Dialog(super::dialog::Question, usize),
 }
 
 pub(crate) struct WideChrome {
@@ -35,6 +36,7 @@ pub(crate) struct WideChrome {
     pub(crate) target: Rc<dyn Fn() -> Option<ReturnTarget>>,
     pub(crate) label: Rc<dyn Fn() -> String>,
     pub(crate) has_fixture: bool,
+    pub(crate) dialog_height: Memo<Option<f32>>,
 }
 
 #[derive(Clone, Copy)]
@@ -98,13 +100,24 @@ impl Model {
             && self.store.is_open()
             && !matches!(
                 self.store.pane(),
-                Pane::StartOver(..) | Pane::FixtureConsent(_)
+                Pane::StartOver(..) | Pane::FixtureConsent(..)
+            )
+    }
+
+    fn dialog_eligible(self) -> bool {
+        self.store.is_open()
+            && self
+                .wide
+                .is_some_and(|wide| wide.with(|chrome| chrome.dialog_height.get().is_some()))
+            && matches!(
+                self.store.pane(),
+                Pane::StartOver(..) | Pane::FixtureConsent(..)
             )
     }
 
     /// Whether the TSX chrome is uncovered and eligible to project or accept commands.
     pub(crate) fn visible(self) -> bool {
-        !self.covered.get() && self.host_eligible()
+        !self.covered.get() && (self.host_eligible() || self.dialog_eligible())
     }
 
     fn event_in_current_group(self, key: &EventKey) -> bool {
@@ -118,10 +131,14 @@ impl Model {
     /// Applies one typed action using the store's live policy.
     /// Returns `false` when the panel is covered/modal or a stale event/group/control is no longer valid.
     pub(crate) fn apply(self, action: Action) -> bool {
-        if !self.visible() {
+        if self.covered.get() {
             return false;
         }
         match action {
+            Action::Dialog(question, index) => {
+                self.dialog_eligible() && question.answer(self.store, index)
+            }
+            _ if !self.host_eligible() => false,
             Action::Back => self.store.back(),
             Action::ReturnToPlayer(expected) => {
                 if self.preview_target() != Some(expected) {

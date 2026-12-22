@@ -5,6 +5,7 @@ Overlay::AppUpdate	shell/app.rs	1
 Overlay::AppUpdate	shell/back.rs	1
 Overlay::AppUpdate	shell/input/modal_actions.rs	3
 Overlay::AppUpdate	shell/overlays.rs	2
+Overlay::AppUpdateNotice	root/multiview.rs	1
 Overlay::AppUpdateNotice	root/updates.rs	1
 Overlay::AppUpdateNotice	shell/back.rs	1
 Overlay::AppUpdateNotice	shell/input/modal_actions.rs	3

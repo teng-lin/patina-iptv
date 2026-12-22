@@ -1,6 +1,7 @@
 //! The Sports destination uses the normal window's video rectangle and guide style.
 
 mod agenda;
+mod dialog;
 #[cfg(feature = "mixed-screens")]
 pub(crate) mod model;
 mod timeline;
@@ -24,8 +25,7 @@ use crate::kit::sports_words::{
 };
 use crate::kit::ui_kit::{self, TOUCH, round_back};
 use crate::stores::sports::{
-    ChannelNotice, FixtureCoverage, GuideCoverage, HubHint, Pane, PlaybackIntent, SportsControl,
-    SportsStore,
+    ChannelNotice, FixtureCoverage, GuideCoverage, HubHint, Pane, SportsControl, SportsStore,
 };
 use crate::theme::{BRIGHT_TEXT, RADIUS, TEXT_SECONDARY_ALPHA};
 use crate::tint;
@@ -76,9 +76,19 @@ pub(super) type HeaderRenderer = (
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Copy)]
 pub(crate) struct SportsRenderers {
+    pub dialogs: Prop<Option<bool>>,
     pub header: Prop<Option<Renderer<model::pilot::SportsFrame>>>,
     pub preview: Prop<Option<Renderer<model::pilot::SportsFrame>>>,
     pub rail: Prop<Option<Renderer<model::pilot::SportsFrame>>>,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl SportsRenderers {
+    fn dialog(self) -> Option<Renderer<model::pilot::SportsFrame>> {
+        self.header
+            .get()
+            .filter(|_| self.dialogs.get() == Some(true))
+    }
 }
 
 #[cfg(feature = "mixed-screens")]
@@ -140,6 +150,9 @@ pub(crate) fn mixed_layer(
                 target: preview_target,
                 label: std::rc::Rc::new(label),
                 has_fixture,
+                dialog_height: computed(move || {
+                    renderers.dialog().is_some().then(|| control_height(size).0)
+                }),
             },
         );
         let frame = bind(model);
@@ -201,7 +214,7 @@ fn layer_with_chrome(
         target: None,
     };
     let modal =
-        computed(move || matches!(store.pane(), Pane::StartOver(..) | Pane::FixtureConsent(_)));
+        computed(move || matches!(store.pane(), Pane::StartOver(..) | Pane::FixtureConsent(..)));
     view()
         .test_id("sports-screen")
         .absolute()
@@ -256,7 +269,17 @@ fn layer_with_chrome(
         )
         .child(when(
             move || modal.get(),
-            move || dialog(store, kit, touch, size),
+            move || {
+                dialog::layer(
+                    store,
+                    kit,
+                    touch,
+                    size,
+                    covered,
+                    #[cfg(feature = "mixed-screens")]
+                    mounted,
+                )
+            },
         ))
 }
 
@@ -351,7 +374,7 @@ fn schedule_body(
     if let Some((render, model, frame)) = chrome {
         return when(
             // Keep the native schedule in place while an overlay retires the action frame.
-            move || render.get().is_some() && model.visible(),
+            move || render.get().is_some() && model.host_eligible() && model.visible(),
             move || {
                 view().flex_shrink_0().child(dynamic(move || {
                     let render = render.get()?;
@@ -1000,7 +1023,7 @@ fn empty_state_text(store: SportsStore) -> String {
         _ => None,
     });
     let snapshot = store.snapshot();
-    let text = if matches!(store.pane(), Pane::FixtureConsent(_)) {
+    let text = if matches!(store.pane(), Pane::FixtureConsent(..)) {
         tr("Sports schedules and scores are off")
     } else if load.fixtures_failed {
         fixtures_failed(noun)
@@ -1056,131 +1079,6 @@ fn fixtures_failed(noun: GameNoun) -> &'static str {
         GameNoun::Game => "Sports fixtures are unavailable",
         GameNoun::Match => "Matches couldn't be loaded. Your channels still work.",
     })
-}
-
-fn dialog(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
-    view()
-        .test_id("sports-dialog")
-        .absolute()
-        .inset_0()
-        .child(confirmation(store, kit, touch, size))
-}
-
-fn confirmation(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
-    view()
-        .absolute()
-        .inset_0()
-        .bg(tint(0, 170))
-        .items_center()
-        .justify_center()
-        .child(dynamic(move || match store.pane() {
-            Pane::FixtureConsent(at) => Some(fixture_consent(store, kit, touch, size, at)),
-            Pane::StartOver(option, at, _, matchup) => {
-                let live = option.clone();
-                let from_start = option.clone();
-                let dismiss = option.clone();
-                Some(
-                    ui_kit::dialog_card_kit(kit, size, 540.0)
-                        .test_id("sports-details")
-                        .child(
-                            title(size, move || matchup.clone())
-                                .number_of_lines(4)
-                                .test_id("sports-details-title"),
-                        )
-                        .child(secondary(size, || {
-                            tr("How would you like to watch?").to_owned()
-                        }))
-                        .child(
-                            view()
-                                .test_id("sports-start-over")
-                                .flex_row()
-                                .flex_wrap()
-                                .gap(move || size.px(8.0))
-                                .child(control(
-                                    size,
-                                    touch,
-                                    move || {
-                                        crate::kit::sports_words::StartWording::for_replay(
-                                            store.event(&from_start.event).as_ref(),
-                                            from_start.airing,
-                                            store.now(),
-                                        )
-                                        .replay()
-                                        .to_owned()
-                                    },
-                                    move || at == 0,
-                                    move || {
-                                        store.answer_watch(&option, Some(PlaybackIntent::StartOver))
-                                    },
-                                ))
-                                .child(control(
-                                    size,
-                                    touch,
-                                    || tr("Watch live").to_owned(),
-                                    move || at == 1,
-                                    move || store.answer_watch(&live, Some(PlaybackIntent::Live)),
-                                )),
-                        )
-                        .child(control(
-                            size,
-                            touch,
-                            || tr("Back").to_owned(),
-                            || false,
-                            move || store.answer_watch(&dismiss, None),
-                        )),
-                )
-            }
-            _ => None,
-        }))
-}
-
-fn fixture_consent(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, at: usize) -> View {
-    view()
-        .test_id("sports-fixture-consent")
-        .w(move || {
-            percentage(if crate::kit::layout::sports_agenda() {
-                0.94
-            } else {
-                0.68
-            })
-        })
-        .max_w(px(760.0))
-        .rounded(px(RADIUS))
-        .bg(move || rgb(kit.with_theme(|theme| theme.background.panel)))
-        .p(move || size.px(22.0))
-        .gap(move || size.px(10.0))
-        .child(title(size, move || {
-            if store.fixtures().espn {
-                tr("Enable fixture data from ESPN?").to_owned()
-            } else {
-                tr("Enable sports fixture data?").to_owned()
-            }
-        }))
-        .child(secondary(size, || {
-            tr("Sports schedules and scores use league and date queries.").to_owned()
-        }))
-        .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .gap(move || size.px(8.0))
-                .child(control(
-                    size,
-                    touch,
-                    || tr("Cancel").to_owned(),
-                    move || at == 0,
-                    move || {
-                        store.back();
-                    },
-                ))
-                .child(control(
-                    size,
-                    touch,
-                    || tr("Enable fixture data").to_owned(),
-                    move || at == 1,
-                    move || store.enable_fixtures(),
-                )),
-        )
 }
 
 fn control_height(size: Scale) -> Points {
