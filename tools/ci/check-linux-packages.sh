@@ -4,15 +4,42 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 : "${VERSION:?}"
 prefix="$PWD/dist/Patina-$VERSION-linux-x86_64"
+renderer=${PATINA_LINUX_RENDERER-rust}
+evidence="$PWD/target/linux/release-host"
+python3 tools/ci/linux-release-host.py validate "$renderer"
+# Inspect the actual artifacts before installing or launching any package.
+# Match the extracted executables against the staged, post-RPATH binaries.
+scratch=$(mktemp -d "$PWD/target/linux-check.XXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+for format in deb rpm pacman; do
+  mkdir -p "$scratch/$format"
+  case "$format" in
+    deb) dpkg-deb -x "$prefix.deb" "$scratch/$format" ;;
+    rpm) bsdtar -xf "$prefix.rpm" -C "$scratch/$format" ;;
+    pacman) tar --zstd -xf "$prefix.pkg.tar.zst" -C "$scratch/$format" ;;
+  esac
+  python3 tools/ci/linux-release-host.py verify "$renderer" "$scratch/$format/opt/patina" "$evidence" \
+    --reference "$PWD/target/linux-root/opt/patina"
+  rm -rf "${scratch:?}/$format"
+done
+mkdir -p "$scratch/appimage"
+chmod +x "$prefix.AppImage"
+(cd "$scratch/appimage" && env -u APPIMAGE_EXTRACT_AND_RUN "$prefix.AppImage" --appimage-extract > /dev/null)
+python3 tools/ci/linux-release-host.py verify "$renderer" "$scratch/appimage/squashfs-root/usr/bin" "$evidence" \
+  --reference "$PWD/target/Patina.AppDir/usr/bin"
+rm -rf "$scratch"
+trap - EXIT
 dpkg-deb --info "$prefix.deb"
 rpm --query --package --requires "$prefix.rpm"
 tar --zstd -tf "$prefix.pkg.tar.zst" > target/pacman-contents.txt
 tar --zstd -xOf "$prefix.pkg.tar.zst" .PKGINFO
 if [ "$(id -u)" -eq 0 ]; then
-  apt-get install -y "$prefix.deb"
+  apt-get install --reinstall -y "$prefix.deb"
 else
-  sudo apt-get install -y "$prefix.deb"
+  sudo apt-get install --reinstall -y "$prefix.deb"
 fi
+python3 tools/ci/linux-release-host.py verify "$renderer" /opt/patina "$evidence" \
+  --reference "$PWD/target/linux-root/opt/patina"
 icon=com.hantekllc.iptvrs
 grep -Fxq "Icon=$icon" "/usr/share/applications/$icon.desktop"
 python3 - "/usr/share/icons/hicolor/256x256/apps/$icon.png" <<'PY'
@@ -41,7 +68,6 @@ for raw in sys.argv[1:]:
 PY
 fi
 xvfb-run -a dbus-run-session -- python3 tools/ci/smoke-desktop.py /usr/bin/patina
-chmod +x "$prefix.AppImage"
 APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a dbus-run-session -- python3 tools/ci/smoke-desktop.py "$prefix.AppImage"
 # Prebuilt on ghcr.io for these exact inputs, so neither the images nor the
 # package installs in them download from a distribution mirror; an image that
