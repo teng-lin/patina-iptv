@@ -119,6 +119,9 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub render_player_status: Prop<Option<Renderer<player_panels::PlayerStatusFrame>>>,
     #[cfg(feature = "mixed-screens")]
+    pub render_channel_preview:
+        Prop<Option<Renderer<crate::kit::channel_preview::ChannelPreviewFrame>>>,
+    #[cfg(feature = "mixed-screens")]
     pub render_player_info: Prop<Option<Renderer<player_panels::PlayerInfoFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub render_pip_controls: Prop<Option<Renderer<pip_controls::PipControlsFrame>>>,
@@ -767,6 +770,23 @@ pub(crate) fn player_status_renderer(
         let props = config.as_ref()?;
         (surface == 0 || props.primary_settings_only.get_untracked() != Some(true))
             .then_some(props.render_player_status)
+    })
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn channel_preview_body(surface: usize) -> crate::kit::channel_preview::PreviewBody {
+    global::<Option<MixedRootProps>>().with_untracked(|config| {
+        config
+            .as_ref()
+            .filter(|props| {
+                surface == 0 || props.primary_settings_only.get_untracked() != Some(true)
+            })
+            .map_or_else(Default::default, |props| {
+                crate::kit::channel_preview::PreviewBody::mixed(
+                    surface,
+                    props.render_channel_preview,
+                )
+            })
     })
 }
 

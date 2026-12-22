@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source mixed/env.sh
-unset PATINA_LAB_SLOTS PATINA_NATIVE_PLAYER_INFO
+unset PATINA_LAB_SLOTS PATINA_NATIVE_PLAYER_INFO PATINA_NATIVE_CHANNEL_PREVIEW
 bin=$(app_binary target/mixed/build.jsonl)
 dir="$PWD/target/pilot-results"
 mkdir -p "$dir"
@@ -73,6 +73,26 @@ PATINA_STALE_PROBE=1 PATINA_MIXED_BUNDLE="$dir/probe/bundle.js" "$bin" --exact "
 sed '/guide={<NativeGuideGrid/d; /channels={<NativeChannelList/d' mixed/Lab.tsx >"$dir/no-native-slots.tsx"
 "$cli" build "$dir/no-native-slots.tsx" -o "$dir/no-native-slots"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/no-native-slots/bundle.js" "$bin" --exact "$settings" desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows --test-threads=1
+
+# The same mounted journey requires the typed copy and the native omission fallback.
+preview_workflow=touch_zap::channel_preview_copy_follows_swipe_and_list_lifetimes
+check_workflows "$bin" "$preview_workflow"
+sed '/^[[:space:]]*renderChannelPreview={/d' mixed/Lab.tsx >"$dir/no-channel-preview.tsx"
+"$cli" build "$dir/no-channel-preview.tsx" -o "$dir/no-channel-preview"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/no-channel-preview/bundle.js" \
+    "$bin" --exact "$preview_workflow" >"$dir/no-channel-preview.log" 2>&1; then
+    echo "Missing renderChannelPreview escaped mounted preview verification" >&2
+    exit 1
+fi
+grep -Fq 'id:swipe-preview >> id:tsx-channel-preview >> text:/Zap Channel 4$/` showing never happened' "$dir/no-channel-preview.log"
+PATINA_NATIVE_CHANNEL_PREVIEW=1 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/no-channel-preview/bundle.js" \
+    "$bin" --exact "$preview_workflow"
+if env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" \
+    "$bin" --exact "$preview_workflow" >"$dir/false-native-channel-preview.log" 2>&1; then
+    echo "Mounted channel preview passed as a native fallback" >&2
+    exit 1
+fi
+grep -Fq "swipe preview renderer admission" "$dir/false-native-channel-preview.log"
 
 # Replay a captured TSX menu press after its tile's player slot has been reused.
 # Use the native Sports hub to reach its context menu's Add to multiview.

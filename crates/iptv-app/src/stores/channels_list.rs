@@ -1005,6 +1005,7 @@ mod tests {
                 store,
                 kit,
                 TouchHook::new(|| {}),
+                Default::default(),
             ))
     }
 

@@ -126,12 +126,13 @@ fn watch_tunes(
 /// The tablet with the generated playlist imported, the switch delay at
 /// [`DELAY`] and `extra` settings.
 fn start(home: &crate::isolated::Home, extra: &[(&str, Value)]) -> (Headless, Tuned) {
-    start_with(home, extra, |_| {})
+    start_with(home, extra, false, |_| {})
 }
 
 fn start_with(
     home: &crate::isolated::Home,
     extra: &[(&str, Value)],
+    mixed: bool,
     observe: impl FnMut(&nsh_core::MountBatch) + Send + 'static,
 ) -> (Headless, Tuned) {
     let now = SystemTime::now()
@@ -166,6 +167,11 @@ fn start_with(
     config.environment.idiom = Idiom::Pad;
     config.environment.os = Os::Android;
     // The switch delay runs on the app's clock: the test moves it.
+    let config = if mixed {
+        crate::headless::settings_config(config)
+    } else {
+        config
+    };
     let mut app = Headless::start_controlled(config).unwrap();
     let tuned = watch_tunes(&mut app, observe);
     app.on_pick(move |_| {
@@ -433,6 +439,82 @@ fn preview_top(app: &Headless) -> f32 {
         .origin
         .y
         .0
+}
+
+#[test]
+fn channel_preview_copy_follows_swipe_and_list_lifetimes() {
+    let Some(home) = isolated!() else { return };
+    let mixed = cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_MIXED_BUNDLE").is_some();
+    let expected_mixed = mixed
+        && std::env::var_os("PATINA_LAB_SLOTS").is_some()
+        && std::env::var_os("PATINA_NATIVE_CHANNEL_PREVIEW").is_none();
+    let (mut app, tuned) = start_with(
+        &home,
+        &[("guide.list_browse_mode", Value::choice("preview"))],
+        mixed,
+        |_| {},
+    );
+    let opened = full_screen(&mut app, &tuned, 3).len();
+    let requests = iptv_app::main_tune_requests();
+    let from = (SCREEN.0 / 2.0, 600.0);
+    finger(&mut app, from, &[(from.0, 560.0)], true);
+    let swipe = if expected_mixed {
+        "id:swipe-preview >> id:tsx-channel-preview"
+    } else {
+        "id:swipe-preview"
+    };
+    step(app.wait_for(&format!("{swipe} >> text:/{}$/", name(4))));
+    step(app.wait_for(&format!("{swipe} >> text:Z4 Now")));
+    assert_eq!(
+        app.screen()
+            .matches("id:swipe-preview >> id:tsx-channel-preview")
+            .unwrap(),
+        expected_mixed,
+        "swipe preview renderer admission"
+    );
+    let (target, path) = video_path(&app);
+    touch(
+        &mut app,
+        TouchPhase::Cancel,
+        target,
+        &path,
+        (from.0, 560.0),
+        2_000.0,
+    );
+    step(app.wait_for_gone("id:swipe-preview", WAIT));
+
+    step(app.press_key("left"));
+    step(app.wait_for("id:channel-list"));
+    let list = if expected_mixed {
+        "id:channel-list-beside >> id:tsx-channel-preview"
+    } else {
+        "id:channel-list-beside"
+    };
+    step(app.wait_for(&format!("{list} >> text:/{}$/", name(3))));
+    step(app.wait_for(&format!("{list} >> text:Z3 Now")));
+    assert_eq!(
+        app.screen()
+            .matches("id:channel-list-beside >> id:tsx-channel-preview")
+            .unwrap(),
+        expected_mixed,
+        "channel list preview renderer admission"
+    );
+    // A focus change must replace the copy in the mounted list, even before
+    // the switch delay. Cancel that pending preview through the native drag.
+    step(app.press_key("down"));
+    step(app.wait_for(&format!("{list} >> text:/{}$/", name(4))));
+    step(app.wait_for(&format!("{list} >> text:Z4 Now")));
+    step(app.wait_for_gone(&format!("{list} >> text:Z3 Now"), WAIT));
+    step(app.drag(
+        &format!("id:channel-list >> text:/{}$/", name(4)),
+        Point::new(px(4.0), px(-300.0)),
+    ));
+    step(app.press("id:channel-list-beside"));
+    step(app.wait_for_gone(&format!("{list} >> text:Z4 Now"), WAIT));
+    quiet(&mut app, requests);
+    tuned.never("preview and cancel do not tune", |streams| {
+        streams.len() != opened
+    });
 }
 
 #[test]
@@ -1095,6 +1177,7 @@ fn a_screen_reader_keeps_channel_buttons_reachable_and_its_actions_zap() {
     let (mut app, tuned) = start_with(
         &home,
         &[("playback.swipe_to_zap", Value::Bool(false))],
+        false,
         move |batch| observed.record(batch),
     );
     full_screen(&mut app, &tuned, 3);

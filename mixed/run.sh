@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 test "$(cat nsh.rev)" = "$(git -C ../nsh-patina rev-parse HEAD)"
 source mixed/env.sh
-unset PATINA_LAB_SLOTS PATINA_NATIVE_PLAYER_INFO PATINA_PLAYER_PANELS_PROBE
+unset PATINA_LAB_SLOTS PATINA_NATIVE_PLAYER_INFO PATINA_PLAYER_PANELS_PROBE PATINA_NATIVE_CHANNEL_PREVIEW
 python3 mixed/retirement.py
 python3 mixed/retirement_test.py
 python3 mixed/parity.py
@@ -148,6 +148,7 @@ lab=(
     play_bar_controls::mixed_play_bar_routes_transport_more_and_overlay_close
     play_bar_customization::tv_customizes_the_bar_and_opens_search_from_more
     desktop_workflows::a_secondary_window_touch_zap_keeps_its_banner_after_switch_delay
+    touch_zap::channel_preview_copy_follows_swipe_and_list_lifetimes
     desktop_workflows::mixed_player_info_actions_follow_focus_and_reject_retired_sessions
     multiview_by_device::a_dimmed_info_multiview_action_explains_the_limit_and_opens_when_available
     cov_mpv_pip_window::the_pip_windows_controls_follow_the_pointer
@@ -214,6 +215,7 @@ PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" 
 # These fixtures retain their own declared device shapes; the tablet journey
 # and Android display scenarios below exercise platform-specific boundaries.
 mobile_playback_slots=(
+    touch_zap::channel_preview_copy_follows_swipe_and_list_lifetimes
     multiview_heard::mixed_multiview_menu_routes_focus_sound_and_rejects_a_reused_tile_command
     sports_watch::mixed_game_check_routes_typed_answers_and_replaces_candidate_safely
     casting::pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes

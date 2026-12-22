@@ -18,6 +18,7 @@ import { PlayBar } from "./PlayBar";
 import { PlayerPanels } from "./PlayerPanels";
 import { playerInfoChrome } from "./PlayerInfo";
 import { playerStatusChrome } from "./PlayerStatus";
+import { channelPreviewChrome } from "./ChannelPreview";
 import { playlistsHeaderChrome, playlistsModalChrome } from "./Playlists";
 import { guideHeaderRenderers } from "./GuideHeader";
 import { recordingsChrome } from "./Recordings";
@@ -261,6 +262,7 @@ mount(() => {
         renderGuideInspect={guideInspectChrome}
         renderMissingFavoritesBanner={missingFavoritesChrome}
         renderPlayerStatus={playerStatusChrome}
+        renderChannelPreview={channelPreviewChrome}
         renderPlayerInfo={playerInfoChrome}
         renderPipControls={pipControlsChrome}
         guideSources={<View testID="tsx-guide-sources">{() => GuideSourcesHeader(mainGuideSources())}</View>}
