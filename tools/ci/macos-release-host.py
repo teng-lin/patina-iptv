@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Select and verify the executable staged by the macOS package script."""
 import argparse
+from functools import partial
 import json
 import mmap
 import os
@@ -17,10 +18,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from mixed.desktop_artifact import (  # noqa: E402
     SCREENS_PROFILE, SETTINGS_PROFILE, sha256_file, verify_bundle_payload,
-    verify_metadata, verify_release_inputs,
+    candidate_evidence, read_json, validate_release_mode, verify_release_inputs,
 )
 
-MODES = ("rust", "mixed-screens")
+validate_mode = partial(validate_release_mode, "macOS")
 DEFAULT_MODE = "mixed-screens"
 MARKER = "patina-renderer.json"
 SCREENS_MARKER = SCREENS_PROFILE.encode()
@@ -33,31 +34,6 @@ MACHO_MAGICS = (
     b"\xbe\xba\xfe\xca",  # FAT_CIGAM
 )
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-
-
-def validate_mode(mode, env=None):
-    if mode not in MODES:
-        raise ValueError(f"PATINA_MACOS_RENDERER must be one of {MODES}, got {mode!r}")
-    env = os.environ if env is None else env
-    for variable in ("PATINA_COMPILED_UI", "PATINA_MACOS_RELEASE_HOST", "PATINA_ANDROID_MIXED_UI"):
-        if variable in env:
-            raise ValueError(f"Unset {variable}; only the macOS package builder selects its release host")
-    version = env.get("VERSION")
-    if version is not None and version != read_json(ROOT / "crates/iptv-app/nsh.json").get("version"):
-        raise ValueError("VERSION must match the stamped NSH manifest")
-    return mode
-
-
-def read_json(path):
-    if path.is_symlink() or not path.is_file():
-        raise ValueError(f"Missing regular JSON file: {path}")
-    try:
-        result = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ValueError(f"Cannot read {path}") from exc
-    if not isinstance(result, dict):
-        raise ValueError(f"Expected a JSON object in {path}")
-    return result
 
 
 def read_plist(path):
@@ -192,24 +168,11 @@ def prepare_native(app):
     write_marker(app, "rust", name)
 
 
-def candidate_evidence(evidence, name):
-    manifest = read_json(evidence / "artifact.json")
-    verify_metadata(manifest, name, screens=True)
-    if set(manifest["features"]) != {"mixed-ui", "mixed-screens"}:
-        raise ValueError("macOS release candidate must have exactly the production screens features")
-    bundle = evidence / "bundle.js"
-    if bundle.is_symlink() or not bundle.is_file():
-        raise ValueError("Missing regular macOS candidate bundle")
-    if sha256_file(bundle) != manifest.get("bundle_sha256"):
-        raise ValueError("macOS candidate bundle differs from build evidence")
-    return manifest, bundle
-
-
 def install_candidate(app, evidence):
     name = package_info(app, screens=True)
     target = executable(app, name)
     verify_image(target, "rust")  # the actual staging input must be the native NSH runner
-    manifest, bundle = candidate_evidence(evidence, name)
+    manifest, bundle = candidate_evidence(evidence, name, subject="macOS")
     candidate = executable_in_dir(evidence, name)
     verify_release_inputs(candidate, candidate, bundle, screens=True)
     verify_image(candidate, "mixed-screens", bundle.read_bytes())
@@ -320,7 +283,7 @@ def verify(app, mode, evidence=None, reference=None):
         if not isinstance(marker_sha, str) or not SHA256_RE.match(marker_sha):
             raise ValueError("macOS mixed-screens marker lacks a valid bundle_sha256")
         if evidence is not None:
-            manifest, path = candidate_evidence(evidence, name)
+            manifest, path = candidate_evidence(evidence, name, subject="macOS")
             if marker_sha != manifest["bundle_sha256"]:
                 raise ValueError("macOS package marker differs from embedded build evidence")
             bundle = path.read_bytes()

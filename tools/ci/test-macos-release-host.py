@@ -73,7 +73,8 @@ class MacosReleaseHost(unittest.TestCase):
         for mode in ("", "mixed-ui", "mixed-pilot", "true", "typo"):
             with self.subTest(mode=mode), self.assertRaises(ValueError):
                 HOST.validate_mode(mode, {})
-        for key in ("PATINA_COMPILED_UI", "PATINA_MACOS_RELEASE_HOST", "PATINA_ANDROID_MIXED_UI"):
+        for key in ("PATINA_COMPILED_UI", "PATINA_LINUX_RELEASE_HOST", "PATINA_MACOS_RELEASE_HOST",
+                    "PATINA_ANDROID_MIXED_UI"):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 HOST.validate_mode("rust", {key: "1"})
             with self.assertRaises(ValueError):

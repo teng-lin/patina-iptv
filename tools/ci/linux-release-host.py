@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Select and verify the executable staged by the real Linux package script."""
 import argparse
+from functools import partial
 import json
 import mmap
 import os
@@ -16,41 +17,16 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from mixed.desktop_artifact import (  # noqa: E402
     SCREENS_PROFILE, SETTINGS_PROFILE, sha256_file, verify_bundle_payload,
-    verify_metadata, verify_release_inputs,
+    candidate_evidence, read_json, validate_release_mode, verify_release_inputs,
 )
 
-MODES = ("rust", "mixed-screens")
+validate_mode = partial(validate_release_mode, "Linux")
 PACKAGE_FORMATS = ("deb", "rpm", "pacman", "appimage")
 PACKAGE_STAMP = "patina-package"
 MARKER = "patina-renderer.json"
 SCREENS_MARKER = SCREENS_PROFILE.encode()
 SETTINGS_MARKER = SETTINGS_PROFILE.encode()
 RELEASE_MARKER = b"patina-linux-release-host-v1"
-
-
-def validate_mode(mode, env=None):
-    if mode not in MODES:
-        raise ValueError(f"PATINA_LINUX_RENDERER must be one of {MODES}, got {mode!r}")
-    env = os.environ if env is None else env
-    for variable in ("PATINA_COMPILED_UI", "PATINA_LINUX_RELEASE_HOST", "PATINA_ANDROID_MIXED_UI"):
-        if variable in env:
-            raise ValueError(f"Unset {variable}; only the Linux package builder selects its release host")
-    version = env.get("VERSION")
-    if version is not None and version != read_json(ROOT / "crates/iptv-app/nsh.json").get("version"):
-        raise ValueError("VERSION must match the stamped NSH manifest")
-    return mode
-
-
-def read_json(path):
-    if path.is_symlink() or not path.is_file():
-        raise ValueError(f"Missing regular JSON file: {path}")
-    try:
-        result = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ValueError(f"Cannot read {path}") from exc
-    if not isinstance(result, dict):
-        raise ValueError(f"Expected a JSON object in {path}")
-    return result
 
 
 def package_info(directory, *, screens=False):
@@ -118,24 +94,11 @@ def prepare_native(directory, name):
     write_marker(directory, "rust", name)
 
 
-def candidate_evidence(evidence, name):
-    manifest = read_json(evidence / "artifact.json")
-    verify_metadata(manifest, name, screens=True)
-    if set(manifest["features"]) != {"mixed-ui", "mixed-screens"}:
-        raise ValueError("Linux release candidate must have exactly the production screens features")
-    bundle = evidence / "bundle.js"
-    if bundle.is_symlink() or not bundle.is_file():
-        raise ValueError("Missing regular Linux candidate bundle")
-    if sha256_file(bundle) != manifest.get("bundle_sha256"):
-        raise ValueError("Linux candidate bundle differs from build evidence")
-    return manifest, bundle
-
-
 def install_candidate(directory, name, evidence):
     package_info(directory, screens=True)
     target = executable(directory, name)
     verify_image(target, "rust")  # the actual staging input must be the native NSH runner
-    manifest, bundle = candidate_evidence(evidence, name)
+    manifest, bundle = candidate_evidence(evidence, name, subject="Linux")
     candidate = executable(evidence, name)
     verify_release_inputs(candidate, candidate, bundle, screens=True)
     verify_image(candidate, "mixed-screens", bundle.read_bytes())
@@ -229,7 +192,7 @@ def verify(directory, mode, evidence, reference=None, package_format=None):
     binary = executable(directory, name)
     bundle = None
     if mode == "mixed-screens":
-        manifest, path = candidate_evidence(evidence, name)
+        manifest, path = candidate_evidence(evidence, name, subject="Linux")
         if marker.get("bundle_sha256") != manifest["bundle_sha256"]:
             raise ValueError("Linux package marker differs from embedded build evidence")
         bundle = path.read_bytes()
