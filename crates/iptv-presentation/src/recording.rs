@@ -54,7 +54,7 @@ pub struct Screen {
     pub focus: Option<JobId>,
     pub actions: bool,
     pub action: usize,
-    confirmation: Option<DeleteChoice>,
+    confirmation: Option<DeleteConfirmation>,
     pub delete_selected: bool,
     /// Immediate capture being admitted; separate from library presentation.
     pub starting: Option<Request>,
@@ -110,6 +110,12 @@ impl RecordingAction {
 /// Identifies one opening of a destructive prompt, even for the same job.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct DeleteChoice(pub JobId, pub u64);
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct DeleteConfirmation {
+    choice: DeleteChoice,
+    target: Job,
+}
 
 /// Identifies one admitted write. Completion requires the same ticket.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -269,25 +275,34 @@ impl Screen {
 
     /// Ask for confirmation before deleting this recording.
     pub fn request_delete(&mut self, id: JobId) {
-        if self.row_busy(id) || !self.jobs.iter().any(|job| job.id == id) {
+        if self.row_busy(id) {
             return;
         }
+        let Some(target) = self.jobs.iter().find(|job| job.id == id).cloned() else {
+            return;
+        };
         self.focus = Some(id);
         self.actions = false;
         self.prompt += 1;
-        self.confirmation = Some(DeleteChoice(id, self.prompt));
+        self.confirmation = Some(DeleteConfirmation {
+            choice: DeleteChoice(id, self.prompt),
+            target,
+        });
         self.delete_selected = false;
         self.error = None;
     }
 
     pub fn delete_choice(&self) -> Option<DeleteChoice> {
-        self.confirmation
+        self.confirmation.as_ref().map(|prompt| prompt.choice)
     }
 
     pub fn confirmed_job(&self, choice: DeleteChoice) -> Option<&Job> {
+        let prompt = self
+            .confirmation
+            .as_ref()
+            .filter(|prompt| prompt.choice == choice)?;
         self.focused().filter(|job| {
-            job.id == choice.0
-                && self.delete_choice() == Some(choice)
+            job.matches_delete_target(&prompt.target)
                 && !self.row_busy(job.id)
                 && RecordingAction::row(job) == RecordingAction::Delete
         })
@@ -405,7 +420,7 @@ impl Screen {
             self.actions = false;
             self.confirmation = None;
         } else if self
-            .confirmation
+            .delete_choice()
             .is_some_and(|choice| self.confirmed_job(choice).is_none())
         {
             self.confirmation = None;
@@ -560,6 +575,32 @@ mod tests {
         let fresh = screen.delete_choice().unwrap();
         assert_ne!(old, fresh);
         assert_eq!(screen.confirmed_job(fresh), Some(&retained));
+    }
+
+    #[test]
+    fn reload_retires_delete_choice_after_source_or_media_changes() {
+        let mut original = job(1);
+        original.status = Status::Completed;
+        original.bytes = 188;
+        let mut replaced_source = original.clone();
+        replaced_source.source_current = false;
+        let mut changed_media = original.clone();
+        changed_media.bytes = 376;
+        for changed in [replaced_source, changed_media] {
+            let mut screen = Screen::default();
+            screen.reload(vec![original.clone()]);
+            screen.request_delete(original.id);
+            let previous = screen.delete_choice().unwrap();
+
+            screen.reload(vec![changed.clone()]);
+            assert_eq!(screen.focus, Some(original.id));
+            assert_eq!(screen.delete_choice(), None);
+            assert!(screen.confirmed_job(previous).is_none());
+            screen.request_delete(original.id);
+            let fresh = screen.delete_choice().unwrap();
+            assert_eq!(screen.confirmed_job(fresh), Some(&changed));
+            assert!(screen.confirmed_job(previous).is_none());
+        }
     }
 
     #[test]

@@ -141,7 +141,15 @@ impl RecordingsPort for FakeRecordingsPort {
             }
         })
     }
-    fn delete_recording(&self, id: JobId) -> BoxFuture<Result<(), ()>> {
+    fn delete_recording(
+        &self,
+        expected: Job,
+        before_delete: Box<dyn FnOnce() -> bool>,
+    ) -> BoxFuture<Result<(), ()>> {
+        if !before_delete() {
+            return Box::pin(async { Err(()) });
+        }
+        let id = expected.id;
         self.state
             .calls
             .borrow_mut()

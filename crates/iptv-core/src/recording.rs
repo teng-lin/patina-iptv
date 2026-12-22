@@ -209,6 +209,17 @@ pub struct Job {
     pub message: String,
 }
 
+impl Job {
+    /// Compare the durable recording and media facts shown before deleting it.
+    pub fn matches_delete_target(&self, expected: &Self) -> bool {
+        self.id == expected.id
+            && self.request == expected.request
+            && self.source_current == expected.source_current
+            && self.status == expected.status
+            && self.bytes == expected.bytes
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

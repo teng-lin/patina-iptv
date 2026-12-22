@@ -91,7 +91,11 @@ pub(crate) trait RecordingsPort {
         selection: CaptureSelection,
     ) -> BoxFuture<Result<(), Option<&'static str>>>;
     fn prepare_recording(&self, id: JobId) -> BoxFuture<Result<RecordingStart, ()>>;
-    fn delete_recording(&self, id: JobId) -> BoxFuture<Result<(), ()>>;
+    fn delete_recording(
+        &self,
+        expected: Job,
+        before_delete: Box<dyn FnOnce() -> bool>,
+    ) -> BoxFuture<Result<(), ()>>;
     fn stop_recording(
         &self,
         id: JobId,
@@ -750,12 +754,21 @@ impl RecordingsStore {
                 if !store.owner.is_live() {
                     return;
                 }
-                if untracked(|| (hooks.playing_recorded)())
-                    .is_some_and(|(playing_id, _)| playing_id == id)
-                {
-                    (hooks.stop_playback)();
-                }
-                port.delete_recording(id).await
+                port.delete_recording(
+                    job,
+                    Box::new(move || {
+                        if !store.owner.is_live() {
+                            return false;
+                        }
+                        if untracked(|| (hooks.playing_recorded)())
+                            .is_some_and(|(playing_id, _)| playing_id == id)
+                        {
+                            (hooks.stop_playback)();
+                        }
+                        true
+                    }),
+                )
+                .await
             } else {
                 port.stop_recording(id, change).await
             };
@@ -1197,7 +1210,15 @@ mod tests {
                 Ok(start)
             })
         }
-        fn delete_recording(&self, id: JobId) -> BoxFuture<Result<(), ()>> {
+        fn delete_recording(
+            &self,
+            expected: Job,
+            before_delete: Box<dyn FnOnce() -> bool>,
+        ) -> BoxFuture<Result<(), ()>> {
+            if !before_delete() {
+                return Box::pin(async { Err(()) });
+            }
+            let id = expected.id;
             self.0.deleted.borrow_mut().push(id);
             let state = Rc::clone(&self.0);
             let reply = state.delete_replies.borrow_mut().remove(&id);

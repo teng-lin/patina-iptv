@@ -3787,23 +3787,33 @@ fn recordings_replacement_window_rejects_the_retired_confirmation() {
     assert_eq!(app.screen().id(&close(neighbor)).unwrap(), neighbor_close);
 
     // The library's refresh must dismiss a prompt when its job is no longer deletable.
-    let update_replacement = |from, to| {
+    let update_replacement = |from, to, bytes| {
         let mut store = crate::isolated::open_database(&database).unwrap();
         assert!(
             store
-                .transition_recording(JobId(891), from, to, 0, "")
+                .transition_recording(JobId(891), from, to, bytes, "")
                 .unwrap()
         );
     };
-    update_replacement(Status::Canceled, Status::Scheduled);
+    update_replacement(Status::Canceled, Status::Scheduled, 0);
     step(app.run_for(Duration::from_secs(1)));
     step(app.wait_for(&format!(
         "{replacement} >> label:/^Cancel recording · Generated recording 02/"
     )));
     step(app.wait_for_gone(&dialog(replacement), Duration::from_secs(5)));
 
-    update_replacement(Status::Scheduled, Status::Canceled);
+    update_replacement(Status::Scheduled, Status::Canceled, 0);
     step(app.run_for(Duration::from_secs(1)));
+    step(app.press(&format!(
+        "{replacement} >> label:/^Delete recording · Generated recording 02/"
+    )));
+    step(app.wait_for(&format!(
+        "{} >> text:Generated recording 02",
+        dialog(replacement)
+    )));
+    update_replacement(Status::Canceled, Status::Canceled, 188);
+    step(app.run_for(Duration::from_secs(1)));
+    step(app.wait_for_gone(&dialog(replacement), Duration::from_secs(5)));
     step(app.press(&format!(
         "{replacement} >> label:/^Delete recording · Generated recording 02/"
     )));
