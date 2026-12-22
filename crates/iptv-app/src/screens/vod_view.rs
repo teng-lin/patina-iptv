@@ -743,30 +743,16 @@ fn layer_with_details(
             when(
                 move || store.chrome().in_browser,
                 move || {
+                    let screen =
+                        move |copy| browser::screen(store, kit, touch, size, covered, copy);
                     when(
                         move || browse_renderer.is_some_and(|r| r.get().is_some()),
                         move || {
                             let controls = bind_browse.map(|bind| bind(size, covered_memo));
-                            browser::screen(
-                                store,
-                                kit,
-                                touch,
-                                size,
-                                covered,
-                                browse_copy::BrowseCopy::new(browse_renderer, controls),
-                            )
+                            screen(browse_copy::BrowseCopy::new(browse_renderer, controls))
                         },
                     )
-                    .otherwise(move || {
-                        browser::screen(
-                            store,
-                            kit,
-                            touch,
-                            size,
-                            covered,
-                            browse_copy::BrowseCopy::new(None, None),
-                        )
-                    })
+                    .otherwise(move || screen(browse_copy::BrowseCopy::new(None, None)))
                 },
             )
             .otherwise(move || {
@@ -815,9 +801,17 @@ pub(crate) fn layer(
 pub(crate) type VodDetailRenderer = Prop<Option<Renderer<model::VodFrame>>>;
 
 #[cfg(feature = "mixed-screens")]
+pub(crate) struct VodRenderers {
+    pub(crate) detail: Option<VodDetailRenderer>,
+    pub(crate) browse: Option<Prop<Option<Renderer<browse_copy::VodBrowseFrame>>>>,
+}
+
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
-    render: Option<VodDetailRenderer>,
-    browse_renderer: Option<Prop<Option<Renderer<browse_copy::VodBrowseFrame>>>>,
+    VodRenderers {
+        detail: render,
+        browse: browse_renderer,
+    }: VodRenderers,
     bind: impl Fn(model::Model) -> Memo<model::VodFrame> + Copy + 'static,
     bind_browse: impl Fn(browse_copy::BrowseModel) -> Memo<browse_copy::VodBrowseFrame> + Copy + 'static,
     store: VodStore,
@@ -976,8 +970,10 @@ mod tests {
         )]);
         if props.use_mixed_none {
             mixed_layer(
-                None,
-                None,
+                super::VodRenderers {
+                    detail: None,
+                    browse: None,
+                },
                 |_| unreachable!(),
                 |_| computed(super::VodBrowseFrame::default),
                 store,
@@ -1047,8 +1043,10 @@ mod tests {
         view()
             .flex_1()
             .child(mixed_layer(
-                Some(props.render_vod_detail),
-                None,
+                super::VodRenderers {
+                    detail: Some(props.render_vod_detail),
+                    browse: None,
+                },
                 move |model: model::Model| crate::mixed::bind_vod(0, model, touch),
                 move |model: super::BrowseModel| crate::mixed::bind_vod_browse(0, model, touch),
                 store,
@@ -1181,8 +1179,10 @@ mod tests {
         view()
             .flex_1()
             .child(mixed_layer(
-                None,
-                browse_renderer,
+                super::VodRenderers {
+                    detail: None,
+                    browse: browse_renderer,
+                },
                 move |model: model::Model| crate::mixed::bind_vod(0, model, touch),
                 move |model: super::BrowseModel| {
                     binds.update(|n| *n += 1);
