@@ -522,6 +522,25 @@ impl Runtime {
     /// A returning viewer can retain the incoming owner still held by capture.
     /// A different channel needs its own permitted connection.
     pub fn reserve_live_viewing(&self, surface: usize, source: SourceId, channel: &str) -> bool {
+        self.reserve_live_viewing_lease(surface, source, channel, true)
+    }
+
+    pub(crate) fn reserve_live_viewing_for_admission(
+        &self,
+        surface: usize,
+        source: SourceId,
+        channel: &str,
+    ) -> bool {
+        self.reserve_live_viewing_lease(surface, source, channel, false)
+    }
+
+    fn reserve_live_viewing_lease(
+        &self,
+        surface: usize,
+        source: SourceId,
+        channel: &str,
+        continue_committed_viewing: bool,
+    ) -> bool {
         if self.recordings.is_detached() {
             return false;
         }
@@ -550,6 +569,20 @@ impl Runtime {
         {
             return false;
         }
+        // Opening or retrying the same committed view may replace its
+        // transport lease. A new admission starts without a committed grant.
+        let committed = continue_committed_viewing
+            && data.viewers.get(&surface).is_some_and(|previous| {
+                previous.source == source.0
+                    && previous
+                        .live
+                        .as_ref()
+                        .is_some_and(|live| live.committed && live.channel == channel)
+            });
+        lease.live = Some(super::LiveViewing {
+            channel: channel.to_owned(),
+            committed,
+        });
         data.force_fresh.remove(&surface);
         self.recordings.shared().cancel_preparation(surface);
         lease.input = input;
@@ -1020,12 +1053,20 @@ impl Runtime {
                             {
                                 return Err(Error::unavailable(key("Channel unavailable")));
                             }
-                            if !data.viewers.contains_key(&surface) {
+                            let Some(viewer) = data.viewers.get(&surface) else {
                                 return Err(Error::unavailable(key("Channel unavailable")));
-                            }
+                            };
                             let mut lease = data.lease(source_id.0);
                             lease.account = account(&config);
                             lease.pending = Some(id);
+                            // Replacing the transport does not start a new viewing admission.
+                            lease.live = viewer
+                                .live
+                                .as_ref()
+                                .filter(|live| {
+                                    viewer.source == source_id.0 && live.channel == identity.channel
+                                })
+                                .cloned();
                             data.viewers.insert(surface, lease.clone());
                             data.inputs.insert(
                                 id,

@@ -3798,6 +3798,152 @@ fn secondary_window_delete_retires_grant_after_replacement_is_canceled() {
     );
 }
 
+#[test]
+fn deleting_a_recording_preserves_the_matching_live_channel_grant() {
+    let Some(home) = isolated!() else { return };
+    use iptv_core::recording::{JobId, Status};
+
+    let database = home.data_dir().join("iptv.sqlite");
+    let media = iptv_runtime::recordings::media_directory(&home.data_dir());
+    let id = JobId(890);
+    let mut fixture = start_with_store(
+        home,
+        |settings| {
+            settings
+                .set("parental.live_enabled", Setting::Bool(true))
+                .unwrap();
+            settings
+                .set("parental.unlock_window", Setting::Enum("every_time".into()))
+                .unwrap();
+            settings.set("guide.switch_delay", Setting::ms(0)).unwrap();
+            settings
+                .set("guide.stay_on_guide", Setting::Bool(false))
+                .unwrap();
+        },
+        3,
+        1,
+        |store| {
+            let job = store.recording_job(id).unwrap().unwrap();
+            store
+                .set_parental_credential(&crate::parental::pin_2468())
+                .unwrap();
+            store
+                .set_parental_blocked(&iptv_core::parental::Target::recording(&job.request), true)
+                .unwrap();
+            assert!(
+                store
+                    .transition_recording(id, Status::Scheduled, Status::Completed, 18800, "")
+                    .unwrap()
+            );
+            std::fs::create_dir_all(&media).unwrap();
+            std::fs::write(media.join("890.ts"), vec![0x47; 18800]).unwrap();
+        },
+    );
+    let app = &mut fixture.app;
+    let seen = &fixture.seen;
+    let deadline = Duration::from_secs(10);
+    let main = "id:app-ui";
+    let peer = "id:auxiliary-player-1";
+    step(app.press(&format!("{main} >> id:guide-row >> text:{}", channel(1))));
+    let pin = format!("{main} >> id:parental-layer");
+    step(app.wait_for(&format!("{pin} >> text:Continue")));
+    for digit in ["2", "4", "6", "8"] {
+        step(app.press(&format!("{pin} >> text:{digit}")));
+    }
+    step(app.press(&format!("{pin} >> text:Continue")));
+    let first = seen.wait(app, "authorized main Live source", deadline, |state| {
+        state.prop(0, "source")["live"] == true
+    });
+    let viewer = first.player(0).unwrap();
+    let first_token = first.prop(0, "source")["token"].as_u64().unwrap();
+    step(app.press_key("mod+n"));
+    step(app.wait_for(&format!("{peer} >> id:guide-ui")));
+    open_window_rail_item(app, peer, "Recordings");
+    step(app.press(&format!(
+        "{peer} >> label:/^[^·]+ · Generated recording 01 ·/"
+    )));
+    seen.wait(
+        app,
+        "the peer opens the protected recording under the Live grant",
+        deadline,
+        |state| {
+            state.prop(1, "source")["live"] == false
+                && state.prop(0, "source")["token"] == first_token
+        },
+    );
+
+    step(app.press(&format!("{peer} >> label:Video")));
+    step(app.press(&format!("{peer} >> id:play-bar-back")));
+    step(app.wait_for(&format!(
+        "{peer} >> id:recording-return-to-player >> text:Generated recording 01"
+    )));
+    let reconnect = |app: &mut Headless, token, delay, description| {
+        app.engine().control().dispatch_event(
+            viewer,
+            EventKind::NativeEvent,
+            EventPayload::Native {
+                name: "firstRender".into(),
+                data: json!({ "token": token }),
+            },
+        );
+        app.engine().control().dispatch_event(
+            viewer,
+            EventKind::NativeEvent,
+            EventPayload::Native {
+                name: "error".into(),
+                data: json!({ "code": "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED" }),
+            },
+        );
+        // The live retry timer belongs to the controlled app clock.
+        step(app.run_for(delay));
+        let updated = seen.wait(app, description, deadline, |state| {
+            let source = state.prop(0, "source");
+            source.is_null() || source["token"].as_u64().is_some_and(|new| new != token)
+        });
+        let source = updated.prop(0, "source");
+        assert_eq!(
+            source["live"], true,
+            "the protected Live source must reconnect"
+        );
+        assert_eq!(source["reconnect"], true);
+        let next = source["token"].as_u64().unwrap();
+        assert_eq!(next, token + 1);
+        next
+    };
+    let token = reconnect(
+        app,
+        first_token,
+        Duration::from_millis(1100),
+        "the Live peer reconnects before deletion",
+    );
+
+    step(app.press(&format!(
+        "{peer} >> label:/^Delete recording · Generated recording 01/"
+    )));
+    step(app.press(&format!(
+        "{peer} >> id:recording-delete-confirmation >> role:button[Delete recording]"
+    )));
+    step(app.wait_outside(
+        "the recording is deleted and its relay cleared",
+        deadline,
+        || {
+            !iptv_app::player_has_source(1)
+                && !media.join("890.ts").exists()
+                && crate::isolated::open_database(&database)
+                    .unwrap()
+                    .recording_job(id)
+                    .unwrap()
+                    .is_none()
+        },
+    ));
+    reconnect(
+        app,
+        token,
+        Duration::from_millis(2100),
+        "the Live peer reconnects after deletion",
+    );
+}
+
 /// A replacement window gets a fresh Recordings control bar in the freed
 /// surface. Closing that bar must leave the other window's controls mounted.
 #[cfg(feature = "mixed-pilot")]
