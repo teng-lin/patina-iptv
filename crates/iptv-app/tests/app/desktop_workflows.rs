@@ -3145,6 +3145,16 @@ fn mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions() 
     step(app.back());
     menu_closed(app);
 
+    let post_menu_title_id = app.screen().id(&title).unwrap();
+    if projected {
+        assert_ne!(
+            post_menu_title_id, title_id,
+            "covering menu transition must retire the pre-cover TSX program press target"
+        );
+    } else {
+        assert_eq!(post_menu_title_id, title_id);
+    }
+
     step(app.press_key("right"));
     step(app.press_key("shift+right"));
     step(app.press_key("shift+right"));
@@ -3152,8 +3162,18 @@ fn mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions() 
     step(app.press(now));
     step(app.wait_for_gone(now, gone));
 
-    // The program press target survives cover and ruler frame updates.
-    assert_eq!(app.screen().id(&title).unwrap(), title_id);
+    // In TSX mode, changing airtime (MoveRight / HourForward / ToNow) rotates the
+    // program press target so stale gestures cannot open a menu on a different program.
+    // In native mode, the static view keeps its node id.
+    let post_nav_title_id = app.screen().id(&title).unwrap();
+    if projected {
+        assert_ne!(
+            post_nav_title_id, post_menu_title_id,
+            "airtime navigation must retire the previous TSX program press target"
+        );
+    } else {
+        assert_eq!(post_nav_title_id, title_id);
+    }
 
     step(app.press_key("tab"));
     step(app.press("text:Favorites"));
@@ -3175,6 +3195,121 @@ fn mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions() 
     step(app.wait_for(detail));
     if projected {
         step(app.wait_for("id:tsx-guide-ruler-label >> id:guide-ruler-datetime"));
+    }
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_guide_header_stale_program_gestures_are_rejected_after_focus_change() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none()
+        || std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
+    {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let detail = "id:guide-header >> id:tsx-guide-header-details";
+    let title = format!("{detail} >> id:guide-header-program");
+
+    step(app.wait_for(&title));
+    // Enter the Guide pane so `down` moves focus to the next channel.
+    step(app.press_key("right"));
+    step(app.wait_for(&format!("{detail} >> text:Desk 01")));
+    let stale_id = app.screen().id(&title).unwrap();
+
+    // Move focus to the next channel so the header now projects a different program target.
+    step(app.press_key("down"));
+    step(app.wait_for(&format!("{detail} >> text:Desk 02")));
+    app.settle();
+
+    let assert_stale_rejected = |app: &mut Headless, retired_id, context: &str| {
+        for (label, kind, payload) in [
+            (
+                "LongPress",
+                nsh_core::EventKind::LongPress,
+                nsh_core::EventPayload::None,
+            ),
+            (
+                "ContextMenu",
+                nsh_core::EventKind::ContextMenu,
+                nsh_core::EventPayload::None,
+            ),
+            (
+                "AccessibilityAction(longpress)",
+                nsh_core::EventKind::AccessibilityAction,
+                nsh_core::EventPayload::Map(vec![(
+                    "actionName",
+                    nsh_core::PayloadValue::Str("longpress".into()),
+                )]),
+            ),
+        ] {
+            app.engine()
+                .control()
+                .dispatch_event(retired_id, kind, payload);
+            app.settle();
+            let open = app
+                .screen()
+                .view_style("id:menu-panel")
+                .ok()
+                .flatten()
+                .is_some_and(|s| s.effective_opacity > 0.0);
+            assert!(
+                !open
+                    && !app
+                        .screen()
+                        .matches("id:menu-panel >> text:Add to favorites")
+                        .unwrap(),
+                "stale {label} ({context}) must not open menu"
+            );
+        }
+    };
+
+    // Firing stale LongPress, ContextMenu, or AccessibilityAction("longpress") on the
+    // pre-move node must NOT open the menu for the new channel.
+    assert_stale_rejected(app, stale_id, "after focus change");
+
+    // Positive control: fresh ContextMenu opens the menu cleanly, and the cover
+    // transition (covered: false -> true -> false) retires that pre-cover node too.
+    let fresh_id = app.screen().id(&title).unwrap();
+    assert_ne!(
+        fresh_id, stale_id,
+        "moving to a different program target must mint a fresh guide-header-program press target"
+    );
+    app.engine().control().dispatch_event(
+        fresh_id,
+        nsh_core::EventKind::ContextMenu,
+        nsh_core::EventPayload::None,
+    );
+    step(app.wait_for("id:menu-panel >> text:Add to favorites"));
+    step(app.back());
+    menu_closed(app);
+
+    let post_cover_id = app.screen().id(&title).unwrap();
+    assert_ne!(
+        post_cover_id, fresh_id,
+        "cover transition must mint a fresh guide-header-program press target"
+    );
+    assert_stale_rejected(app, fresh_id, "after cover transition");
+
+    // Positive controls on the post-cover node: LongPress and AccessibilityAction("longpress").
+    for (kind, payload) in [
+        (nsh_core::EventKind::LongPress, nsh_core::EventPayload::None),
+        (
+            nsh_core::EventKind::AccessibilityAction,
+            nsh_core::EventPayload::Map(vec![(
+                "actionName",
+                nsh_core::PayloadValue::Str("longpress".into()),
+            )]),
+        ),
+    ] {
+        let current_id = app.screen().id(&title).unwrap();
+        app.engine()
+            .control()
+            .dispatch_event(current_id, kind, payload);
+        step(app.wait_for("id:menu-panel >> text:Add to favorites"));
+        step(app.back());
+        menu_closed(app);
     }
 }
 

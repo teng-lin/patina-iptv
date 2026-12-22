@@ -111,6 +111,7 @@ pub(crate) struct Model {
     pub(super) accent_light: Memo<u32>,
     pub(super) ruler_date_color: Memo<u32>,
     pub(super) ruler: RulerBinding,
+    pub(super) program_target: Stored<(Option<ProgramTarget>, u32)>,
 }
 
 impl Model {
@@ -136,6 +137,7 @@ impl Model {
             accent_light,
             ruler_date_color,
             ruler,
+            program_target: stored((None, 0)),
         }
     }
 

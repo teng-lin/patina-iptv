@@ -249,6 +249,7 @@ mod tests {
         ruler.update(0, true);
         let f_away = current_frame(0);
         assert_eq!(f_away.version, f1.version + 1);
+        assert_eq!(f_away.program_target, f1.program_target);
         assert_eq!(f_away.ruler_now_label, "Now");
         assert!(f_away.ruler_now > 0);
 
@@ -271,16 +272,20 @@ mod tests {
         assert_eq!(to_now_calls.get(), 1);
         assert_eq!(touches.get(), 1);
 
-        // Held-key debounce: clearing `settled` blanks description without churning when unchanged.
+        // Held-key debounce: clearing `settled` blanks description without churning when unchanged
+        // and without rotating the program press target.
         settled.set(None);
         let f_held = current_frame(0);
         assert_eq!(f_held.description, "");
         assert_eq!(f_held.version, f_away.version + 1);
+        assert_eq!(f_held.program_target, f1.program_target);
 
-        // Covering overlay fences all interactive actions while keeping read-only text visible.
+        // Covering overlay fences all interactive actions and retires the pre-cover
+        // press target while keeping read-only text visible.
         covered.set(true);
         let f_cov = current_frame(0);
         assert!(f_cov.visible);
+        assert_ne!(f_cov.program_target, f1.program_target);
         assert_eq!(f_cov.open_menu, 0);
         assert_eq!(f_cov.ruler_now, 0);
         dispatch(GuideHeaderCommand {
@@ -291,10 +296,12 @@ mod tests {
         });
         assert_eq!(menu_opens.get(), 0);
 
-        // Uncovering mints fresh version and restores menu action.
+        // Uncovering mints a fresh version and a fresh program press target.
         covered.set(false);
         let f_uncov = current_frame(0);
         assert!(f_uncov.version > f_cov.version);
+        assert_ne!(f_uncov.program_target, f1.program_target);
+        assert_ne!(f_uncov.program_target, f_cov.program_target);
         assert!(f_uncov.open_menu > 0);
 
         // Refreshing the same channel leaves the action valid. A replacement
@@ -305,9 +312,11 @@ mod tests {
         catalog.set(sample_schedule("synthetic-ch-2"));
         let replaced = current_frame(0);
         assert!(replaced.version > f_uncov.version);
+        assert_ne!(replaced.program_target, f_uncov.program_target);
         assert_eq!(
             super::Frame {
                 version: f_uncov.version,
+                program_target: f_uncov.program_target,
                 ..replaced.clone()
             },
             f_uncov

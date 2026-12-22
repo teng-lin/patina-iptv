@@ -373,6 +373,7 @@ export interface GuideHeaderFrame {
   description: string;
   menuLabel: string;
   openMenu: number;
+  programTarget: number;
   rulerDateTime: string;
   rulerNowLabel: string;
   rulerNow: number;
