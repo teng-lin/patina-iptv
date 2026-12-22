@@ -132,6 +132,7 @@ def check_app_entry(
             "./VodBrowse",
             "./PlayerStatus",
             "renderPlayerStatus={playerStatusChrome}",
+            "renderVodDetail={renderVodDetail}",
             "renderVodBrowse={vodBrowseText}",
             "SettingsBridge.frame(0)",
             "recordingsChrome",

@@ -5,7 +5,7 @@ use iptv_core::vod::Kind;
 use iptv_presentation::vod::{Control, EmptyAction, ImportProblem, VodState};
 use nsh_core::prelude::*;
 
-use super::browse_copy::{BrowseCopy, Part};
+use super::browse_copy::BrowseCopy;
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::i18n::{tr, trf};
 use crate::kit::scale::Scale;
@@ -78,7 +78,7 @@ pub(super) fn screen(
                 .gap(move || size.px(10.0))
                 .items_start()
                 .test_id("vod-empty")
-                .child(copy.text(Part::Empty, size, move || text().into()))
+                .child(copy.empty_text(size, move || text().into()))
                 .child(when(
                     move || action().is_some(),
                     move || {

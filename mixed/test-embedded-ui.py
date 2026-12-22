@@ -152,6 +152,8 @@ fn main() {
             ("renderWizard", "        renderWizard={renderWizard}\n"),
             ("renderPlayerStatus", "        renderPlayerStatus={playerStatusChrome}\n"),
             ("renderStartupRecovery", "        renderStartupRecovery={startupRecoveryChrome}\n"),
+            ("renderVodBrowse", "        renderVodBrowse={vodBrowseText}\n"),
+            ("renderVodDetail", "        renderVodDetail={renderVodDetail}\n"),
         )
         self.assertEqual(
             {prop for prop, _ in required_lines},
@@ -201,6 +203,8 @@ fn main() {
             b"const stale = { playlists };",
             b'const stale = { "guideInspect": renderer };',
             b"get playlistsModal(){}",
+            b"get vodBrowse(){}",
+            b"get vodDetail(){}",
         ):
             with self.subTest(stale=stale):
                 stale_bundle.write_bytes(screens + b"\n" + stale)
@@ -235,6 +239,8 @@ fn main() {
         for suffix in (
             b'\nrenderBackup; "tsx-backup";',
             b'\nrenderPlayerStatus; "tsx-player-status";',
+            b'\nrenderVodBrowse; "tsx-vod-browse-nav";',
+            b'\nrenderVodDetail; "tsx-vod-detail";',
         ):
             with self.subTest(suffix=suffix):
                 leaked.write_bytes(settings + suffix)

@@ -1,6 +1,11 @@
 """Slot and bridge expectations shared by the opt-in mixed-screens checks."""
 import re
 
+if __package__:
+    from .desktop_artifact import required_screens_renderer_problems
+else:
+    from desktop_artifact import required_screens_renderer_problems
+
 SPORTS_STALE_MARKERS = ("sportsFrame", "SportsPilot.frame", "peerSports", "tsx-peer-sports")
 
 LIBRARY_TSX = (
@@ -74,13 +79,13 @@ PLAYBACK_SLOTS = {
     "pictureModeTrial": "tsx-rate-match",
     "castPairing": "tsx-cast-pairing",
     "parental": "tsx-parental",
-    "vodDetail": "tsx-vod-detail",
+    "renderVodDetail": "tsx-vod-detail",
 }
-PLAYBACK_RENDERER_PROPS = ("renderPlayerStatus",)
+PLAYBACK_RENDERER_PROPS = ("renderPlayerStatus", "renderVodDetail")
 PLAYBACK_FRAME_CALLS = (
     "PlayBarPilot.frame(0)", "PlayerPanelsPilot.frame(0)", "MultiviewPilot.frame()",
     "NotificationsPilot.toast(0)", "NotificationsPilot.warning()", "NotificationsPilot.trial()",
-    "gameCheckFrame()", "CastPairingPilot.frame()", "ParentalPilot.frame()", "vodFrame(0)",
+    "gameCheckFrame()", "CastPairingPilot.frame()", "ParentalPilot.frame()",
 )
 PLAYBACK_PEER_MARKERS = ("peerPlayBar", "peerPlayerPanel", "peerToast", "peerUpdates")
 NAVIGATION_TSX = (
@@ -174,6 +179,7 @@ STALE_RENDERER_PROPS = (
     "guideInspect",
     "missingFavoritesBanner",
     "vodBrowse",
+    "vodDetail",
     "exitConfirmation",
     "guideAssignTitle",
     "guideAssignActions",
@@ -225,7 +231,14 @@ MOBILE_SLOT_BRIDGE_DEPS = (
 )
 
 MOBILE_CONTENT_MARKERS = (
-    "renderVodBrowse", "tsx-vod-browse-heading", "tsx-vod-browse-empty", "sports-agenda-chrome",
+    "renderVodBrowse",
+    "VodBrowsePilot",
+    "tsx-vod-browse-heading",
+    "tsx-vod-browse-empty",
+    "tsx-vod-browse-nav",
+    "tsx-vod-browse-source",
+    "tsx-vod-browse-tools",
+    "sports-agenda-chrome",
 )
 
 # Both mobile wrappers mount the same Screens entry. Keep their artifact
@@ -270,7 +283,7 @@ MOBILE_SOURCE_FORBIDDEN = (
     *(call.replace("(0", f"({surface}", 1) for call in NAVIGATION_FRAME_CALLS for surface in (1, 2, 3)),
     "ChooserPilot.frame(0, true)",
     *(f"NotificationsPilot.toast({surface})" for surface in (1, 2, 3)),
-    *(f"vodFrame({surface})" for surface in (1, 2, 3)),
+    "vodFrame(", "VodPilot.frame(",
     "searchStatus=", "SearchStatus",
 )
 
@@ -323,6 +336,8 @@ def slot_bundle_problems(source, *, screens, android=False):
         for prop in STALE_RENDERER_PROPS
         if re.search(rf"(?<![-\w]){re.escape(prop)}(?![-\w])", source)
     )
+    if screens:
+        problems.extend(required_screens_renderer_problems(source))
     problems.extend(primary_settings_only_bundle_problems(source))
     exit_present = any(f"{quote}{ANDROID_EXIT_MARKER}{quote}" in source for quote in ('"', "'", "`"))
     exit_expected = screens and android

@@ -121,9 +121,12 @@ pub(crate) struct VodCatalogView {
     pub(crate) search_visible: bool,
     pub(crate) search_focused: bool,
     pub(crate) search_text: String,
+    pub(crate) source_id: Option<i64>,
+    pub(crate) source_ids: Vec<i64>,
     pub(crate) source_name: Option<String>,
     pub(crate) category_count: usize,
     pub(crate) chosen_category_index: usize,
+    pub(crate) active_category: Option<(i64, String)>,
     pub(crate) active_category_name: Option<String>,
     pub(crate) continue_watching: bool,
 }
@@ -491,9 +494,12 @@ impl VodStore {
                 search_visible: s.search_open || !s.query.text.is_empty(),
                 search_focused: s.control == Control::Search && s.search_open,
                 search_text: s.query.text.clone(),
+                source_id: s.query.source,
+                source_ids: s.sources.iter().map(|src| src.id).collect(),
                 source_name,
                 category_count: s.categories.len() + 2,
                 chosen_category_index,
+                active_category: s.query.category.clone(),
                 active_category_name,
                 continue_watching: s.query.continue_watching,
             }
@@ -590,6 +596,17 @@ impl VodStore {
                             .map(|operation| (s.generation, operation)),
                     }),
             }
+        })
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn detail_seasons(self) -> Vec<u32> {
+        self.screen.with(|s| {
+            s.details
+                .as_ref()
+                .filter(|_| s.open)
+                .map(|details| details.seasons())
+                .unwrap_or_default()
         })
     }
 
@@ -840,12 +857,6 @@ impl VodStore {
     pub(crate) fn close_search(self) {
         if self.is_live() {
             self.screen.update(|s| s.close_search());
-        }
-    }
-
-    pub(crate) fn cycle_season(self, step: isize) {
-        if self.is_live() {
-            self.screen.update(|s| s.cycle_season(step));
         }
     }
 
