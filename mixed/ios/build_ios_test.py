@@ -375,26 +375,36 @@ class PinnedCompiler(unittest.TestCase):
 
 
 class BundleCli(unittest.TestCase):
-    def test_default_and_screens_flag_use_same_bundle_builder(self):
-        for flags in ([], ["--screens"]):
-            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as scratch:
-                root = Path(scratch)
-                cli = root / "nsh"
-                config = root / "nsh.json"
-                config.write_text('{"id":"org.example.synthetic"}')
-                with (
-                    mock.patch.object(sys, "argv", ["build_ios.py", "--nsh", str(cli), "--bundle-only", *flags]),
-                    mock.patch.object(build_ios, "BUILD", root / "target"),
-                    mock.patch.object(build_ios, "SHIPPING", config),
-                    mock.patch.object(build_ios, "pinned_revision", return_value="synthetic"),
-                    mock.patch.object(build_ios, "check_cli"),
-                    mock.patch.object(build_ios, "bundle_ui") as build,
-                ):
-                    build_ios.main()
-                build.assert_called_once()
-                self.assertEqual(build.call_args.args[0], cli.resolve())
-                self.assertEqual(build.call_args.args[2], {"id": "org.example.synthetic"})
-                self.assertEqual(build.call_args.kwargs, {})
+    def test_bundle_only_uses_default_bundle_builder(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            cli = root / "nsh"
+            config = root / "nsh.json"
+            config.write_text('{"id":"org.example.synthetic"}')
+            with (
+                mock.patch.object(sys, "argv", ["build_ios.py", "--nsh", str(cli), "--bundle-only"]),
+                mock.patch.object(build_ios, "BUILD", root / "target"),
+                mock.patch.object(build_ios, "SHIPPING", config),
+                mock.patch.object(build_ios, "pinned_revision", return_value="synthetic"),
+                mock.patch.object(build_ios, "check_cli"),
+                mock.patch.object(build_ios, "bundle_ui") as build,
+            ):
+                build_ios.main()
+            build.assert_called_once()
+            self.assertEqual(build.call_args.args[0], cli.resolve())
+            self.assertEqual(build.call_args.args[2], {"id": "org.example.synthetic"})
+            self.assertEqual(build.call_args.kwargs, {})
+
+    def test_obsolete_screens_flag_is_rejected(self):
+        with (
+            mock.patch.object(sys, "argv", ["build_ios.py", "--nsh", "unused", "--bundle-only", "--screens"]),
+            mock.patch.object(build_ios, "bundle_ui") as build,
+            mock.patch("sys.stderr"),
+        ):
+            with self.assertRaises(SystemExit) as exited:
+                build_ios.main()
+        self.assertEqual(exited.exception.code, 2)
+        build.assert_not_called()
 
     def test_obsolete_screens_keyword_is_rejected_before_staging(self):
         with tempfile.TemporaryDirectory() as scratch:

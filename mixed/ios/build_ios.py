@@ -240,7 +240,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nsh", type=Path, required=True, help="Pinned NSH CLI executable")
     parser.add_argument("--mpvkit", type=Path, default=ROOT / "target/mpvkit")
-    parser.add_argument("--screens", action="store_true", help="Compatibility flag. The simulator always uses MobileScreens.")
     parser.add_argument("--bundle-only", action="store_true", help="Verify TSX without building native code.")
     args = parser.parse_args()
     try:

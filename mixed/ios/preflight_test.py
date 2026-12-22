@@ -11,12 +11,11 @@ SCREENS = "mixed-screens,nsh-platform-ios/js"
 
 
 class FeaturePreflight(unittest.TestCase):
-    def check_graph(self, target, features=None, *, screens=False):
+    def check_graph(self, target, features=None, extra_args=()):
         command = [sys.executable, str(PREFLIGHT), "--target", target]
         if features is not None:
             command.extend(["--features", features])
-        if screens:
-            command.append("--screens")
+        command.extend(extra_args)
         return subprocess.run(
             command,
             text=True,
@@ -57,13 +56,10 @@ class FeaturePreflight(unittest.TestCase):
                 self.assertIn("Resolved iptv-app/mixed-screens", result.stdout)
                 self.assertIn("nsh-platform-ios/js and nsh-engine/js-core", result.stdout)
 
-    def test_screens_flag_preserves_default_graph_on_device_and_simulator(self):
-        for target in ("aarch64-apple-ios", "aarch64-apple-ios-sim"):
-            with self.subTest(target=target):
-                default = self.check_graph(target)
-                legacy = self.check_graph(target, screens=True)
-                self.assertEqual(legacy.returncode, 0, legacy.stderr)
-                self.assertEqual(legacy.stdout, default.stdout)
+    def test_obsolete_screens_flag_is_rejected(self):
+        result = self.check_graph("aarch64-apple-ios-sim", extra_args=("--screens",))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("unrecognized arguments: --screens", result.stderr)
 
     def test_explicit_screens_features_are_accepted(self):
         result = self.check_graph("aarch64-apple-ios-sim", SCREENS)

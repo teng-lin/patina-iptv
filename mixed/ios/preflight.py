@@ -95,7 +95,6 @@ def main():
     parser.add_argument(
         "--features", help="Override the Cargo feature selection for this check."
     )
-    parser.add_argument("--screens", action="store_true", help="Compatibility flag. Preflight always checks MobileScreens.")
     args = parser.parse_args()
     selection = args.features
     if selection is None:
