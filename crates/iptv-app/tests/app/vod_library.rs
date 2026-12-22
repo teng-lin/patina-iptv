@@ -1582,7 +1582,7 @@ fn exercise_admission(
 }"#
         .into(),
     )]);
-    let (path, mut store) = open_quiet_store(home, &[]);
+    let (path, mut store) = open_quiet_store(&home, &[]);
     let source = store
         .add_source(&xtream_source(
             "Generated on-demand playlist",
