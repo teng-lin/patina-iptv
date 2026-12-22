@@ -422,6 +422,15 @@ class Workflow(unittest.TestCase):
         self.assertEqual(stage.split()[3], "validated-changelog/CHANGELOG.md")
         self.assertNotIn(" CHANGELOG.md", without_comments(manifest))
 
+    def test_manifest_requires_candidate_evidence_for_the_current_plan(self):
+        capture = self.step("manifest", "release-inputs.py capture")
+        condition = re.search(r"REQUIRE_EVIDENCE: \$\{\{ (.*) \}\}", capture)[1]
+        for candidate, development, expected in (("", "", False), ("17", "", True), ("", "true", True)):
+            with self.subTest(candidate=candidate, development=development):
+                context = run(**TAG_PUSH)
+                context["needs"]["plan"]["outputs"] = {"candidate": candidate, "development": development, "commit": ""}
+                self.assertEqual(evaluate(condition, context), expected)
+
     def test_candidate_and_fallback_routes_preserve_every_signing_gate(self):
         def contexts(candidate='', tests='success', package='success', plan='success'):
             value = run(**TAG_PUSH)
@@ -689,6 +698,15 @@ class Workflow(unittest.TestCase):
         self.assertIn('MANIFEST_ID: ${{ needs.manifest.outputs.artifact }}', publish)
         self.assertIn('SIGNATURE_ID: ${{ needs.sign-manifest.outputs.artifact }}', publish)
         self.assertNotIn("resume_run:", WORKFLOW.read_text())
+
+    def test_public_verification_uses_the_published_checkpoint(self):
+        verify = self.jobs["verify-published"]
+        self.assertIn("needs: [plan, publish]", verify)
+        self.assertIn("manifest: ${{ needs.manifest.outputs.artifact }}", self.jobs["publish"])
+        self.assertIn("MANIFEST_ID: ${{ needs.publish.outputs.manifest }}", verify)
+        self.assertIn('--manifest-id "$MANIFEST_ID"', verify)
+        self.assertLess(verify.index("release-inputs.py verify"), verify.index("verify-public-release.py"))
+        self.assertNotIn("download-artifact@", verify)
 
     def test_the_key_requires_master_or_approved_alpha(self):
         job = self.jobs["sign-manifest"]

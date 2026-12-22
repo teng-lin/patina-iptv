@@ -14,13 +14,14 @@ SPEC = importlib.util.spec_from_file_location("release_candidate", Path(__file__
 candidate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(candidate)
 
-REQUIRED = {
+SIGNING_RECORDS = {"signing-status-macos", "signing-status-windows"}
+CANDIDATE_EVIDENCE = "packages-candidate-evidence"
+REQUIRED = SIGNING_RECORDS | {
     "packages-android", "packages-macos", "packages-windows", "packages-linux",
     "packages-sbom", "packages-linux-media-sbom", "packages-macos-media-sbom",
-    "packages-windows-media-sbom", "packages-linux-native-sources", "signing-status-macos",
-    "signing-status-windows", "validated-changelog",
+    "packages-windows-media-sbom", "packages-linux-native-sources", "validated-changelog",
 }
-OPTIONAL = {"packages-macos-native-sources", "packages-candidate-evidence"}
+OPTIONAL = {"packages-macos-native-sources"}
 CHECKPOINT = "release-inputs.json"
 
 
@@ -106,7 +107,7 @@ class ReleaseInputs:
     def capture(self, tag, commit, output, require_evidence=False):
         names = REQUIRED | (OPTIONAL & {item["name"] for item in self.artifacts})
         if require_evidence:
-            names.add("packages-candidate-evidence")
+            names.add(CANDIDATE_EVIDENCE)
         groups = {name: self.find(name) for name in sorted(names)}
         self.materialize(groups)
         output.mkdir(parents=True, exist_ok=True)
@@ -123,17 +124,22 @@ class ReleaseInputs:
                          "signing-status" if name.startswith("signing-status-") else "validated-changelog")
             self.download(record, Path(directory))
 
-    def restore(self, artifact_id, tag, commit, output, signer, signature_id):
+    def restore(self, artifact_id, tag, commit, output, action, signature_id=None):
         attempt, record = self.by_id("update-manifest", artifact_id)
         self.download(record, output)
         checkpoint = json.loads((output / CHECKPOINT).read_text())
         groups = checkpoint["groups"]
         require(checkpoint == {**self.identity(tag, commit), "attempt": attempt, "groups": groups},
                 "manifest checkpoint belongs to a different Release attempt, ref, tag or candidate")
-        require(REQUIRED <= groups.keys() <= REQUIRED | OPTIONAL, "incomplete or unexpected release inputs")
+        require(REQUIRED <= groups.keys() <= REQUIRED | OPTIONAL | {CANDIDATE_EVIDENCE},
+                "incomplete or unexpected release inputs")
+        if action == "verify":
+            # This job verifies the public packages. Only signing records come from Actions.
+            groups = {name: groups[name] for name in SIGNING_RECORDS}
         for name, item in groups.items():
             require(self.find(name) == item, f"retained release artifact changed: {name}")
-        self.materialize(groups, {"packages-macos", "packages-candidate-evidence"} if signer else None)
+        signer_inputs = {"packages-macos", CANDIDATE_EVIDENCE}
+        self.materialize(groups, signer_inputs if action == "sign" else None)
         if signature_id:
             signature_attempt, record = self.by_id("update-manifest-signature", signature_id)
             require(signature_attempt >= attempt, "manifest signature predates the staged manifest")
@@ -142,7 +148,7 @@ class ReleaseInputs:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("capture", "sign", "publish"))
+    parser.add_argument("action", choices=("capture", "sign", "publish", "verify"))
     parser.add_argument("tag")
     parser.add_argument("commit")
     parser.add_argument("output", type=Path)
@@ -154,7 +160,7 @@ def main():
     if args.action == "capture":
         inputs.capture(args.tag, args.commit, args.output, args.require_evidence)
     else:
-        inputs.restore(args.manifest_id, args.tag, args.commit, args.output, args.action == "sign", args.signature_id)
+        inputs.restore(args.manifest_id, args.tag, args.commit, args.output, args.action, args.signature_id)
 
 
 if __name__ == "__main__":

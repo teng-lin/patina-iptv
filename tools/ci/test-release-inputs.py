@@ -77,9 +77,9 @@ class Recovery(unittest.TestCase):
         self.assertEqual(suffix, "zip")
         stdout.write(self.blobs[int(artifact_id)])
 
-    def stage(self):
+    def stage(self, require_evidence=False):
         with patch.object(inputs.subprocess, "run", side_effect=self.download), contextlib.redirect_stdout(io.StringIO()) as tick:
-            inputs.ReleaseInputs(ENV, self.api).capture(TAG, SHA, Path("stage"))
+            inputs.ReleaseInputs(ENV, self.api).capture(TAG, SHA, Path("stage"), require_evidence)
         self.assertEqual(tick.getvalue(), "released=2026-01-01\n")
         self.assertTrue(Path("validated-changelog/validated-changelog.fixture").is_file())
         return self.add("update-manifest-2", {inputs.CHECKPOINT: Path("stage", inputs.CHECKPOINT).read_text(),
@@ -96,7 +96,7 @@ class Recovery(unittest.TestCase):
         signature = self.add("update-manifest-signature-2", {"update.json.minisig": "synthetic signature\n"})
         release = self.on_retry()
         with patch.object(inputs.subprocess, "run", side_effect=self.download):
-            release.restore(manifest, TAG, SHA, Path("manifest"), False, signature)
+            release.restore(manifest, TAG, SHA, Path("manifest"), "publish", signature)
         self.assertEqual(Path("manifest/update.json").read_bytes(), b'{ "original": true }\n')
         self.assertEqual(Path("manifest/update.json.minisig").read_bytes(), b"synthetic signature\n")
         self.assertTrue(Path("dist/packages-windows.fixture").is_file())
@@ -122,7 +122,7 @@ class Recovery(unittest.TestCase):
         manifest = self.stage()
         release = self.on_retry()
         with patch.object(inputs.subprocess, "run", side_effect=self.download) as transfer:
-            release.restore(manifest, TAG, SHA, Path("manifest"), True, None)
+            release.restore(manifest, TAG, SHA, Path("manifest"), "sign")
         expected = {manifest, str(release.find("packages-macos")["id"])}
         self.assertEqual({call.args[0][-1].split("/")[-2] for call in transfer.call_args_list}, expected)
         self.assertFalse(Path("dist/packages-windows.fixture").exists())
@@ -130,6 +130,46 @@ class Recovery(unittest.TestCase):
     def test_capture_requires_candidate_evidence_for_promotions(self):
         with self.assertRaisesRegex(ValueError, "missing or ambiguous.*packages-candidate-evidence"):
             inputs.ReleaseInputs(ENV, self.api).capture(TAG, SHA, Path("stage"), require_evidence=True)
+
+    def test_fresh_build_retry_omits_evidence_from_expired_candidate_reuse(self):
+        evidence = self.add("packages-candidate-evidence", {"candidate-manifest.json": "earlier candidate evidence"})
+        self.stage(require_evidence=True)
+        checkpoint = json.loads(Path("stage", inputs.CHECKPOINT).read_text())
+        self.assertEqual(str(checkpoint["groups"]["packages-candidate-evidence"]["id"]), evidence)
+
+        prior_linux = next(item for item in self.items if item["name"] == "packages-linux")
+        self.items.remove(prior_linux)
+        linux = self.add("packages-linux", {"packages-linux.fixture": "fresh build bytes"})
+        release = self.on_retry()
+        with patch.object(inputs.subprocess, "run", side_effect=self.download), contextlib.redirect_stdout(io.StringIO()):
+            release.capture(TAG, SHA, Path("stage"))
+        checkpoint = json.loads(Path("stage", inputs.CHECKPOINT).read_text())
+        self.assertEqual(str(checkpoint["groups"]["packages-linux"]["id"]), linux)
+        self.assertNotIn("packages-candidate-evidence", checkpoint["groups"])
+        self.assertFalse(Path("dist/candidate-manifest.json").exists())
+
+    def test_public_verification_restores_only_checkpoint_signing_records(self):
+        manifest = self.stage()
+        self.add("signing-status-retired", {"signing-status-macos.fixture": "retired record"})
+        package = next(item for item in self.items if item["name"] == "packages-android")
+        package["expired"] = True
+        release = self.on_retry()
+        with patch.object(inputs.subprocess, "run", side_effect=self.download) as transfer:
+            release.restore(manifest, TAG, SHA, Path("manifest"), "verify")
+        expected = {manifest, *(str(release.find(f"signing-status-{platform}")["id"]) for platform in ("macos", "windows"))}
+        self.assertEqual({call.args[0][-1].split("/")[-2] for call in transfer.call_args_list}, expected)
+        self.assertEqual(Path("signing-status/signing-status-macos.fixture").read_text(), "signing-status-macos")
+        self.assertFalse(Path("dist").exists())
+
+    def test_public_verification_rejects_replaced_signing_record(self):
+        manifest = self.stage()
+        record = next(item for item in self.items if item["name"] == "signing-status-macos")
+        self.items.remove(record)
+        self.add("signing-status-macos", {"signing-status-macos.fixture": "new record with the same name"})
+        release = self.on_retry()
+        with patch.object(inputs.subprocess, "run", side_effect=self.download):
+            with self.assertRaisesRegex(ValueError, "retained release artifact changed: signing-status-macos"):
+                release.restore(manifest, TAG, SHA, Path("manifest"), "verify")
 
     def test_retry_rejects_changed_package_identity(self):
         manifest = self.stage()
@@ -139,17 +179,17 @@ class Recovery(unittest.TestCase):
         release = self.on_retry()
         with patch.object(inputs.subprocess, "run", side_effect=self.download):
             with self.assertRaisesRegex(ValueError, "retained release artifact changed"):
-                release.restore(manifest, TAG, SHA, Path("manifest"), True, None)
+                release.restore(manifest, TAG, SHA, Path("manifest"), "sign")
 
     def test_retry_rejects_wrong_candidate_and_altered_zip(self):
         manifest = self.stage()
         release = self.on_retry()
         with patch.object(inputs.subprocess, "run", side_effect=self.download):
             with self.assertRaisesRegex(ValueError, "different Release attempt"):
-                release.restore(manifest, TAG, "b" * 40, Path("wrong"), True, None)
+                release.restore(manifest, TAG, "b" * 40, Path("wrong"), "sign")
             self.blobs[int(manifest)] = b"changed manifest archive"
             with self.assertRaisesRegex(ValueError, "checksum mismatch"):
-                release.restore(manifest, TAG, SHA, Path("manifest"), True, None)
+                release.restore(manifest, TAG, SHA, Path("manifest"), "sign")
 
     def test_published_verification_checks_signature_bytes_and_inventory(self):
         published, retained = Path("published"), Path("retained")
