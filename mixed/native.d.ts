@@ -674,6 +674,12 @@ export interface ParentalChromeFrame {
   buttonTextSize: number;
 }
 
+/** Passive toast content only. Rust owns the alert, placement and lifetime. */
+export interface PassiveToastFrame {
+  text: string;
+  style: MessageStyle;
+}
+
 export interface PickerAction {
   action: number;
   title: string;
@@ -1200,6 +1206,7 @@ export interface MixedRootProps extends ComponentHostProps {
   sports?: JSX.Element;
   renderGuideInspect?: (value: GuideInspectFrame) => JSX.Element;
   renderMissingFavoritesBanner?: (value: MissingFavoritesBannerFrame) => JSX.Element;
+  renderExitConfirmation?: (value: PassiveToastFrame) => JSX.Element;
   guideSources?: JSX.Element;
   guideSourcesModal?: JSX.Element;
   peerGuideSources?: JSX.Element;

@@ -203,6 +203,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             '      renderGuideAssignActions={guide.actions}\n'
             '      renderChannelPickerTitle={channel.title}\n'
             '      renderChannelPickerActions={channel.actions}\n'
+            + f'      {mod.ANDROID_EXIT_PROP}={{ExitConfirmation}}\n'
             '      renderSearchTitle={search.title}\n'
             '      renderSearchControls={search.controls}\n'
             '      renderSearchHint={search.hint}\n'
@@ -223,6 +224,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'renderSearchHint; renderSearchHistory; renderSearchResults; renderGuideInspect; '
             'renderMissingFavoritesBanner; '
             'renderGuideAssignTitle; renderGuideAssignActions; renderChannelPickerTitle; renderChannelPickerActions; '
+            f'{mod.ANDROID_EXIT_PROP}; "{mod.ANDROID_EXIT_MARKER}"; '
             + "; ".join((*MOBILE_PILOTS, *(json.dumps(id_) for id_ in mod.MOBILE_SLOTS.values()))),
             encoding="utf-8",
         )
@@ -265,7 +267,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             _, _, _, stage, _, _, _ = write_valid_fixture(Path(tmp))
             bundle = stage / "bundle.js"
             settings = bundle.read_text(encoding="utf-8")
-            for marker in (*EDITOR_SLOTS.values(), *PLAYBACK_SLOTS.values(), *NAVIGATION_SLOTS.values()):
+            for marker in (*EDITOR_SLOTS.values(), *PLAYBACK_SLOTS.values(), *NAVIGATION_SLOTS.values(), mod.ANDROID_EXIT_MARKER, mod.ANDROID_EXIT_PROP):
                 with self.subTest(marker=marker):
                     bundle.write_text(settings + "; " + json.dumps(marker), encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, f"unexpected {marker}"):
@@ -279,6 +281,34 @@ class AndroidMixedChecksTest(unittest.TestCase):
             screens=True,
             shared_mobile_tsx=mod.ROOT / mod.MOBILE_SCREENS_SHARED,
         )
+
+    def test_android_exit_renderer_is_required_from_wrapper_and_shared_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wrapper = Path(tmp) / "Screens.tsx"
+            original = (mod.ANDROID_DIR / "Screens.tsx").read_text(encoding="utf-8")
+            mobile = Path(tmp) / "MobileScreens.tsx"
+            source = (mod.ROOT / mod.MOBILE_SCREENS_SHARED).read_text(encoding="utf-8")
+            wrapper.write_text(original.replace("mountMobileScreens(ExitConfirmation)", "mountMobileScreens()"))
+            mobile.write_text(source)
+            with self.assertRaisesRegex(ValueError, "ExitConfirmation"):
+                mod.check_app_entry(wrapper, mod.SCREENS_DIR / "nsh.json", mod.ROOT / "crates/iptv-app/nsh.json",
+                                    screens=True, shared_mobile_tsx=mobile)
+            wrapper.write_text(original)
+            mobile.write_text(source.replace(f"{mod.ANDROID_EXIT_PROP}={{renderExitConfirmation}}", ""))
+            with self.assertRaisesRegex(ValueError, mod.ANDROID_EXIT_PROP):
+                mod.check_app_entry(wrapper, mod.SCREENS_DIR / "nsh.json", mod.ROOT / "crates/iptv-app/nsh.json",
+                                    screens=True, shared_mobile_tsx=mobile)
+
+    def test_android_exit_bundle_marker_and_renderer_are_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, _, _, stage, _, _, _ = self._write_screens_fixture(Path(tmp))
+            bundle = stage / "bundle.js"
+            original = bundle.read_text(encoding="utf-8")
+            for marker in (mod.ANDROID_EXIT_PROP, mod.ANDROID_EXIT_MARKER):
+                with self.subTest(marker=marker):
+                    bundle.write_text(original.replace(marker, ""), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, f"missing {marker}"):
+                        mod.check_bundle_stage(stage, screens=True)
 
     def test_resolve_build_plan_separates_settings_only_and_screens(self):
         with tempfile.TemporaryDirectory() as tmp:

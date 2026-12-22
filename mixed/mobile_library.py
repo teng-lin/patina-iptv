@@ -45,7 +45,7 @@ EDITOR_FRAME_CALLS = (
 )
 EDITOR_PEER_MARKERS = ("guideAssignPeer", "channelPickerPeer")
 PLAYBACK_TSX = (
-    "PlayBar.tsx", "PlayerPanels.tsx", "Multiview.tsx", "Notifications.tsx",
+    "PlayBar.tsx", "PlayerPanels.tsx", "Multiview.tsx", "Notifications.tsx", "ToastBubble.tsx",
     "GameCheck.tsx", "CastPairing.tsx", "Parental.tsx", "Vod.tsx",
 )
 PLAYBACK_PILOTS = (
@@ -161,7 +161,13 @@ MOBILE_SLOT_BRIDGE_DEPS = (
 )
 
 
-def slot_bundle_problems(source, *, screens):
+# The exit toast is a renderer on Android Screens only. The shared iOS root
+# can carry an undefined prop, but must not contain the Android visual marker.
+ANDROID_EXIT_PROP = "renderExitConfirmation"
+ANDROID_EXIT_MARKER = "tsx-exit-confirmation"
+
+
+def slot_bundle_problems(source, *, screens, android=False):
     """Read exact ID literals so the modal cannot satisfy the header check."""
     present = {pilot for pilot in MOBILE_PILOTS if pilot in source}
     present.update(
@@ -181,4 +187,12 @@ def slot_bundle_problems(source, *, screens):
         for prop in STALE_RENDERER_PROPS
         if re.search(rf"\b{re.escape(prop)}\b", source)
     )
+    exit_present = any(f"{quote}{ANDROID_EXIT_MARKER}{quote}" in source for quote in ('"', "'", "`"))
+    exit_expected = screens and android
+    if exit_present != exit_expected:
+        problems.append(f"{'missing' if exit_expected else 'unexpected'} {ANDROID_EXIT_MARKER}")
+    if exit_expected and ANDROID_EXIT_PROP not in source:
+        problems.append(f"missing {ANDROID_EXIT_PROP}")
+    if not screens and ANDROID_EXIT_PROP in source:
+        problems.append(f"unexpected {ANDROID_EXIT_PROP}")
     return problems

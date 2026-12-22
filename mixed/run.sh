@@ -195,6 +195,9 @@ for platform in ipad android; do
             rate_match::a_stored_setting_on_an_android_tablet_does_nothing
             rate_match::a_switch_after_the_dwell_and_its_trial
             rate_match::mixed_rate_match_trial_countdown_accepts_keep_across_ticks
+            tv_remote_journey::double_back_arms_only_at_the_rail_and_resets_on_timeout_or_navigation
+            tv_remote_journey::double_back_opt_out_exits_immediately_on_android_tv
+            tv_remote_journey::double_back_stays_off_on_android_tablet
         )
     fi
     mobile_bundle="$PWD/$mobile_dir/bundle.js"

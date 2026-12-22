@@ -26,7 +26,7 @@ use nsh_core::platform::{Idiom, Os};
 use nsh_core::{NodeId, Size, prelude::px};
 use nsh_tv::RemoteKey;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// The app's log lines, printed and kept: what a dropped press leaves.
@@ -2595,23 +2595,26 @@ fn fullscreen_channel_browse_shows_logos_and_skips_hidden_builtin_categories() {
     );
 }
 
-fn count_platform_backs(app: &mut crate::Headless) -> Arc<std::sync::atomic::AtomicUsize> {
-    let platform_backs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let recorded = platform_backs.clone();
+fn record_exit_events(app: &mut crate::Headless) -> (Recorded<usize>, Recorded<Vec<String>>) {
+    let platform_backs = Recorded::default();
+    let announcements = Recorded::<Vec<String>>::default();
+    let backs = platform_backs.clone();
+    let speech = announcements.clone();
+    // Headless installs one batch observer, so keep both event kinds together.
     app.observe(move |_, batch| {
         for item in &batch.items {
-            if matches!(
-                item,
-                nsh_core::MountItem::Command {
-                    command: nsh_core::Command::Back,
-                    ..
+            if let nsh_core::MountItem::Command { command, .. } = item {
+                match command {
+                    nsh_core::Command::Back => backs.record(|count| *count += 1),
+                    nsh_core::Command::Announce(text) => {
+                        speech.record(|texts| texts.push(text.clone()))
+                    }
+                    _ => {}
                 }
-            ) {
-                recorded.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
         }
     });
-    platform_backs
+    (platform_backs, announcements)
 }
 
 #[test]
@@ -2629,58 +2632,134 @@ fn double_back_arms_only_at_the_rail_and_resets_on_timeout_or_navigation() {
     // Fresh Android TV profile: double-Back to exit is enabled by default.
     let (mut fixture, _, _) = tv(home, |_| {});
     let app = &mut fixture.app;
-    let platform_backs = count_platform_backs(app);
-    let exits = || platform_backs.load(std::sync::atomic::Ordering::Relaxed);
+    let (platform_backs, speech) = record_exit_events(app);
     let prompt = "id:exit-confirmation";
+    let bubble = if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        "id:exit-confirmation >> id:tsx-exit-confirmation"
+    } else {
+        "id:exit-confirmation >> id:toast-bubble"
+    };
+    let rail = "id:navigation-rail >> role:tab[Live TV]";
+    let focus_fill = (iptv_app::theme::FOCUSED_CELL << 8) | 0xff;
+    let announcement_count = |texts: &[String]| {
+        texts
+            .iter()
+            .filter(|text| text.as_str() == "Press Back again to exit")
+            .count()
+    };
     let back = |app: &mut crate::Headless| {
         step(app.remote_tap(RemoteKey::Back));
         step(app.back());
     };
+    let check_prompt = |app: &mut crate::Headless, count| {
+        step(app.wait_for(bubble));
+        let heard = speech.wait_with_screen(
+            app,
+            "exit prompt and announcement",
+            Duration::from_secs(5),
+            |screen, texts| {
+                screen.matches(bubble) == Ok(true) && announcement_count(texts) >= count
+            },
+        );
+        assert_eq!(announcement_count(&heard), count);
+        let screen = app.screen();
+        let alert = screen.accessibility(Some(prompt)).unwrap().unwrap();
+        assert_eq!(alert.role, Some(nsh_core::AccessibilityRole::Alert));
+        assert_eq!(alert.name, "Press Back again to exit");
+        assert_eq!(screen.count(prompt).unwrap(), 1);
+        assert_eq!(screen.count("text:Press Back again to exit").unwrap(), 1);
+        assert!(screen.press_target(bubble).unwrap().is_none());
+        let host = screen.layout(prompt).unwrap().unwrap().bounds;
+        let layout = screen.layout(bubble).unwrap().unwrap();
+        assert!(!layout.hidden && !layout.clipped);
+        assert!(layout.bounds.size.width.0 > 0.0 && layout.bounds.size.height.0 > 0.0);
+        assert!((layout.bounds.center().x.0 - host.center().x.0).abs() <= 1.5);
+        assert!(
+            (layout.bounds.origin.y.0 + layout.bounds.size.height.0
+                - host.origin.y.0
+                - host.size.height.0)
+                .abs()
+                <= 1.5
+        );
+        assert!(screen.accessibility_state(rail).unwrap().selected);
+        assert_eq!(
+            screen.view_style(rail).unwrap().unwrap().background_color,
+            Some(focus_fill)
+        );
+        screen.id(prompt).unwrap()
+    };
     hold(app, RemoteKey::Left, 700, true);
     back(app);
-    step(app.wait_for("id:navigation-rail >> text:Live TV"));
+    step(app.wait_for(rail));
     assert!(
         !shows(app, prompt),
         "Back into the rail is still navigation"
     );
 
     back(app);
-    step(app.wait_for("text:Press Back again to exit"));
+    let first = check_prompt(app, 1);
     step(app.run_for(Duration::from_millis(2_050)));
-    assert!(!shows(app, prompt), "the pending exit expires");
-    assert_eq!(exits(), 0, "expiry does not exit");
+    step(app.wait_for_gone(prompt, Duration::from_secs(5)));
+    platform_backs.never("expiry does not exit", |count| *count != 0);
 
     // A later Back after expiry starts a new confirmation rather than exiting.
     back(app);
-    step(app.wait_for(prompt));
-    assert_eq!(exits(), 0, "Back after expiry re-arms confirmation");
+    let second = check_prompt(app, 2);
+    assert_ne!(first, second, "expiry retires the old alert");
+    platform_backs.never("Back after expiry re-arms confirmation", |count| {
+        *count != 0
+    });
+    step(app.run_for(Duration::from_millis(1_000)));
     step(app.remote_tap(RemoteKey::Right));
-    assert!(!shows(app, prompt), "navigation cancels a pending exit");
+    step(app.wait_for_gone(prompt, Duration::from_secs(5)));
     back(app);
+    step(app.wait_for(rail));
     assert!(
         !shows(app, prompt),
         "Back only returns from Groups to the rail"
     );
 
     back(app);
-    step(app.wait_for(prompt));
+    let third = check_prompt(app, 3);
+    assert_ne!(second, third, "navigation retires the old alert");
+    // The earlier deadline expires while this opening is still live.
+    step(app.run_for(Duration::from_millis(1_050)));
+    assert_eq!(
+        check_prompt(app, 3),
+        third,
+        "the earlier timeout keeps the live alert"
+    );
     step(app.set_environment("pause", |env| {
         env.lifecycle = nsh_core::platform::Lifecycle::Inactive;
     }));
-    assert!(
-        !shows(app, prompt),
-        "losing foreground input cancels the prompt"
-    );
+    step(app.wait_for_gone(prompt, Duration::from_secs(5)));
     step(app.set_environment("resume", |env| {
         env.lifecycle = nsh_core::platform::Lifecycle::Active;
     }));
 
     back(app);
-    step(app.wait_for(prompt));
-    assert_eq!(exits(), 0, "navigation and expiry never request an exit");
+    assert_ne!(
+        check_prompt(app, 4),
+        third,
+        "backgrounding retires the old alert"
+    );
+    platform_backs.never("navigation and expiry never request an exit", |count| {
+        *count != 0
+    });
     back(app);
-    assert!(!shows(app, prompt), "a second Back clears the pending exit");
-    assert_eq!(exits(), 1, "one Back reaches the platform on confirmation");
+    step(app.wait_for_gone(prompt, Duration::from_secs(5)));
+    assert_eq!(
+        platform_backs.wait(
+            app,
+            "platform Back after confirmation",
+            Duration::from_secs(5),
+            |count| *count >= 1
+        ),
+        1
+    );
+    speech.never("duplicate exit prompt announcement", |texts| {
+        announcement_count(texts) > 4
+    });
 }
 
 #[test]

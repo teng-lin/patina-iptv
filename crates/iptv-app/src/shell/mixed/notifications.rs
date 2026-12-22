@@ -4,7 +4,7 @@ use crate::kit::{
     facts::{Kit, TouchHook},
     fonts,
     scale::Scale,
-    toast::{self, Notice, Placement},
+    toast::{self, MessageStyle, Notice, Placement},
     ui_kit,
 };
 use crate::playback::rate_match::{self, Messages};
@@ -13,31 +13,12 @@ use iptv_presentation::rate_match::Answer;
 use nsh_core::prelude::*;
 use std::rc::Rc;
 
-#[derive(Clone, Debug, Default, PartialEq, JsObject)]
-pub struct MessageStyle {
-    pub scale: f32,
-    pub body_size: f32,
-    pub font_family: String,
-    pub text_color: String,
-    pub radius: f32,
-}
-
 fn color(rgb: u32) -> String {
     format!("#{rgb:06X}")
 }
 
 fn white(alpha: u8) -> String {
     format!("#FFFFFF{alpha:02X}")
-}
-
-fn message_style(size: Scale) -> MessageStyle {
-    MessageStyle {
-        scale: size.get(),
-        body_size: size.text_px(fonts::LIST_SECONDARY).0,
-        font_family: fonts::SANS.to_owned(),
-        text_color: color(theme::LIST_TEXT),
-        radius: theme::RADIUS,
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, JsObject)]
@@ -110,7 +91,7 @@ impl Panel for Toast {
             NotificationFrame {
                 text: self.state.message().unwrap_or_default(),
                 button: self.button(),
-                style: message_style(self.size),
+                style: MessageStyle::new(self.size),
                 target_size: ui_kit::TOUCH,
                 ..Default::default()
             },
@@ -176,7 +157,10 @@ impl Panel for Warning {
     }
 
     fn project(self) -> Self::Projection {
-        (self.0.warning().unwrap_or_default(), message_style(self.1))
+        (
+            self.0.warning().unwrap_or_default(),
+            MessageStyle::new(self.1),
+        )
     }
 
     fn frame((text, style): &Self::Projection, stamp: Stamp) -> Self::Frame {
@@ -256,7 +240,7 @@ impl Panel for Trial {
                 keep: messages.label(Answer::Keep).to_owned(),
                 focus: messages.focus() as u32,
                 show_focus: kit.keys_shown(),
-                style: message_style(size),
+                style: MessageStyle::new(size),
                 title_size: size.text_px(fonts::TITLE).0,
                 button_size: size.text_px(ui_kit::BUTTON).0,
                 target_size: size.whole(ui_kit::TOUCH),

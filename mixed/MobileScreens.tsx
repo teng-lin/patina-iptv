@@ -1,4 +1,4 @@
-// Shared opt-in mobile multi-screen TSX entry (Android tablet and iOS/iPadOS).
+// Shared opt-in mobile multi-screen TSX entry (Android and iOS/iPadOS).
 // Mounts primary surface 0 only, with no desktop Window, no peer surfaces, and
 // no desktop-only guide or channel host slots.
 import { mount, nativeModule, View } from "nsh";
@@ -30,7 +30,7 @@ import { RemoteEditor } from "./RemoteEditor";
 import { Sports, sportsFrame } from "./Sports";
 import { Wizard } from "./Wizard";
 import { searchChromeRenderers } from "./Search";
-import type { DescriptionCommand, GuideHeaderCommand, MenuCommand, RemoteEditorCommand, SearchCommand } from "./native";
+import type { DescriptionCommand, MixedRootProps, GuideHeaderCommand, MenuCommand, RemoteEditorCommand, SearchCommand } from "./native";
 import { editorFor } from "./TextEditor";
 import { SettingsBridge, Settings, Pages } from "./Settings";
 
@@ -42,7 +42,7 @@ const {
   MixedRoot, PlaylistsPilot, RemoteEditorPilot, SearchPilot, WizardPilot,
 } = nativeModule<typeof import("./native")>("patina/desktop");
 
-export async function mountMobileScreens() {
+export async function mountMobileScreens(renderExitConfirmation?: MixedRootProps["renderExitConfirmation"]) {
   const [
     backup, guideRepair, guideSources, playlists, wizard,
     sportsMain, mainSettings,
@@ -112,6 +112,7 @@ export async function mountMobileScreens() {
         organizationModal={libraryEditor.modal}
         chooserItems={chooserSlot(chooser, false)}
         deviceSync={<View testID="tsx-device-sync" style={{ flex: 1 }}>{() => DeviceSync(deviceSync())}</View>}
+        renderExitConfirmation={renderExitConfirmation}
         backup={
           <View testID="tsx-backup" style={{ flex: 1 }}>
             {() => Backup(backup())}

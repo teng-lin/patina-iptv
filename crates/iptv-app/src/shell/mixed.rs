@@ -123,6 +123,8 @@ pub struct MixedRootProps {
     pub render_missing_favorites_banner:
         Prop<Option<Renderer<missing_favorites::MissingFavoritesBannerFrame>>>,
     #[cfg(feature = "mixed-screens")]
+    pub render_exit_confirmation: Prop<Option<Renderer<crate::kit::toast::PassiveToastFrame>>>,
+    #[cfg(feature = "mixed-screens")]
     pub guide_sources: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub guide_sources_modal: Prop<Option<Slot>>,
@@ -794,6 +796,11 @@ pub(crate) fn missing_favorites_renderer()
             .as_ref()
             .map(|props| props.render_missing_favorites_banner)
     })
+}
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn exit_confirmation_renderer() -> Option<crate::kit::toast::PassiveToastRenderer> {
+    global::<Option<MixedRootProps>>()
+        .with_untracked(|config| config.as_ref().map(|props| props.render_exit_confirmation))
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) use guide_repair::bind as bind_guide_repair;

@@ -11,7 +11,7 @@ from unittest import mock
 
 import build_ios
 from mixed.mobile_library import (
-    DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_MARKERS, MOBILE_PILOTS, MOBILE_SLOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS,
+    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_MARKERS, MOBILE_PILOTS, MOBILE_SLOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS,
 )
 
 
@@ -147,7 +147,7 @@ class ArtifactIdentity(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unexpected SearchPilot"):
                 build_ios.check_bundle(bundle)
             for token in (
-                "nsh/desktop", "peerSettings", "NativeGuideGrid", "UpdatesPilot",
+                ANDROID_EXIT_MARKER, "nsh/desktop", "peerSettings", "NativeGuideGrid", "UpdatesPilot",
                 "peerGuideInspect", "peerGuideSources", "guideAssignPeer", "channelPickerPeer",
                 "peerPlayBar", "peerPlayerPanel", "peerToast",
                 *DESKTOP_NAVIGATION_MARKERS,
@@ -167,7 +167,7 @@ class ArtifactIdentity(unittest.TestCase):
                     js.write_text(f"{screens} {stale}")
                     with self.assertRaisesRegex(ValueError, "stale renderer prop"):
                         build_ios.check_bundle(bundle, screens=True)
-            for marker in (*EDITOR_SLOTS.values(), *PLAYBACK_SLOTS.values(), *NAVIGATION_SLOTS.values()):
+            for marker in (*EDITOR_SLOTS.values(), *PLAYBACK_SLOTS.values(), *NAVIGATION_SLOTS.values(), ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP):
                 with self.subTest(marker=marker):
                     js.write_text(f'{settings} "{marker}";')
                     with self.assertRaisesRegex(ValueError, f"unexpected {marker}"):

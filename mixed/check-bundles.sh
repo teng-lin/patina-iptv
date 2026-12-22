@@ -389,3 +389,24 @@ vodDetail|vod_library::mixed_vod_detail_header_preserves_native_fallback_and_upd
 rateMatchWarning|rate_match::a_switch_after_the_dwell_and_its_trial|id:rate-match-notice >> id:tsx-toast >> text:/Back cancels/
 pictureModeTrial|rate_match::mixed_rate_match_trial_countdown_accepts_keep_across_ticks|id:tsx-rate-match >> id:keep-picture-mode
 PLAYBACK_SLOTS
+
+workflow=play_bar_controls::mixed_mobile_playback_controls_keep_the_native_player_and_overlays
+# The Android-only exit toast and ordinary primary notification are independent.
+# Reuse the omitted notification bundle above and omit only the exit renderer
+# for the inverse check. Native Back fallback must still complete the journey.
+exit_workflow=tv_remote_journey::double_back_arms_only_at_the_rail_and_resets_on_timeout_or_navigation
+check_workflows "$bin" "$exit_workflow" "$workflow"
+PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$playback_dir/no-toast-android/bundle.js" \
+    "$bin" --exact "$exit_workflow"
+cp mixed/MobileScreens.tsx "$playback_dir/MobileScreens.tsx"
+sed 's/mountMobileScreens(ExitConfirmation)/mountMobileScreens()/' mixed/android/Screens.tsx >"$playback_dir/android/Screens.tsx"
+omitted="$playback_dir/no-exit-android"
+"$cli" build "$playback_dir/android/Screens.tsx" -o "$omitted"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+    "$bin" --exact "$exit_workflow" >"$omitted.log" 2>&1; then
+    echo "Missing exit renderer escaped mounted Android verification" >&2
+    exit 1
+fi
+grep -Fq '`id:exit-confirmation >> id:tsx-exit-confirmation` showing never happened' "$omitted.log"
+env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$exit_workflow"
+IPTV_TEST_PLATFORM=android PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"

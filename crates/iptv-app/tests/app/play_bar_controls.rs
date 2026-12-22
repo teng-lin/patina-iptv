@@ -573,6 +573,18 @@ fn mixed_mobile_playback_controls_keep_the_native_player_and_overlays() {
         };
         step(app.press_key("9"));
         step(app.wait_for(&format!("{notice} >> text:9")));
+        let bubble = format!("{notice} >> id:toast-bubble");
+        step(app.wait_for(&bubble));
+        let screen = app.screen();
+        let alert = screen
+            .accessibility(Some("id:app-notice"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(alert.role, Some(nsh_core::AccessibilityRole::Alert));
+        assert_eq!(alert.name, "9");
+        assert_eq!(screen.count("id:app-notice >> id:toast-bubble").unwrap(), 1);
+        assert!(screen.press_target(&bubble).unwrap().is_none());
+        assert!(!screen.matches("id:exit-confirmation").unwrap());
         if !mixed {
             assert!(
                 !app.screen().matches("id:tsx-toast").unwrap(),
