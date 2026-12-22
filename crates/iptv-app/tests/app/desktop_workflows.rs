@@ -3822,6 +3822,7 @@ fn deleting_a_recording_preserves_the_matching_live_channel_grant() {
         },
         3,
         1,
+        Os::Linux,
         |store| {
             let job = store.recording_job(id).unwrap().unwrap();
             store
