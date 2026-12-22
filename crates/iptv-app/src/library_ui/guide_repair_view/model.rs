@@ -28,14 +28,24 @@ pub(super) enum Action {
     Row(Row),
 }
 
+#[derive(Clone, Default, PartialEq, Eq)]
+struct StateKey {
+    preview_id: Option<String>,
+    preview_digest: Option<[u8; 32]>,
+    request: Option<repair_model::Request>,
+    generation: u64,
+    commit_id: Option<String>,
+}
+
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Projection {
     pub(crate) frame: GuideRepairFrame,
     actions: Vec<Action>,
     interactive: bool,
-    /// Private state key so guide-source refreshes or preview digest changes
-    /// always bump the session revision even if visible labels stay identical.
-    state_key: (Option<String>, Option<[u8; 32]>, usize, Option<String>),
+    /// Private state key so request edits (including target/replacement/addition
+    /// changes), guide-source refreshes, or preview digest changes always bump
+    /// the session revision even if visible labels stay identical.
+    state_key: StateKey,
 }
 
 impl Projection {
@@ -177,12 +187,13 @@ impl Model {
                     v.channels
                 )
             });
-            let state_key = (
-                s.preview.as_ref().map(|p| p.id.clone()),
-                s.preview.as_ref().map(|p| p.digest),
-                s.request.mappings.len(),
-                s.outcome.as_ref().map(|o| o.commit.id.clone()),
-            );
+            let state_key = StateKey {
+                preview_id: s.preview.as_ref().map(|p| p.id.clone()),
+                preview_digest: s.preview.as_ref().map(|p| p.digest),
+                request: Some(s.request.clone()),
+                generation: s.generation,
+                commit_id: s.outcome.as_ref().map(|o| o.commit.id.clone()),
+            };
             (
                 kicker,
                 s.busy,

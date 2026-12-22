@@ -300,4 +300,186 @@ mod tests {
 
         owner.dispose();
     }
+
+    #[test]
+    fn guide_repair_pilot_rejects_stale_preview_after_same_count_target_replacement() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let state = Rc::new(FakeGuideRepairState::default());
+        *state.channel.borrow_mut() = Some(channel_info("ch-1", "Generated News"));
+        *state.preview.borrow_mut() = Some(Ok(sample_preview("plan-v1", [1; 32])));
+        let touches = Rc::new(Cell::new(0usize));
+        let t_hook = Rc::clone(&touches);
+
+        let (owner, store) = create_root(|| {
+            let kit = Kit::new(
+                ThemeFacts::new(signal(crate::theme::Theme::default())),
+                InputFacts::new(signal(crate::Input::Pointer)),
+            );
+            let store = GuideRepairStore::new(
+                FakeGuideRepairPort {
+                    state: Rc::clone(&state),
+                },
+                ReadyTasks,
+                Quiet,
+                GuideRepairHooks {
+                    protected_settings_if: Rc::new(|_, then| then()),
+                    dismiss_inspection_input: Rc::new(|| {}),
+                    inspection_cancel_token: Rc::new(|| None),
+                },
+            );
+            let model = Model::mount(store, kit, || false);
+            bind(
+                0,
+                model,
+                TouchHook::new(move || t_hook.set(t_hook.get() + 1)),
+            );
+            store
+        });
+
+        // 1. Add initial mapping for ch-1 before any preview.
+        store.add(channel_key("ch-1"), configured("news.epg"), WINDOW);
+        let before = current_frame(0);
+        assert!(before.open);
+        let preview_act = before
+            .actions
+            .iter()
+            .find(|a| a.id == "guide-repair-action-preview")
+            .expect("Preview action exposed")
+            .action;
+
+        // Unchanged re-read must not bump version.
+        assert_eq!(current_frame(0).version, before.version);
+
+        // 2. Replace ch-1's target in place (same mapping count == 1, unchanged visible summary).
+        store.add(channel_key("ch-1"), configured("wrong.epg"), WINDOW);
+        let after = current_frame(0);
+        assert!(
+            after.version > before.version,
+            "same-count target replacement must bump projection version (before={}, after={})",
+            before.version,
+            after.version
+        );
+
+        // 3. Stale Preview captured for news.epg must NOT invoke preview_repair.
+        state.calls.borrow_mut().clear();
+        dispatch(GuideRepairCommand {
+            surface: before.surface,
+            mount: before.mount,
+            version: before.version,
+            action: preview_act,
+        });
+        assert!(
+            state
+                .calls
+                .borrow()
+                .iter()
+                .all(|c| !c.starts_with("preview")),
+            "stale Preview must not reach port after target replacement: {:?}",
+            state.calls.borrow()
+        );
+        assert_eq!(touches.get(), 0);
+
+        // 4. Staged feed addition change (same channel count == 1, different addition evidence)
+        // also bumps version and rejects stale Preview.
+        let before_staged = current_frame(0);
+        let staged_preview = before_staged
+            .actions
+            .iter()
+            .find(|a| a.id == "guide-repair-action-preview")
+            .unwrap()
+            .action;
+        store.add(
+            channel_key("ch-1"),
+            repair_model::Target::Staged {
+                evidence: iptv_library::inspection::ProbeEvidence {
+                    stage: iptv_library::inspection::ProbeId("probe-a".into()),
+                    source: SourceId(1),
+                    feed: None,
+                    incarnation: "staged-a".into(),
+                    digest: [9; 32],
+                    expires_at: WINDOW.to,
+                },
+                epg_channel: "staged.epg".into(),
+                addition: None,
+            },
+            WINDOW,
+        );
+        let after_staged = current_frame(0);
+        assert!(
+            after_staged.version > before_staged.version,
+            "staged addition change must bump projection version"
+        );
+        dispatch(GuideRepairCommand {
+            surface: before_staged.surface,
+            mount: before_staged.mount,
+            version: before_staged.version,
+            action: staged_preview,
+        });
+        assert!(
+            state
+                .calls
+                .borrow()
+                .iter()
+                .all(|c| !c.starts_with("preview")),
+            "stale Preview captured before staged addition change must not reach port"
+        );
+
+        // 5. Toggling replace_explicit in place (Row::Mapping) also bumps version and rejects stale Preview.
+        let before_toggle = current_frame(0);
+        let toggle_preview = before_toggle
+            .actions
+            .iter()
+            .find(|a| a.id == "guide-repair-action-preview")
+            .unwrap()
+            .action;
+        store.activate(
+            iptv_presentation::library::guide_repair_screen::Row::Mapping(channel_key("ch-1")),
+        );
+        let after_toggle = current_frame(0);
+        assert!(
+            after_toggle.version > before_toggle.version,
+            "in-place replace_explicit toggle must bump projection version"
+        );
+        dispatch(GuideRepairCommand {
+            surface: before_toggle.surface,
+            mount: before_toggle.mount,
+            version: before_toggle.version,
+            action: toggle_preview,
+        });
+        assert!(
+            state
+                .calls
+                .borrow()
+                .iter()
+                .all(|c| !c.starts_with("preview")),
+            "stale Preview captured before toggle_replacement must not reach port"
+        );
+
+        // 5. Fresh Preview with the current version succeeds.
+        let fresh_preview = after_toggle
+            .actions
+            .iter()
+            .find(|a| a.id == "guide-repair-action-preview")
+            .unwrap()
+            .action;
+        dispatch(GuideRepairCommand {
+            surface: after_toggle.surface,
+            mount: after_toggle.mount,
+            version: after_toggle.version,
+            action: fresh_preview,
+        });
+        assert!(
+            state
+                .calls
+                .borrow()
+                .iter()
+                .any(|c| c.starts_with("preview")),
+            "fresh Preview must invoke port: {:?}",
+            state.calls.borrow()
+        );
+        assert_eq!(touches.get(), 1);
+
+        owner.dispose();
+    }
 }
