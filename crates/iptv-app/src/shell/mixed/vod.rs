@@ -1,0 +1,535 @@
+//! NSH transport for the VOD detail header/info and ordinary detail buttons
+//! in the opt-in `mixed-screens` surface.
+//!
+//! One slot per supported surface, one mount lease per opening. Commands are
+//! resolved against their semantic action token within the mounted session
+//! and re-checked against the current store target before dispatch.
+
+use crate::kit::facts::TouchHook;
+use crate::screens::vod_view::model::{Model, Projection, VodFrame};
+use nsh_core::prelude::*;
+
+#[derive(JsObject)]
+pub struct VodCommand {
+    pub surface: u32,
+    pub mount: u32,
+    pub action: u32,
+}
+
+use super::session::{Panel, Sessions, Stamp};
+
+impl Panel for Model {
+    type Projection = Projection;
+    type Frame = VodFrame;
+    fn visible(self) -> bool {
+        Model::visible(self)
+    }
+    fn project(self) -> Self::Projection {
+        Model::project(self)
+    }
+    fn frame(p: &Self::Projection, stamp: Stamp) -> Self::Frame {
+        VodFrame {
+            surface: stamp.surface,
+            mount: stamp.mount,
+            version: stamp.version,
+            ..p.frame.clone()
+        }
+    }
+}
+
+pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) {
+    Sessions::bind(surface, model.with_touch(touch), None);
+}
+
+fn dispatch(command: VodCommand) -> bool {
+    let (mount, version) = Sessions::<Model>::frame(command.surface)
+        .with_untracked(|frame| (frame.mount, frame.version));
+    if mount == 0 || mount != command.mount || command.action == 0 {
+        return false;
+    }
+    Sessions::<Model>::send(
+        Stamp {
+            surface: command.surface,
+            mount,
+            version,
+        },
+        |p| p.resolve(command.action),
+    )
+}
+
+#[module]
+pub struct VodPilot;
+
+#[module]
+impl VodPilot {
+    pub fn frame(surface: u32, _cx: &mut ModuleCx) -> Memo<VodFrame> {
+        Sessions::<Model>::frame(surface)
+    }
+    pub fn send(command: VodCommand, _cx: &mut ModuleCx) {
+        dispatch(command);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iptv_presentation::vod::Control;
+    use nsh_core::element::Runtime;
+
+    use super::{Model, Sessions, VodCommand, VodFrame, bind, dispatch};
+    use crate::screens::vod_view::model::{VodHarness, sample_movie, sample_series};
+
+    fn current_frame(surface: usize) -> VodFrame {
+        Sessions::<Model>::frame(surface as u32).get()
+    }
+
+    #[test]
+    fn reactive_detail_updates_hide_sensitive_fields_and_clear_on_back_or_close() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let movie = sample_movie(
+            "m-1",
+            "Harbor Lights",
+            "A lighthouse keeper tracks a storm.",
+        );
+        let series = sample_series("s-1", "Northern Line", "Winter railway anthology.");
+        let series_key = series.key.clone();
+
+        let harness = VodHarness::open(vec![movie, series], Some(0));
+        let (touch, touches) = VodHarness::touch_hook();
+        harness.owner.run(|| bind(0, harness.model, touch));
+
+        let f1 = current_frame(0);
+        assert!(f1.visible);
+        assert_eq!(f1.surface, 0);
+        assert_eq!(f1.title, "Harbor Lights");
+        assert!(
+            f1.metadata.contains("8.4"),
+            "rating in metadata: {}",
+            f1.metadata
+        );
+        assert!(
+            f1.metadata.contains("2025"),
+            "year in metadata: {}",
+            f1.metadata
+        );
+        assert!(
+            f1.metadata.contains("115 min"),
+            "duration in metadata: {}",
+            f1.metadata
+        );
+        assert!(
+            f1.metadata.contains("Synthetic"),
+            "source in metadata: {}",
+            f1.metadata
+        );
+        assert_eq!(f1.plot, "A lighthouse keeper tracks a storm.");
+        assert!(!f1.is_series);
+        let action_ids: Vec<&str> = f1.actions.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(
+            action_ids,
+            vec!["vod-action-play", "vod-action-restart", "vod-action-block"]
+        );
+        assert!(
+            !f1.title.contains("secret.example.invalid")
+                && !f1.metadata.contains("secret.example.invalid")
+                && !f1.plot.contains("secret.example.invalid")
+                && !f1.metadata.contains("token="),
+            "provider URLs and tokens must never enter VodFrame"
+        );
+
+        // Selecting a different title updates the mounted frame with a higher version.
+        harness.select_card(series_key);
+        let f2 = current_frame(0);
+        assert!(f2.visible);
+        assert_eq!(f2.mount, f1.mount);
+        assert!(f2.version > f1.version);
+        assert_eq!(f2.title, "Northern Line");
+        assert!(
+            f2.metadata.contains("9.1"),
+            "series rating: {}",
+            f2.metadata
+        );
+        assert!(f2.metadata.contains("2023"), "series year: {}", f2.metadata);
+        assert_eq!(f2.plot, "Winter railway anthology.");
+        assert!(f2.is_series);
+        assert_eq!(touches.get(), 0);
+
+        // Leaving details hides the detail header projection without touching other surfaces.
+        harness.back();
+        let f3 = current_frame(0);
+        assert!(!f3.visible);
+        assert!(f3.title.is_empty());
+        assert!(f3.actions.is_empty());
+
+        // Out-of-range surface returns an empty invisible frame.
+        let out_of_range = current_frame(crate::playback::player::SURFACES + 1);
+        assert!(!out_of_range.visible);
+        assert!(out_of_range.title.is_empty());
+
+        harness.close();
+        harness.dispose();
+    }
+
+    #[test]
+    fn detail_actions_route_through_store_preserve_focus_and_reject_stale_item_commands() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let first = sample_movie("m-alpha", "Alpha Dawn", "First plot.");
+        let second = sample_movie("m-beta", "Beta Dusk", "Second plot.");
+        let first_key = first.key.clone();
+        let second_key = second.key.clone();
+
+        let harness = VodHarness::open_with_trailer(
+            vec![first, second],
+            Some(0),
+            Some("https://example.invalid/trailer".into()),
+        );
+        let (touch, touches) = VodHarness::touch_hook();
+        harness.owner.run(|| bind(0, harness.model, touch));
+
+        let f1 = current_frame(0);
+        let trailer_btn = f1
+            .actions
+            .iter()
+            .find(|a| a.id == "vod-action-trailer")
+            .expect("trailer offered when details provide trailer");
+        assert!(
+            f1.actions.iter().any(|a| a.id == "vod-action-restart"),
+            "restart offered"
+        );
+        let block_btn = f1
+            .actions
+            .iter()
+            .find(|a| a.id == "vod-action-block")
+            .expect("block offered");
+
+        let delayed = harness.model.project().resolve(block_btn.action).unwrap();
+
+        // Pressing Trailer updates control focus and opens trailer via Rust store.
+        assert!(dispatch(VodCommand {
+            surface: f1.surface,
+            mount: f1.mount,
+
+            action: trailer_btn.action,
+        }));
+        assert_eq!(touches.get(), 1);
+        assert_eq!(
+            harness.state.borrow().opened_trailers,
+            vec!["https://example.invalid/trailer"]
+        );
+        let f_after_trailer = current_frame(0);
+        assert!(
+            f_after_trailer
+                .actions
+                .iter()
+                .find(|a| a.id == "vod-action-trailer")
+                .is_some_and(|a| a.selected),
+            "Trailer action must preserve control focus state"
+        );
+
+        // Pressing Play from beginning dispatches play(true) on the current item.
+        let restart_after = f_after_trailer
+            .actions
+            .iter()
+            .find(|a| a.id == "vod-action-restart")
+            .unwrap()
+            .action;
+        assert!(dispatch(VodCommand {
+            surface: f_after_trailer.surface,
+            mount: f_after_trailer.mount,
+
+            action: restart_after,
+        }));
+        assert_eq!(
+            harness.state.borrow().plays,
+            vec![(first_key.clone(), true)]
+        );
+
+        // Capture current Block command, then switch to second item.
+        let f_before_switch = current_frame(0);
+        let stale_block = f_before_switch
+            .actions
+            .iter()
+            .find(|a| a.id == "vod-action-block")
+            .unwrap()
+            .action;
+        harness.select_card(second_key.clone());
+        let f_second = current_frame(0);
+        assert_eq!(f_second.title, "Beta Dusk");
+        assert!(f_second.version > f_before_switch.version);
+
+        // Stale command from previous item/version must be ignored.
+        assert!(!dispatch(VodCommand {
+            surface: f_before_switch.surface,
+            mount: f_before_switch.mount,
+
+            action: stale_block,
+        }));
+        assert!(!dispatch(VodCommand {
+            surface: f1.surface,
+            mount: f1.mount,
+
+            action: block_btn.action,
+        }));
+        assert_eq!(
+            harness.blocked_toggles.get(),
+            0,
+            "stale block command must not reach second item"
+        );
+
+        // The captured typed action also rechecks the live store target.
+        assert!(!delayed(harness.model));
+        assert_eq!(harness.blocked_toggles.get(), 0);
+
+        // Current Block command on second item succeeds.
+        let current_block = f_second
+            .actions
+            .iter()
+            .find(|a| a.id == "vod-action-block")
+            .unwrap()
+            .action;
+        assert!(dispatch(VodCommand {
+            surface: f_second.surface,
+            mount: f_second.mount,
+
+            action: current_block,
+        }));
+        assert_eq!(harness.blocked_toggles.get(), 1);
+
+        harness.dispose();
+    }
+
+    fn command(frame: &VodFrame, id: &str) -> VodCommand {
+        VodCommand {
+            surface: frame.surface,
+            mount: frame.mount,
+
+            action: frame.actions.iter().find(|a| a.id == id).unwrap().action,
+        }
+    }
+
+    #[test]
+    fn queued_episode_actions_reject_a_new_episode_with_identical_labels() {
+        use iptv_core::vod::{Details, Episode, Key, Kind};
+        use iptv_nav::Action;
+
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        for id in ["vod-action-play", "vod-action-restart", "vod-action-next"] {
+            let series = sample_series("series", "Generated series", "Generated plot");
+            let episodes: Vec<_> = (1..=3)
+                .map(|number| Episode {
+                    key: Key {
+                        source: 1,
+                        kind: Kind::Episode,
+                        id: format!("episode-{number}"),
+                    },
+                    season: 1,
+                    number,
+                    title: format!("Generated episode {number}"),
+                    plot: None,
+                    duration_secs: None,
+                    progress: Default::default(),
+                })
+                .collect();
+            let first = episodes[0].key.clone();
+            let second = episodes[1].key.clone();
+            let third = episodes[2].key.clone();
+            let harness = VodHarness::open(vec![series.clone()], None);
+            harness.store.return_from_player(
+                Details {
+                    item: series,
+                    incarnation: "synthetic".into(),
+                    backdrop: None,
+                    trailer: None,
+                    episodes,
+                    resume_episode: None,
+                },
+                &first,
+                false,
+            );
+            harness.store.set_control(Control::Episodes);
+            let (touch, touches) = VodHarness::touch_hook();
+            harness.owner.run(|| bind(0, harness.model, touch));
+            let before = current_frame(0);
+            assert_eq!(harness.store.details().selected_episode, Some(first));
+            harness.store.key(Action::MoveRight);
+            assert_eq!(
+                harness.store.details().selected_episode,
+                Some(second.clone())
+            );
+            let after = current_frame(0);
+            assert_eq!(
+                before.actions.iter().map(|a| &a.title).collect::<Vec<_>>(),
+                after.actions.iter().map(|a| &a.title).collect::<Vec<_>>()
+            );
+            assert!(!dispatch(command(&before, id)), "stale {id}");
+            assert!(harness.state.borrow().plays.is_empty());
+            assert_eq!(touches.get(), 0);
+            assert!(dispatch(command(&after, id)));
+            let expected = if id == "vod-action-next" {
+                third
+            } else {
+                second
+            };
+            assert_eq!(
+                harness.state.borrow().plays,
+                [(expected, id == "vod-action-restart")]
+            );
+            harness.dispose();
+        }
+    }
+
+    #[test]
+    fn queued_block_rejects_unobserved_polarity_change() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let harness = VodHarness::open(vec![sample_movie("m", "Generated movie", "Plot")], Some(0));
+        let (touch, touches) = VodHarness::touch_hook();
+        harness.owner.run(|| bind(0, harness.model, touch));
+        let before = current_frame(0);
+        assert!(before.actions.iter().any(|a| a.title == "Block content"));
+        harness.state.borrow_mut().explicitly_blocked = true;
+        assert!(!dispatch(command(&before, "vod-action-block")));
+        assert_eq!(harness.blocked_toggles.get(), 0);
+        assert_eq!(touches.get(), 0);
+        harness.store.set_control(Control::Block);
+        let after = current_frame(0);
+        assert!(after.actions.iter().any(|a| a.title == "Unblock content"));
+        assert!(dispatch(command(&after, "vod-action-block")));
+        assert_eq!(harness.blocked_toggles.get(), 1);
+        harness.dispose();
+    }
+
+    #[test]
+    fn queued_play_survives_focus_only_repaint() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let movie = sample_movie("movie", "Generated movie", "Plot");
+        let key = movie.key.clone();
+        let harness = VodHarness::open(vec![movie], Some(0));
+        let (touch, touches) = VodHarness::touch_hook();
+        harness.owner.run(|| bind(0, harness.model, touch));
+        let before = current_frame(0);
+        harness.store.set_control(Control::Restart);
+        let after = current_frame(0);
+        assert!(after.version > before.version);
+        assert!(dispatch(command(&before, "vod-action-play")));
+        assert_eq!(harness.state.borrow().plays, [(key, false)]);
+        assert_eq!(touches.get(), 1);
+        harness.dispose();
+    }
+
+    #[test]
+    fn queued_play_survives_same_target_metadata_publication() {
+        use iptv_core::vod::Details;
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let movie = sample_movie("movie", "Generated movie", "");
+        let key = movie.key.clone();
+        let harness = VodHarness::open(vec![movie.clone()], Some(0));
+        let (touch, touches) = VodHarness::touch_hook();
+        harness.owner.run(|| bind(0, harness.model, touch));
+        let before = current_frame(0);
+        assert!(before.plot.is_empty());
+        let mut refreshed = movie;
+        refreshed.plot = Some("Generated later plot".into());
+        // Publish new detail facts for the same item and incarnation through
+        // the store's actual details-return path, without replacing the mount.
+        harness.store.return_from_player(
+            Details {
+                item: refreshed,
+                incarnation: "synthetic".into(),
+                backdrop: None,
+                trailer: None,
+                episodes: Vec::new(),
+                resume_episode: None,
+            },
+            &key,
+            false,
+        );
+        let after = current_frame(0);
+        assert_eq!(after.plot, "Generated later plot");
+        assert!(after.version > before.version);
+        assert!(dispatch(command(&before, "vod-action-play")));
+        assert_eq!(harness.state.borrow().plays, [(key, false)]);
+        assert_eq!(touches.get(), 1);
+        harness.dispose();
+    }
+
+    #[test]
+    fn modal_cover_retires_queued_vod_commands() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let harness = VodHarness::open(vec![sample_movie("m", "Generated movie", "Plot")], Some(0));
+        let (touch, touches) = VodHarness::touch_hook();
+        harness.owner.run(|| bind(0, harness.model, touch));
+        let before = current_frame(0);
+        harness.covered.set(true);
+        assert!(!dispatch(command(&before, "vod-action-block")));
+        assert_eq!(harness.blocked_toggles.get(), 0);
+        assert_eq!(touches.get(), 0);
+        harness.covered.set(false);
+        let after = current_frame(0);
+        assert!(!dispatch(command(&before, "vod-action-block")));
+        assert_eq!(harness.blocked_toggles.get(), 0);
+        assert!(dispatch(command(&after, "vod-action-block")));
+        assert_eq!(harness.blocked_toggles.get(), 1);
+        harness.dispose();
+    }
+
+    #[test]
+    fn old_mount_cleanup_and_callbacks_cannot_affect_replacement_detail_projection() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let first = VodHarness::open(
+            vec![sample_movie("m-old", "Old Feature", "Old plot")],
+            Some(0),
+        );
+        let (touch_old, touches_old) = VodHarness::touch_hook();
+        first.owner.run(|| bind(0, first.model, touch_old));
+        let old_frame = current_frame(0);
+        let old_block = old_frame
+            .actions
+            .iter()
+            .find(|a| a.id == "vod-action-block")
+            .unwrap()
+            .action;
+        assert!(old_frame.visible);
+        assert_eq!(old_frame.title, "Old Feature");
+
+        // Mount replacement on the same surface before disposing the old owner.
+        let replacement = VodHarness::open(
+            vec![sample_movie("m-new", "New Feature", "New plot")],
+            Some(0),
+        );
+        let (touch_new, touches_new) = VodHarness::touch_hook();
+        replacement
+            .owner
+            .run(|| bind(0, replacement.model, touch_new));
+        first.dispose();
+
+        let new_frame = current_frame(0);
+        assert!(new_frame.visible);
+        assert_ne!(new_frame.mount, old_frame.mount);
+        assert_eq!(new_frame.title, "New Feature");
+        assert_eq!(new_frame.plot, "New plot");
+
+        // Old mount callback must not affect replacement.
+        assert!(!dispatch(VodCommand {
+            surface: old_frame.surface,
+            mount: old_frame.mount,
+
+            action: old_block,
+        }));
+        assert_eq!(touches_old.get(), 0);
+        assert_eq!(touches_new.get(), 0);
+        assert_eq!(replacement.blocked_toggles.get(), 0);
+
+        replacement.dispose();
+        assert!(!current_frame(0).visible);
+    }
+}

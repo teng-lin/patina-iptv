@@ -398,6 +398,14 @@ fn guide_data_mutations_wait_for_pin_and_cancel_keeps_the_store() {
     step(app.open_guide_groups());
     step(app.press_key("right"));
     personalization::menu(&mut app, "Protect channel with PIN");
+    if cfg!(feature = "mixed-screens")
+        && std::env::var_os("PATINA_LAB_SLOTS").is_some()
+        && std::env::var_os("PATINA_MIXED_BUNDLE").is_some()
+    {
+        step(app.wait_for("id:tsx-parental-chrome"));
+        step(app.wait_for("id:tsx-parental-heading"));
+        step(app.wait_for("id:native-parental-body-host"));
+    }
     wait(&mut app, "Choose a new PIN");
     digits(&mut app, "2468");
     continue_entry(&mut app);

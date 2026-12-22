@@ -318,7 +318,48 @@ fn tools(store: VodStore, touch: TouchHook, size: Scale) -> View {
     )
 }
 
-pub(super) fn hero(store: VodStore, touch: TouchHook, size: Scale) -> View {
+pub(super) fn hero_summary(store: VodStore) -> String {
+    let hero = store.hero();
+    let mut line = hero.card.as_ref().map(summary).unwrap_or_default();
+    if let Some(count) = hero.seasons_count.filter(|count| *count > 0) {
+        let label = if count == 1 {
+            tr("1 season").to_owned()
+        } else {
+            trf("{count} seasons", &[("count", count.into())])
+        };
+        if !line.is_empty() {
+            line.push_str(" · ");
+        }
+        line.push_str(&label);
+    }
+    line
+}
+
+pub(super) fn hero_info(store: VodStore, size: Scale) -> View {
+    view()
+        .gap(move || size.px(12.0))
+        .test_id("vod-detail-info-native")
+        .child(
+            ui_kit::library_title(size, move || {
+                store.hero().card.map(|c| c.name).unwrap_or_default()
+            })
+            .pr(move || size.px(130.0)),
+        )
+        .child(ui_kit::body(size, move || hero_summary(store)))
+        .child(
+            ui_kit::body(size, move || {
+                store.hero().card.and_then(|c| c.plot).unwrap_or_default()
+            })
+            .number_of_lines(4),
+        )
+}
+
+pub(super) fn hero_with_info(
+    store: VodStore,
+    touch: TouchHook,
+    size: Scale,
+    info: impl Fn(Scale) -> AnyElement + Copy + 'static,
+) -> View {
     view()
         .h(move || {
             size.px(if store.chrome().one_pane {
@@ -359,30 +400,13 @@ pub(super) fn hero(store: VodStore, touch: TouchHook, size: Scale) -> View {
                     .child(tools(store, touch, size))
             },
         ))
-        .child(
-            ui_kit::library_title(size, move || {
-                store.hero().card.map(|c| c.name).unwrap_or_default()
-            })
-            .pr(move || size.px(130.0)),
-        )
-        .child(ui_kit::body(size, move || {
-            let mut line = store.hero().card.map(|c| summary(&c)).unwrap_or_default();
-            if let Some(count) = store.hero().seasons_count.filter(|count| *count > 0) {
-                let label = if count == 1 {
-                    tr("1 season").to_owned()
-                } else {
-                    trf("{count} seasons", &[("count", count.into())])
-                };
-                line.push_str(&format!(" · {label}"));
-            }
-            line
-        }))
-        .child(
-            ui_kit::body(size, move || {
-                store.hero().card.and_then(|c| c.plot).unwrap_or_default()
-            })
-            .number_of_lines(4),
-        )
+        .child(info(size))
+}
+
+pub(super) fn hero(store: VodStore, touch: TouchHook, size: Scale) -> View {
+    hero_with_info(store, touch, size, move |size| {
+        hero_info(store, size).into_element()
+    })
 }
 
 fn poster(

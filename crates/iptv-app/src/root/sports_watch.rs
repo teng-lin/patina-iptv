@@ -135,6 +135,7 @@ const ANSWERS: [Answer; 3] = [Answer::Later, Answer::Yes, Answer::No];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Asking {
+    serial: u64,
     /// The playlist channel the card asks about.
     channel: Identity,
     focus: Answer,
@@ -145,6 +146,7 @@ struct Asking {
 /// What the "Is this…?" card shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Question {
+    pub serial: u64,
     pub league: Option<iptv_core::sports::LeagueKey>,
     pub title: String,
     pub channel: String,
@@ -212,6 +214,7 @@ struct Watch {
     /// The playlist channel last seen playing on the main player.
     last: Stored<Option<Identity>>,
     asking: Signal<Option<Asking>>,
+    asking_serial: Stored<u64>,
     /// Moves as this window confirms or takes back an answer.
     answers: Signal<u64>,
     /// A change of game or playlist channel in full screen is announced.
@@ -311,6 +314,7 @@ pub(crate) fn provide(ui: Owner, runtime: std::rc::Rc<Runtime>) {
         replay: signal(None),
         last: stored(None),
         asking: signal(None),
+        asking_serial: stored(0),
         answers: signal(0),
         shown: stored(None),
         access_tick: signal(0),
@@ -553,7 +557,9 @@ fn commit(ui: Owner, watch: Watch, id: TuneId, selection: Selection) {
     }
     if allow_question {
         if ask {
+            let serial = next_asking_serial(watch);
             watch.asking.set(Some(Asking {
+                serial,
                 channel,
                 focus: Answer::Later,
                 overlap,
@@ -1751,6 +1757,7 @@ pub(crate) fn question(ui: Owner) -> Option<Question> {
         score_privacy(ui),
     );
     Some(Question {
+        serial: asking.serial,
         league: crate::root::sports::store(ui)
             .and_then(|store| store.event(&game.event))
             .map(|event| event.league),
@@ -1965,7 +1972,9 @@ pub(crate) fn verification_shortcut(ui: Owner) -> bool {
         }
         iptv_presentation::panels::Shown::Banner => {
             crate::root::panels::command(ui, crate::stores::panels::PanelCommand::Hide);
+            let serial = next_asking_serial(watch);
             watch.asking.set(Some(Asking {
+                serial,
                 channel: game.option.channel.clone(),
                 overlap: crate::root::sports::choice_for(ui, &game.option)
                     .is_some_and(|choice| choice.listing_overlaps()),
@@ -1985,6 +1994,13 @@ pub(crate) fn stop_rejected_candidate(ui: Owner, event: &EventKey) {
     }) {
         crate::playback::player::stop_surface(ui, 0);
     }
+}
+
+fn next_asking_serial(watch: Watch) -> u64 {
+    watch.asking_serial.with(|serial| {
+        *serial = serial.checked_add(1).expect("game-check serial exhausted");
+        *serial
+    })
 }
 
 /// Hides the card; the badge stays and the card does not come back

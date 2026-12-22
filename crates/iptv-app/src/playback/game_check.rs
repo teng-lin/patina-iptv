@@ -8,7 +8,11 @@ use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::i18n::{tr, trf};
 use crate::kit::scale::{Scale, tv_hint_size};
 use crate::kit::ui_kit;
-use crate::root::sports_watch::{Answer, Question, answer, answer_button, details_event, question};
+#[cfg(feature = "mixed-screens")]
+pub(crate) use crate::root::sports_watch::Answer;
+#[cfg(not(feature = "mixed-screens"))]
+use crate::root::sports_watch::Answer;
+use crate::root::sports_watch::{Question, answer, answer_button, details_event, question};
 use crate::theme::LIST_TEXT;
 
 const MARGIN: f32 = 24.0;
@@ -24,6 +28,85 @@ fn available_width(scale: f32) -> f32 {
     let safe = safe_area();
     (crate::kit::viewport::size().width.0 - safe.left.0 - safe.right.0 - 2.0 * MARGIN * scale)
         .max(0.0)
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Snapshot {
+    pub(crate) serial: u64,
+    pub(crate) stacked: bool,
+    pub(crate) caption: String,
+    pub(crate) question: String,
+    pub(crate) explanation: String,
+    pub(crate) listing: String,
+    pub(crate) save_note: String,
+    pub(crate) later_label: String,
+    pub(crate) yes_label: String,
+    pub(crate) no_label: String,
+    pub(crate) focus: Answer,
+    pub(crate) width: f32,
+    pub(crate) max_width: f32,
+    pub(crate) margin_right: f32,
+    pub(crate) margin_bottom: f32,
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy)]
+pub(crate) struct Model {
+    ui: Owner,
+    touch: TouchHook,
+    size: Scale,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl Model {
+    pub(crate) fn new(ui: Owner, touch: TouchHook, size: Scale) -> Self {
+        Self { ui, touch, size }
+    }
+
+    pub(crate) fn visible(self) -> bool {
+        question(self.ui).is_some()
+    }
+
+    pub(crate) fn serial(self) -> Option<u64> {
+        question(self.ui).map(|q| q.serial)
+    }
+
+    pub(crate) fn snapshot(self) -> Option<Snapshot> {
+        let q = question(self.ui)?;
+        let noun = details_event(self.ui)
+            .and_then(|event| crate::root::sports::store(self.ui)?.event(&event))
+            .map(|event| GameNoun::for_league(&event.league.0))
+            .unwrap_or_default();
+        let scale = self.size.get();
+        let safe = safe_area();
+        Some(Snapshot {
+            serial: q.serial,
+            stacked: stacked(scale),
+            caption: format!("{} · {}", q.channel, tr("Not verified")),
+            question: trf("Is this {game}?", &[("game", q.title.as_str().into())]),
+            explanation: question_reason(&q, noun),
+            listing: q.listing.clone().unwrap_or_default(),
+            save_note: save_answer(noun, crate::kit::scale::tv()).to_owned(),
+            later_label: q.button(Answer::Later),
+            yes_label: q.button(Answer::Yes),
+            no_label: q.button(Answer::No),
+            focus: q.focus,
+            width: self.size.text_scaled(CARD_WIDTH),
+            max_width: available_width(scale),
+            margin_right: safe.right.0 + self.size.of(MARGIN),
+            margin_bottom: safe.bottom.0 + self.size.of(MARGIN),
+        })
+    }
+
+    pub(crate) fn answer(self, serial: u64, choice: Answer) -> bool {
+        if !untracked(|| question(self.ui).is_some_and(|q| q.serial == serial)) {
+            return false;
+        }
+        self.touch.notify();
+        answer(self.ui, choice);
+        true
+    }
 }
 
 pub(crate) fn layer(ui: Owner, kit: Kit, touch: TouchHook) -> impl IntoElement {
@@ -48,6 +131,33 @@ pub(crate) fn layer(ui: Owner, kit: Kit, touch: TouchHook) -> impl IntoElement {
             move || question.with(Option::is_some),
             move || card(ui, question, noun, kit, touch, size),
         ))
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn mixed_layer(
+    slot: Option<Prop<Option<Slot>>>,
+    bind: impl Fn(Model) + Copy + 'static,
+    ui: Owner,
+    kit: Kit,
+    touch: TouchHook,
+) -> impl IntoElement {
+    if let Some(slot) = slot {
+        let size = Scale::new();
+        return when(
+            move || slot.get().is_some(),
+            move || {
+                bind(Model::new(ui, touch, size));
+                slot.place(|s| {
+                    s.absolute()
+                        .inset_0()
+                        .pointer_events(PointerEvents::BoxNone)
+                })
+            },
+        )
+        .otherwise(move || layer(ui, kit, touch))
+        .into_element();
+    }
+    layer(ui, kit, touch).into_element()
 }
 
 fn card(
@@ -213,6 +323,7 @@ mod tests {
     #[test]
     fn the_question_uses_match_copy_and_preserves_the_generic_copy() {
         let question = Question {
+            serial: 1,
             league: None,
             title: "Generated Bayview – Red Valley".into(),
             channel: "Local B".into(),

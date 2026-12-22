@@ -15,6 +15,9 @@ use crate::kit::i18n::{tr, trf};
 
 mod chrome;
 mod menu;
+#[cfg(feature = "mixed-screens")]
+pub(crate) use menu::mixed as mixed_menu;
+pub(crate) use menu::rows as menu_rows;
 
 use iptv_presentation::heard::Player;
 use iptv_presentation::multiview::{Dialog, WARNING_CHOICES, WarningChoice};
@@ -23,6 +26,7 @@ use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{OSD_DETAIL, OSD_TEXT, OSD_TITLE};
+use crate::kit::scale::Scale;
 use crate::kit::ui_kit::icons::{self, Icon};
 use crate::stores::multiview::{MultiviewStore, State, SurfaceStatusFact};
 use crate::theme::{FOCUS_ALPHA, RADIUS, RADIUS_LARGE, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
@@ -98,7 +102,12 @@ fn dialog_is(store: MultiviewStore, f: impl Fn(&Dialog) -> bool) -> bool {
     with_state(store, |m| m.dialog().is_some_and(&f)).unwrap_or(false)
 }
 
-pub fn layer(store: MultiviewStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
+pub fn layer(
+    store: MultiviewStore,
+    kit: Kit,
+    touch: TouchHook,
+    menu_rows: impl Fn(Scale) -> Vec<AnyElement> + Clone + 'static,
+) -> impl IntoElement {
     let open = move || store.is_open();
     // Tile handlers capture a slot. Retire the overlay and its pending gestures
     // if the tile moves, its slot is reused, or its channel changes in place.
@@ -138,7 +147,10 @@ pub fn layer(store: MultiviewStore, kit: Kit, touch: TouchHook) -> impl IntoElem
                 .child(chrome::hint(store, kit))
                 .child(when(
                     move || dialog_is(store, |d| matches!(d, Dialog::Options { .. })),
-                    move || menu::panel(store, kit),
+                    {
+                        let rows = menu_rows.clone();
+                        move || menu::panel(kit, &rows)
+                    },
                 ))
                 .child(when(
                     move || dialog_is(store, |d| matches!(d, Dialog::Warning { .. })),

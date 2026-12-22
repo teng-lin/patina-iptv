@@ -986,6 +986,7 @@ mod tests {
                 store,
                 kit,
                 TouchHook::new(|| {}),
+                move |scale| crate::playback::multiview_view::menu_rows(store, kit, scale),
             ))
             .children(
                 ["earlier", "held", "replace"]

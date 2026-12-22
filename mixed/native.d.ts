@@ -52,6 +52,20 @@ export interface BackupRow {
   action: number;
 }
 
+export interface CastPairingFrame {
+  mount: number;
+  revision: number;
+  open: boolean;
+  title: string;
+  body: string;
+  cancelLabel: string;
+  submitLabel: string;
+  scale: number;
+  titleTextSize: number;
+  bodyTextSize: number;
+  buttonTextSize: number;
+}
+
 export interface Command {
   surface: number;
   mount: number;
@@ -133,6 +147,32 @@ export interface Frame {
   message: string;
   range: string;
   save: string;
+}
+
+export interface GameCheckCommand {
+  mount: number;
+  revision: number;
+  answer: string;
+}
+
+export interface GameCheckFrame {
+  mount: number;
+  revision: number;
+  visible: boolean;
+  stacked: boolean;
+  caption: string;
+  question: string;
+  explanation: string;
+  listing: string;
+  saveNote: string;
+  laterLabel: string;
+  yesLabel: string;
+  noLabel: string;
+  focus: string;
+  width: number;
+  maxWidth: number;
+  marginRight: number;
+  marginBottom: number;
 }
 
 export interface GuideInspectCommand {
@@ -262,6 +302,64 @@ export interface Item {
   delete: number;
 }
 
+export interface MessageStyle {
+  scale: number;
+  bodySize: number;
+  fontFamily: string;
+  textColor: string;
+  radius: number;
+}
+
+export interface MultiviewCommand {
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface MultiviewMenuFrame {
+  mount: number;
+  version: number;
+  labels: (string)[];
+  focused: number;
+  rowHeight: number;
+  rowGap: number;
+  rowInset: number;
+  radius: number;
+  textSize: number;
+}
+
+export interface NotificationButton {
+  label: string;
+  focusable: boolean;
+  selected: boolean;
+  background: string;
+  foreground: string;
+  hover: string;
+}
+
+export interface NotificationFrame {
+  surface: number;
+  mount: number;
+  revision: number;
+  text: string;
+  button?: NotificationButton | null;
+  style: MessageStyle;
+  targetSize: number;
+}
+
+export interface ParentalChromeFrame {
+  mount: number;
+  revision: number;
+  open: boolean;
+  heading: string;
+  cancelLabel: string;
+  cancelFocused: boolean;
+  cancelDisabled: boolean;
+  scale: number;
+  headingTextSize: number;
+  buttonTextSize: number;
+}
+
 export interface PickerAction {
   action: number;
   title: string;
@@ -291,6 +389,96 @@ export interface PickerChromeFrame {
   hint: string;
   currentLabel: string;
   actions: (PickerAction)[];
+}
+
+export interface PictureModeFrame {
+  mount: number;
+  revision: number;
+  trialId: string;
+  title: string;
+  detail: string;
+  revert: string;
+  keep: string;
+  focus: number;
+  showFocus: boolean;
+  style: MessageStyle;
+  titleSize: number;
+  buttonSize: number;
+  targetSize: number;
+  panel: string;
+  detailColor: string;
+  restingColor: string;
+  focusColor: string;
+  focusText: string;
+}
+
+export interface PlayBarFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  open: boolean;
+  buttonSize: number;
+  buttonGap: number;
+  groupGap: number;
+  textSize: number;
+  leadingWidth: number;
+  trailingWidth: number;
+  groups: (PlayBarGroup)[];
+}
+
+export interface PlayBarGroup {
+  items: (PlayBarItem)[];
+}
+
+export interface PlayBarItem {
+  id: string;
+  title: string;
+  action: number;
+  width: number;
+  iconMarkup: string;
+  textLabel?: string | null;
+  opacity: number;
+  borderColor: string;
+  background: string;
+  selected: boolean;
+  disabled: boolean;
+  busy: boolean;
+  pressed?: boolean | null;
+  expanded?: boolean | null;
+  hasPopup: boolean;
+  description?: string | null;
+  volume: boolean;
+}
+
+export interface PlayBarSelection {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface PlayerPanelAction {
+  action: number;
+  label: string;
+  description?: string | null;
+  focused: boolean;
+  disabled: boolean;
+}
+
+export interface PlayerPanelCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface PlayerPanelFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  actions: (PlayerPanelAction)[];
+  focusBorder: string;
+  focusFill: string;
 }
 
 export interface PlaylistsActionItem {
@@ -490,13 +678,94 @@ export interface SportsItem {
   detailsAction: number;
 }
 
-export interface UpdatesNotesFrame {
+export interface UpdatesButton {
+  action: number;
+  actionVersion: number;
+  label: string;
+  enabled: boolean;
+  focused: boolean;
+}
+
+export interface UpdatesCommand {
+  surface: number;
   mount: number;
-  revision: number;
+  actionVersion: number;
+  action: number;
+}
+
+export interface UpdatesFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  title: string;
+  status: string;
+  details: string;
+  notesTitle: string;
   notes: string;
-  fontSize: number;
+  buttons: (UpdatesButton)[];
+  layout: UpdatesLayout;
+  promptOpen: boolean;
+  covered: boolean;
+  panelBg: string;
   fontFamily: string;
-  color: string;
+  textColor: string;
+  secondaryColor: string;
+  buttonBg: string;
+  focusedBg: string;
+  focusedText: string;
+  buttonRadius: number;
+}
+
+export interface UpdatesLayout {
+  width: number;
+  height: number;
+  padding: number;
+  paddingY: number;
+  gap: number;
+  radius: number;
+  headingMargin: number;
+  titleSize: number;
+  statusSize: number;
+  bodySize: number;
+  headingSize: number;
+  buttonSize: number;
+  buttonHeight: number;
+  buttonPadding: number;
+  buttonGap: number;
+}
+
+export interface VodActionItem {
+  id: string;
+  title: string;
+  selected: boolean;
+  highlighted: boolean;
+  action: number;
+}
+
+export interface VodCommand {
+  surface: number;
+  mount: number;
+  action: number;
+}
+
+export interface VodFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  visible: boolean;
+  title: string;
+  metadata: string;
+  plot: string;
+  titleSize: number;
+  bodySize: number;
+  gap: number;
+  titlePaddingRight: number;
+  buttonHeight: number;
+  buttonPaddingX: number;
+  buttonRadius: number;
+  buttonTextSize: number;
+  isSeries: boolean;
+  actions: (VodActionItem)[];
 }
 
 export interface WizardAction {
@@ -557,6 +826,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerGuideSourcesModal2?: JSX.Element;
   peerGuideSources3?: JSX.Element;
   peerGuideSourcesModal3?: JSX.Element;
+  multiviewMenu?: JSX.Element;
   recordings?: JSX.Element;
   peerRecordings?: JSX.Element;
   peerRecordings2?: JSX.Element;
@@ -577,6 +847,10 @@ export interface MixedRootProps extends ComponentHostProps {
   channelPickerPeer2Actions?: JSX.Element;
   channelPickerPeer3Title?: JSX.Element;
   channelPickerPeer3Actions?: JSX.Element;
+  playBar?: JSX.Element;
+  peerPlayBar?: JSX.Element;
+  peerPlayBar2?: JSX.Element;
+  peerPlayBar3?: JSX.Element;
   settings?: JSX.Element;
   peerSettings?: JSX.Element;
   peerSettings2?: JSX.Element;
@@ -587,14 +861,36 @@ export interface MixedRootProps extends ComponentHostProps {
   renderSearchHint?: (value: SearchHeaderFrame) => JSX.Element;
   renderSearchHistory?: (value: SearchHeaderFrame) => JSX.Element;
   renderSearchResults?: (value: SearchHeaderFrame) => JSX.Element;
-  updatesNotes?: JSX.Element;
+  updates?: JSX.Element;
+  peerUpdates?: JSX.Element;
+  peerUpdates2?: JSX.Element;
+  peerUpdates3?: JSX.Element;
+  vodDetail?: JSX.Element;
   guideRepair?: JSX.Element;
   playlists?: JSX.Element;
   remoteEditor?: JSX.Element;
   wizard?: JSX.Element;
+  castPairing?: JSX.Element;
+  parental?: JSX.Element;
+  playerPanel?: JSX.Element;
+  peerPlayerPanel?: JSX.Element;
+  peerPlayerPanel2?: JSX.Element;
+  peerPlayerPanel3?: JSX.Element;
+  gameCheck?: JSX.Element;
+  toast?: JSX.Element;
+  peerToast?: JSX.Element;
+  peerToast2?: JSX.Element;
+  peerToast3?: JSX.Element;
+  rateMatchWarning?: JSX.Element;
+  pictureModeTrial?: JSX.Element;
 }
 
 export declare const MixedRoot: ((props: MixedRootProps) => JSX.Element);
+
+export interface NativeCastPinInputProps extends ComponentHostProps {
+}
+
+export declare const NativeCastPinInput: ((props: NativeCastPinInputProps) => JSX.Element);
 
 export interface NativeChannelListProps extends ComponentHostProps {
 }
@@ -606,6 +902,25 @@ export interface NativeGuideGridProps extends ComponentHostProps {
 
 export declare const NativeGuideGrid: ((props: NativeGuideGridProps) => JSX.Element);
 
+export interface NativeParentalBodyProps extends ComponentHostProps {
+}
+
+export declare const NativeParentalBody: ((props: NativeParentalBodyProps) => JSX.Element);
+
+export interface NativePlayBarVolumeProps extends ComponentHostProps {
+  surface: number;
+}
+
+export declare const NativePlayBarVolume: ((props: NativePlayBarVolumeProps) => JSX.Element);
+
+export interface NativeUpdatesScrollProps extends ComponentHostProps {
+  surface: number;
+  mount: number;
+  notes?: JSX.Element;
+}
+
+export declare const NativeUpdatesScroll: ((props: NativeUpdatesScrollProps) => JSX.Element);
+
 export interface BackupPilotModule {
   frame(surface: number): Promise<Accessor<BackupFrame>>;
   send(command: BackupCommand): void;
@@ -613,12 +928,27 @@ export interface BackupPilotModule {
 
 export declare const BackupPilot: BackupPilotModule;
 
+export interface CastPairingPilotModule {
+  frame(): Promise<Accessor<CastPairingFrame>>;
+  cancel(mount: number, revision: number): void;
+  submit(mount: number, revision: number): void;
+}
+
+export declare const CastPairingPilot: CastPairingPilotModule;
+
 export interface CustomGroupsPilotModule {
   frame(): Promise<Accessor<CustomGroupsFrame>>;
   send(command: CustomGroupsCommand): void;
 }
 
 export declare const CustomGroupsPilot: CustomGroupsPilotModule;
+
+export interface GameCheckPilotModule {
+  frame(): Promise<Accessor<GameCheckFrame>>;
+  send(command: GameCheckCommand): void;
+}
+
+export declare const GameCheckPilot: GameCheckPilotModule;
 
 export interface GuideInspectPilotModule {
   send(command: GuideInspectCommand): void;
@@ -640,6 +970,31 @@ export interface GuideSourcesPilotModule {
 
 export declare const GuideSourcesPilot: GuideSourcesPilotModule;
 
+export interface MultiviewPilotModule {
+  frame(): Promise<Accessor<MultiviewMenuFrame>>;
+  send(command: MultiviewCommand): Promise<boolean>;
+}
+
+export declare const MultiviewPilot: MultiviewPilotModule;
+
+export interface NotificationsPilotModule {
+  toast(surface: number): Promise<Accessor<NotificationFrame>>;
+  warning(): Promise<Accessor<NotificationFrame>>;
+  trial(): Promise<Accessor<PictureModeFrame>>;
+  activateToast(surface: number, mount: number, revision: number): void;
+  revertPictureMode(mount: number, revision: number): void;
+  keepPictureMode(mount: number, revision: number): void;
+}
+
+export declare const NotificationsPilot: NotificationsPilotModule;
+
+export interface ParentalPilotModule {
+  frame(): Promise<Accessor<ParentalChromeFrame>>;
+  cancel(mount: number, revision: number): void;
+}
+
+export declare const ParentalPilot: ParentalPilotModule;
+
 export interface PickerChromeModule {
   guideFrame(surface: number): Promise<Accessor<PickerChromeFrame>>;
   channelFrame(surface: number): Promise<Accessor<PickerChromeFrame>>;
@@ -648,6 +1003,20 @@ export interface PickerChromeModule {
 }
 
 export declare const PickerChrome: PickerChromeModule;
+
+export interface PlayBarPilotModule {
+  frame(surface: number): Promise<Accessor<PlayBarFrame>>;
+  send(selection: PlayBarSelection): Promise<boolean>;
+}
+
+export declare const PlayBarPilot: PlayBarPilotModule;
+
+export interface PlayerPanelsPilotModule {
+  frame(surface: number): Promise<Accessor<PlayerPanelFrame>>;
+  send(command: PlayerPanelCommand): Promise<boolean>;
+}
+
+export declare const PlayerPanelsPilot: PlayerPanelsPilotModule;
 
 export interface PlaylistsPilotModule {
   frame(surface: number): Promise<Accessor<PlaylistsFrame>>;
@@ -692,10 +1061,18 @@ export interface SportsPilotModule {
 export declare const SportsPilot: SportsPilotModule;
 
 export interface UpdatesPilotModule {
-  frame(): Promise<Accessor<UpdatesNotesFrame>>;
+  frame(surface: number): Promise<Accessor<UpdatesFrame>>;
+  send(command: UpdatesCommand): void;
 }
 
 export declare const UpdatesPilot: UpdatesPilotModule;
+
+export interface VodPilotModule {
+  frame(surface: number): Promise<Accessor<VodFrame>>;
+  send(command: VodCommand): void;
+}
+
+export declare const VodPilot: VodPilotModule;
 
 export interface WizardPilotModule {
   frame(surface: number): Promise<Accessor<WizardFrame>>;

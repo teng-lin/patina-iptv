@@ -55,6 +55,29 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
             LivePlayBarPort::new(epoch),
             PlayBarHooks {
                 shows: Rc::new(move || shows(owner)),
+                #[cfg(feature = "mixed-screens")]
+                action_target: Rc::new(move || {
+                    let player = crate::root::player::try_player(owner)?;
+                    let surface = crate::root::player::surface(owner)?;
+                    let stream = player.stream(surface);
+                    Some(crate::stores::play_bar::ActionTarget {
+                        token: stream.token.get(),
+                        channel: stream.channel_target.get(),
+                        vod: (surface == 0)
+                            .then(|| {
+                                player
+                                    .vod
+                                    .with(|v| v.as_ref().map(|(playing, _)| playing.key.clone()))
+                            })
+                            .flatten(),
+                        recording: (surface == 0)
+                            .then(|| player.recorded.with(|v| v.as_ref().map(|(job, _)| job.id)))
+                            .flatten(),
+                        program: crate::root::player::playing(owner)
+                            .and_then(|_| coord.program())
+                            .map(|(channel, p)| (channel, p.start, p.end)),
+                    })
+                }),
                 back_controls: Rc::new(move || crate::root::chrome::back_controls(owner)),
                 keys_shown: Rc::new(move || crate::root::chrome::keys_shown(owner)),
                 layer_accessibility_hidden: Rc::new(move || {
