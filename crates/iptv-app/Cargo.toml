@@ -68,7 +68,6 @@ getrandom = "0.4"
 
 # The browser host (host/web): iptv-web's adapters.
 [target.'cfg(target_family = "wasm")'.dependencies]
-# The adapters only, without the Live TV bridge.
 iptv-web = { path = "../iptv-web" }
 # The browser store's memory files and their persistence (host/web/store.rs).
 iptv-store-sqlite.workspace = true
