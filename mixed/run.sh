@@ -53,6 +53,7 @@ settings=(
     personalization_appearance::the_about_page_shows_the_privacy_address_before_opening_and_after_browser_failure
     personalization_appearance::the_about_update_action_keeps_manual_downloads_viewer_initiated
     personalization_overlay::disabling_the_playing_playlist_keeps_the_overlay_and_player_surface
+    sports_watch::sports_agenda_chrome_keeps_native_rows_and_routes_private_scores
 )
 desktop=(
     desktop_workflows::number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx
@@ -75,6 +76,10 @@ desktop=(
     desktop_workflows::mixed_draft_survives_peer_change_and_commits_to_disk
     desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows
     desktop_workflows::secondary_window_opens_settings_and_syncs_preferences_independently
+)
+content=(
+    vod_library::tablet_vod_browse_survives_resize_and_opens_details
+    sports_watch::sports_agenda_chrome_keeps_native_rows_and_routes_private_scores
 )
 library=(
     backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library
@@ -119,6 +124,7 @@ lab=(
     personalization_overlay::a_host_that_asks_before_leaving_confirms_back_on_the_welcome_screen
     desktop_workflows::mixed_guide_header_and_choosers_cover_all_four_desktop_surfaces
     desktop_workflows::mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions
+    vod_library::desktop_retries_a_failed_import_and_refreshes_an_empty_one
     casting::pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes
     parental::number_key_entry_protects_settings_and_changes_an_existing_pin
     parental::parental_setting_without_pin_requires_setup_under_default_policy
@@ -149,7 +155,6 @@ lab=(
     app_updates::compact_large_text_update_panel_keeps_actions_reachable_and_notes_scrollable
     app_updates::closing_a_joined_manual_check_keeps_the_unseen_result_and_notice_remote_focus
     app_updates::a_signed_manifest_supplies_the_release_summary_and_a_forged_one_is_an_error
-    app_updates::copying_a_verified_linux_install_command_leaves_the_download_action_open
     app_updates::default_launch_notice_physical_right_selects_no_without_opening_or_downloading
     app_updates::default_launch_notice_yes_triggers_update_and_about_hides_frequency_picker
     app_updates::update_notice_accept_requires_the_settings_pin_and_cancellation_keeps_the_notice
@@ -160,39 +165,77 @@ lab=(
     desktop_workflows::native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_identity
     sports_watch::mixed_sports_renders_events_and_routes_score_visibility
     sports_watch::mixed_sports_renders_header_status_and_routes_hub_controls
+    combined_playlists::covering_a_peer_missing_favorites_banner_keeps_its_surface
     sports_playback::a_hub_opened_over_a_search_covers_it_and_the_search_returns_when_it_closes
+    sports_watch::sports_agenda_chrome_keeps_native_rows_and_routes_private_scores
     search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer
     "${library[@]}"
     "$inspect"
     foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse
 )
+if [ "$(uname -s)" = Linux ]; then
+    lab+=(app_updates::copying_a_verified_linux_install_command_leaves_the_download_action_open)
+fi
 mobile_shared=("${library[@]}" search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer)
 navigation=tablet_journey::tablet_welcome_rail_and_menu_route_through_the_primary_surface
+mobile_parity=(
+    tablet_journey::touch_alone_plays_a_channel_and_a_past_program_and_returns
+    cov_settings_screen::favorites_bulk_removal_keeps_other_lists
+    combined_playlists::mixed_missing_favorites_banner_renders_tsx_and_removes_or_falls_back
+    personalization_groups::guide_group_controls_and_channel_visibility_work_without_a_pin
+    device_sync::a_pasted_text_that_is_no_code_says_so_and_closing_returns_to_the_welcome_page
+)
 fallback=app_updates::mounted_updates_uses_native_fallback_when_peer_slot_is_absent
-check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "${mobile_shared[@]}" "$navigation" "$fallback"
+check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "${mobile_shared[@]}" "${mobile_parity[@]}" "$navigation" "${content[@]}" "$fallback"
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"
 PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
+# Primary-slot action contracts also run against the two mobile bundles.
+# These fixtures retain their own declared device shapes; the tablet journey
+# and Android display scenarios below exercise platform-specific boundaries.
+mobile_playback_slots=(
+    multiview_heard::mixed_multiview_menu_routes_focus_sound_and_rejects_a_reused_tile_command
+    sports_watch::mixed_game_check_routes_typed_answers_and_replaces_candidate_safely
+    casting::pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes
+    parental::guide_data_mutations_wait_for_pin_and_cancel_keeps_the_store
+    vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot
+)
 for platform in ipad android; do
     mobile_dir=target/mixed/mobile
-    mobile_editors=("${editors[@]}")
+    mobile_editors=("${editors[@]}" play_bar_controls::mixed_mobile_playback_controls_keep_the_native_player_and_overlays)
     if [ "$platform" = android ]; then
         mobile_dir=target/mixed/android
-        mobile_editors+=(keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key)
+        mobile_editors+=(
+            keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key
+            rate_match::a_stored_setting_on_an_android_tablet_does_nothing
+            rate_match::a_switch_after_the_dwell_and_its_trial
+            rate_match::mixed_rate_match_trial_countdown_accepts_keep_across_ticks
+            tv_remote_journey::double_back_arms_only_at_the_rail_and_resets_on_timeout_or_navigation
+            tv_remote_journey::double_back_opt_out_exits_immediately_on_android_tv
+            tv_remote_journey::double_back_stays_off_on_android_tablet
+        )
     fi
     mobile_bundle="$PWD/$mobile_dir/bundle.js"
-    PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_shared[@]}"
+    check_workflows "$bin" "${mobile_editors[@]}" "${mobile_playback_slots[@]}"
+    PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_shared[@]}" "${mobile_playback_slots[@]}"
     IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
-        PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_editors[@]}" "$navigation" "$playlist_navigation" "$inspect"
+        PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_editors[@]}" "${mobile_parity[@]}" "$navigation" "$playlist_navigation" "$inspect" "${content[@]}"
+    IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+        env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${content[@]}"
 done
 cargo test --locked -p iptv-app --features mixed-pilot --lib shell::mixed::
 probe_dir=$(mktemp -d "$PWD/target/mixed/player-panels-probe.XXXXXX")
 cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$probe_dir/"
 python3 mixed/player-panels-probe.py "$probe_dir/PlayerPanels.tsx"
+# Expose the supplied banner surface on the probe wrapper to check a covered peer.
+sed 's/testID="tsx-missing-favorites-banner"/testID={"tsx-missing-favorites-banner-" + panel.surface}/' \
+    mixed/MissingFavorites.tsx >"$probe_dir/MissingFavorites.tsx"
 "$cli" build "$probe_dir/Lab.tsx" -o "$probe_dir/bundle"
-PATINA_LAB_SLOTS=1 PATINA_PLAYER_PANELS_PROBE=1 PATINA_MIXED_BUNDLE="$probe_dir/bundle/bundle.js" \
+PATINA_LAB_SLOTS=1 PATINA_PLAYER_PANELS_PROBE=1 PATINA_MISSING_FAVORITES_PROBE=1 \
+    PATINA_MIXED_BUNDLE="$probe_dir/bundle/bundle.js" \
     "$bin" --exact desktop_workflows::mixed_player_info_actions_follow_focus_and_reject_retired_sessions \
-        desktop_workflows::secondary_info_panel_commands_follow_its_own_player
+        desktop_workflows::secondary_info_panel_commands_follow_its_own_player \
+        combined_playlists::covering_a_peer_missing_favorites_banner_keeps_its_surface
 # The main Lab slot remains present, while this peer must use native Updates.
 fallback_tmp=$(mktemp mixed/.Lab-without-updates-peer-XXXXXX)
 fallback_entry="$fallback_tmp.tsx"

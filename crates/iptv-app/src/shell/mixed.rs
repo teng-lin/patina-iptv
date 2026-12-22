@@ -28,6 +28,8 @@ mod guide_sources;
 #[cfg(feature = "mixed-screens")]
 mod menu;
 #[cfg(feature = "mixed-screens")]
+mod missing_favorites;
+#[cfg(feature = "mixed-screens")]
 mod multiview;
 #[cfg(feature = "mixed-screens")]
 mod notifications;
@@ -117,6 +119,11 @@ pub struct MixedRootProps {
     pub sports: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub render_guide_inspect: Prop<Option<Renderer<guide_inspect::Frame>>>,
+    #[cfg(feature = "mixed-screens")]
+    pub render_missing_favorites_banner:
+        Prop<Option<Renderer<missing_favorites::MissingFavoritesBannerFrame>>>,
+    #[cfg(feature = "mixed-screens")]
+    pub render_exit_confirmation: Prop<Option<Renderer<crate::kit::toast::PassiveToastFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub guide_sources: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -216,6 +223,8 @@ pub struct MixedRootProps {
     pub peer_updates_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub vod_detail: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub render_vod_browse: Prop<Option<Renderer<vod::VodBrowseText>>>,
     #[cfg(feature = "mixed-screens")]
     pub guide_repair: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -527,6 +536,7 @@ pub fn registry() -> Registry {
         .module::<remote_editor::RemoteEditorPilot>()
         .module::<favorites::FavoritesPilot>()
         .module::<guide_header::GuideHeaderPilot>()
+        .module::<missing_favorites::MissingFavoritesPilot>()
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
         .module::<updates::UpdatesPilot>()
@@ -784,6 +794,22 @@ pub(crate) fn guide_inspect_renderer()
         .with_untracked(|config| config.as_ref().map(|props| props.render_guide_inspect))
 }
 #[cfg(feature = "mixed-screens")]
+pub(crate) use missing_favorites::bind as bind_missing_favorites;
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn missing_favorites_renderer()
+-> Option<crate::guide::grid::missing_favorites::BannerRenderer> {
+    global::<Option<MixedRootProps>>().with_untracked(|config| {
+        config
+            .as_ref()
+            .map(|props| props.render_missing_favorites_banner)
+    })
+}
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn exit_confirmation_renderer() -> Option<crate::kit::toast::PassiveToastRenderer> {
+    global::<Option<MixedRootProps>>()
+        .with_untracked(|config| config.as_ref().map(|props| props.render_exit_confirmation))
+}
+#[cfg(feature = "mixed-screens")]
 pub(crate) use guide_repair::bind as bind_guide_repair;
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn guide_repair_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
@@ -841,6 +867,12 @@ pub(crate) fn vod_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     global::<Option<MixedRootProps>>()
         .get_untracked()
         .and_then(|props| (surface == 0).then_some(props.vod_detail))
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn vod_browse_renderer() -> Option<Prop<Option<Renderer<vod::VodBrowseText>>>> {
+    global::<Option<MixedRootProps>>()
+        .with_untracked(|config| config.as_ref().map(|props| props.render_vod_browse))
 }
 
 #[cfg(feature = "mixed-screens")]
@@ -1037,6 +1069,7 @@ mod tests {
                     "GuideRepairPilot",
                     "GuideSourcesPilot",
                     "MenuPilot",
+                    "MissingFavoritesPilot",
                     "MultiviewPilot",
                     "NotificationsPilot",
                     "OrganizationPilot",

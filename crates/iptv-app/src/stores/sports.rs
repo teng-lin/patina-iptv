@@ -2850,7 +2850,9 @@ impl SportsStore {
                 _ => {}
             },
             Pane::Groups => match action {
-                Action::ShowMenu => self.open_group_options(self.focus().group),
+                Action::ShowMenu => {
+                    self.open_group_options(self.focus().group);
+                }
                 Action::MoveUp | Action::MoveDown => {
                     let groups = self.groups();
                     let group = self.focus.get_untracked().group;

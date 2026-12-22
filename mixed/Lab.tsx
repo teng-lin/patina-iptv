@@ -10,6 +10,7 @@ import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { DescriptionBody, MenuBody } from "./Menu";
 import { pickerChromeRenderers } from "./PickerChrome";
+import { missingFavoritesChrome } from "./MissingFavorites";
 import { MultiviewMenu } from "./Multiview";
 import { ParentalChrome } from "./Parental";
 import { PlayBar } from "./PlayBar";
@@ -30,6 +31,7 @@ import { Toast, pictureMode } from "./Notifications";
 import { searchChromeRenderers } from "./Search";
 import type { DescriptionCommand, GuideHeaderCommand, MenuCommand, SearchCommand } from "./native";
 import { VodDetailInfo, vodFrame } from "./Vod";
+import { vodBrowseText } from "./VodBrowse";
 import { mount, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { MixedRoot, SettingsBridge, settingsRenderer } from "./Settings";
@@ -312,9 +314,11 @@ mount(() => {
         renderSearchHint={search.hint}
         renderSearchHistory={search.history}
         renderSearchResults={search.results}
+        renderVodBrowse={vodBrowseText}
         vodDetail={<View testID="tsx-vod-detail">{() => VodDetailInfo(vodMain())}</View>}
-        sports={<View testID="tsx-sports" style={{flex:1}}>{() => Sports(sportsMain())}</View>}
+        sports={<View testID="tsx-sports" style={{ width: "100%" }}>{() => Sports(sportsMain())}</View>}
         renderGuideInspect={guideInspectChrome}
+        renderMissingFavoritesBanner={missingFavoritesChrome}
         guideSources={<View testID="tsx-guide-sources">{() => GuideSourcesHeader(mainGuideSources())}</View>}
         guideSourcesModal={<View testID="tsx-guide-sources-modal" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(mainGuideSources())}</View>}
         peerGuideSources={<View testID="tsx-peer-guide-sources">{() => GuideSourcesHeader(peerGuideSources())}</View>}

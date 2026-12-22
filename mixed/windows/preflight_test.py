@@ -310,7 +310,10 @@ class WindowsPreflightTests(unittest.TestCase):
             for source in (REPO_ROOT / "mixed").glob("*.ts*"):
                 if source.is_file():
                     shutil.copy2(source, source_copy / source.name)
-            for name in ("LibraryPanel.tsx", "PickerChrome.tsx", "GuideHeader.tsx", "PlayBar.tsx", "Vod.tsx"):
+            for name in (
+                "LibraryPanel.tsx", "PickerChrome.tsx", "GuideHeader.tsx", "PlayBar.tsx", "Vod.tsx",
+                "MissingFavorites.tsx", "ToastBubble.tsx", "VodBrowse.tsx",
+            ):
                 with self.subTest(missing_source=name):
                     (source_copy / name).unlink()
                     self.assertIn(f"missing desktop TSX source file: {name}", inspect(

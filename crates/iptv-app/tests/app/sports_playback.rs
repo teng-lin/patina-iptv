@@ -2016,8 +2016,13 @@ fn a_hub_opened_over_a_search_covers_it_and_the_search_returns_when_it_closes() 
     let nba = "id:sports-screen >> role:tab[NBA]";
     let game = "id:sports-screen >> role:button[/^Northport (–|vs) Summit/]";
     step(app.wait_for(nba));
-    // At this viewport even Lab uses the native Sports agenda.
-    assert!(!app.screen().matches("id:tsx-sports").unwrap());
+    // Narrow layouts share the native game rows. Lab renders the agenda tabs in TSX.
+    let chrome = "id:tsx-sports >> id:sports-agenda-chrome";
+    if lab && std::env::var_os("PATINA_MIXED_BUNDLE").is_some() {
+        step(app.wait_for(chrome));
+    } else {
+        assert!(!app.screen().matches("id:tsx-sports").unwrap());
+    }
     step(app.press(nba));
     step(app.wait_for(game));
     step(app.press(game));

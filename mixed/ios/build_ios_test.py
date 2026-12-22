@@ -11,7 +11,8 @@ from unittest import mock
 
 import build_ios
 from mixed.mobile_library import (
-    DESKTOP_NAVIGATION_MARKERS, DESKTOP_PLAYBACK_MARKERS, EDITOR_SLOTS, MOBILE_MARKERS, MOBILE_PILOTS, MOBILE_SLOTS, NAVIGATION_SLOTS,
+    MOBILE_CONTENT_MARKERS,
+    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_MARKERS, MOBILE_PILOTS, MOBILE_SLOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS,
 )
 
 
@@ -123,15 +124,21 @@ class ArtifactIdentity(unittest.TestCase):
                 build_ios.checked_runner(records, manifest)
 
     def test_mobile_bundle_tiers_reject_each_other_and_desktop_symbols(self):
-        settings = 'nativeModule("patina/desktop").SettingsBridge; renderSettings; "tsx-settings";'
+        settings = 'nativeModule("patina/desktop").SettingsBridge; primarySettingsOnly; renderSettings; "tsx-settings";'
         screens = (
             settings + " SearchPilot; RecordingsPilot; SportsPilot; renderRecordings; renderGuideInspect; "
             '"tsx-search-title"; "tsx-search-results"; "tsx-search-status"; "tsx-sports"; "tsx-recordings"; '
             "renderSearchTitle; renderSearchControls; renderSearchHint; "
-            "renderSearchHistory; renderSearchResults; "
+            "renderSearchHistory; renderSearchResults; renderGuideInspect; "
+            "renderMissingFavoritesBanner; "
+            '"missing-favorites-review"; "missing-favorites-dismiss"; '
             "renderGuideAssignTitle; renderGuideAssignActions; "
             "renderChannelPickerTitle; renderChannelPickerActions; "
-            + "; ".join((*MOBILE_PILOTS, *(f"`{id_}`" for id_ in MOBILE_SLOTS.values())))
+            + "; ".join((
+                *MOBILE_PILOTS,
+                *(f"`{id_}`" for id_ in MOBILE_SLOTS.values()),
+                *MOBILE_CONTENT_MARKERS,
+            ))
         )
         with tempfile.TemporaryDirectory() as scratch:
             bundle = Path(scratch)
@@ -146,26 +153,32 @@ class ArtifactIdentity(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unexpected SearchPilot"):
                 build_ios.check_bundle(bundle)
             for token in (
-                "nsh/desktop", "peerSettings", "NativeGuideGrid", "UpdatesPilot",
+                ANDROID_EXIT_MARKER, "nsh/desktop", "peerSettings", "NativeGuideGrid", "UpdatesPilot",
                 "peerGuideInspect", "peerGuideSources", "guideAssignPeer", "channelPickerPeer",
-                *DESKTOP_NAVIGATION_MARKERS, *DESKTOP_PLAYBACK_MARKERS,
+                "peerPlayBar", "peerPlayerPanel", "peerToast",
+                *DESKTOP_NAVIGATION_MARKERS,
             ):
                 with self.subTest(token=token):
                     js.write_text(f'{screens} "{token}";')
                     with self.assertRaisesRegex(ValueError, token):
                         build_ios.check_bundle(bundle, screens=True)
-            for marker in MOBILE_MARKERS:
+            for marker in (*MOBILE_MARKERS, *MOBILE_CONTENT_MARKERS):
                 with self.subTest(marker=marker):
                     literal = f"`{marker}`" if marker in MOBILE_SLOTS.values() else marker
                     js.write_text(screens.replace(literal, ""))
                     with self.assertRaisesRegex(ValueError, f"missing {marker}"):
                         build_ios.check_bundle(bundle, screens=True)
-            for stale in ("get guideInspect(){}", "get searchTitle(){}", "guideInspect:ae"):
+            for control in ("missing-favorites-review", "missing-favorites-dismiss"):
+                with self.subTest(control=control):
+                    js.write_text(screens.replace(f'"{control}"', f'"{control}-placeholder"'))
+                    with self.assertRaisesRegex(ValueError, f"missing {control}"):
+                        build_ios.check_bundle(bundle, screens=True)
+            for stale in ("get guideInspect(){}", "get guideAssignTitle(){}", "get channelPickerActions(){}", "get searchTitle(){}", "guideInspect:ae"):
                 with self.subTest(stale=stale):
                     js.write_text(f"{screens} {stale}")
                     with self.assertRaisesRegex(ValueError, "stale renderer prop"):
                         build_ios.check_bundle(bundle, screens=True)
-            for marker in (*EDITOR_SLOTS.values(), *NAVIGATION_SLOTS.values()):
+            for marker in (*EDITOR_SLOTS.values(), *PLAYBACK_SLOTS.values(), *NAVIGATION_SLOTS.values(), ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP):
                 with self.subTest(marker=marker):
                     js.write_text(f'{settings} "{marker}";')
                     with self.assertRaisesRegex(ValueError, f"unexpected {marker}"):
@@ -272,6 +285,34 @@ class PinnedCompiler(unittest.TestCase):
                     self.assertEqual("--features" in command, screens)
                     if screens:
                         self.assertEqual(command[command.index("--features") + 1], "screens")
+
+    def test_primary_settings_only_source_and_bundle_mutations_are_rejected(self):
+        build_ios.check_entry_source(build_ios.ROOT / "mixed/android/App.tsx", screens=False)
+        build_ios.check_entry_source(build_ios.ROOT / "mixed/MobileScreens.tsx", screens=True)
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            for screens, rel in ((False, "mixed/android/App.tsx"), (True, "mixed/MobileScreens.tsx")):
+                with self.subTest(screens=screens):
+                    original = (build_ios.ROOT / rel).read_text(encoding="utf-8")
+                    mutated = root / f"entry-{int(screens)}.tsx"
+                    mutated.write_text(original.replace("primarySettingsOnly={true}", ""), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "missing 'primarySettingsOnly=\\{true\\}'"):
+                        build_ios.check_entry_source(mutated, screens=screens)
+                    mutated.write_text(
+                        original.replace("primarySettingsOnly={true}", "primarySettingsOnly={false}"),
+                        encoding="utf-8",
+                    )
+                    with self.assertRaisesRegex(ValueError, "must not include 'primarySettingsOnly=\\{false\\}'"):
+                        build_ios.check_entry_source(mutated, screens=screens)
+
+            bundle = root / "bundle"
+            bundle.mkdir()
+            (bundle / "bundle.nshc").write_bytes(b"synthetic bytecode")
+            (bundle / "bundle.js").write_text(
+                'nativeModule("patina/desktop").SettingsBridge; renderSettings; "tsx-settings";'
+            )
+            with self.assertRaisesRegex(ValueError, "missing primarySettingsOnly"):
+                build_ios.check_bundle(bundle, screens=False)
 
 
 if __name__ == "__main__":

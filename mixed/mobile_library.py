@@ -3,15 +3,16 @@ import re
 
 LIBRARY_TSX = (
     "Backup.tsx", "GuideInspect.tsx", "GuideRepair.tsx", "GuideSources.tsx",
-    "LibraryPanel.tsx", "Playlists.tsx", "Wizard.tsx",
+    "LibraryPanel.tsx", "MissingFavorites.tsx", "Playlists.tsx", "Wizard.tsx",
 )
 LIBRARY_PILOTS = (
     "BackupPilot", "GuideInspectPilot", "GuideRepairPilot", "GuideSourcesPilot",
-    "PlaylistsPilot", "WizardPilot",
+    "MissingFavoritesPilot", "PlaylistsPilot", "WizardPilot",
 )
 LIBRARY_SLOTS = {
     "backup": "tsx-backup",
     "renderGuideInspect": "tsx-guide-inspect",
+    "renderMissingFavoritesBanner": "tsx-missing-favorites-banner",
     "guideRepair": "tsx-guide-repair",
     "guideSources": "tsx-guide-sources",
     "guideSourcesModal": "tsx-guide-sources-modal",
@@ -19,7 +20,7 @@ LIBRARY_SLOTS = {
     "playlistsModal": "tsx-playlists-modal",
     "wizard": "tsx-wizard",
 }
-LIBRARY_RENDERER_MARKERS = ("renderGuideInspect",)
+LIBRARY_RENDERER_MARKERS = ("renderGuideInspect", "renderMissingFavoritesBanner")
 LIBRARY_MARKERS = (*LIBRARY_PILOTS, *LIBRARY_RENDERER_MARKERS, *LIBRARY_SLOTS.values())
 LIBRARY_PEER_MARKERS = ("peerGuideInspect", "peerGuideSources")
 
@@ -43,54 +44,92 @@ EDITOR_FRAME_CALLS = (
     "customGroupsFrame()", "RemoteEditorPilot.frame()",
 )
 EDITOR_PEER_MARKERS = ("guideAssignPeer", "channelPickerPeer")
-NAVIGATION_TSX = ("Menu.tsx", "Rail.tsx")
-NAVIGATION_PILOTS = ("MenuPilot", "RailPilot")
+PLAYBACK_TSX = (
+    "PlayBar.tsx", "PlayerPanels.tsx", "Multiview.tsx", "Notifications.tsx", "ToastBubble.tsx",
+    "GameCheck.tsx", "CastPairing.tsx", "Parental.tsx", "Vod.tsx",
+)
+PLAYBACK_PILOTS = (
+    "PlayBarPilot", "PlayerPanelsPilot", "MultiviewPilot", "NotificationsPilot",
+    "GameCheckPilot", "CastPairingPilot", "ParentalPilot", "VodPilot",
+    "NativePlayBarVolume", "NativeCastPinInput", "NativeParentalBody",
+)
+PLAYBACK_SLOTS = {
+    "playBar": "tsx-play-bar-host",
+    "playerPanel": "tsx-player-panel-host",
+    "multiviewMenu": "tsx-multiview-menu",
+    "gameCheck": "tsx-game-check",
+    "toast": "tsx-toast-host",
+    "rateMatchWarning": "tsx-rate-match-warning",
+    "pictureModeTrial": "tsx-rate-match",
+    "castPairing": "tsx-cast-pairing",
+    "parental": "tsx-parental",
+    "vodDetail": "tsx-vod-detail",
+}
+PLAYBACK_FRAME_CALLS = (
+    "PlayBarPilot.frame(0)", "PlayerPanelsPilot.frame(0)", "MultiviewPilot.frame()",
+    "NotificationsPilot.toast(0)", "NotificationsPilot.warning()", "NotificationsPilot.trial()",
+    "gameCheckFrame()", "CastPairingPilot.frame()", "ParentalPilot.frame()", "vodFrame(0)",
+)
+PLAYBACK_PEER_MARKERS = ("peerPlayBar", "peerPlayerPanel", "peerToast", "peerUpdates", "UpdatesPilot")
+NAVIGATION_TSX = (
+    "Menu.tsx", "Rail.tsx", "GuideHeader.tsx", "Favorites.tsx",
+    "Organization.tsx", "EditorButton.tsx", "Chooser.tsx", "DeviceSync.tsx",
+)
+NAVIGATION_PILOTS = (
+    "MenuPilot", "RailPilot", "GuideHeaderPilot", "FavoritesPilot",
+    "OrganizationPilot", "ChooserPilot", "DeviceSyncPilot",
+)
 NAVIGATION_SLOTS = {
     "menu": "tsx-menu",
     "playlistMenu": "tsx-playlist-menu",
     "rail": "tsx-navigation-rail",
+    "description": "tsx-description-card",
+    "guideHeaderDetails": "tsx-guide-header-details",
+    "guideRulerLabel": "tsx-guide-ruler-label",
+    "guideEmptyState": "tsx-guide-empty-state",
+    "favoritesHeader": "tsx-favorites-header",
+    "favoritesMenu": "tsx-favorites-menu",
+    "organizationHeader": "tsx-organization-header",
+    "organizationControls": "tsx-organization-controls",
+    "organizationModal": "tsx-organization-modal",
+    "chooserItems": "tsx-chooser-items",
+    "deviceSync": "tsx-device-sync",
 }
-NAVIGATION_FRAME_CALLS = ("railFrame(0)", "MenuPilot.menuFrame(0)", "MenuPilot.playlistMenuFrame(0)")
+NAVIGATION_FRAME_CALLS = (
+    "railFrame(0)", "MenuPilot.menuFrame(0)", "MenuPilot.playlistMenuFrame(0)",
+    "MenuPilot.descriptionFrame(0)", "GuideHeaderPilot.frame(0)",
+    "FavoritesPilot.frame(0)", "OrganizationPilot.frame(0)", "ChooserPilot.frame(0, false)",
+    "DeviceSyncPilot.frame(0)",
+)
 DESKTOP_NAVIGATION_MARKERS = (
     "peerMenu", "peerPlaylistMenu", "peerDescription", "peerRail",
-    "leaveItems", "quitDialog", "recoveryDialog", "tsx-root",
+    "peerGuideHeader", "peerGuideRuler", "peerGuideEmpty", "peerFavorites",
+    "peerOrganization", "peerChooserItems", "peerLeaveItems",
+    "leaveItems", "quitDialog", "recoveryDialog", "updatesNotes",
+    "DialogPilot", "UpdatesPilot", "tsx-root",
 )
-DESKTOP_PLAYBACK_MARKERS = (
-    "CastPairingPilot", "GameCheckPilot", "MultiviewPilot", "NotificationsPilot",
-    "ParentalPilot", "PlayBarPilot", "PlayerPanelsPilot", "VodPilot",
-    "NativeCastPinInput", "NativeParentalBody", "NativePlayBarVolume",
-    "tsx-cast-pairing-card", "tsx-game-check", "tsx-multiview-menu", "tsx-toast",
-    "tsx-parental-chrome", "tsx-play-bar", "tsx-player-panel", "tsx-vod-detail",
+MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS, **PLAYBACK_SLOTS, **NAVIGATION_SLOTS}
+LIBRARY_VIEW_SLOTS = {slot: marker for slot, marker in LIBRARY_SLOTS.items() if slot not in LIBRARY_RENDERER_MARKERS}
+MOBILE_VIEW_SLOTS = {slot: marker for slot, marker in MOBILE_SLOTS.items() if slot not in LIBRARY_RENDERER_MARKERS and slot not in EDITOR_RENDERER_PROPS}
+LIBRARY_RENDERER_PROPS = (
+    "renderGuideInspect={guideInspectChrome}",
+    "renderMissingFavoritesBanner={missingFavoritesChrome}",
 )
-# Both mobile wrappers mount the same Screens entry. Keep their artifact
-# requirements and desktop exclusions aligned, including the Settings tier.
-SCREENS_BUNDLE_MARKERS = (
-    "SearchPilot", "RecordingsPilot", "SportsPilot", "tsx-search-title",
-    "tsx-search-results", "tsx-search-status", "tsx-sports", "tsx-recordings",
-    "renderSearchTitle", "renderSearchControls", "renderSearchHint",
-    "renderSearchHistory", "renderSearchResults", "renderGuideInspect",
-    "renderRecordings", *EDITOR_RENDERER_PROPS,
+LIBRARY_FRAME_PILOTS = tuple(
+    pilot for pilot in LIBRARY_PILOTS if pilot not in ("GuideInspectPilot", "MissingFavoritesPilot")
 )
-DESKTOP_BUNDLE_MARKERS = (
-    "nsh/desktop", "peerSettings", "peerRecordings", "peerSearch", "NativeGuideGrid",
-    "NativeChannelList", "UpdatesPilot", *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
-    *DESKTOP_NAVIGATION_MARKERS, *DESKTOP_PLAYBACK_MARKERS,
-)
-MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS, **NAVIGATION_SLOTS}
-LIBRARY_VIEW_SLOTS = {slot: marker for slot, marker in LIBRARY_SLOTS.items() if slot != "renderGuideInspect"}
-MOBILE_VIEW_SLOTS = {
-    slot: marker for slot, marker in MOBILE_SLOTS.items()
-    if slot != "renderGuideInspect" and slot not in EDITOR_RENDERER_PROPS
-}
-LIBRARY_RENDERER_PROP = "renderGuideInspect={guideInspectChrome}"
-LIBRARY_FRAME_PILOTS = tuple(pilot for pilot in LIBRARY_PILOTS if pilot != "GuideInspectPilot")
-MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS, *NAVIGATION_PILOTS)
+MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS, *PLAYBACK_PILOTS, *NAVIGATION_PILOTS)
 MOBILE_MARKERS = (*MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS, *MOBILE_SLOTS.values())
+MISSING_FAVORITES_CONTROL_IDS = ("missing-favorites-review", "missing-favorites-dismiss")
 # JSX prop keys that survive minification; deleted slot props must never reappear.
 # Call-site expressions like GuideInspectPilot.frame(0) are mangled to alias.frame(0)
 # under --release and are enforced on TSX source instead.
 STALE_RENDERER_PROPS = (
     "guideInspect",
+    "guideAssignTitle",
+    "guideAssignActions",
+    "channelPickerTitle",
+    "channelPickerActions",
     "searchTitle",
     "searchControls",
     "searchHint",
@@ -99,20 +138,60 @@ STALE_RENDERER_PROPS = (
 )
 MOBILE_SLOT_BRIDGE_DEPS = (
     "/shell/mixed/backup.rs",
+    "/shell/mixed/chooser.rs",
+    "/shell/mixed/device_sync.rs",
+    "/shell/mixed/favorites.rs",
+    "/shell/mixed/guide_header.rs",
     "/shell/mixed/guide_inspect.rs",
     "/shell/mixed/guide_repair.rs",
     "/shell/mixed/guide_sources.rs",
+    "/shell/mixed/organization.rs",
     "/shell/mixed/playlists.rs",
     "/shell/mixed/wizard.rs",
     "/shell/mixed/custom_groups.rs",
     "/shell/mixed/pickers.rs",
     "/shell/mixed/remote_editor.rs",
     "/shell/mixed/menu.rs",
+    "/shell/mixed/missing_favorites.rs",
     "/shell/mixed/rail.rs",
+    "/shell/mixed/play_bar.rs",
+    "/shell/mixed/player_panels.rs",
+    "/shell/mixed/multiview.rs",
+    "/shell/mixed/notifications.rs",
+    "/shell/mixed/game_check.rs",
+    "/shell/mixed/rate_match.rs",
+    "/shell/mixed/cast_pairing.rs",
+    "/shell/mixed/parental.rs",
+    "/shell/mixed/vod.rs",
+)
+
+MOBILE_CONTENT_MARKERS = (
+    "renderVodBrowse", "tsx-vod-browse-heading", "tsx-vod-browse-empty", "sports-agenda-chrome",
+)
+
+# Both mobile wrappers mount the same Screens entry. Keep their artifact
+# requirements and desktop exclusions aligned, including the Settings tier.
+SCREENS_BUNDLE_MARKERS = (
+    "SearchPilot", "RecordingsPilot", "SportsPilot", "tsx-search-title",
+    "tsx-search-results", "tsx-search-status", "tsx-sports", "tsx-recordings",
+    "renderSearchTitle", "renderSearchControls", "renderSearchHint",
+    "renderSearchHistory", "renderSearchResults", "renderGuideInspect",
+    "renderRecordings", *EDITOR_RENDERER_PROPS, *MOBILE_CONTENT_MARKERS,
+)
+DESKTOP_BUNDLE_MARKERS = (
+    "nsh/desktop", "peerSettings", "peerRecordings", "peerSearch", "NativeGuideGrid",
+    "NativeChannelList", *PLAYBACK_PEER_MARKERS, *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
+    *DESKTOP_NAVIGATION_MARKERS,
 )
 
 
-def slot_bundle_problems(source, *, screens):
+# The exit toast is a renderer on Android Screens only. The shared iOS root
+# can carry an undefined prop, but must not contain the Android visual marker.
+ANDROID_EXIT_PROP = "renderExitConfirmation"
+ANDROID_EXIT_MARKER = "tsx-exit-confirmation"
+
+
+def slot_bundle_problems(source, *, screens, android=False):
     """Read exact ID literals so the modal cannot satisfy the header check."""
     present = {pilot for pilot in MOBILE_PILOTS if pilot in source}
     present.update(
@@ -120,16 +199,25 @@ def slot_bundle_problems(source, *, screens):
         if re.search(rf"\b{re.escape(marker)}\b", source)
     )
     present.update(
-        name for name in MOBILE_SLOTS.values()
+        name for name in (*MOBILE_SLOTS.values(), *MISSING_FAVORITES_CONTROL_IDS)
         if any(f"{quote}{name}{quote}" in source for quote in ('"', "'", "`"))
     )
     problems = [
         (f"missing {name}" if screens else f"unexpected {name}")
-        for name in MOBILE_MARKERS if (name in present) != screens
+        for name in (*MOBILE_MARKERS, *MISSING_FAVORITES_CONTROL_IDS)
+        if (name in present) != screens
     ]
     problems.extend(
         f"stale renderer prop {prop}"
         for prop in STALE_RENDERER_PROPS
         if re.search(rf"\b{re.escape(prop)}\b", source)
     )
+    exit_present = any(f"{quote}{ANDROID_EXIT_MARKER}{quote}" in source for quote in ('"', "'", "`"))
+    exit_expected = screens and android
+    if exit_present != exit_expected:
+        problems.append(f"{'missing' if exit_expected else 'unexpected'} {ANDROID_EXIT_MARKER}")
+    if exit_expected and ANDROID_EXIT_PROP not in source:
+        problems.append(f"missing {ANDROID_EXIT_PROP}")
+    if not screens and ANDROID_EXIT_PROP in source:
+        problems.append(f"unexpected {ANDROID_EXIT_PROP}")
     return problems

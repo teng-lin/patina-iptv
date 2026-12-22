@@ -129,6 +129,66 @@ mod tests {
     }
 
     #[test]
+    fn removed_group_options_are_rejected_by_the_session_and_live_model() {
+        #[component]
+        fn Probe() -> impl IntoElement {
+            crate::kit::viewport::provide(Size::new(px(650.0), px(1000.0)));
+            let (store, _) = test_store();
+            let group = GroupKey::League(LeagueKey("nba".into()));
+            store.publish(Some(Snapshot {
+                events: vec![event("game-alpha", "Northport", "Lake City", None)],
+                ..Snapshot::default()
+            }));
+            let model = Model::mount(store, computed(|| false), computed(|| true));
+            bind(0, model, TouchHook::new(|| {}));
+            let frame = Sessions::<Model>::frame(0);
+            let before = frame.get_untracked();
+            assert!(before.agenda);
+            let tab = before
+                .groups
+                .iter()
+                .find(|tab| tab.id == "sports-group-league-nba")
+                .unwrap();
+            let command = || SportsCommand {
+                surface: before.surface,
+                mount: before.mount,
+                version: before.version,
+                action: tab.details_action,
+            };
+            assert_ne!(tab.details_action, 0);
+            assert!(dispatch(command()));
+            assert_eq!(store.focus().group, group);
+
+            store.publish(Some(Snapshot::default()));
+            assert!(!store.groups().contains(&group));
+            let after = frame.get_untracked();
+            assert!(
+                after
+                    .groups
+                    .iter()
+                    .all(|tab| tab.id != "sports-group-league-nba")
+            );
+            assert_ne!(before.version, after.version);
+            assert!(
+                !dispatch(command()),
+                "removed group kept its stamped command"
+            );
+            assert!(
+                !model.apply(Action::OpenGroupOptions(group)),
+                "the live model reported success for removed group options"
+            );
+
+            view().child(text("checked removed sports group"))
+        }
+
+        let mut app = crate::test_support::headless::Headless::start_controlled(
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<Probe>()),
+        )
+        .unwrap();
+        app.wait_for("text:checked removed sports group").unwrap();
+    }
+
+    #[test]
     fn reactive_updates_score_privacy_stale_navigation_and_replacement_isolation() {
         let rt = Runtime::default();
         let _entered = rt.enter();
@@ -534,7 +594,7 @@ mod tests {
         host.dispose();
     }
     #[test]
-    fn sports_header_commands_retire_when_agenda_or_missing_slot_replaces_header() {
+    fn sports_commands_retire_when_chrome_layout_or_slot_changes() {
         let rt = Runtime::default();
         let _entered = rt.enter();
         let (owner, ()) = create_root(|| {
@@ -571,37 +631,48 @@ mod tests {
 
             let wide = frame.get_untracked();
             assert!(wide.visible);
+            assert!(!wide.agenda);
             assert!(!wide.scores_visible);
 
-            // The native agenda replaces the TSX header in a tall window.
-            // Dispatch must reject the old callback even without an intermediate frame read.
-            nsh_core::element::batch(|| {
+            // Resizing retires the wide actions before JS observes the new layout.
+            let agenda = nsh_core::element::batch(|| {
                 viewport.set(Size::new(px(800.0), px(1280.0)));
-                assert!(crate::kit::layout::sports_agenda());
                 assert!(!dispatch(toggle(&wide)));
                 assert_eq!(touches.get(), 0);
-                assert!(!frame.get_untracked().visible);
-                viewport.set(Size::new(px(1280.0), px(800.0)));
+                frame.get_untracked()
             });
-            let restored = frame.get_untracked();
-            assert!(restored.visible);
-            assert!(restored.version > wide.version);
-            assert!(!dispatch(toggle(&wide)));
-            assert_eq!(touches.get(), 0);
+            assert!(agenda.visible && agenda.agenda);
+            assert_eq!(agenda.mount, wide.mount);
+            assert!(agenda.version > wide.version);
+            assert!(agenda.events.is_empty());
+            assert!(agenda.groups.iter().all(|group| group.details_action != 0));
+            assert!(dispatch(toggle(&agenda)));
+            assert_eq!(touches.get(), 1);
+            let shown = frame.get_untracked();
+            assert!(shown.scores_visible);
+            assert!(shown.events.is_empty() && shown.event_time.is_empty());
 
-            // A missing JS slot also switches to the native header.
+            viewport.set(Size::new(px(1280.0), px(800.0)));
+            assert!(!dispatch(toggle(&shown)));
+            let restored = frame.get_untracked();
+            assert!(restored.visible && !restored.agenda);
+            assert!(restored.version > shown.version);
+            assert!(!dispatch(toggle(&wide)));
+            assert_eq!(touches.get(), 1);
+
+            // Omitting the JS slot retires commands until the chrome is installed again.
             slot_present.set(false);
             assert!(!dispatch(toggle(&restored)));
             assert!(!frame.get_untracked().visible);
-            assert_eq!(touches.get(), 0);
+            assert_eq!(touches.get(), 1);
             slot_present.set(true);
             let fresh = frame.get_untracked();
             assert!(fresh.visible);
             assert!(fresh.version > restored.version);
             assert!(!dispatch(toggle(&restored)));
             assert!(dispatch(toggle(&fresh)));
-            assert_eq!(touches.get(), 1);
-            assert!(frame.get_untracked().scores_visible);
+            assert_eq!(touches.get(), 2);
+            assert!(!frame.get_untracked().scores_visible);
         });
         owner.dispose();
     }

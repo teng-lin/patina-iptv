@@ -13,11 +13,13 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
+    MOBILE_CONTENT_MARKERS,
+    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP,
     EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, EDITOR_RENDERER_PROPS, LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS,
-    LIBRARY_RENDERER_PROP, MOBILE_SLOT_BRIDGE_DEPS, LIBRARY_VIEW_SLOTS, MOBILE_VIEW_SLOTS,
+    LIBRARY_RENDERER_PROPS, MOBILE_SLOT_BRIDGE_DEPS, LIBRARY_VIEW_SLOTS, MOBILE_VIEW_SLOTS,
     DESKTOP_NAVIGATION_MARKERS, MOBILE_MARKERS, MOBILE_SLOTS, NAVIGATION_FRAME_CALLS,
+    PLAYBACK_FRAME_CALLS, PLAYBACK_PEER_MARKERS, slot_bundle_problems,
     SCREENS_BUNDLE_MARKERS, DESKTOP_BUNDLE_MARKERS,
-    slot_bundle_problems,
 )
 
 ANDROID_DIR = ROOT / "mixed/android"
@@ -106,6 +108,8 @@ def check_app_entry(
             combined = source + "\n" + shared_mobile_tsx.read_text(encoding="utf-8")
             if "../MobileScreens" not in source or "mountMobileScreens" not in source:
                 raise ValueError("Android screens entry must delegate to ../MobileScreens")
+            if "mountMobileScreens(ExitConfirmation)" not in source:
+                raise ValueError("Android screens entry must supply ExitConfirmation")
         else:
             combined = source
         forbidden_tokens = (
@@ -121,7 +125,10 @@ def check_app_entry(
             "frame(1)",
             "frame(2)",
             "frame(3)",
-            *(call.replace("(0)", f"({peer})") for call in NAVIGATION_FRAME_CALLS for peer in (1, 2, 3)),
+            *(call.replace("(0", f"({peer}", 1) for call in NAVIGATION_FRAME_CALLS for peer in (1, 2, 3)),
+            "ChooserPilot.frame(0, true)",
+            *(f"NotificationsPilot.toast({surface})" for surface in (1, 2, 3)),
+            *(f"vodFrame({surface})" for surface in (1, 2, 3)),
             "searchStatus=",
             "SearchStatus",
             "SearchPilot.frame(",
@@ -137,7 +144,9 @@ def check_app_entry(
             "PickerChrome.guideFrame(", "PickerChrome.channelFrame(",
             "guideAssignTitle=", "guideAssignActions=",
             "channelPickerTitle=", "channelPickerActions=",
-            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
+            "primarySettingsOnly={false}",
+            "MissingFavoritesPilot.frame(",
+            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
         required_tokens = (
             "./Settings",
@@ -145,6 +154,8 @@ def check_app_entry(
             "./Search",
             "./Recordings",
             "./Sports",
+            "./VodBrowse",
+            "renderVodBrowse={vodBrowseText}",
             "SettingsBridge.frame(0)",
             "recordingsChrome",
             "sportsFrame(0)",
@@ -154,16 +165,19 @@ def check_app_entry(
             "MixedRoot",
             "tsx-settings",
             "tsx-sports",
+            "primarySettingsOnly={true}",
             "renderSettings=",
             "renderRecordings=",
+            f"{ANDROID_EXIT_PROP}=",
             "renderSearchTitle=",
             "renderSearchControls=",
             "renderSearchHint=",
             "renderSearchHistory=",
             "renderSearchResults=",
-            *LIBRARY_VIEW_SLOTS.values(), LIBRARY_RENDERER_PROP,
+            *LIBRARY_VIEW_SLOTS.values(), *LIBRARY_RENDERER_PROPS,
             *(f"{pilot}.frame(0)" for pilot in LIBRARY_FRAME_PILOTS),
             *EDITOR_FRAME_CALLS,
+            *PLAYBACK_FRAME_CALLS,
             *NAVIGATION_FRAME_CALLS,
             *(f"{slot}=" for slot in MOBILE_VIEW_SLOTS),
             *(f"{prop}=" for prop in EDITOR_RENDERER_PROPS),
@@ -197,11 +211,15 @@ def check_app_entry(
             "renderSearchHint=",
             "renderSearchHistory=",
             "renderSearchResults=",
+            f"{ANDROID_EXIT_PROP}=",
+            ANDROID_EXIT_MARKER,
             "searchChromeRenderers",
             "searchStatus=",
             "searchClear=",
+            "primarySettingsOnly={false}",
             *MOBILE_MARKERS,
-            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
+            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
+            *MOBILE_CONTENT_MARKERS,
             *(f"{slot}=" for slot in MOBILE_SLOTS),
         )
         required_tokens = (
@@ -209,6 +227,7 @@ def check_app_entry(
             "../TextEditor",
             "SettingsBridge.frame(0)",
             "MixedRoot",
+            "primarySettingsOnly={true}",
             "renderSettings=",
             "tsx-settings",
         )
@@ -240,7 +259,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
         if not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f"Missing or empty Android TSX build artifact: {name}")
     bundle = (stage / "bundle.js").read_text(encoding="utf-8")
-    required_tokens = ("patina/desktop", "SettingsBridge", "MixedRoot", "renderSettings", "tsx-settings")
+    required_tokens = ("patina/desktop", "SettingsBridge", "MixedRoot", "primarySettingsOnly", "renderSettings", "tsx-settings")
     forbidden_tokens = DESKTOP_BUNDLE_MARKERS
     if screens:
         required_tokens += SCREENS_BUNDLE_MARKERS
@@ -252,7 +271,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
     for forbidden in forbidden_tokens:
         if forbidden in bundle:
             raise ValueError(f"Compiled Android bundle unexpectedly includes {forbidden!r}")
-    problems = slot_bundle_problems(bundle, screens=screens)
+    problems = slot_bundle_problems(bundle, screens=screens, android=True)
     if problems:
         raise ValueError("Unexpected Android mobile slots: " + ", ".join(problems))
 

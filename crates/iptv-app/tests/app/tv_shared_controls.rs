@@ -15,6 +15,7 @@ pub(crate) struct Lifetime {
     pub(crate) removed: Vec<NodeId>,
     pub(crate) inserts: HashMap<NodeId, usize>,
     pub(crate) sources: Vec<String>,
+    pub(crate) paused: HashMap<NodeId, bool>,
 }
 
 /// The `tv.player` [`Lifetime`] a test recorded, read by waiting for it.
@@ -71,8 +72,15 @@ pub(crate) fn record_players_into(app: &mut crate::Headless, observed: Players) 
                     MountItem::Component { id, name } if name.as_ref() == "tv.player" => {
                         recorded.players.push(*id)
                     }
-                    MountItem::ComponentProps { props, .. } => {
+                    MountItem::ComponentProps { id, props, .. } => {
                         for (key, value) in props {
+                            if key.as_ref() == "paused"
+                                && recorded.players.contains(id)
+                                && let Some(paused) =
+                                    value.as_ref().and_then(serde_json::Value::as_bool)
+                            {
+                                recorded.paused.insert(*id, paused);
+                            }
                             if key.as_ref() == "source"
                                 && let Some(source) =
                                     value.as_ref().map(crate::support::upstream_source)

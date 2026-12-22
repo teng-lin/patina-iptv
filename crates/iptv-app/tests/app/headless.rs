@@ -26,6 +26,11 @@ pub enum KeyPhase {
 /// [`Headless`].
 #[allow(dead_code)]
 pub trait AppHeadlessExt {
+    /// Wait for the first-run Welcome's Add control and splash dismissal on a
+    /// fixed app clock. Reaching the splash cap alone does not prove readiness.
+    #[track_caller]
+    fn wait_for_first_run_wizard(&mut self, welcome: &str) -> Result<(), String>;
+
     /// Assert UI quiescence after a transition has already been acknowledged.
     #[track_caller]
     fn assert_quiet(&mut self, quiet: Duration);
@@ -199,6 +204,23 @@ fn remote_phase_with(
 }
 
 impl AppHeadlessExt for Headless {
+    #[track_caller]
+    fn wait_for_first_run_wizard(&mut self, welcome: &str) -> Result<(), String> {
+        let add = format!("{welcome} >> id:wizard-welcome-add");
+        // Bypass the app harness's splash-cap wait: publication depends on
+        // real store work and can dismiss the splash even on a fixed clock.
+        std::ops::DerefMut::deref_mut(self)
+            .wait_until(
+                &format!("`{welcome}` showing"),
+                crate::isolated::scaled_duration(IMPORT),
+                |screen| {
+                    screen.matches(&add) == Ok(true)
+                        && screen.matches("id:startup-splash") == Ok(false)
+                },
+            )
+            .map_err(|error| format!("{error}; requires `{add}` and no startup splash"))
+    }
+
     fn assert_quiet(&mut self, quiet: Duration) {
         assert!(
             self.idle(quiet).unwrap(),

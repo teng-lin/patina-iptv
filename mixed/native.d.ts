@@ -557,6 +557,28 @@ export interface MessageStyle {
   radius: number;
 }
 
+export interface MissingFavoritesBannerFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  visible: boolean;
+  scale: number;
+  textScale: number;
+  summary: string;
+  showActions: boolean;
+  reviewLabel: string;
+  dismissLabel: string;
+  reviewAction: number;
+  dismissAction: number;
+}
+
+export interface MissingFavoritesCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
 export interface MultiviewCommand {
   mount: number;
   version: number;
@@ -651,6 +673,12 @@ export interface ParentalChromeFrame {
   scale: number;
   headingTextSize: number;
   buttonTextSize: number;
+}
+
+/** Passive toast content only. Rust owns the alert, placement and lifetime. */
+export interface PassiveToastFrame {
+  text: string;
+  style: MessageStyle;
 }
 
 export interface PickerAction {
@@ -995,6 +1023,7 @@ export interface SportsFrame {
   mount: number;
   version: number;
   visible: boolean;
+  agenda: boolean;
   title: string;
   league: string;
   focusedTitle: string;
@@ -1084,6 +1113,14 @@ export interface VodActionItem {
   selected: boolean;
   highlighted: boolean;
   action: number;
+}
+
+export interface VodBrowseText {
+  text: string;
+  heading: boolean;
+  fontFamily: string;
+  fontSize: number;
+  color: string;
 }
 
 export interface VodCommand {
@@ -1178,6 +1215,8 @@ export interface MixedRootProps extends ComponentHostProps {
   peerRail3?: JSX.Element;
   sports?: JSX.Element;
   renderGuideInspect?: (value: GuideInspectFrame) => JSX.Element;
+  renderMissingFavoritesBanner?: (value: MissingFavoritesBannerFrame) => JSX.Element;
+  renderExitConfirmation?: (value: PassiveToastFrame) => JSX.Element;
   guideSources?: JSX.Element;
   guideSourcesModal?: JSX.Element;
   peerGuideSources?: JSX.Element;
@@ -1227,6 +1266,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerUpdates2?: JSX.Element;
   peerUpdates3?: JSX.Element;
   vodDetail?: JSX.Element;
+  renderVodBrowse?: (value: VodBrowseText) => JSX.Element;
   guideRepair?: JSX.Element;
   playlists?: JSX.Element;
   playlistsModal?: JSX.Element;
@@ -1405,6 +1445,12 @@ export interface MenuPilotModule {
 }
 
 export declare const MenuPilot: MenuPilotModule;
+
+export interface MissingFavoritesPilotModule {
+  send(command: MissingFavoritesCommand): void;
+}
+
+export declare const MissingFavoritesPilot: MissingFavoritesPilotModule;
 
 export interface MultiviewPilotModule {
   frame(): Promise<Accessor<MultiviewMenuFrame>>;

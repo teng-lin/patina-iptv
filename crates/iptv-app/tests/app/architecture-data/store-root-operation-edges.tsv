@@ -10,6 +10,7 @@ guide/grid/channel.rs	stores::guide::GuideCommand
 guide/grid/channel.rs	stores::guide::GuideStore
 guide/grid/keys.rs	stores::guide::GuideCommand
 guide/grid/keys.rs	stores::guide::GuideStore
+guide/grid/missing_favorites.rs	stores::guide::GuideStore
 guide/grid/pan.rs	stores::guide::GuideCommand
 guide/grid/pan.rs	stores::guide::GuideStore
 guide/grid/ruler.rs	stores::guide::GuideStore

@@ -22,29 +22,13 @@ except ImportError:
 PROFILES = ("debug", "release")
 SETTINGS_ENTRY = "mixed/App.tsx"
 SCREENS_ENTRY = "mixed/Lab.tsx"
-DESKTOP_ONLY_BRIDGE_DEPS = (
-    "/shell/mixed/updates.rs",
-    "/shell/mixed/cast_pairing.rs",
-    "/shell/mixed/multiview.rs",
-    "/shell/mixed/parental.rs",
-    "/shell/mixed/play_bar.rs",
-    "/shell/mixed/player_panels.rs",
-)
+DESKTOP_ONLY_BRIDGE_DEPS = ("/shell/mixed/updates.rs",)
 SCREENS_BRIDGE_DEPS = (
     "/shell/mixed/search.rs",
     "/shell/mixed/recordings.rs",
     "/shell/mixed/sports.rs",
-    "/shell/mixed/favorites.rs",
-    "/shell/mixed/chooser.rs",
-    "/shell/mixed/guide_header.rs",
-    "/shell/mixed/device_sync.rs",
     "/shell/mixed/confirmation.rs",
-    "/shell/mixed/organization.rs",
     "/library_ui/organization_view/mixed.rs",
-    "/shell/mixed/vod.rs",
-    "/shell/mixed/game_check.rs",
-    "/shell/mixed/rate_match.rs",
-    "/shell/mixed/notifications.rs",
     "/screens/search_view/model.rs",
     "/screens/recordings_view/model.rs",
     "/screens/sports_view/model.rs",

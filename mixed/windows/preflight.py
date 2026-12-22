@@ -585,6 +585,7 @@ def inspect_stage(
                                 "DeviceSync.tsx", "Confirmation.tsx", "EditorButton.tsx",
                                 "CastPairing.tsx", "GameCheck.tsx", "Multiview.tsx", "Notifications.tsx",
                                 "Parental.tsx", "PlayBar.tsx", "PlayerPanels.tsx", "Vod.tsx",
+                                "MissingFavorites.tsx", "ToastBubble.tsx", "VodBrowse.tsx",
                             )
                         for src_name in sources:
                             src_path = tsx_source_dir / src_name

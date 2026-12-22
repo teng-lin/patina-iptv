@@ -168,10 +168,13 @@ impl SportsStore {
         Some(event)
     }
 
-    pub(crate) fn open_group_options(self, group: GroupKey) {
-        if self.groups().contains(&group) {
-            self.open_options(Panel::Group(group));
+    /// Returns whether this group is still available for the request.
+    pub(crate) fn open_group_options(self, group: GroupKey) -> bool {
+        if !self.groups().contains(&group) {
+            return false;
         }
+        self.open_options(Panel::Group(group));
+        true
     }
 
     fn open_options(self, panel: Panel) {

@@ -5,10 +5,10 @@ use iptv_core::vod::Kind;
 use iptv_presentation::vod::{Control, EmptyAction, ImportProblem, VodState};
 use nsh_core::prelude::*;
 
+use super::browse_copy::{BrowseCopy, Part};
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::i18n::{tr, trf};
 use crate::kit::scale::Scale;
-use crate::kit::ui_kit;
 use crate::stores::vod::VodStore;
 
 fn reason(problem: ImportProblem) -> &'static str {
@@ -59,7 +59,13 @@ fn label(action: EmptyAction) -> &'static str {
     }
 }
 
-pub(super) fn screen(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
+pub(super) fn screen(
+    store: VodStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    copy: BrowseCopy,
+) -> impl IntoElement {
     when(
         move || store.chrome().show_empty,
         move || {
@@ -72,7 +78,7 @@ pub(super) fn screen(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -
                 .gap(move || size.px(10.0))
                 .items_start()
                 .test_id("vod-empty")
-                .child(ui_kit::body(size, text))
+                .child(copy.text(Part::Empty, size, move || text().into()))
                 .child(when(
                     move || action().is_some(),
                     move || {

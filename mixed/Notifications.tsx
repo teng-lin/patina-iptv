@@ -1,5 +1,6 @@
 import { cleanup, computed, effect, setAccessibilityFocus, Text, View, type ViewRef } from "nsh";
 import type { NotificationFrame, NotificationsPilotModule, PictureModeFrame } from "./native";
+import { PassiveToastBubble } from "./ToastBubble";
 
 export function Toast(frame: NotificationFrame, activate?: (frame: NotificationFrame) => void) {
   if (!frame.mount) return null;
@@ -37,15 +38,7 @@ export function Toast(frame: NotificationFrame, activate?: (frame: NotificationF
           </View>
         </View>
       ) : (
-        <Text
-          testID="toast-bubble"
-          style={{
-            ...body, maxWidth: "100%", paddingHorizontal: 18 * scale, paddingVertical: 12 * scale,
-            borderRadius: radius, backgroundColor: "#000000C0",
-          }}
-        >
-          {frame.text}
-        </Text>
+        PassiveToastBubble(frame.text, style, "toast-bubble")
       )}
     </View>
   );

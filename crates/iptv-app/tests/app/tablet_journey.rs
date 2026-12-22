@@ -401,7 +401,10 @@ fn touch_alone_plays_a_channel_and_a_past_program_and_returns() {
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(data.join("settings.json"), settings.to_json_string()).unwrap();
 
-    let mut app = Headless::start_controlled(tablet(LANDSCAPE)).unwrap();
+    let mut config = tablet(LANDSCAPE);
+    crate::headless::configure_mobile_editor(&mut config);
+    let mut app = Headless::start_controlled(crate::headless::settings_config(config)).unwrap();
+    let mixed = cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some();
     let seen = observe(&mut app);
     app.on_pick(move |_| {
         vec![PickedFile::new(
@@ -422,6 +425,13 @@ fn touch_alone_plays_a_channel_and_a_past_program_and_returns() {
     step(app.wait_for_import("text:Playlist added"));
     step(app.press("text:Watch"));
     step(app.wait_for_within("text:Morning Talk", IMPORT));
+    step(app.wait_for("id:guide-header >> id:guide-preview"));
+    step(app.wait_for("id:guide-header >> id:guide-header-channel"));
+    step(app.wait_for("id:guide-now-marker"));
+    if mixed {
+        step(app.wait_for("id:tsx-guide-header-details >> id:guide-header-channel"));
+        step(app.wait_for("id:tsx-guide-ruler-label >> id:guide-ruler-datetime"));
+    }
     let surface = player(&app);
 
     // Tapping a channel previews it, then expands it. The visible ‹
@@ -433,6 +443,23 @@ fn touch_alone_plays_a_channel_and_a_past_program_and_returns() {
     assert_eq!(video_width(&app), LANDSCAPE.0, "full screen");
     let live_opened = initial.opens;
     assert_eq!(live_opened.len(), 1);
+    step(app.press("id:play-bar-picture"));
+    let choice = "id:chooser-items >> role:option[/Stretch to fill/]";
+    step(app.wait_for("id:chooser-panel >> text:Picture size"));
+    step(app.wait_for(choice));
+    if mixed {
+        step(app.wait_for("id:tsx-chooser-items >> role:option[/Stretch to fill/]"));
+    }
+    step(app.press(choice));
+    step(app.wait_for_gone("id:chooser-panel >> text:Picture size", WAIT));
+    step(app.press("id:play-bar-picture"));
+    step(app.wait_until("the selected picture size", WAIT, |screen| {
+        screen
+            .accessibility_state(choice)
+            .is_ok_and(|state| state.selected)
+    }));
+    step(app.back());
+    step(app.wait_for_gone("id:chooser-panel >> text:Picture size", WAIT));
     step(app.press("id:play-bar-back"));
     step(app.wait_for("text:Other 0"));
     assert!(
@@ -488,13 +515,31 @@ fn touch_alone_plays_a_channel_and_a_past_program_and_returns() {
 
     // An upcoming program's details open by a tap and offer, by
     // visible controls, what its menu holds.
-    step(app.press("text:Now"));
+    let now_button = if mixed {
+        "id:tsx-guide-ruler-label >> id:guide-ruler-now"
+    } else {
+        "role:button[Now]"
+    };
+    step(app.press(now_button));
+    step(app.wait_for_gone(now_button, WAIT));
     step(app.drag_and_hold("id:guide-row >> nth=0", Point::new(px(-600.0), px(0.0))));
     step(app.wait_for("text:Gala Evening"));
     step(app.drop_held());
     assert!(app.settle(), "the released guide reaches frame/engine idle");
     step(app.press("text:Gala Evening"));
     step(app.wait_for("id:description-layer >> text:Gala Evening"));
+    if mixed {
+        step(app.wait_for("id:description-layer >> id:tsx-description-card >> text:Gala Evening"));
+    }
+    step(app.back());
+    step(app.wait_for_gone("id:description-layer >> text:Gala Evening", WAIT));
+    crate::personalization::group(&mut app, "Favorites");
+    step(app.wait_for_gone("id:guide-row", WAIT));
+    if mixed {
+        step(app.wait_for("id:tsx-guide-empty-state >> text:/No favorite channels yet/"));
+    } else {
+        step(app.wait_for("text:/No favorite channels yet/"));
+    }
     observe_native_workers(&mut app);
     seen.never("source count changed", |state| state.sources.len() != 2);
     seen.never("unexpected opens change", |state| {

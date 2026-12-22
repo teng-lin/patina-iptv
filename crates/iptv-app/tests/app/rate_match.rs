@@ -565,6 +565,9 @@ fn a_stored_setting_on_an_android_tablet_does_nothing() {
     let app = &mut rig.fixture.app;
     step(app.run_for(Duration::from_secs(10)));
     assert!(!app.screen().matches(NOTICE).unwrap());
+    assert!(!app.screen().matches(PROMPT).unwrap());
+    assert!(!app.screen().matches("id:tsx-rate-match-warning").unwrap());
+    assert!(!app.screen().matches("id:tsx-rate-match").unwrap());
     no_request(app, &props, "never offered: never asked");
 }
 

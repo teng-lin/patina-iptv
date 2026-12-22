@@ -58,11 +58,16 @@ pub(crate) fn press(ui: nsh_core::prelude::Owner) -> bool {
     true
 }
 
-pub(crate) fn layer(chrome: crate::stores::chrome::ChromeStore) -> impl IntoElement {
-    crate::kit::toast::line("exit-confirmation", move || {
+pub(crate) fn layer(chrome: crate::stores::chrome::ChromeStore) -> AnyElement {
+    let text = move || {
         chrome
             .exit_deadline()
             .is_some()
             .then(|| prompt().to_owned())
-    })
+    };
+    #[cfg(feature = "mixed-screens")]
+    if let Some(render) = crate::mixed::exit_confirmation_renderer() {
+        return crate::kit::toast::mixed_line("exit-confirmation", text, render).into_element();
+    }
+    crate::kit::toast::line("exit-confirmation", text).into_element()
 }

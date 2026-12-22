@@ -73,6 +73,7 @@ pub(super) fn content(
         impl Fn() -> String + Copy + 'static,
     >,
     covered: impl Fn() -> bool + Copy + 'static,
+    #[cfg(feature = "mixed-screens")] chrome: Option<super::ChromeSlot>,
 ) -> View {
     let layout = preview.layout;
     let entries = computed(move || agenda_entries(store));
@@ -153,14 +154,13 @@ pub(super) fn content(
                     move || !store.exploring(),
                     move || navigation(store, kit, touch, size),
                 ))
-                .child(groups(store, touch, size))
-                .child(
-                    view()
-                        .test_id("sports-agenda-actions")
-                        .flex_shrink_0()
-                        .px(px(PREVIEW_MARGIN))
-                        .child(super::actions(store, touch, size)),
-                )
+                .child(chrome_body(
+                    store,
+                    touch,
+                    size,
+                    #[cfg(feature = "mixed-screens")]
+                    chrome,
+                ))
                 .child(super::timeline::next_schedule_line(store, touch, size))
                 .child(
                     when(
@@ -196,6 +196,36 @@ pub(super) fn content(
                     }),
                 ),
         )
+}
+
+fn chrome_body(
+    store: SportsStore,
+    touch: TouchHook,
+    size: Scale,
+    #[cfg(feature = "mixed-screens")] chrome: Option<super::ChromeSlot>,
+) -> AnyElement {
+    let native = move || {
+        view()
+            .flex_shrink_0()
+            .child(groups(store, touch, size))
+            .child(
+                view()
+                    .test_id("sports-agenda-actions")
+                    .flex_shrink_0()
+                    .px(px(PREVIEW_MARGIN))
+                    .child(super::actions(store, touch, size)),
+            )
+    };
+    #[cfg(feature = "mixed-screens")]
+    if let Some((slot, model)) = chrome {
+        return when(
+            move || model.host_eligible(),
+            move || slot.place(|s| s.flex_shrink_0().w_full()),
+        )
+        .otherwise(native)
+        .into_element();
+    }
+    native().into_element()
 }
 
 fn navigation(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {

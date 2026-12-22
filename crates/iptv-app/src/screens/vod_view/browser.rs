@@ -13,10 +13,11 @@ use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 use crate::stores::vod::VodStore;
 
+use super::browse_copy::{BrowseCopy, Part};
 use super::{StartingAt, button, card_label, format_status};
 
-fn all_label(store: VodStore) -> &'static str {
-    if store.chrome().kind == Kind::Series {
+fn all_label(kind: Kind) -> &'static str {
+    if kind == Kind::Series {
         tr("All shows")
     } else {
         tr("All movies")
@@ -144,7 +145,22 @@ fn category_button(
     pressed: impl Fn() + 'static,
 ) -> View {
     let label = label.into_reactive();
-    let spoken = label.clone();
+    let mark = move || crate::kit::list_rows::Mark::of(focused(), false);
+    category_control(touch, size, label.clone(), focused, pressed).child(
+        ui_kit::label(size, label)
+            .number_of_lines(1)
+            .text_color(move || mark().text()),
+    )
+}
+
+fn category_control(
+    touch: TouchHook,
+    size: Scale,
+    label: impl IntoReactive<SharedString>,
+    focused: impl Fn() -> bool + Copy + 'static,
+    pressed: impl Fn() + 'static,
+) -> View {
+    let label = label.into_reactive();
     let mark = move || crate::kit::list_rows::Mark::of(focused(), false);
     view()
         .min_h(move || size.px(ui_kit::TOUCH))
@@ -153,16 +169,11 @@ fn category_button(
         .rounded(move || size.px(crate::theme::RADIUS))
         .bg(move || mark().bg())
         .role(AccessibilityRole::Button)
-        .label(move || spoken.get().to_string())
+        .label(move || label.get().to_string())
         .on_press(move || {
             touch.notify();
             pressed();
         })
-        .child(
-            ui_kit::label(size, label)
-                .number_of_lines(1)
-                .text_color(move || mark().text()),
-        )
 }
 
 fn categories(store: VodStore, touch: TouchHook, size: Scale) -> impl IntoElement {
@@ -206,7 +217,7 @@ fn categories(store: VodStore, touch: TouchHook, size: Scale) -> impl IntoElemen
                                 size,
                                 move || match at.index() {
                                     0 => tr("Continue watching").into(),
-                                    1 => all_label(store).into(),
+                                    1 => all_label(store.chrome().kind).into(),
                                     _ => category().map(|c| c.name).unwrap_or_default(),
                                 },
                                 move || selected() && store.chrome().control == Control::Category,
@@ -590,27 +601,36 @@ fn grid(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoEl
         )
 }
 
-fn category_heading(store: VodStore, touch: TouchHook, size: Scale) -> impl IntoElement {
+fn category_heading(
+    store: VodStore,
+    touch: TouchHook,
+    size: Scale,
+    copy: BrowseCopy,
+) -> impl IntoElement {
     when(
         move || !store.chrome().one_pane,
         move || {
-            category_button(
+            let label = computed(move || -> SharedString {
+                let catalog = store.catalog();
+                if catalog.continue_watching {
+                    tr("Continue watching").into()
+                } else {
+                    catalog
+                        .active_category_name
+                        .map(SharedString::from)
+                        .unwrap_or_else(|| all_label(store.chrome().kind).into())
+                }
+            });
+            category_control(
                 touch,
                 size,
-                move || {
-                    if store.catalog().continue_watching {
-                        tr("Continue watching").into()
-                    } else {
-                        store
-                            .catalog()
-                            .active_category_name
-                            .unwrap_or_else(|| all_label(store).into())
-                    }
-                },
+                label,
                 || false,
                 move || store.open_categories(),
             )
             .px(px(0.0))
+            .test_id("vod-browse-heading")
+            .child(copy.text(Part::Heading, size, move || label.get()))
         },
     )
 }
@@ -621,6 +641,7 @@ pub(super) fn screen(
     touch: TouchHook,
     size: Scale,
     covered: impl Fn() -> bool + Copy + 'static,
+    copy: BrowseCopy,
 ) -> View {
     store.bind_browser_effects();
     let compact = computed(move || {
@@ -658,7 +679,7 @@ pub(super) fn screen(
                         .flex_row()
                         .items_center()
                         .gap(move || size.px(10.0))
-                        .child(category_heading(store, touch, size))
+                        .child(category_heading(store, touch, size, copy))
                         .child(view().flex_1())
                         .child(ui_kit::caption(size, move || {
                             let cat = store.catalog();
@@ -708,7 +729,7 @@ pub(super) fn screen(
                         .test_id("vod-retry")
                     },
                 ))
-                .child(super::empty::screen(store, kit, touch, size))
+                .child(super::empty::screen(store, kit, touch, size, copy))
                 .child(grid(store, kit, touch, size))
                 .child(when(
                     move || store.catalog().has_more,

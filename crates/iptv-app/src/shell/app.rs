@@ -1514,6 +1514,7 @@ fn ui_layers(
                 let surface = stores.player.surface();
                 vod_view::mixed_layer(
                     crate::mixed::vod_slot(surface),
+                    crate::mixed::vod_browse_renderer(),
                     move |model| crate::mixed::bind_vod(surface, model, touch),
                     vod,
                     kit,
@@ -1945,13 +1946,28 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                             .filter(|s| s.get_untracked().is_some());
                         let has_ruler = ruler_slot.is_some();
                         let has_empty = empty_slot.is_some();
+                        let missing_banner = guide_surface.and_then(|surface| {
+                            crate::mixed::missing_favorites_renderer().map(|renderer| {
+                                grid::missing_favorites::BannerHost {
+                                    renderer,
+                                    surface,
+                                    bind: crate::mixed::bind_missing_favorites,
+                                    covered: computed(move || {
+                                        hidden()
+                                            || crate::wiring::navigation::any_overlay_open(ui)
+                                            || crate::root::organization::is_open(ui)
+                                    }),
+                                }
+                            })
+                        });
                         let size = crate::kit::scale::Scale::new();
                         let render = move || {
-                            if guide_slots.is_some() {
+                            if guide_slots.is_some() || missing_banner.is_some() {
                                 grid::mixed_guide(
                                     has_ruler,
                                     has_empty,
-                                    ruler_binding,
+                                    guide_slots.is_some().then_some(ruler_binding),
+                                    missing_banner,
                                     guide_store,
                                     kit,
                                     touch,

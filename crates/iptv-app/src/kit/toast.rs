@@ -218,6 +218,7 @@ pub(crate) fn render(
         move || state.message(),
         placement,
         Some((state, action_allowed)),
+        move |size| passive_bubble(size, move || state.message()),
     )
 }
 
@@ -225,7 +226,100 @@ pub(crate) fn line(
     id: &'static str,
     text: impl Fn() -> Option<String> + Copy + 'static,
 ) -> impl IntoElement {
-    line_at::<fn(bool) -> bool>(id, text, || Placement::Bottom, None)
+    line_at::<fn(bool) -> bool>(
+        id,
+        text,
+        || Placement::Bottom,
+        None,
+        move |size| passive_bubble(size, text),
+    )
+}
+
+fn passive_bubble(
+    size: Scale,
+    content: impl Fn() -> Option<String> + Copy + 'static,
+) -> AnyElement {
+    ui_kit::body(size, move || content().unwrap_or_default())
+        .test_id("toast-bubble")
+        .max_w(percentage(1.0))
+        .px(move || size.px(18.0))
+        .py(move || size.px(12.0))
+        .rounded(px(RADIUS))
+        .text_color(rgb(LIST_TEXT))
+        .bg(tint(0x000000, 0xC0))
+        .into_element()
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct MessageStyle {
+    pub scale: f32,
+    pub body_size: f32,
+    pub font_family: String,
+    pub text_color: String,
+    pub radius: f32,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl MessageStyle {
+    pub(crate) fn new(size: Scale) -> Self {
+        Self {
+            scale: size.get(),
+            body_size: size.text_px(crate::kit::fonts::LIST_SECONDARY).0,
+            font_family: crate::kit::fonts::SANS.to_owned(),
+            text_color: format!("#{LIST_TEXT:06X}"),
+            radius: RADIUS,
+        }
+    }
+}
+
+/// Passive toast content only. Rust owns the alert, placement and lifetime.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct PassiveToastFrame {
+    pub text: String,
+    pub style: MessageStyle,
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) type PassiveToastRenderer = Prop<Option<Renderer<PassiveToastFrame>>>;
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn mixed_line(
+    id: &'static str,
+    text: impl Fn() -> Option<String> + Copy + 'static,
+    render: PassiveToastRenderer,
+) -> impl IntoElement {
+    line_at::<fn(bool) -> bool>(
+        id,
+        text,
+        || Placement::Bottom,
+        None,
+        move |size| {
+            when(
+                move || render.get().is_some(),
+                move || {
+                    dynamic(move || {
+                        let render = render.get()?;
+                        let text = text()?;
+                        Some(
+                            render
+                                .render(
+                                    id,
+                                    PassiveToastFrame {
+                                        text,
+                                        style: MessageStyle::new(size),
+                                    },
+                                )
+                                .max_w(percentage(1.0)),
+                        )
+                    })
+                },
+            )
+            .otherwise(move || passive_bubble(size, text))
+            .into_element()
+        },
+    )
 }
 
 fn line_at<A: Fn(bool) -> bool + Copy + 'static>(
@@ -233,6 +327,7 @@ fn line_at<A: Fn(bool) -> bool + Copy + 'static>(
     text: impl Fn() -> Option<String> + Copy + 'static,
     placement: impl Fn() -> Placement + Copy + 'static,
     notice: Option<(Notice, A)>,
+    passive: impl Fn(Scale) -> AnyElement + Copy + 'static,
 ) -> impl IntoElement {
     let size = Scale::new();
     when(
@@ -241,19 +336,7 @@ fn line_at<A: Fn(bool) -> bool + Copy + 'static>(
             let has_action = move || notice.is_some_and(|(n, allowed)| n.has_action(allowed));
             line_chrome(id, placement, has_action, move || {
                 view()
-                    .child(when(
-                        move || !has_action(),
-                        move || {
-                            ui_kit::body(size, move || text().unwrap_or_default())
-                                .test_id("toast-bubble")
-                                .max_w(percentage(1.0))
-                                .px(move || size.px(18.0))
-                                .py(move || size.px(12.0))
-                                .rounded(px(RADIUS))
-                                .text_color(rgb(LIST_TEXT))
-                                .bg(tint(0x000000, 0xC0))
-                        },
-                    ))
+                    .child(when(move || !has_action(), move || passive(size)))
                     .child(notice.map(|(notice, allowed)| {
                         when(has_action, move || action_bubble(notice, size, allowed))
                     }))

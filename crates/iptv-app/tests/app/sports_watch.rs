@@ -3091,6 +3091,156 @@ fn play_from_the_sports_guide(test: &str, archive: bool, listings: GuideListings
 
 #[cfg(feature = "mixed-pilot")]
 #[test]
+fn sports_agenda_chrome_keeps_native_rows_and_routes_private_scores() {
+    use nsh_core::{Checked, Size, prelude::px};
+
+    let Some(home) = sports_home!("1") else {
+        return;
+    };
+    let projected = std::env::var_os("PATINA_LAB_SLOTS").is_some()
+        && std::env::var_os("PATINA_MIXED_BUNDLE").is_some();
+    let server = streams();
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        false,
+        two_live_games(crate::support::now(), true),
+        |path, _| {
+            let settings = path.parent().unwrap().join("settings.json");
+            let (mut values, _) =
+                iptv_settings::Settings::from_json(&std::fs::read_to_string(&settings).unwrap())
+                    .unwrap();
+            values
+                .set("guide.espn_fixtures", iptv_settings::Value::Bool(true))
+                .unwrap();
+            std::fs::write(settings, values.to_json_string()).unwrap();
+        },
+        |config| {
+            crate::headless::configure_mobile_editor(config);
+            config.viewport = Size::new(px(1280.0), px(800.0));
+        },
+    );
+    let app = &mut fixture.app;
+    if std::env::var_os("IPTV_TEST_DEVICE_SIGNALS").is_some() {
+        crate::device_signals::report(app, "tablet", false, false);
+    }
+    open_rail_item(app, "Sports hub");
+    step(app.wait_for("id:sports-game >> text:/Northport/"));
+    let player_node = |app: &Headless| {
+        app.screen()
+            .layout_nodes()
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some("video-player"))
+            .unwrap()
+            .id
+    };
+    let player = player_node(app);
+    let wide_chrome = "id:tsx-sports >> id:sports-header";
+    if projected {
+        step(app.wait_for(wide_chrome));
+    }
+    step(app.set_viewport(Size::new(px(800.0), px(1280.0))));
+
+    let chrome = "id:tsx-sports >> id:sports-agenda-chrome";
+    let agenda = "id:sports-agenda";
+    let area = if projected { chrome } else { agenda };
+    let tabs = format!("{area} >> id:sports-agenda-groups");
+    let controls = format!("{area} >> id:sports-agenda-actions");
+    let role = if projected { "switch" } else { "button" };
+    let show = format!("{controls} >> role:{role}[Show scores]");
+    let hide = format!("{controls} >> role:{role}[Hide scores]");
+    let row = "id:sports-agenda-events >> role:button[/Northport.*Lake City/]";
+    let score = "id:sports-agenda-events >> text:/29–24/";
+    step(app.wait_for(row));
+    step(app.wait_for(&show));
+    let list = app.screen().id("id:sports-agenda-events").unwrap();
+    step(app.wait_for_gone(score, WAIT));
+    if projected {
+        step(app.wait_for_gone(wide_chrome, WAIT));
+        assert_eq!(
+            app.screen().accessibility_state(&show).unwrap().checked,
+            Some(Checked::False)
+        );
+    } else {
+        step(app.wait_for_gone(chrome, WAIT));
+    }
+
+    step(app.press(&show));
+    step(app.wait_for(&hide));
+    step(app.wait_for(score));
+    if projected {
+        assert_eq!(
+            app.screen().accessibility_state(&hide).unwrap().checked,
+            Some(Checked::True)
+        );
+    }
+    step(app.press(&hide));
+    step(app.wait_for(&show));
+    step(app.wait_for_gone(score, WAIT));
+    assert_eq!(app.screen().id("id:sports-agenda-events").unwrap(), list);
+
+    let search = format!("{controls} >> role:button[Search]");
+    step(app.press(&search));
+    step(app.wait_for("id:search-screen"));
+    if projected {
+        step(app.wait_for_gone(chrome, WAIT));
+    }
+    step(app.back());
+    step(app.wait_for_gone("id:search-screen", WAIT));
+    step(app.wait_for(&show));
+    assert_eq!(app.screen().id("id:sports-agenda-events").unwrap(), list);
+
+    // Resize again after using the compact controls. The wide toolbar and
+    // the remounted Agenda both read the same hidden-score preference.
+    step(app.set_viewport(Size::new(px(1440.0), px(810.0))));
+    step(app.wait_for_gone(agenda, WAIT));
+    step(app.wait_for("id:sports-game >> text:/Northport/"));
+    if projected {
+        step(app.wait_for(wide_chrome));
+        let wide_toggle = "id:tsx-sports >> id:sports-controls >> role:switch[Show scores]";
+        step(app.wait_for(wide_toggle));
+        assert_eq!(
+            app.screen()
+                .accessibility_state(wide_toggle)
+                .unwrap()
+                .checked,
+            Some(Checked::False)
+        );
+    }
+    assert_eq!(player_node(app), player);
+    step(app.set_viewport(Size::new(px(650.0), px(1000.0))));
+    step(app.wait_for(row));
+    step(app.wait_for(&show));
+    step(app.wait_for_gone(score, WAIT));
+    step(app.wait_for_gone(wide_chrome, WAIT));
+
+    let league = format!("{tabs} >> role:tab[NBA]");
+    step(app.long_press(&league));
+    wait_panel_title(app, "NBA");
+    step(app.back());
+    step(app.wait_for_gone("id:menu-title", WAIT));
+    let favorites = format!("{tabs} >> role:tab[Favorites]");
+    step(app.press(&favorites));
+    step(
+        app.wait_until("Favorites is the selected Sports tab", WAIT, |screen| {
+            screen
+                .accessibility_state(&favorites)
+                .is_ok_and(|state| state.selected)
+        }),
+    );
+    step(app.wait_for(&format!("{controls} >> role:button[Find a team or league]")));
+    step(app.wait_for_gone(&show, WAIT));
+
+    step(app.long_press(&league));
+    wait_panel_title(app, "NBA");
+    step(app.press("id:menu-panel >> role:menuitem[Hide group]"));
+    step(app.wait_for_gone(&league, WAIT));
+    step(app.wait_for(&favorites));
+    assert_eq!(player_node(app), player);
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
 fn mixed_sports_renders_events_and_routes_score_visibility() {
     if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
         return;
@@ -3269,6 +3419,7 @@ fn mixed_game_check_routes_typed_answers_and_replaces_candidate_safely() {
     let opens = iptv_app::player_opens(0);
     step(app.press(first_row));
     wait_open(app, opens);
+    step(app.wait_for("id:tsx-game-check >> id:game-check-no"));
     step(app.wait_for(&format!(
         "id:tsx-game-check >> id:game-check-no >> text:Try {other}"
     )));

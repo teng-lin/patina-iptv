@@ -147,11 +147,7 @@ cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$library_dir/"
 cp mixed/ios/Screens.tsx "$library_dir/ios/"
 library_fallbacks=()
 while IFS='|' read -r slot workflow selector; do
-    if [ "$slot" = renderGuideInspect ]; then
-        library_fallbacks+=(foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse)
-    else
-        library_fallbacks+=("$workflow")
-    fi
+    library_fallbacks+=("$workflow")
     sed "/^[[:space:]]*$slot={/d" mixed/Lab.tsx >"$library_dir/Lab.tsx"
     sed -E \
         -e "/^[[:space:]]*$slot=\{\$/,/^[[:space:]]*\}\$/d" \
@@ -221,20 +217,26 @@ EDITOR_SLOTS
 # Dropping a typed renderer must select the complete native implementation.
 # Use the same bundle for the failed TSX selector and the native journey.
 while IFS='|' read -r slot workflow selector; do
+    check_workflows "$bin" "$workflow"
     sed "/^[[:space:]]*$slot={/d" mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
-    for entry in ios android; do
-        omitted="$editor_dir/no-$slot-$entry"
-        "$cli" build "$editor_dir/$entry/Screens.tsx" -o "$omitted"
-        if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+    for platform in ipad android; do
+        entry=ios/Screens.tsx
+        if [ "$platform" = android ]; then entry=android/Screens.tsx; fi
+        omitted="$editor_dir/no-$slot-$platform"
+        "$cli" build "$editor_dir/$entry" -o "$omitted"
+        if IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+            PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
             "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
-            echo "Missing $slot escaped $entry mounted workflow verification" >&2
+            echo "Missing $slot escaped $platform mounted workflow verification" >&2
             exit 1
         fi
         grep -Fq "\`$selector\` showing never happened" "$omitted.log"
-        env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
+        env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+            PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
     done
 done <<'RENDERERS'
-renderGuideInspect|foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse|id:app-ui >> id:guide-inspection-screen >> id:guide-inspect-pilot-header >> id:guide-inspect-title
+renderGuideInspect|foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount|id:guide-inspection-screen >> id:tsx-guide-inspect >> id:guide-inspect-title
+renderMissingFavoritesBanner|combined_playlists::mixed_missing_favorites_banner_renders_tsx_and_removes_or_falls_back|id:tsx-missing-favorites-banner >> id:missing-favorites-banner
 renderSearchControls|search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer|id:search-screen >> id:tsx-search-clear
 RENDERERS
 
@@ -257,6 +259,49 @@ menu|$navigation|id:menu-panel >> id:tsx-menu >> text:Add to favorites
 playlistMenu|$playlist_navigation|id:menu-panel >> id:tsx-playlist-menu >> role:checkbox[Alpha]
 NAVIGATION_SLOTS
 
+# Playback slots have native fallbacks. Both mobile wrappers must mount the
+# scoped controls and toast. Omitting each slot must fail its mixed selector.
+playback_dir="$dir/playback-slots"
+mkdir -p "$playback_dir/ios" "$playback_dir/android"
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$playback_dir/"
+cp mixed/ios/Screens.tsx "$playback_dir/ios/"
+cp mixed/android/Screens.tsx "$playback_dir/android/"
+workflow=play_bar_controls::mixed_mobile_playback_controls_keep_the_native_player_and_overlays
+for platform in ipad android; do
+    entry=ios/Screens.tsx
+    if [ "$platform" = android ]; then entry=android/Screens.tsx; fi
+    for slot in playBar playerPanel toast; do
+        sed "/^[[:space:]]*$slot={/d" mixed/MobileScreens.tsx >"$playback_dir/MobileScreens.tsx"
+        omitted="$playback_dir/no-$slot-$platform"
+        "$cli" build "$playback_dir/$entry" -o "$omitted"
+        if IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+            PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+            "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
+            echo "Missing $slot escaped $platform mounted workflow verification" >&2
+            exit 1
+        fi
+        selector='id:tsx-play-bar >> id:play-bar-play-pause'
+        if [ "$slot" = playerPanel ]; then selector='id:tsx-player-panel >> role:button[More controls]'; fi
+        if [ "$slot" = toast ]; then selector='id:tsx-toast-host >> id:tsx-toast >> text:9'; fi
+        grep -Fq "\`$selector\` showing never happened" "$omitted.log"
+    done
+    # A full bundle with the lab expectation cleared is not a native
+    # fallback. Require the explicit renderer-absence assertion to reject it.
+    full="$PWD/target/mixed/mobile/bundle.js"
+    if [ "$platform" = android ]; then full="$PWD/target/mixed/android/bundle.js"; fi
+    if env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+        PATINA_MIXED_BUNDLE="$full" "$bin" --exact "$workflow" >"$playback_dir/false-native-$platform.log" 2>&1; then
+        echo "Mounted TSX passed as native fallback on $platform" >&2
+        exit 1
+    fi
+    grep -Fq 'native fallback must not mount TSX play bar' "$playback_dir/false-native-$platform.log"
+    sed '/^[[:space:]]*playBar={/d; /^[[:space:]]*playerPanel={/d; /^[[:space:]]*toast={/d' mixed/MobileScreens.tsx >"$playback_dir/MobileScreens.tsx"
+    omitted="$playback_dir/native-$platform"
+    "$cli" build "$playback_dir/$entry" -o "$omitted"
+    env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+        PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
+done
+
 # The mobile bundle still routes Welcome and typed Search with native navigation.
 sed -E '/^[[:space:]]*(rail|menu|playlistMenu)=\{/d' mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
 for platform in ipad android; do
@@ -268,6 +313,105 @@ for platform in ipad android; do
         PATINA_MIXED_BUNDLE="$fallback/bundle.js" "$bin" --exact --test-threads=1 "$navigation" "$playlist_navigation"
 done
 
+# Exercise the remaining reachable mobile slots through their native entry points.
+tablet_navigation=tablet_journey::touch_alone_plays_a_channel_and_a_past_program_and_returns
+favorites=cov_settings_screen::favorites_bulk_removal_keeps_other_lists
+organization=personalization_groups::guide_group_controls_and_channel_visibility_work_without_a_pin
+sync=device_sync::a_pasted_text_that_is_no_code_says_so_and_closing_returns_to_the_welcome_page
+check_workflows "$bin" "$tablet_navigation" "$favorites" "$organization" "$sync"
+while IFS='|' read -r slot workflow selector; do
+    sed "/^[[:space:]]*$slot={/d" mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
+    omitted="$editor_dir/no-parity-$slot"
+    "$cli" build "$editor_dir/ios/Screens.tsx" -o "$omitted"
+    if IPTV_TEST_PLATFORM=ipad IPTV_TEST_DEVICE_SIGNALS=1 PATINA_LAB_SLOTS=1 \
+        PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
+        echo "Missing $slot escaped mounted mobile parity verification" >&2
+        exit 1
+    fi
+    grep -Fq "\`$selector\` showing never happened" "$omitted.log"
+done <<PARITY_SLOTS
+description|$tablet_navigation|id:description-layer >> id:tsx-description-card >> text:Gala Evening
+guideHeaderDetails|$tablet_navigation|id:tsx-guide-header-details >> id:guide-header-channel
+guideRulerLabel|$tablet_navigation|id:tsx-guide-ruler-label >> id:guide-ruler-datetime
+guideEmptyState|$tablet_navigation|id:tsx-guide-empty-state >> text:/No favorite channels yet/
+chooserItems|$tablet_navigation|id:tsx-chooser-items >> role:option[/Stretch to fill/]
+favoritesHeader|$favorites|id:favorites-editor >> id:tsx-favorites-header
+favoritesMenu|$favorites|id:favorites-clear-confirmation >> id:tsx-favorites-menu
+organizationHeader|$organization|id:tsx-organization-header >> text:Show in guide
+organizationControls|$organization|id:tsx-organization-header >> text:Show in guide
+organizationModal|$organization|id:tsx-organization-header >> text:Show in guide
+deviceSync|$sync|id:device-sync-pilot >> id:sync-failure
+PARITY_SLOTS
+
+# Keep the mobile bundle mounted and verify the same routes with their Rust controls.
+sed -E '/^[[:space:]]*(description|guideHeaderDetails|guideRulerLabel|guideEmptyState|chooserItems|favoritesHeader|favoritesMenu|organizationHeader|organizationControls|organizationModal|deviceSync)=\{/d' \
+    mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
+for platform in ipad android; do
+    entry=ios/Screens.tsx
+    if [ "$platform" = android ]; then entry=android/Screens.tsx; fi
+    fallback="$editor_dir/native-parity-$platform"
+    "$cli" build "$editor_dir/$entry" -o "$fallback"
+    env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+        PATINA_MIXED_BUNDLE="$fallback/bundle.js" "$bin" --exact --test-threads=1 \
+        "$tablet_navigation" "$favorites" "$organization" "$sync"
+done
+# The other primary slots use their existing focused workflows. For the
+# Android TV display controls, iPad/tablet capability checks are covered
+# separately by the Android tablet rate-match and mobile play-bar scenarios.
+while IFS='|' read -r slot workflow selector; do
+    for platform in ipad android; do
+        entry=ios/Screens.tsx
+        if [ "$platform" = android ]; then entry=android/Screens.tsx; fi
+        case "$slot:$platform" in
+            rateMatchWarning:ipad|pictureModeTrial:ipad) continue ;;
+        esac
+        case "$slot" in
+            castPairing|parental)
+                sed "/^[[:space:]]*$slot={$/,/^[[:space:]]*}$/d" mixed/MobileScreens.tsx >"$playback_dir/MobileScreens.tsx"
+                ;;
+            *)
+                sed "/^[[:space:]]*$slot={/d" mixed/MobileScreens.tsx >"$playback_dir/MobileScreens.tsx"
+                ;;
+        esac
+        omitted="$playback_dir/no-$slot-$platform"
+        "$cli" build "$playback_dir/$entry" -o "$omitted"
+        if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+            "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
+            echo "Missing $slot escaped $platform primary-slot verification" >&2
+            exit 1
+        fi
+        grep -Fq "\`$selector\` showing never happened" "$omitted.log"
+    done
+done <<'PLAYBACK_SLOTS'
+multiviewMenu|multiview_heard::mixed_multiview_menu_routes_focus_sound_and_rejects_a_reused_tile_command|id:tsx-multiview-menu >> role:menuitem[Listen to this]
+gameCheck|sports_watch::mixed_game_check_routes_typed_answers_and_replaces_candidate_safely|id:tsx-game-check >> id:game-check-no
+castPairing|casting::pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes|id:tsx-cast-pairing-card
+parental|parental::guide_data_mutations_wait_for_pin_and_cancel_keeps_the_store|id:tsx-parental-chrome
+vodDetail|vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot|id:tsx-vod-detail >> id:vod-pilot-detail-header
+rateMatchWarning|rate_match::a_switch_after_the_dwell_and_its_trial|id:rate-match-notice >> id:tsx-toast >> text:/Back cancels/
+pictureModeTrial|rate_match::mixed_rate_match_trial_countdown_accepts_keep_across_ticks|id:tsx-rate-match >> id:keep-picture-mode
+PLAYBACK_SLOTS
+
+workflow=play_bar_controls::mixed_mobile_playback_controls_keep_the_native_player_and_overlays
+# The Android-only exit toast and ordinary primary notification are independent.
+# Reuse the omitted notification bundle above and omit only the exit renderer
+# for the inverse check. Native Back fallback must still complete the journey.
+exit_workflow=tv_remote_journey::double_back_arms_only_at_the_rail_and_resets_on_timeout_or_navigation
+check_workflows "$bin" "$exit_workflow" "$workflow"
+PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$playback_dir/no-toast-android/bundle.js" \
+    "$bin" --exact "$exit_workflow"
+cp mixed/MobileScreens.tsx "$playback_dir/MobileScreens.tsx"
+sed 's/mountMobileScreens(ExitConfirmation)/mountMobileScreens()/' mixed/android/Screens.tsx >"$playback_dir/android/Screens.tsx"
+omitted="$playback_dir/no-exit-android"
+"$cli" build "$playback_dir/android/Screens.tsx" -o "$omitted"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+    "$bin" --exact "$exit_workflow" >"$omitted.log" 2>&1; then
+    echo "Missing exit renderer escaped mounted Android verification" >&2
+    exit 1
+fi
+grep -Fq "\`id:exit-confirmation >> id:tsx-exit-confirmation\` showing never happened" "$omitted.log"
+env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$exit_workflow"
+IPTV_TEST_PLATFORM=android PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
 # Omitting Cast Pairing or Parental chrome from Lab.tsx must fail the mounted TSX
 # assertions and fall back cleanly to the native sensitive PIN/pairing flows.
 pinpair_dir="$dir/pinpair-slots"
