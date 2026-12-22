@@ -1898,11 +1898,13 @@ class ScopedCiInputs(unittest.TestCase):
         # Every workflow or script naming the cargo check runner belongs to a scoped lane,
         # the helpers (planner, candidates, the flaky ledger's log parser, whose tests the
         # helpers job runs for any change) or the runner's own entry points.
+        # The Linux host lane consumes the harness manifest for the Settings smoke.
         users = subprocess.check_output(["git", "grep", "-l", "check-plan.py", "--", ".github", "tools", "hosts"],
                                         cwd=v.ROOT, text=True).split()
         expected = {".github/workflows/ci.yml", ".github/workflows/package-check.yml", ".github/workflows/windows.yml",
                     "tools/build-windows.ps1", "tools/check.sh", "tools/ci/coverage.sh", "tools/ci/dependency-candidate.py",
-                    "tools/ci/release-candidate.py", "tools/ci/validation-plan.py", "tools/ci/flaky-ledger.py"}
+                    "tools/ci/release-candidate.py", "tools/ci/validation-plan.py", "tools/ci/flaky-ledger.py",
+                    "tools/ci/mixed-settings-smoke.py"}
         self.assertLessEqual({path for path in users if not re.search(r"(^|/)test[-_]", path)}, expected,
                              "a new consumer of check-plan.py: extend SCOPED_CI or drop the scope")
 

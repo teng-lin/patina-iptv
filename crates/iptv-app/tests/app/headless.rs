@@ -350,13 +350,7 @@ impl AppHeadlessExt for Headless {
         self.wait_for_settings_renderer()?;
         let tab = settings_page_selector(page_key, label);
         if mixed_settings_active() {
-            let visible_tab = format!("id:settings-content >> role:tab[{label}]");
-            let tab_text = format!("id:tsx-settings >> id:page-{page_key} >> text:{label}");
-            if !self.screen().matches(&visible_tab)? || !self.screen().matches(&tab_text)? {
-                return Err(format!(
-                    "expected visible TSX Settings tab {label:?} ({visible_tab}, {tab_text})"
-                ));
-            }
+            wait_for_settings_control(self, &tab, "tab", label)?;
         }
         self.press(&tab)?;
         if mixed_settings_active() {
@@ -367,24 +361,13 @@ impl AppHeadlessExt for Headless {
 
     fn wait_for_settings_row(&mut self, key: &str, label: &str, role: &str) -> Result<(), String> {
         let row = settings_row_selector(key, label);
-        let mixed = mixed_settings_active();
-        let role_sel = if mixed {
-            format!("id:tsx-settings >> id:settings-content >> role:{role}[/^{label}/]")
+        if mixed_settings_active() {
+            wait_for_settings_control(self, &row, role, label)
         } else {
-            format!("id:settings-content >> role:{role}[/^{label}/]")
-        };
-        let text_sel = mixed.then(|| format!("id:tsx-settings >> id:row-{key} >> text:{label}"));
-        self.wait_until(
-            &format!("settings row {key} ({label})"),
-            Duration::from_secs(5),
-            |screen| {
-                screen.matches(&row).unwrap_or(false)
-                    && screen.matches(&role_sel).unwrap_or(false)
-                    && text_sel
-                        .as_ref()
-                        .is_none_or(|sel| screen.matches(sel).unwrap_or(false))
-            },
-        )
+            self.wait_for(&format!(
+                "id:settings-content >> role:{role} >> text:{label}"
+            ))
+        }
     }
 
     fn press_settings_row(&mut self, key: &str, label: &str, role: &str) -> Result<(), String> {
@@ -394,22 +377,7 @@ impl AppHeadlessExt for Headless {
 
     fn press_settings_editor_button(&mut self, tsx_id: &str, label: &str) -> Result<(), String> {
         let button = settings_editor_button_selector(tsx_id, label);
-        let editor = settings_editor_selector();
-        let role_sel = format!("{editor} >> role:button[{label}]");
-        let text_sel = if mixed_settings_active() {
-            format!("{editor} >> id:{tsx_id} >> text:{label}")
-        } else {
-            format!("{editor} >> text:{label}")
-        };
-        self.wait_until(
-            &format!("settings editor button {tsx_id} ({label})"),
-            Duration::from_secs(5),
-            |screen| {
-                screen.matches(&button).unwrap_or(false)
-                    && screen.matches(&role_sel).unwrap_or(false)
-                    && screen.matches(&text_sel).unwrap_or(false)
-            },
-        )?;
+        wait_for_settings_control(self, &button, "button", label)?;
         self.press(&button)
     }
 
@@ -966,6 +934,29 @@ pub(crate) fn mixed_settings_active() -> bool {
     cfg!(feature = "mixed-pilot")
         && std::env::var_os("PATINA_MIXED_BUNDLE").is_some()
         && std::env::var("PATINA_NATIVE_SETTINGS").as_deref() != Ok("1")
+}
+
+// Check the named control itself. A sibling with the same text or role
+// cannot satisfy the assertion. Row names may include the value and note.
+fn wait_for_settings_control(
+    app: &mut Headless,
+    selector: &str,
+    role: &str,
+    label: &str,
+) -> Result<(), String> {
+    use nsh_core::element::PropEnum;
+    app.wait_for(&format!("{selector} >> text:{label}"))?;
+    let node = app
+        .screen()
+        .accessibility(Some(selector))?
+        .ok_or_else(|| format!("{selector} is hidden from accessibility"))?;
+    if node.role.map(|r| r.js_name()) != Some(role) || node.name.split(" · ").next() != Some(label) {
+        return Err(format!(
+            "{selector}: expected {role} {label:?}, found {:?} {:?}",
+            node.role, node.name
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn settings_page_selector(page_key: &str, label: &str) -> String {
