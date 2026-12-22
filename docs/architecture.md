@@ -329,6 +329,22 @@ that must change. Check the following in a mounted workflow.
   and that each action has one active control. Verify the packaged host and
   [rollback procedure](../mixed/rollout.md) before changing a default.
 
+#### Deciding what to keep native
+
+For a layout change, start with the current frame. If a control needs a new
+decision, find the operation that can make it for every renderer. Trace both
+the first entry point and any retry after authorization. An earlier refusal
+can bypass a shared decision even when every successful path calls it.
+
+Keep a native component when it owns a platform resource, input capture or
+a measured performance requirement. A TSX parent can arrange that component
+without mirroring its state. Review a migration by naming the remaining
+native consumers, the fallback path and the evidence needed to remove it.
+[Package selection](../mixed/README.md#build-paths),
+[host qualification](../mixed/qualify.md) and
+[Settings renderer retirement](../mixed/retirement-inventory.json) answer
+different questions. Passing the first cannot establish either of the others.
+
 ### Windows and the window set
 
 [Desktop window symmetry](window-symmetry.md) is a composition rule. Every
@@ -889,6 +905,13 @@ python3 tools/ci/coupling-report.py --base origin/master --head HEAD \
    the shared decision through real callers even if both graphs stay flat.
    Hold when a required path is unverified or a new cycle is unexplained.
    Never remove a necessary dependency to meet a count.
+
+When a renderer introduces new modules, split reachable-pair changes into
+paths between existing modules and paths involving a new endpoint. In the
+[74-wave assessment](plans/2026-12-22-tsx-campaign-assessment.md), all 108 new
+reachable operation pairs ended at two presentation modules. The existing
+modules gained no paths to one another. Inspect the TSX command handlers too.
+The Rust scanner cannot trace every callback across the interface.
 
 The [pilot comparison](coupling-audit/topology.md#testing-the-predictions)
 shows both cases. Graph reachability describes possible paths through

@@ -72,6 +72,11 @@ architecture check or contract when that can prevent a recurrence.
   eligible runs, then inspect same-commit recoveries and repeated signatures.
   A recovery can reflect a runner problem or a different selection of jobs.
   Keep infrastructure failures separate from test failures.
+- For a before-and-after comparison, match the scenario, platform and
+  runner conditions. Report unexpected first-attempt test failures and the
+  number of executions. Break out same-commit recoveries, cancellations,
+  dependency downloads and packaging failures. A smaller failure count with
+  fewer executions cannot establish that a test became more reliable.
 - Inspect the scheduled Linux stress artifacts and weekly macOS results.
   The nightly Linux job targets nine checks for 50 rounds under CPU load.
   Check completed counts because a budget cutoff produces partial evidence.
