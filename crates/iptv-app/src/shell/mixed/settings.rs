@@ -45,6 +45,9 @@ pub(crate) fn forward_text_ok(surface: usize) -> bool {
 impl Panel for Model {
     type Projection = Projection;
     type Frame = Frame;
+    fn paint(self, frame: &mut Frame) {
+        Model::paint_focus(self, frame);
+    }
     fn visible(self) -> bool {
         Model::visible(self)
     }
@@ -521,6 +524,118 @@ mod tests {
             assert_eq!(pages_final.form, "pages");
             command(&pages_final, pages_final.close, "").dispatch(InputSource::Press);
             assert!(!store.is_open());
+        });
+        root.dispose();
+    }
+
+    #[test]
+    fn pointer_focus_paint_keeps_settings_command_stamp_and_preserves_cover_and_lock_fencing() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (root, ()) = nsh_core::element::create_root(|| {
+            let shared = Rc::new(SharedWindowState::default());
+            let input = signal(crate::Input::Keys);
+            let covered = signal(false);
+            let kit = crate::kit::facts::Kit::new(
+                crate::kit::facts::ThemeFacts::new(signal(crate::theme::Theme::default())),
+                crate::kit::facts::InputFacts::new(input),
+            );
+            let store = SettingsStore::new(
+                SharedWindowPort(Rc::clone(&shared)),
+                NoTasks,
+                Quiet,
+                Quiet,
+                fake_settings::hooks(),
+            );
+            store.open();
+            let page_idx = store
+                .shown_pages()
+                .iter()
+                .position(|&p| p == "appearance")
+                .expect("appearance page");
+            store.tap_page(page_idx);
+            bind(
+                0,
+                Model::mount(store)
+                    .with_kit(kit)
+                    .with_cover(move || covered.get()),
+                TouchHook::new(|| {}),
+            );
+            let frame0 = Sessions::<Model>::frame(0);
+
+            // 1. Pages form: keys_shown -> pointer repaints hint without bumping version,
+            //    and a command stamped before pointer-down still opens the choice editor.
+            let pages_keys = frame0.get();
+            assert_eq!(pages_keys.form, "pages");
+            let row = pages_keys
+                .rows
+                .iter()
+                .find(|r| r.id == "row-appearance.accent")
+                .expect("appearance.accent row");
+            input.set(crate::Input::Pointer);
+            let pages_ptr = frame0.get();
+            assert_ne!(
+                pages_ptr.hint, pages_keys.hint,
+                "pointer paint must switch the pages hint text"
+            );
+            assert_eq!(
+                pages_ptr.version, pages_keys.version,
+                "keys_shown -> pointer paint must not invalidate the pages command stamp"
+            );
+            command(&pages_keys, row.action, "").dispatch(InputSource::Press);
+            assert_eq!(
+                frame0.get().form,
+                "choice",
+                "pre-pointer-down row click must still open its choice editor"
+            );
+
+            // 2. Choice editor: keys_shown -> pointer repaints message without bumping version,
+            //    and pre-pointer-down dismiss still closes the editor.
+            input.set(crate::Input::Keys);
+            let ed_keys = frame0.get();
+            assert_eq!(ed_keys.form, "choice");
+            input.set(crate::Input::Pointer);
+            let ed_ptr = frame0.get();
+            assert_ne!(
+                ed_ptr.message, ed_keys.message,
+                "pointer paint must switch the editor hint message"
+            );
+            assert_eq!(
+                ed_ptr.version, ed_keys.version,
+                "keys_shown -> pointer paint must not invalidate the editor stamp"
+            );
+            command(&ed_keys, ed_keys.dismiss, "").dispatch(InputSource::Press);
+            assert_eq!(
+                frame0.get().form,
+                "pages",
+                "pre-pointer-down editor dismiss must still close the editor"
+            );
+
+            // 3. Semantic invalidation: cover and settings revision/lock change must still bump version and fence.
+            let before_cover = frame0.get();
+            covered.set(true);
+            let while_covered = frame0.get();
+            assert!(while_covered.version > before_cover.version);
+            command(&before_cover, before_cover.close, "").dispatch(InputSource::Press);
+            assert!(store.is_open(), "cover must still fence stale close");
+            covered.set(false);
+            let after_cover = frame0.get();
+            assert!(after_cover.version > while_covered.version);
+
+            crate::stores::settings_screen::SettingsPort::set_setting(
+                &SharedWindowPort(Rc::clone(&shared)),
+                "appearance.accent",
+                Value::color("amber"),
+            )
+            .unwrap();
+            store.refresh_screen();
+            let refreshed = frame0.get();
+            assert!(refreshed.version > after_cover.version);
+            command(&after_cover, after_cover.close, "").dispatch(InputSource::Press);
+            assert!(
+                store.is_open(),
+                "settings value/lock change must fence stale stamp"
+            );
         });
         root.dispose();
     }

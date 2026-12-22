@@ -62,7 +62,7 @@ PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/no-native-slots/bundle.js" "$bin" -
 # Replay a captured TSX menu press after its tile's player slot has been reused.
 # Use the native Sports hub to reach its context menu's Add to multiview.
 python3 mixed/multiview_probe.py "$dir/Multiview.tsx"
-sed '/sports={<View/d' mixed/Lab.tsx >"$dir/multiview-probe.tsx"
+sed '/renderSports={/d' mixed/Lab.tsx >"$dir/multiview-probe.tsx"
 "$cli" build "$dir/multiview-probe.tsx" -o "$dir/multiview-probe"
 multiview=(
     multiview_heard::mixed_multiview_menu_routes_focus_sound_and_rejects_a_reused_tile_command
@@ -228,8 +228,8 @@ for platform in ios android; do
     grep -Fq '`id:auxiliary-player-1 >> id:settings-content >> role:tab[Playlists]` showing never happened' "$bad.log"
 done
 
-# Both mobile wrappers use the same ordinary editor slots. A missing action
-# slot must send the picker back to its complete native title and actions.
+# Both mobile wrappers must detect omitted editor and Sports chrome.
+# Reuse each omitted bundle to exercise the corresponding native controls.
 editor_dir="$dir/editor-slots"
 mkdir -p "$editor_dir/ios" "$editor_dir/android"
 cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$editor_dir/"
@@ -253,12 +253,13 @@ while IFS='|' read -r slot workflow selector; do
         env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
             PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
     done
-done <<'EDITOR_SLOTS'
+done <<'MOBILE_CHROME'
 renderGuideAssignActions|cov_sources_assign::choosing_a_channels_guide_data|id:tsx-guide-assign-actions >> role:option[Showing every guide channel]
 renderChannelPickerActions|multiview_menu::changing_picker_group_or_query_reveals_selection_after_touch_scrolling|id:tsx-channel-picker-actions >> role:button[Clear]
-customGroups|personalization_groups::custom_groups_filter_select_copy_move_rename_delete_and_restore_focus|id:custom-groups-screen >> id:tsx-custom-groups >> role:button[New group]
-remoteEditor|keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once|id:tsx-remote-editor
-EDITOR_SLOTS
+renderCustomGroups|personalization_groups::custom_groups_filter_select_copy_move_rename_delete_and_restore_focus|id:custom-groups-screen >> id:tsx-custom-groups >> role:button[New group]
+renderRemoteEditor|keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once|id:tsx-remote-editor
+renderSports|sports_watch::mixed_sports_renders_events_and_routes_score_visibility|id:tsx-sports >> id:sports-header
+MOBILE_CHROME
 
 # Dropping a typed renderer must select the complete native implementation.
 # Use the same bundle for the failed TSX selector and the native journey.
@@ -301,8 +302,8 @@ while IFS='|' read -r slot workflow control; do
     grep -Fq "\`$control\` showing never happened" "$omitted.log"
 done <<NAVIGATION_SLOTS
 rail|$navigation|id:navigation-rail >> id:tsx-navigation-rail >> role:tab[Search]
-menu|$navigation|id:menu-panel >> id:tsx-menu >> text:Add to favorites
-playlistMenu|$playlist_navigation|id:menu-panel >> id:tsx-playlist-menu >> role:checkbox[Alpha]
+renderMenu|$navigation|id:menu-panel >> id:tsx-menu >> text:Add to favorites
+renderPlaylistMenu|$playlist_navigation|id:menu-panel >> id:tsx-playlist-menu >> role:checkbox[Alpha]
 NAVIGATION_SLOTS
 
 # Playback slots have native fallbacks. Both mobile wrappers must mount the
@@ -349,7 +350,7 @@ for platform in ipad android; do
 done
 
 # The mobile bundle still routes Welcome and typed Search with native navigation.
-sed -E '/^[[:space:]]*(rail|menu|playlistMenu)=\{/d' mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
+sed -E '/^[[:space:]]*(rail|renderMenu|renderPlaylistMenu)=\{/d' mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
 for platform in ipad android; do
     entry=ios/Screens.tsx
     if [ "$platform" = android ]; then entry=android/Screens.tsx; fi
@@ -376,10 +377,10 @@ while IFS='|' read -r slot workflow selector; do
     fi
     grep -Fq "\`$selector\` showing never happened" "$omitted.log"
 done <<PARITY_SLOTS
-description|$tablet_navigation|id:description-layer >> id:tsx-description-card >> text:Gala Evening
-guideHeaderDetails|$tablet_navigation|id:tsx-guide-header-details >> id:guide-header-channel
-guideRulerLabel|$tablet_navigation|id:tsx-guide-ruler-label >> id:guide-ruler-datetime
-guideEmptyState|$tablet_navigation|id:tsx-guide-empty-state >> text:/No favorite channels yet/
+renderDescription|$tablet_navigation|id:description-layer >> id:tsx-description-card >> text:Gala Evening
+renderGuideHeader|$tablet_navigation|id:tsx-guide-header-details >> id:guide-header-channel
+renderGuideRuler|$tablet_navigation|id:tsx-guide-ruler-label >> id:guide-ruler-datetime
+renderGuideEmpty|$tablet_navigation|id:tsx-guide-empty-state >> text:/No favorite channels yet/
 chooserItems|$tablet_navigation|id:tsx-chooser-items >> role:option[/Stretch to fill/]
 favoritesHeader|$favorites|id:favorites-editor >> id:tsx-favorites-header
 favoritesMenu|$favorites|id:favorites-clear-confirmation >> id:tsx-favorites-menu
@@ -390,7 +391,7 @@ deviceSync|$sync|id:device-sync-pilot >> id:sync-failure
 PARITY_SLOTS
 
 # Keep the mobile bundle mounted and verify the same routes with their Rust controls.
-sed -E '/^[[:space:]]*(description|guideHeaderDetails|guideRulerLabel|guideEmptyState|chooserItems|favoritesHeader|favoritesMenu|organizationHeader|organizationControls|organizationModal|deviceSync)=\{/d' \
+sed -E '/^[[:space:]]*(renderDescription|renderGuideHeader|renderGuideRuler|renderGuideEmpty|chooserItems|favoritesHeader|favoritesMenu|organizationHeader|organizationControls|organizationModal|deviceSync)=\{/d' \
     mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
 for platform in ipad android; do
     entry=ios/Screens.tsx
@@ -479,3 +480,31 @@ done <<'PINPAIR_SLOTS'
 castPairing|casting::pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes|id:tsx-cast-pairing-card
 parental|parental::parental_setting_without_pin_requires_setup_under_default_policy|id:tsx-parental-chrome
 PINPAIR_SLOTS
+
+# Omitting desktop renderDescription must fail mounted Lab assertions and fall back cleanly.
+sed '/^[[:space:]]*renderDescription={/d' mixed/Lab.tsx >"$editor_dir/Lab.tsx"
+"$cli" build "$editor_dir/Lab.tsx" -o "$editor_dir/no-description"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$editor_dir/no-description/bundle.js" \
+    "$bin" --exact recordings::upcoming_guide_menu_and_search_open_the_same_airing_details \
+    >"$editor_dir/no-description.log" 2>&1; then
+    echo "Missing renderDescription escaped desktop Lab verification" >&2
+    exit 1
+fi
+grep -Fq '`id:description-layer >> id:tsx-description-card` showing never happened' "$editor_dir/no-description.log"
+env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$editor_dir/no-description/bundle.js" \
+    "$bin" --exact recordings::upcoming_guide_menu_and_search_open_the_same_airing_details
+
+# The desktop peer must exercise the typed Sports renderer. With the prop
+# omitted the same window workflow must work through its native header.
+peer_sports=sports_watch::mixed_sports_keeps_peer_navigation_local_and_survives_surface_reuse
+sed '/^[[:space:]]*renderSports={sportsChrome}/d' mixed/Lab.tsx >"$dir/native-sports-peer.tsx"
+"$cli" build "$dir/native-sports-peer.tsx" -o "$dir/native-sports-peer"
+peer_bundle="$dir/native-sports-peer/bundle.js"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$peer_bundle" \
+    "$bin" --exact "$peer_sports" >"$dir/no-typed-sports-peer.log" 2>&1; then
+    echo "Missing Sports renderer escaped the mounted peer verification" >&2
+    exit 1
+fi
+grep -Fq 'id:auxiliary-player-1 >> id:sports-screen >> id:tsx-sports >> text:Show scores` showing never happened' \
+    "$dir/no-typed-sports-peer.log"
+env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$peer_bundle" "$bin" --exact "$peer_sports"

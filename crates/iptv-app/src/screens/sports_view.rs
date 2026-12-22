@@ -5,9 +5,6 @@ mod agenda;
 pub(crate) mod model;
 mod timeline;
 
-#[cfg(feature = "mixed-screens")]
-type ChromeSlot = (Prop<Option<Slot>>, model::Model);
-
 use iptv_core::sports::leagues::GameNoun;
 use iptv_core::sports::{Event, EventStatus, LeagueKey, WatchStatus, leagues};
 use iptv_presentation::browse::RailItem;
@@ -68,9 +65,16 @@ pub(crate) fn layer(
 }
 
 #[cfg(feature = "mixed-screens")]
+type HeaderRenderer = (
+    Prop<Option<Renderer<model::pilot::SportsFrame>>>,
+    model::Model,
+    Memo<model::pilot::SportsFrame>,
+);
+
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
-    slot: Option<Prop<Option<Slot>>>,
-    bind: impl Fn(model::Model) + Copy + 'static,
+    renderer: Option<Prop<Option<Renderer<model::pilot::SportsFrame>>>>,
+    bind: impl Fn(model::Model) -> Memo<model::pilot::SportsFrame> + Copy + 'static,
     store: SportsStore,
     kit: Kit,
     touch: TouchHook,
@@ -81,14 +85,14 @@ pub(crate) fn mixed_layer(
     >,
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    let chrome = slot.map(|slot| {
+    let header_renderer = renderer.map(|render| {
         let covered_memo = computed(covered);
-        let slot_present = computed(move || slot.get().is_some());
+        let slot_present = computed(move || render.get().is_some());
         let model = model::Model::mount(store, covered_memo, slot_present);
-        bind(model);
-        (slot, model)
+        let frame = bind(model);
+        (render, model, frame)
     });
-    layer_with_chrome(store, kit, touch, preview, covered, chrome)
+    layer_with_chrome(store, kit, touch, preview, covered, header_renderer)
 }
 
 fn layer_with_chrome(
@@ -101,7 +105,7 @@ fn layer_with_chrome(
         impl Fn() -> String + Copy + 'static,
     >,
     covered: impl Fn() -> bool + Copy + 'static,
-    #[cfg(feature = "mixed-screens")] chrome: Option<ChromeSlot>,
+    #[cfg(feature = "mixed-screens")] header_renderer: Option<HeaderRenderer>,
 ) -> impl IntoElement {
     let size = Scale::new();
     let Preview {
@@ -161,7 +165,7 @@ fn layer_with_chrome(
                             preview.clone(),
                             covered,
                             #[cfg(feature = "mixed-screens")]
-                            chrome,
+                            header_renderer,
                         )
                     })
                     .otherwise(move || {
@@ -172,7 +176,7 @@ fn layer_with_chrome(
                             size,
                             landscape.clone(),
                             #[cfg(feature = "mixed-screens")]
-                            chrome,
+                            header_renderer,
                         )
                     })
                 }),
@@ -193,7 +197,7 @@ fn wide_content(
         impl Fn() -> bool + Copy + 'static,
         impl Fn() -> String + Copy + 'static,
     >,
-    #[cfg(feature = "mixed-screens")] chrome: Option<ChromeSlot>,
+    #[cfg(feature = "mixed-screens")] header_renderer: Option<HeaderRenderer>,
 ) -> View {
     let layout = preview.layout;
     view()
@@ -206,7 +210,7 @@ fn wide_content(
             size,
             preview,
             #[cfg(feature = "mixed-screens")]
-            chrome,
+            header_renderer,
         ))
         .child(
             view()
@@ -319,7 +323,7 @@ fn header(
         impl Fn() -> bool + Copy + 'static,
         impl Fn() -> String + Copy + 'static,
     >,
-    #[cfg(feature = "mixed-screens")] chrome: Option<ChromeSlot>,
+    #[cfg(feature = "mixed-screens")] header_renderer: Option<HeaderRenderer>,
 ) -> View {
     let layout = preview.layout;
     view()
@@ -334,7 +338,7 @@ fn header(
             touch,
             size,
             #[cfg(feature = "mixed-screens")]
-            chrome,
+            header_renderer,
         ))
 }
 
@@ -343,13 +347,21 @@ fn header_body(
     kit: Kit,
     touch: TouchHook,
     size: Scale,
-    #[cfg(feature = "mixed-screens")] chrome: Option<ChromeSlot>,
+    #[cfg(feature = "mixed-screens")] header_renderer: Option<HeaderRenderer>,
 ) -> AnyElement {
     #[cfg(feature = "mixed-screens")]
-    if let Some((slot, model)) = chrome {
+    if let Some((render, model, frame)) = header_renderer {
         return when(
             move || model.host_eligible(),
-            move || slot.place(|s| s.flex_1().min_w(px(0.0))),
+            move || {
+                view().flex_1().min_w(px(0.0)).child(dynamic(move || {
+                    let render = render.get()?;
+                    let f = frame.get();
+                    (f.mount != 0 && f.visible).then(|| {
+                        render.render(format!("sports-header:{}:{}", f.surface, f.mount), f)
+                    })
+                }))
+            },
         )
         .otherwise(move || header_details(store, kit, touch, size))
         .into_element();

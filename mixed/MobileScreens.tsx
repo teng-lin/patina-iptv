@@ -5,19 +5,19 @@ import { mount, nativeModule, View } from "nsh";
 import { renderBackup } from "./Backup";
 import { CastPairing } from "./CastPairing";
 import { chooserSlot } from "./Chooser";
+import { customGroupsChrome } from "./CustomGroups";
 import { DeviceSync } from "./DeviceSync";
 import { favoritesChrome } from "./Favorites";
 import { GameCheck, gameCheckFrame } from "./GameCheck";
-import { guideHeaderChrome } from "./GuideHeader";
+import { guideHeaderRenderers } from "./GuideHeader";
+import { menuChromeRenderers } from "./Menu";
+import { missingFavoritesChrome } from "./MissingFavorites";
 import { MultiviewMenu } from "./Multiview";
 import { Toast, pictureMode } from "./Notifications";
 import { ParentalChrome } from "./Parental";
 import { PlayBar } from "./PlayBar";
 import { PlayerPanels } from "./PlayerPanels";
 import { VodDetailInfo, vodFrame } from "./Vod";
-import { CustomGroups, customGroupsFrame } from "./CustomGroups";
-import { DescriptionBody, MenuBody } from "./Menu";
-import { missingFavoritesChrome } from "./MissingFavorites";
 import { Rail, railFrame } from "./Rail";
 import { guideInspectChrome } from "./GuideInspect";
 import { guideRepairChrome } from "./GuideRepair";
@@ -26,40 +26,33 @@ import { organizationChrome } from "./Organization";
 import { pickerChromeRenderers } from "./PickerChrome";
 import { playlistsHeaderChrome, playlistsModalChrome } from "./Playlists";
 import { recordingsChrome } from "./Recordings";
-import { RemoteEditor } from "./RemoteEditor";
-import { Sports, sportsFrame } from "./Sports";
+import { remoteEditorChrome } from "./RemoteEditor";
+import { sportsChrome } from "./Sports";
 import { vodBrowseText } from "./VodBrowse";
 import { renderWizard } from "./Wizard";
 import { searchChromeRenderers } from "./Search";
-import type { DescriptionCommand, MixedRootProps, GuideHeaderCommand, MenuCommand, RemoteEditorCommand, SearchCommand } from "./native";
+import type { GuideHeaderCommand, MixedRootProps, SearchCommand } from "./native";
 import { editorFor } from "./TextEditor";
 import { SettingsBridge, Settings, Pages } from "./Settings";
 
 const {
   CastPairingPilot, ChooserPilot, DeviceSyncPilot, FavoritesPilot,
-  GuideHeaderPilot, GuideSourcesPilot, MenuPilot,
+  GuideHeaderPilot, GuideSourcesPilot,
   MultiviewPilot, NativeCastPinInput, NativeParentalBody, NotificationsPilot,
   OrganizationPilot, ParentalPilot, PlayBarPilot, PlayerPanelsPilot,
-  MixedRoot, RemoteEditorPilot, SearchPilot,
+  MixedRoot, SearchPilot,
 } = nativeModule<typeof import("./native")>("patina/desktop");
 
 export async function mountMobileScreens(renderExitConfirmation?: MixedRootProps["renderExitConfirmation"]) {
   const [
     guideSources,
-    sportsMain, mainSettings,
-    customGroups, remoteEditor,
-    rail, menu, playlistMenu, description, guideHeader, favorites, organization, chooser, deviceSync,
+    mainSettings,
+    rail, guideHeader, favorites, organization, chooser, deviceSync,
     playBar, playerPanel, multiview, gameCheck, toast, warning, trial, castPairing, parental, vod,
   ] = await Promise.all([
     GuideSourcesPilot.frame(0),
-    sportsFrame(0),
     SettingsBridge.frame(0),
-    customGroupsFrame(),
-    RemoteEditorPilot.frame(),
     railFrame(0),
-    MenuPilot.menuFrame(0),
-    MenuPilot.playlistMenuFrame(0),
-    MenuPilot.descriptionFrame(0),
     GuideHeaderPilot.frame(0),
     FavoritesPilot.frame(0),
     OrganizationPilot.frame(0),
@@ -77,17 +70,14 @@ export async function mountMobileScreens(renderExitConfirmation?: MixedRootProps
     vodFrame(0),
   ]);
 
-  const sendMenu = (command: MenuCommand) => MenuPilot.sendMenu(command);
-  const sendPlaylistMenu = (command: MenuCommand) => MenuPilot.sendPlaylistMenu(command);
-  const recordDescription = (command: DescriptionCommand) => MenuPilot.recordDescription(command);
   const sendGuideHeader = (command: GuideHeaderCommand) => GuideHeaderPilot.send(command);
   const sendSearch = (command: SearchCommand) => SearchPilot.send(command);
-  const sendRemote = (command: RemoteEditorCommand) => RemoteEditorPilot.send(command);
   mount(() => {
-    const header = guideHeaderChrome(guideHeader, sendGuideHeader);
+    const header = guideHeaderRenderers([guideHeader], sendGuideHeader);
     const favoriteEditor = favoritesChrome(favorites);
     const libraryEditor = organizationChrome(organization, OrganizationPilot);
     const search = searchChromeRenderers(sendSearch);
+    const menu = menuChromeRenderers();
     const activateToast = (frame: ReturnType<typeof toast>) =>
       NotificationsPilot.activateToast(frame.surface, frame.mount, frame.revision);
     const pictureTrial = pictureMode(trial, NotificationsPilot);
@@ -96,12 +86,12 @@ export async function mountMobileScreens(renderExitConfirmation?: MixedRootProps
     return (
       <MixedRoot
         rail={<View style={{ flex: 1 }}>{() => Rail(rail())}</View>}
-        menu={<View testID="tsx-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(menu(), sendMenu)}</View>}
-        playlistMenu={<View testID="tsx-playlist-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(playlistMenu(), sendPlaylistMenu)}</View>}
-        description={<View testID="tsx-description" style={{ width: "100%" }}>{() => DescriptionBody(description(), recordDescription)}</View>}
-        guideHeaderDetails={header.details}
-        guideRulerLabel={header.ruler}
-        guideEmptyState={header.empty}
+        renderMenu={menu.menu}
+        renderPlaylistMenu={menu.playlistMenu}
+        renderDescription={menu.description}
+        renderGuideHeader={header.header}
+        renderGuideRuler={header.ruler}
+        renderGuideEmpty={header.empty}
         favoritesHeader={favoriteEditor.header}
         favoritesMenu={favoriteEditor.menu}
         organizationHeader={libraryEditor.header}
@@ -129,19 +119,15 @@ export async function mountMobileScreens(renderExitConfirmation?: MixedRootProps
         renderGuideAssignActions={guide.actions}
         renderChannelPickerTitle={channel.title}
         renderChannelPickerActions={channel.actions}
-        customGroups={<View>{() => CustomGroups(customGroups())}</View>}
-        remoteEditor={<View style={{ flex: 1 }}>{() => RemoteEditor(remoteEditor(), sendRemote)}</View>}
+        renderCustomGroups={customGroupsChrome}
+        renderRemoteEditor={remoteEditorChrome}
         renderSearchTitle={search.title}
         renderSearchControls={search.controls}
         renderSearchHint={search.hint}
         renderSearchHistory={search.history}
         renderSearchResults={search.results}
         renderVodBrowse={vodBrowseText}
-        sports={
-          <View testID="tsx-sports" style={{ width: "100%" }}>
-            {() => Sports(sportsMain())}
-          </View>
-        }
+        renderSports={sportsChrome}
         playBar={<View testID="tsx-play-bar-host" style={{ width: "100%" }}>{() => PlayBar(playBar())}</View>}
         playerPanel={<View testID="tsx-player-panel-host">{() => PlayerPanels(playerPanel())}</View>}
         multiviewMenu={<View testID="tsx-multiview-menu">{() => MultiviewMenu(multiview())}</View>}
