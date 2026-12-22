@@ -20,6 +20,7 @@ use crate::stores::ports::{BoxFuture, KeyboardPort, NoticePort, StoreNotice, Tas
 #[derive(Default)]
 pub(crate) struct FakeOrganizationState {
     pub(crate) fail_load: Cell<bool>,
+    pub(crate) duplicate_names: Cell<bool>,
     pub(crate) fail_playlists: Cell<bool>,
     pub(crate) fail_sort_write: Cell<bool>,
     pub(crate) fail_save: Cell<bool>,
@@ -68,7 +69,14 @@ impl OrganizationPort for FakeOrganizationPort {
             .borrow_mut()
             .push(format!("load_items({})", source.0));
         let fail = self.state.fail_load.get();
-        Box::pin(async move { if fail { Err(()) } else { Ok(sample_items()) } })
+        let duplicate_names = self.state.duplicate_names.get();
+        Box::pin(async move {
+            let mut items = sample_items();
+            if duplicate_names {
+                items.rows[1].name = items.rows[0].name.clone();
+            }
+            if fail { Err(()) } else { Ok(items) }
+        })
     }
 
     fn playlists(&self) -> Result<Vec<Playlist>, ()> {
@@ -285,38 +293,40 @@ impl KeyboardPort for NoKeyboard {
     fn dismiss_keyboard(&self) {}
 }
 
+pub(crate) fn fixture(state: Rc<FakeOrganizationState>) -> OrganizationStore {
+    let s1 = Rc::clone(&state);
+    OrganizationStore::new(
+        FakeOrganizationPort {
+            state: Rc::clone(&state),
+        },
+        ReadyTasks,
+        LogNotices(Rc::clone(&state)),
+        NoKeyboard,
+        OrganizationHooks {
+            settings_guarded: Rc::new(|f| f()),
+            reorder_favorite: Rc::new(|_, _| {}),
+            prepare_playlist_reorder: Rc::new(|| {}),
+            prepare_group_reorder: Rc::new(|_| {}),
+            prepare_context_reorder: Rc::new(|_, _, _| {
+                (Placement::Panel(ListId::All), HashMap::new())
+            }),
+            guide_order_keys: Rc::new(|_, _| HashMap::new()),
+            reorder_placement: Rc::new(|_, list| Placement::Panel(list)),
+            open_groups_on_close: Rc::new(move || {
+                s1.open_groups_calls.set(s1.open_groups_calls.get() + 1)
+            }),
+            entry_name: Rc::new(|_| "All".to_owned()),
+            is_top_overlay: Rc::new(|| true),
+        },
+    )
+}
+
 #[test]
 fn organization_open_block_navigate_and_close() {
     let rt = Runtime::default();
     let _entered = rt.enter();
     let state = Rc::new(FakeOrganizationState::default());
-    let (owner, store) = create_root(|| {
-        let s1 = Rc::clone(&state);
-        OrganizationStore::new(
-            FakeOrganizationPort {
-                state: Rc::clone(&state),
-            },
-            ReadyTasks,
-            LogNotices(Rc::clone(&state)),
-            NoKeyboard,
-            OrganizationHooks {
-                settings_guarded: Rc::new(|f| f()),
-                reorder_favorite: Rc::new(|_, _| {}),
-                prepare_playlist_reorder: Rc::new(|| {}),
-                prepare_group_reorder: Rc::new(|_| {}),
-                prepare_context_reorder: Rc::new(|_, _, _| {
-                    (Placement::Panel(ListId::All), HashMap::new())
-                }),
-                guide_order_keys: Rc::new(|_, _| HashMap::new()),
-                reorder_placement: Rc::new(|_, list| Placement::Panel(list)),
-                open_groups_on_close: Rc::new(move || {
-                    s1.open_groups_calls.set(s1.open_groups_calls.get() + 1)
-                }),
-                entry_name: Rc::new(|_| "All".to_owned()),
-                is_top_overlay: Rc::new(|| true),
-            },
-        )
-    });
+    let (owner, store) = create_root(|| fixture(Rc::clone(&state)));
 
     assert!(!store.is_open());
     store.open(SourceId(1), Kind::Channels, Some("ch-1".to_owned()));

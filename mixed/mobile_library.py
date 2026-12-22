@@ -38,6 +38,18 @@ EDITOR_FRAME_CALLS = (
     "customGroupsFrame()", "RemoteEditorPilot.frame()",
 )
 EDITOR_PEER_MARKERS = ("guideAssignPeer", "channelPickerPeer")
+NAVIGATION_TSX = ("Menu.tsx", "Rail.tsx")
+NAVIGATION_PILOTS = ("MenuPilot", "RailPilot")
+NAVIGATION_SLOTS = {
+    "menu": "tsx-menu",
+    "playlistMenu": "tsx-playlist-menu",
+    "rail": "tsx-navigation-rail",
+}
+NAVIGATION_FRAME_CALLS = ("railFrame(0)", "MenuPilot.menuFrame(0)", "MenuPilot.playlistMenuFrame(0)")
+DESKTOP_NAVIGATION_MARKERS = (
+    "peerMenu", "peerPlaylistMenu", "peerDescription", "peerRail",
+    "leaveItems", "quitDialog", "recoveryDialog", "tsx-root",
+)
 # Both mobile wrappers mount the same Screens entry. Keep their artifact
 # requirements and desktop exclusions aligned, including the Settings tier.
 SCREENS_BUNDLE_MARKERS = (
@@ -48,15 +60,16 @@ SCREENS_BUNDLE_MARKERS = (
 )
 DESKTOP_BUNDLE_MARKERS = (
     "nsh/desktop", "peerSettings", "peerRecordings", "peerSearch", "NativeGuideGrid",
-    "NativeChannelList", "UpdatesPilot", "tsx-root", *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
+    "NativeChannelList", "UpdatesPilot", *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
+    *DESKTOP_NAVIGATION_MARKERS,
 )
-MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS}
+MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS, **NAVIGATION_SLOTS}
 LIBRARY_VIEW_SLOTS = {slot: marker for slot, marker in LIBRARY_SLOTS.items() if slot != "renderGuideInspect"}
 MOBILE_VIEW_SLOTS = {slot: marker for slot, marker in MOBILE_SLOTS.items() if slot != "renderGuideInspect"}
 LIBRARY_RENDERER_PROP = "renderGuideInspect={guideInspectChrome}"
 LIBRARY_FRAME_PILOTS = tuple(pilot for pilot in LIBRARY_PILOTS if pilot != "GuideInspectPilot")
-MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS)
-MOBILE_MARKERS = (*LIBRARY_MARKERS, *EDITOR_PILOTS, *EDITOR_SLOTS.values())
+MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS, *NAVIGATION_PILOTS)
+MOBILE_MARKERS = (*MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS, *MOBILE_SLOTS.values())
 # JSX prop keys that survive minification; deleted slot props must never reappear.
 # Call-site expressions like GuideInspectPilot.frame(0) are mangled to alias.frame(0)
 # under --release and are enforced on TSX source instead.
@@ -78,6 +91,8 @@ MOBILE_SLOT_BRIDGE_DEPS = (
     "/shell/mixed/custom_groups.rs",
     "/shell/mixed/pickers.rs",
     "/shell/mixed/remote_editor.rs",
+    "/shell/mixed/menu.rs",
+    "/shell/mixed/rail.rs",
 )
 
 

@@ -90,6 +90,12 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
             }
         }
         Some(Overlay::Organization) => {
+            #[cfg(feature = "mixed-screens")]
+            if action == Action::Select
+                && crate::root::player::surface(ui).is_some_and(crate::mixed::forward_name_ok)
+            {
+                return true;
+            }
             if let Some(store) = ui
                 .run(crate::stores::window::WindowSet::lookup)
                 .organization()

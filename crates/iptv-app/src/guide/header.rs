@@ -3,6 +3,9 @@
 //! the focused channel and its source, then the program's title, timing
 //! and description.
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod model;
+
 use crate::kit::i18n::{tr, trf};
 
 use iptv_core::guide::Schedule;
@@ -474,7 +477,54 @@ fn overlay_wanted(debug_build: bool, env: Option<&str>) -> bool {
 
 pub(crate) fn header(store: GuideStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
     let size = Scale::new();
-    let program = computed(move || {
+    let program = focused_program(store);
+    header_shell(store, kit, touch, size, move || {
+        details(store, kit, touch, program, size).into_element()
+    })
+}
+
+#[cfg(feature = "mixed-screens")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mixed_header(
+    slot: Option<Prop<Option<Slot>>>,
+    bind: impl Fn(model::Model) + Copy + 'static,
+    ruler: model::RulerBinding,
+    hidden: impl Fn() -> bool + Copy + 'static,
+    covered: impl Fn() -> bool + Copy + 'static,
+    store: GuideStore,
+    kit: Kit,
+    touch: TouchHook,
+) -> impl IntoElement {
+    let Some(slot) = slot.filter(|s| s.get_untracked().is_some()) else {
+        return header(store, kit, touch).into_element();
+    };
+    let size = Scale::new();
+    let program = focused_program(store);
+    let settled = settled(store, program);
+    let hidden_memo = computed(hidden);
+    let covered_memo = computed(covered);
+    let keys_shown = computed(move || kit.keys_shown());
+    let accent_light = computed(move || kit.with_theme(|t| t.accent.light));
+    let ruler_date_color = computed(move || kit.with_theme(|t| t.guide().ruler_date));
+    bind(model::Model::mount(
+        store,
+        program,
+        settled,
+        hidden_memo,
+        covered_memo,
+        keys_shown,
+        accent_light,
+        ruler_date_color,
+        ruler,
+    ));
+    header_shell(store, kit, touch, size, move || {
+        slot.place(|s| s.flex_1().min_h(px(0.0)).overflow_hidden())
+    })
+    .into_element()
+}
+
+fn focused_program(store: GuideStore) -> Memo<Focused> {
+    computed(move || {
         let version = (store.hooks().guide_data)();
         let view = (store.hooks().list_view)();
         let f = store.focus();
@@ -484,7 +534,16 @@ pub(crate) fn header(store: GuideStore, kit: Kit, touch: TouchHook) -> impl Into
             return None;
         }
         Some((version, f.now, f.channel, channel, p))
-    });
+    })
+}
+
+fn header_shell(
+    store: GuideStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    details_body: impl Fn() -> AnyElement + Copy + 'static,
+) -> impl IntoElement {
     // A compact portrait window stacks the program under a preview as wide
     // as the window (`GuideHeader::stacked`); the player under the preview
     // is resized with it, as for any other arrangement.
@@ -506,7 +565,7 @@ pub(crate) fn header(store: GuideStore, kit: Kit, touch: TouchHook) -> impl Into
                             .min_h(px(0.0))
                             .gap(move || px((store.hooks().guide_header)().stack_gap))
                             .child(preview(store, kit, touch, size))
-                            .child(details(store, kit, touch, program, size))
+                            .child(details_body())
                     })
                     .otherwise(move || {
                         view()
@@ -515,7 +574,7 @@ pub(crate) fn header(store: GuideStore, kit: Kit, touch: TouchHook) -> impl Into
                             .flex_row()
                             .gap(move || size.px(COLUMN_GAP))
                             .child(preview(store, kit, touch, size))
-                            .child(details(store, kit, touch, program, size))
+                            .child(details_body())
                     }),
                 )
                 .children(key_stats(store))

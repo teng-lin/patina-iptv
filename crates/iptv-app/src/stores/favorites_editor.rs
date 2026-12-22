@@ -44,10 +44,26 @@ pub(crate) struct FavoritesRow {
     pub(crate) starred: bool,
 }
 
+/// Identity of the current opening and its active set of controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Interaction {
+    revision: u64,
+    pub(crate) confirming: bool,
+}
+
+/// The channel on the native row at the time it was rendered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RowTarget {
+    interaction: Interaction,
+    pub(crate) index: usize,
+    channel: usize,
+}
+
 /// Feature store owning the favorites editor overlay state.
 #[derive(Clone, Copy)]
 pub(crate) struct FavoritesEditorStore {
     editor: Signal<Option<FavoritesEditor>>,
+    revision: Signal<u64>,
     port: Stored<Rc<dyn FavoritesEditorPort>>,
     hooks: Stored<FavoritesEditorHooks>,
 }
@@ -59,6 +75,7 @@ impl FavoritesEditorStore {
     ) -> Self {
         Self {
             editor: signal(None),
+            revision: signal(0),
             port: stored(Rc::new(port) as Rc<dyn FavoritesEditorPort>),
             hooks: stored(hooks),
         }
@@ -74,6 +91,34 @@ impl FavoritesEditorStore {
 
     pub(crate) fn is_open(&self) -> bool {
         self.editor.with(Option::is_some)
+    }
+
+    fn advance_interaction(&self) {
+        self.revision.update(|revision| {
+            *revision = revision
+                .checked_add(1)
+                .expect("favorites interaction exhausted");
+        });
+    }
+
+    pub(crate) fn interaction(&self) -> Option<Interaction> {
+        self.editor.with(|editor| {
+            Some(Interaction {
+                revision: self.revision.get(),
+                confirming: editor.as_ref()?.clear_confirmation.is_some(),
+            })
+        })
+    }
+
+    pub(crate) fn row_target(&self, index: usize) -> Option<RowTarget> {
+        let interaction = self.interaction().filter(|state| !state.confirming)?;
+        self.editor.with(|e| {
+            Some(RowTarget {
+                interaction,
+                index,
+                channel: e.as_ref()?.channel(index)?,
+            })
+        })
     }
 
     pub(crate) fn focus(&self) -> Option<usize> {
@@ -158,7 +203,10 @@ impl FavoritesEditorStore {
         };
         let mut editor = FavoritesEditor::new(group, channels.channels().to_vec());
         editor.focus = channel.and_then(|ch| channels.row_of(ch)).unwrap_or(0);
-        self.editor.set(Some(editor));
+        batch(|| {
+            self.advance_interaction();
+            self.editor.set(Some(editor));
+        });
     }
 
     pub(crate) fn close(&self) {
@@ -193,23 +241,38 @@ impl FavoritesEditorStore {
     }
 
     pub(crate) fn request_clear(&self) {
-        self.editor.update(|editor| {
-            if let Some(editor) = editor {
-                editor.request_clear();
-            }
-        });
+        if self.interaction().is_some_and(|state| !state.confirming) {
+            batch(|| {
+                self.advance_interaction();
+                self.editor.update(|editor| {
+                    if let Some(editor) = editor {
+                        editor.request_clear();
+                    }
+                });
+            });
+        }
     }
 
     pub(crate) fn resolve_clear(&self, confirmed: bool) {
-        if let Some(mut editor) = self.editor.get_untracked() {
+        let Some(mut pending) = self
+            .editor
+            .get_untracked()
+            .filter(|e| e.clear_confirmation.is_some())
+        else {
+            return;
+        };
+        batch(|| {
+            self.advance_interaction();
+            self.editor.update(|editor| {
+                if let Some(editor) = editor {
+                    editor.clear_confirmation = None;
+                }
+            });
             if confirmed {
                 self.port()
-                    .edit_favorites(&mut |fav| editor.resolve_clear(fav, true));
-            } else {
-                editor.clear_confirmation = None;
+                    .edit_favorites(&mut |fav| pending.resolve_clear(fav, true));
             }
-            self.editor.set(Some(editor));
-        }
+        });
     }
 
     pub(crate) fn key(&self, action: Action) {

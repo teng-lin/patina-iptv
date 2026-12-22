@@ -43,6 +43,12 @@ fn start_app() -> Headless {
     };
     config.environment.window = size;
     config.environment.idiom = nsh_core::platform::Idiom::Tv;
+    #[cfg(feature = "mixed-pilot")]
+    if std::env::var_os("PATINA_LAB_SLOTS").is_some()
+        && crate::headless::mount_mixed_bundle(&mut config)
+    {
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+    }
     Headless::start_controlled(config).unwrap()
 }
 
@@ -239,6 +245,19 @@ fn corrupt_library_start_fresh_requires_confirmation_defaults_to_cancel_and_open
          Your app settings and device credentials will be kept, and you can add your playlists again.",
     ));
 
+    let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let dialog = "id:store-recovery-confirm-fresh >> id:tsx-confirmation";
+    if mixed {
+        let cancel = format!("{dialog} >> role:button[Cancel]");
+        step(
+            app.wait_until("Cancel has confirmation focus", WAIT, |screen| {
+                screen
+                    .accessibility_state(&cancel)
+                    .is_ok_and(|state| state.selected && !state.disabled)
+            }),
+        );
+    }
+
     // Initial focus on confirmation MUST be Cancel: pressing Enter cancels without moving files.
     step(app.press_key("enter"));
     step(app.wait_for_gone("id:store-recovery-confirm-fresh", Duration::from_secs(3)));
@@ -246,11 +265,22 @@ fn corrupt_library_start_fresh_requires_confirmation_defaults_to_cancel_and_open
     assert_eq!(fs::read(&db_path).unwrap(), db_at_recovery);
     assert!(!root.join("recovered").exists());
 
-    // Open confirmation again, move Right to Start fresh, and confirm.
-    step(app.press_key("enter"));
-    step(app.wait_for("id:store-recovery-confirm-fresh"));
-    step(app.press_key("right"));
-    step(app.press_key("enter"));
+    // Reopen with a fresh mount before pressing either TSX action.
+    if mixed {
+        step(app.press("id:store-recovery-start-fresh"));
+        step(app.press(&format!("{dialog} >> id:store-recovery-cancel-fresh")));
+        step(app.wait_for_gone("id:store-recovery-confirm-fresh", Duration::from_secs(3)));
+        assert_eq!(fs::read(&db_path).unwrap(), db_at_recovery);
+        step(app.press("id:store-recovery-start-fresh"));
+        step(app.press(&format!(
+            "{dialog} >> id:store-recovery-confirm-fresh-button"
+        )));
+    } else {
+        step(app.press_key("enter"));
+        step(app.wait_for("id:store-recovery-confirm-fresh"));
+        step(app.press_key("right"));
+        step(app.press_key("enter"));
+    }
 
     step(app.wait_for_within("id:wizard-welcome", WAIT));
     step(app.wait_for_gone("id:store-startup-failure", WAIT));

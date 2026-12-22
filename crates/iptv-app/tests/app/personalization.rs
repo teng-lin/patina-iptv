@@ -298,3 +298,17 @@ pub fn observe_native_workers(app: &mut Headless) {
         "worker observation keeps UI time fixed"
     );
 }
+
+/// Check the mounted button's paint, including its label contrast.
+pub fn wait_for_editor_focus(app: &mut Headless, button: &str, label: &str) {
+    let text = format!("{button} >> text:{label}");
+    let background = (iptv_app::theme::FOCUSED_CELL << 8) | 0xff;
+    let foreground = nsh_core::Color((iptv_app::theme::FOCUSED_TEXT << 8) | 0xff);
+    step(app.wait_until(&text, Duration::from_secs(5), |screen| {
+        screen.view_style(button).is_ok_and(|style| {
+            style.is_some_and(|style| style.background_color == Some(background))
+        }) && screen
+            .span_style(&text)
+            .is_ok_and(|style| style.color == foreground)
+    }));
+}

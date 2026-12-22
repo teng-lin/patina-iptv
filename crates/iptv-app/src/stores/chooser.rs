@@ -239,6 +239,8 @@ fn row_keys_for(open: Option<&Open>, len: usize) -> Vec<RowKey> {
 pub(crate) struct ChooserStore {
     owner: Owner,
     open: Signal<Option<Open>>,
+    #[cfg(feature = "mixed-screens")]
+    opening: Signal<u32>,
     discovery: Signal<Discovery>,
     cast_session: Stored<Rc<()>>,
     remove_missing: Signal<Option<PendingMissingRemoval>>,
@@ -256,6 +258,8 @@ impl ChooserStore {
         Self {
             owner: Owner::current(),
             open: signal(None),
+            #[cfg(feature = "mixed-screens")]
+            opening: signal(0),
             discovery: signal(Discovery::Idle),
             cast_session: stored(Rc::new(())),
             remove_missing: signal(None),
@@ -463,19 +467,38 @@ impl ChooserStore {
         })
     }
 
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn opening(&self) -> u32 {
+        self.opening.get()
+    }
+
+    fn set_open(&self, open: Open, _fresh: bool) {
+        batch(|| {
+            #[cfg(feature = "mixed-screens")]
+            if _fresh {
+                self.opening
+                    .update(|n| *n = n.checked_add(1).expect("chooser generation exhausted"));
+            }
+            self.open.set(Some(open));
+        });
+    }
+
     pub(crate) fn open(&self, kind: Kind) {
         let (labels, values, selected) = self.entries(kind);
         if labels.is_empty() {
             return;
         }
-        self.open.set(Some(Open {
-            kind,
-            list: Chooser::new(labels.len(), selected),
-            labels,
-            values,
-            receivers: Vec::new(),
-            presented: None,
-        }));
+        self.set_open(
+            Open {
+                kind,
+                list: Chooser::new(labels.len(), selected),
+                labels,
+                values,
+                receivers: Vec::new(),
+                presented: None,
+            },
+            true,
+        );
     }
 
     pub(crate) fn open_presented(&self, key: &'static str, hooks: PresentedHooks) {
@@ -490,18 +513,21 @@ impl ChooserStore {
         }
         let count = entries.rows.len();
         let focus = (hooks.initial_focus)(&entries);
-        self.open.set(Some(Open {
-            kind: Kind::Presented(key),
-            list: Chooser::new(count, focus),
-            labels: Vec::new(),
-            values: Vec::new(),
-            receivers: Vec::new(),
-            presented: Some(Presented {
-                hooks: Rc::new(hooks),
-                rows: entries.rows,
-                checked: entries.checked,
-            }),
-        }));
+        self.set_open(
+            Open {
+                kind: Kind::Presented(key),
+                list: Chooser::new(count, focus),
+                labels: Vec::new(),
+                values: Vec::new(),
+                receivers: Vec::new(),
+                presented: Some(Presented {
+                    hooks: Rc::new(hooks),
+                    rows: entries.rows,
+                    checked: entries.checked,
+                }),
+            },
+            true,
+        );
     }
 
     pub(crate) fn open_remove_missing(
@@ -511,14 +537,17 @@ impl ChooserStore {
         keys: Vec<(SourceId, String)>,
     ) {
         self.remove_missing.set(Some((heading, keys)));
-        self.open.set(Some(Open {
-            kind: Kind::RemoveMissing,
-            list: Chooser::new(labels.len(), 0),
-            labels,
-            values: Vec::new(),
-            receivers: Vec::new(),
-            presented: None,
-        }));
+        self.set_open(
+            Open {
+                kind: Kind::RemoveMissing,
+                list: Chooser::new(labels.len(), 0),
+                labels,
+                values: Vec::new(),
+                receivers: Vec::new(),
+                presented: None,
+            },
+            true,
+        );
     }
 
     pub(crate) fn discovery_message(&self) -> Option<&'static str> {
@@ -556,7 +585,7 @@ impl ChooserStore {
             NetworkProtocol::GoogleCast => receiver.name.clone(),
         }));
         values.extend(receivers.iter().map(|r| r.id.clone()));
-        let list = self.open.with_untracked(|open| {
+        let (list, fresh) = self.open.with_untracked(|open| {
             let previous = open.as_ref().filter(|open| open.kind == Kind::Cast);
             let retry = match discovery {
                 Discovery::Complete => receivers.is_empty(),
@@ -573,24 +602,27 @@ impl ChooserStore {
             if let Some(open) = previous {
                 let mut list = open.list.clone();
                 list.replace_actions(&open.values, &values);
-                list
+                (list, false)
             } else {
                 // Discovery updates preserve the session. Reopening the picker
                 // invalidates every cached press, even for the same receiver.
                 self.cast_session.with(|session| *session = Rc::new(()));
-                Chooser::new(labels.len(), 0)
+                (Chooser::new(labels.len(), 0), true)
             }
         });
         batch(|| {
             self.discovery.set(discovery);
-            self.open.set(Some(Open {
-                kind: Kind::Cast,
-                list,
-                labels,
-                values,
-                receivers,
-                presented: None,
-            }));
+            self.set_open(
+                Open {
+                    kind: Kind::Cast,
+                    list,
+                    labels,
+                    values,
+                    receivers,
+                    presented: None,
+                },
+                fresh,
+            );
         });
     }
 
@@ -668,6 +700,16 @@ impl ChooserStore {
         presented: Option<PresentedPick>,
         notify_touch: impl FnOnce(),
     ) {
+        self.press_row_guarded(index, presented, notify_touch, || true);
+    }
+
+    pub(crate) fn press_row_guarded(
+        &self,
+        index: usize,
+        presented: Option<PresentedPick>,
+        notify_touch: impl FnOnce(),
+        current: impl FnOnce() -> bool,
+    ) {
         if !self.owner.is_live() {
             return;
         }
@@ -690,7 +732,7 @@ impl ChooserStore {
         }
         // A press from a replaced session is still a touch, but its action
         // cannot act on the new session.
-        if !stale && self.owner.is_live() {
+        if !stale && self.owner.is_live() && current() {
             self.owner.run(|| match pick {
                 Some(pick) => self.choose_presented(pick),
                 None => self.pick(index),

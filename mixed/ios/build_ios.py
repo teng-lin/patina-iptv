@@ -18,7 +18,8 @@ from preflight import NSH, ROOT, SHIPPED_FEATURES, app_feature_problems, fixture
 
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
-    DESKTOP_BUNDLE_MARKERS, EDITOR_TSX, LIBRARY_TSX, SCREENS_BUNDLE_MARKERS, slot_bundle_problems,
+    DESKTOP_BUNDLE_MARKERS, EDITOR_TSX, LIBRARY_TSX, NAVIGATION_TSX,
+    SCREENS_BUNDLE_MARKERS, slot_bundle_problems,
 )
 
 
@@ -32,7 +33,7 @@ SHARED_TSX = (
     "settingsTheme.ts", "native.d.ts",
 )
 SCREENS_TSX = (
-    "MobileScreens.tsx", "Search.tsx", "Sports.tsx", "Recordings.tsx", *LIBRARY_TSX, *EDITOR_TSX,
+    "MobileScreens.tsx", "Search.tsx", "Sports.tsx", "Recordings.tsx", *LIBRARY_TSX, *EDITOR_TSX, *NAVIGATION_TSX,
 )
 CARGO_PROFILE = {"opt_level": "0", "debug_assertions": True, "test": False}
 
