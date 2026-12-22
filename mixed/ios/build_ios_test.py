@@ -11,7 +11,8 @@ from unittest import mock
 
 import build_ios
 from mixed.mobile_library import (
-    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, ANDROID_UPDATES_MARKERS, DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS,
+    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, ANDROID_UPDATES_MARKERS, DESKTOP_NAVIGATION_MARKERS, DESKTOP_PIP_MARKERS,
+    EDITOR_SLOTS,
     LIBRARY_RENDERER_MARKERS, MOBILE_CONTENT_MARKERS, MOBILE_MARKERS, MOBILE_PILOTS,
     MOBILE_SLOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS, SPORTS_STALE_MARKERS,
     RECOVERY_BRIDGE_MARKERS, RECOVERY_IDS, RECOVERY_MARKERS,
@@ -188,6 +189,11 @@ class ArtifactIdentity(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, f"missing {control}"):
                         build_ios.check_bundle(bundle, screens=True)
             for screens_mode, original in ((False, settings), (True, screens)):
+                for token in DESKTOP_PIP_MARKERS:
+                    with self.subTest(screens=screens_mode, desktop_pip=token):
+                        js.write_text(f'{original} "{token}";')
+                        with self.assertRaisesRegex(ValueError, token):
+                            build_ios.check_bundle(bundle, screens=screens_mode)
                 for prop in (
                     "guideHeaderDetails", "guideRulerLabel", "guideEmptyState",
                     "playerStatus", "startupRecovery",

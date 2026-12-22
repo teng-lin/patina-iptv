@@ -56,6 +56,8 @@ pub(crate) use crate::root::chooser::{
 
 pub(crate) use crate::shell::app::{guide_chrome_pointer_events, pointer_moved};
 pub(crate) use crate::shell::back::ask_before_leaving;
+#[cfg(feature = "mixed-screens")]
+pub(crate) use crate::shell::mixed::{bind_pip_controls, pip_controls_renderer};
 
 pub(crate) use iptv_presentation::chooser::Kind as ChooserKind;
 

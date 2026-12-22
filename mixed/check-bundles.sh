@@ -13,6 +13,21 @@ channels=desktop_workflows::window_full_screen_resizing_and_display_scale_keep_t
 # Copy TSX helper modules beside mutated App.tsx variants so relative imports resolve.
 cp mixed/*.ts mixed/*.tsx "$dir/"
 
+# Desktop PiP's native hover controls remain usable without the typed renderer.
+pip_workflow=cov_mpv_pip_window::the_pip_windows_controls_follow_the_pointer
+check_workflows "$bin" "$pip_workflow"
+sed '/^[[:space:]]*renderPipControls={/d' mixed/Lab.tsx >"$dir/Lab-no-pip-controls.tsx"
+"$cli" build "$dir/Lab-no-pip-controls.tsx" -o "$dir/no-pip-controls"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/no-pip-controls/bundle.js" \
+    "$bin" --exact "$pip_workflow" >"$dir/no-pip-controls.log" 2>&1; then
+    echo "Missing renderPipControls escaped mounted PiP verification" >&2
+    exit 1
+fi
+grep -Fq "\`id:tsx-pip-controls >> id:pip-back\` showing never happened" "$dir/no-pip-controls.log"
+# Use the strict Screens registry here. Only desktop artifact staging requires PiP.
+PATINA_SCREENS_GATE_TEST=present PATINA_MIXED_BUNDLE="$dir/no-pip-controls/bundle.js" \
+    "$bin" --exact "$pip_workflow"
+
 # 1. Layout tweak bundle (positive control: pagesWidth 230 -> 248, columnsGap 14 -> 12).
 sed 's/pagesWidth: 230/pagesWidth: 248/;s/columnsGap: 14/columnsGap: 12/' mixed/settingsTheme.ts >"$dir/settingsTheme.ts"
 grep -q 'pagesWidth: 248' "$dir/settingsTheme.ts"
@@ -181,7 +196,7 @@ guideSources|foundation_inspection::mixed_guide_sources_renders_tsx_header_actio
 guideSourcesModal|foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal|id:app-ui >> id:guide-sources-screen >> id:tsx-guide-sources >> id:guide-sources-title
 LIBRARY_SLOTS
 
-# Use the staged desktop contract as the set of mandatory shared bindings.
+# Use the shared startup contract, which excludes desktop-only packaging bindings.
 # Boot the real entries, then remove each binding in isolation.
 gate_dir="$dir/screens-gate"
 mkdir -p "$gate_dir"/{ios,android,test-fixtures}
@@ -190,7 +205,7 @@ cp mixed/ios/Screens.tsx "$gate_dir/ios/"
 cp mixed/android/Screens.tsx "$gate_dir/android/"
 cp mixed/test-fixtures/PlaylistsGateProbe.tsx "$gate_dir/test-fixtures/"
 gate_workflow=desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet
-required=$(python3 -c 'from mixed.desktop_artifact import SCREENS_REQUIRED_RENDERERS; print("\n".join(SCREENS_REQUIRED_RENDERERS))')
+required=$(python3 -c 'from mixed.desktop_artifact import SHARED_SCREENS_RENDERERS; print("\n".join(prop for prop, _ in SHARED_SCREENS_RENDERERS))')
 all_missing=$(paste -sd "|" - <<<"$required")
 all_missing=${all_missing//|/, }
 

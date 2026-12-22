@@ -122,6 +122,7 @@ SCREENS_TSX_SOURCES = (
     "PlayerPanels.tsx",
     "PlayerStatus.tsx",
     "PlayerInfo.tsx",
+    "PipControls.tsx",
     "Recovery.tsx",
     "Vod.tsx",
     "VodBrowse.tsx",

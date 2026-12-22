@@ -13,6 +13,7 @@ import { pickerChromeRenderers } from "./PickerChrome";
 import { missingFavoritesChrome } from "./MissingFavorites";
 import { MultiviewMenu } from "./Multiview";
 import { ParentalChrome } from "./Parental";
+import { pipControlsChrome } from "./PipControls";
 import { PlayBar } from "./PlayBar";
 import { PlayerPanels } from "./PlayerPanels";
 import { playerInfoChrome } from "./PlayerInfo";
@@ -261,6 +262,7 @@ mount(() => {
         renderMissingFavoritesBanner={missingFavoritesChrome}
         renderPlayerStatus={playerStatusChrome}
         renderPlayerInfo={playerInfoChrome}
+        renderPipControls={pipControlsChrome}
         guideSources={<View testID="tsx-guide-sources">{() => GuideSourcesHeader(mainGuideSources())}</View>}
         guideSourcesModal={<View testID="tsx-guide-sources-modal" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(mainGuideSources())}</View>}
         peerGuideSources={<View testID="tsx-peer-guide-sources">{() => GuideSourcesHeader(peerGuideSources())}</View>}

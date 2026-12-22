@@ -792,7 +792,7 @@ fn player_content(
         )
         .child(when(
             move || crate::playback::pip::in_window(local),
-            move || crate::playback::pip_window::chrome(local_pip, local_touch),
+            move || crate::playback::pip_window::chrome(surface, local_pip, local_touch),
         ))
         .child(render(local, stores, local_touch))
 }

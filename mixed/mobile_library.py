@@ -240,7 +240,9 @@ SCREENS_BUNDLE_MARKERS = (
     "renderRecordings", "renderSports", *EDITOR_RENDERER_PROPS,
     *NAVIGATION_RENDERER_PROPS, *PLAYBACK_RENDERER_PROPS, *MOBILE_CONTENT_MARKERS,
 )
+DESKTOP_PIP_MARKERS = ("renderPipControls", "PipControlsPilot", "pipControlsChrome", "tsx-pip-controls")
 DESKTOP_BUNDLE_MARKERS = (
+    *DESKTOP_PIP_MARKERS,
     "nsh/desktop", "peerSettings", "peerRecordings", "peerSearch", "NativeGuideGrid",
     "NativeChannelList", *PLAYBACK_PEER_MARKERS, *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
     *DESKTOP_NAVIGATION_MARKERS, *SPORTS_STALE_MARKERS,

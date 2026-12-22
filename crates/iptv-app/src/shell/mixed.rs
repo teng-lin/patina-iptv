@@ -40,6 +40,8 @@ mod parental;
 #[cfg(feature = "mixed-screens")]
 mod pickers;
 #[cfg(feature = "mixed-screens")]
+mod pip_controls;
+#[cfg(feature = "mixed-screens")]
 mod play_bar;
 #[cfg(feature = "mixed-screens")]
 mod player_panels;
@@ -114,6 +116,8 @@ pub struct MixedRootProps {
     pub render_player_status: Prop<Option<Renderer<player_panels::PlayerStatusFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub render_player_info: Prop<Option<Renderer<player_panels::PlayerInfoFrame>>>,
+    #[cfg(feature = "mixed-screens")]
+    pub render_pip_controls: Prop<Option<Renderer<pip_controls::PipControlsFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub guide_sources: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -574,6 +578,7 @@ fn registry_with_root<C: Component>() -> Registry {
         .module::<multiview::MultiviewPilot>()
         .module::<parental::ParentalPilot>()
         .module::<pickers::PickerChrome>()
+        .module::<pip_controls::PipControlsPilot>()
         .module::<player_panels::PlayerPanelsPilot>()
         .module::<playlists::PlaylistsPilot>()
         .module::<rail::RailPilot>()
@@ -755,6 +760,15 @@ pub(crate) fn player_status_renderer(
         (surface == 0 || props.primary_settings_only.get_untracked() != Some(true))
             .then_some(props.render_player_status)
     })
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) use pip_controls::bind as bind_pip_controls;
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn pip_controls_renderer() -> Option<crate::playback::pip_window::PipControlsRenderer> {
+    global::<Option<MixedRootProps>>()
+        .with_untracked(|config| config.as_ref().map(|props| props.render_pip_controls))
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn player_info_body(surface: usize) -> crate::playback::player_panels::InfoBody {
@@ -1139,6 +1153,7 @@ mod tests {
                     "OrganizationPilot",
                     "ParentalPilot",
                     "PickerChrome",
+                    "PipControlsPilot",
                     "PlayBarPilot",
                     "PlayerPanelsPilot",
                     "PlaylistsPilot",

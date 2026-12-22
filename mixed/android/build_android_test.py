@@ -6,7 +6,7 @@ import unittest
 
 import build_android as mod
 from mixed.mobile_library import (
-    DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, LIBRARY_RENDERER_MARKERS, MOBILE_PILOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS,
+    DESKTOP_NAVIGATION_MARKERS, DESKTOP_PIP_MARKERS, EDITOR_SLOTS, LIBRARY_RENDERER_MARKERS, MOBILE_PILOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS,
     RECOVERY_BRIDGE_MARKERS, RECOVERY_IDS, RECOVERY_MARKERS, RECOVERY_SOURCE_TOKENS, SPORTS_STALE_MARKERS,
 )
 
@@ -191,15 +191,15 @@ class AndroidMixedChecksTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "bundle.nshc"):
                 mod.check_bundle_stage(stage)
 
-    def test_settings_only_bundle_rejects_recovery(self):
+    def test_settings_only_bundle_rejects_recovery_and_desktop_pip(self):
         with tempfile.TemporaryDirectory() as tmp:
             _, _, _, stage, _, _, _ = write_valid_fixture(Path(tmp))
             bundle = stage / "bundle.js"
             original = bundle.read_text(encoding="utf-8")
-            for marker in RECOVERY_MARKERS:
+            for marker in (*RECOVERY_MARKERS, *DESKTOP_PIP_MARKERS):
                 with self.subTest(marker=marker):
                     bundle.write_text(f'{original} "{marker}";', encoding="utf-8")
-                    with self.assertRaisesRegex(ValueError, f"unexpected {marker}"):
+                    with self.assertRaisesRegex(ValueError, marker):
                         mod.check_bundle_stage(stage)
 
     def test_negative_rejects_experimental_lab_dependencies(self):
@@ -629,6 +629,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 "NativeChannelList",
                 *DESKTOP_NAVIGATION_MARKERS,
                 *SPORTS_STALE_MARKERS,
+                *DESKTOP_PIP_MARKERS,
             ):
                 with self.subTest(desktop_marker=marker):
                     bundle.write_text(original + "; " + json.dumps(marker), encoding="utf-8")

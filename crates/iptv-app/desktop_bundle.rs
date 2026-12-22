@@ -19,6 +19,11 @@ macro_rules! bundle_requirements {
 
 screens_renderers::required_screens_renderers!(bundle_requirements);
 
+// Desktop artifacts carry PiP chrome. The live root may use the native
+// controls if this binding is absent.
+const REQUIRED_DESKTOP_ONLY_RENDERERS: &[(&str, &str)] =
+    &[("renderPipControls", "tsx-pip-controls")];
+
 /// Retired pre-renderer Library slot props that must never reappear in a
 /// staged desktop `mixed-screens` bundle.
 const STALE_LIBRARY_SLOT_PROPS: &[&str] = &[
@@ -234,6 +239,7 @@ pub fn stage(input: &Path, output: &Path, screens: bool) -> io::Result<()> {
         for &(prop, marker) in REQUIRED_LIBRARY_RENDERERS
             .iter()
             .chain(REQUIRED_SCREENS_ONLY_RENDERERS.iter())
+            .chain(REQUIRED_DESKTOP_ONLY_RENDERERS.iter())
         {
             if renderer_binding(&payload, prop) != Binding::Present
                 || !has_quoted_literal(&payload, marker)
@@ -270,7 +276,10 @@ pub fn stage(input: &Path, output: &Path, screens: bool) -> io::Result<()> {
                 ));
             }
         }
-        for &(prop, marker) in REQUIRED_SCREENS_ONLY_RENDERERS {
+        for &(prop, marker) in REQUIRED_SCREENS_ONLY_RENDERERS
+            .iter()
+            .chain(REQUIRED_DESKTOP_ONLY_RENDERERS.iter())
+        {
             if has_identifier(&payload, prop) || has_quoted_literal(&payload, marker) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,

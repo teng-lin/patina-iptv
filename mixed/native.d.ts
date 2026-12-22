@@ -742,6 +742,35 @@ export interface PictureModeFrame {
   focusText: string;
 }
 
+export interface PipControlCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface PipControlsFrame {
+  open: boolean;
+  surface: number;
+  mount: number;
+  version: number;
+  backLabel: string;
+  backIcon: string;
+  closeLabel: string;
+  closeIcon: string;
+  listenVisible: boolean;
+  listenLabel: string;
+  listenIcon: string;
+  zappable: boolean;
+  previousLabel: string;
+  previousIcon: string;
+  playLabel: string;
+  playIcon: string;
+  nextLabel: string;
+  nextIcon: string;
+  scrimBg: string;
+}
+
 export interface PlayBarFrame {
   surface: number;
   mount: number;
@@ -1324,6 +1353,7 @@ export interface MixedRootProps extends ComponentHostProps {
   renderExitConfirmation?: (value: PassiveToastFrame) => JSX.Element;
   renderPlayerStatus?: (value: PlayerStatusFrame) => JSX.Element;
   renderPlayerInfo?: (value: PlayerInfoFrame) => JSX.Element;
+  renderPipControls?: (value: PipControlsFrame) => JSX.Element;
   guideSources?: JSX.Element;
   guideSourcesModal?: JSX.Element;
   peerGuideSources?: JSX.Element;
@@ -1585,6 +1615,12 @@ export interface PickerChromeModule {
 }
 
 export declare const PickerChrome: PickerChromeModule;
+
+export interface PipControlsPilotModule {
+  send(command: PipControlCommand): void;
+}
+
+export declare const PipControlsPilot: PipControlsPilotModule;
 
 export interface PlayBarPilotModule {
   frame(surface: number): Promise<Accessor<PlayBarFrame>>;

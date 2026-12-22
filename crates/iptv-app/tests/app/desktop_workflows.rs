@@ -2980,6 +2980,33 @@ fn secondary_info_panel_commands_follow_its_own_player() {
         |s| surface_stream(s, 1).ends_with("/8.m3u8"),
     );
     assert_ne!(initial.player(1).unwrap(), reopened.player(1).unwrap());
+
+    // A peer's compact controls and the main Info card can coexist.
+    step(app.press("id:app-ui >> id:guide-ui >> text:Desk 03"));
+    step(app.press_key("i"));
+    let main_info = "id:tsx-player-info-header >> text:/Desk 03$/";
+    step(app.wait_for(main_info));
+
+    step(app.press("id:auxiliary-player-2 >> label:Video"));
+    step(app.press_key("m"));
+    let enter_pip = "id:auxiliary-player-2 >> id:player-controls >> text:Picture in picture";
+    step(app.wait_for(enter_pip));
+    let main_opens = iptv_app::player_opens(0);
+    let peer_opens = iptv_app::player_opens(1);
+    step(app.press(enter_pip));
+    let peer_video = "id:auxiliary-player-2 >> id:pip-video";
+    step(app.wait_for(peer_video));
+    step(app.hover(peer_video));
+    let peer_back = "id:auxiliary-player-2 >> id:tsx-pip-controls >> id:pip-back";
+    step(app.wait_for(peer_back));
+    step(app.wait_for(main_info));
+    assert_eq!(app.screen().count("id:tsx-pip-controls").unwrap(), 1);
+    assert_eq!(app.screen().count("id:tsx-player-info-header").unwrap(), 1);
+    step(app.press(peer_back));
+    step(app.wait_for_gone(peer_video, Duration::from_secs(5)));
+    step(app.wait_for(main_info));
+    assert_eq!(iptv_app::player_opens(0), main_opens);
+    assert_eq!(iptv_app::player_opens(1), peer_opens);
 }
 
 #[cfg(feature = "mixed-pilot")]

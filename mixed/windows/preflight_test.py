@@ -337,6 +337,7 @@ class WindowsPreflightTests(unittest.TestCase):
                 "MissingFavorites.tsx",
                 "PlayerStatus.tsx",
                 "PlayerInfo.tsx",
+                "PipControls.tsx",
                 "Recovery.tsx",
                 "ToastBubble.tsx",
                 "VodBrowse.tsx",
@@ -350,8 +351,11 @@ class WindowsPreflightTests(unittest.TestCase):
                     shutil.copy2(REPO_ROOT / "mixed" / name, source_copy / name)
             self.assertTrue(inspect())
             full_deps = dep.read_text()
-            dep.write_text(full_deps.replace("C:/src/crates/iptv-app/src/shell/mixed/updates.rs", ""))
-            self.assertTrue(any("updates.rs" in e for e in inspect(release_artifact_path=manifest)))
+            for bridge in ("updates.rs", "pip_controls.rs"):
+                with self.subTest(missing_bridge=bridge):
+                    dep.write_text(full_deps.replace(f"C:/src/crates/iptv-app/src/shell/mixed/{bridge}", ""))
+                    errors = inspect(release_artifact_path=manifest)
+                    self.assertTrue(any(bridge in error for error in errors), errors)
             dep.write_text(full_deps)
             release["features"] = ["mixed-ui"]
             manifest.write_text(json.dumps(release))
@@ -362,8 +366,11 @@ class WindowsPreflightTests(unittest.TestCase):
             bundle.write_bytes(compiled + b' "tsx-root-mixed-ui-v1";')
             self.assertTrue(any("profile" in e for e in inspect(release_artifact_path=manifest)))
             # Missing required typed renderer or reintroduced stale slot prop must fail closed.
-            bundle.write_bytes(compiled.replace(b"renderStartupRecovery", b"renderOther"))
-            self.assertTrue(any("renderStartupRecovery" in e for e in inspect(release_artifact_path=manifest)))
+            for renderer in ("renderStartupRecovery", "renderPlayerInfo", "renderPipControls"):
+                with self.subTest(missing_renderer=renderer):
+                    bundle.write_bytes(compiled.replace(renderer.encode(), b"renderOther"))
+                    errors = inspect(release_artifact_path=manifest)
+                    self.assertTrue(any(renderer in error for error in errors), errors)
             bundle.write_bytes(compiled + b" const x = { guideInspect: 1 };")
             self.assertTrue(any("stale Library slot prop" in e for e in inspect(release_artifact_path=manifest)))
             bundle.write_bytes(compiled)

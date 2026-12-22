@@ -436,7 +436,7 @@ fn ready_app(
                     .test_id("main-pip")
                     .absolute()
                     .inset_0()
-                    .child(pip_window::chrome(pip, touch))
+                    .child(pip_window::chrome(0, pip, touch))
             },
         ))
 }

@@ -24,6 +24,7 @@ SCREENS_BUNDLE = (
     b'const wizardFn = () => View({testID:"tsx-wizard"});'
     b'const status = () => View({testID:"tsx-player-status"});'
     b'const recovery = () => View({testID:"tsx-startup-recovery"});'
+    b'const pip = () => View({testID:"tsx-pip-controls"});'
     b'const info = () => View({testID:"tsx-player-info-header"});'
     b'MixedRoot({'
     b'renderBackup:backupFn,'
@@ -35,7 +36,8 @@ SCREENS_BUNDLE = (
     b'renderWizard:wizardFn,'
     b'renderPlayerStatus:status,'
     b'renderPlayerInfo:info,'
-    b'renderStartupRecovery:recovery'
+    b'renderStartupRecovery:recovery,'
+    b'renderPipControls:pip'
     b'});'
 )
 
@@ -350,6 +352,7 @@ class DesktopArtifact(unittest.TestCase):
             (b"renderPlayerStatus", b"status", b"tsx-player-status"),
             (b"renderPlayerInfo", b"info", b"tsx-player-info-header"),
             (b"renderStartupRecovery", b"recovery", b"tsx-startup-recovery"),
+            (b"renderPipControls", b"pip", b"tsx-pip-controls"),
         ):
             assignment = prop + b":" + binding
             for missing, script in (
@@ -410,6 +413,7 @@ class DesktopArtifact(unittest.TestCase):
             ("renderPlayerStatus", "playerStatusChrome", "PlayerStatus.tsx"),
             ("renderPlayerInfo", "playerInfoChrome", "PlayerInfo.tsx"),
             ("renderStartupRecovery", "startupRecoveryChrome", "Recovery.tsx"),
+            ("renderPipControls", "pipControlsChrome", "PipControls.tsx"),
         ):
             with self.subTest(prop=prop):
                 self.assertIn(f"{prop}={{{binding}}}", lab)

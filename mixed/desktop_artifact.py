@@ -26,10 +26,15 @@ REQUIRED_SCREENS_ONLY_RENDERERS = (
     ("renderStartupRecovery", "tsx-startup-recovery"),
 )
 
-REQUIRED_SCREENS_RENDERERS = (
+SHARED_SCREENS_RENDERERS = (
     *REQUIRED_LIBRARY_RENDERERS,
     *REQUIRED_SCREENS_ONLY_RENDERERS,
 )
+
+# These bindings are required by desktop distribution, independent of the
+# desktop/iOS/Android startup check.
+REQUIRED_DESKTOP_ONLY_RENDERERS = (("renderPipControls", "tsx-pip-controls"),)
+REQUIRED_SCREENS_RENDERERS = (*SHARED_SCREENS_RENDERERS, *REQUIRED_DESKTOP_ONLY_RENDERERS)
 
 SCREENS_REQUIRED_RENDERERS = dict(REQUIRED_SCREENS_RENDERERS)
 
@@ -117,7 +122,7 @@ def verify_bundle_payload(text, *, screens=False, subject="desktop"):
                 raise ValueError(
                     f"{subject} Settings-only bundle must not contain Library renderer {prop!r} ({marker!r})"
                 )
-        for prop, marker in REQUIRED_SCREENS_ONLY_RENDERERS:
+        for prop, marker in (*REQUIRED_SCREENS_ONLY_RENDERERS, *REQUIRED_DESKTOP_ONLY_RENDERERS):
             if _has_identifier(text, prop) or _has_quoted_literal(text, marker):
                 raise ValueError(
                     f"{subject} Settings-only bundle must not contain screens renderer {prop!r} ({marker!r})"
