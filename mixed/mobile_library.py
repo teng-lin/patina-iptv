@@ -126,6 +126,10 @@ MISSING_FAVORITES_CONTROL_IDS = ("missing-favorites-review", "missing-favorites-
 # under --release and are enforced on TSX source instead.
 STALE_RENDERER_PROPS = (
     "guideInspect",
+    "guideAssignTitle",
+    "guideAssignActions",
+    "channelPickerTitle",
+    "channelPickerActions",
     "searchTitle",
     "searchControls",
     "searchHint",
@@ -163,6 +167,21 @@ MOBILE_SLOT_BRIDGE_DEPS = (
 
 MOBILE_CONTENT_MARKERS = (
     "renderVodBrowse", "tsx-vod-browse-heading", "tsx-vod-browse-empty", "sports-agenda-chrome",
+)
+
+# Both mobile wrappers mount the same Screens entry. Keep their artifact
+# requirements and desktop exclusions aligned, including the Settings tier.
+SCREENS_BUNDLE_MARKERS = (
+    "SearchPilot", "RecordingsPilot", "SportsPilot", "tsx-search-title",
+    "tsx-search-results", "tsx-search-status", "tsx-sports", "tsx-recordings",
+    "renderSearchTitle", "renderSearchControls", "renderSearchHint",
+    "renderSearchHistory", "renderSearchResults", "renderGuideInspect",
+    "renderRecordings", *EDITOR_RENDERER_PROPS, *MOBILE_CONTENT_MARKERS,
+)
+DESKTOP_BUNDLE_MARKERS = (
+    "nsh/desktop", "peerSettings", "peerRecordings", "peerSearch", "NativeGuideGrid",
+    "NativeChannelList", *PLAYBACK_PEER_MARKERS, *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
+    *DESKTOP_NAVIGATION_MARKERS,
 )
 
 

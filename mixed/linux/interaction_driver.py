@@ -1,15 +1,17 @@
 """Private Xvfb input driver. Invoked only by interaction_check.py in bubblewrap."""
 
 import ctypes
+import hashlib
 import json
 import os
 import select
 import subprocess
+import sys
 import time
 from pathlib import Path
 import gi
 gi.require_version('Atspi', '2.0')
-from gi.repository import Atspi
+from gi.repository import Atspi, GLib
 
 ROOT = Path('/scratch')
 SETTINGS_PATH = ROOT / 'home/.local/share/iptv-rs/settings.json'
@@ -81,6 +83,64 @@ class XInput:
         for character in '/scratch/synthetic.m3u':
             self.keys(names.get(character, character))
 
+    def request_close(self, pid):
+        # Xvfb runs without a window manager. Send the same WM_DELETE_WINDOW
+        # request a title-bar close would send to the app under the pointer.
+        window = ctypes.c_ulong
+        display = ctypes.c_void_p
+        coord = ctypes.c_int
+        ptr = ctypes.POINTER
+
+        class ClientMessage(ctypes.Structure):
+            _fields_ = [
+                ('type', coord), ('serial', window), ('send_event', coord), ('display', display),
+                ('window', window), ('message_type', window), ('format', coord),
+                ('data', ctypes.c_long * 5),
+            ]
+
+        self.x.XDefaultRootWindow.argtypes = [display]
+        self.x.XDefaultRootWindow.restype = window
+        self.x.XQueryPointer.argtypes = [
+            display, window, ptr(window), ptr(window), *([ptr(coord)] * 4), ptr(ctypes.c_uint),
+        ]
+        self.x.XInternAtom.argtypes = [display, ctypes.c_char_p, coord]
+        self.x.XInternAtom.restype = window
+        self.x.XSendEvent.argtypes = [display, window, coord, ctypes.c_long, ctypes.c_void_p]
+        root, child = window(), window()
+        coords = [coord() for _ in range(4)]
+        mask = ctypes.c_uint()
+        if not self.x.XQueryPointer(self.d, self.x.XDefaultRootWindow(self.d), root, child,
+                                    *coords, mask) or not child.value:
+            raise RuntimeError('No application window under pointer')
+        # Do not accept an unrelated X client as the app's close target.
+        self.x.XGetWindowProperty.argtypes = [
+            display, window, window, ctypes.c_long, ctypes.c_long, coord, window,
+            ptr(window), ptr(coord), ptr(window), ptr(window), ptr(ctypes.c_void_p),
+        ]
+        atom = self.x.XInternAtom(self.d, b'_NET_WM_PID', False)
+        data = ctypes.c_void_p()
+        kind, bits, count, remaining = window(), coord(), window(), window()
+        rc = self.x.XGetWindowProperty(self.d, child, atom, 0, 1, False, 6,
+                                       kind, bits, count, remaining, data)
+        try:
+            if (rc or kind.value != 6 or bits.value != 32 or count.value != 1
+                    or not data or ctypes.cast(data, ptr(window))[0] != pid):
+                raise RuntimeError('Close target does not belong to the app')
+        finally:
+            if data:
+                self.x.XFree(data)
+        # XSendEvent takes an XEvent union padded to 24 longs.
+        storage = (ctypes.c_long * 24)()
+        event = ClientMessage.from_buffer(storage)
+        event.type = 33  # ClientMessage
+        event.window = child.value
+        event.message_type = self.x.XInternAtom(self.d, b'WM_PROTOCOLS', False)
+        event.format = 32
+        event.data[0] = self.x.XInternAtom(self.d, b'WM_DELETE_WINDOW', False)
+        if not self.x.XSendEvent(self.d, child, False, 0, storage):
+            raise RuntimeError('Could not request a normal window close')
+        self.x.XFlush(self.d)
+
     def close(self):
         self.x.XCloseDisplay(self.d)
 
@@ -103,7 +163,14 @@ def exercise(desktop, app, phase):
         def probe():
             if app.poll() is not None:
                 raise RuntimeError(f'Patina exited: {app.returncode}')
-            return matching(desktop, name, role, prefix)
+            try:
+                return matching(desktop, name, role, prefix)
+            except GLib.Error as exc:
+                # The native chooser can disappear during traversal. Take a
+                # fresh snapshot within the same deadline. Never replay input.
+                if exc.domain != 'atspi_error' or app.poll() is not None:
+                    raise
+                return None
         try:
             return wait(probe, name)
         except RuntimeError:
@@ -123,7 +190,7 @@ def exercise(desktop, app, phase):
     def read_setting():
         return json.loads(SETTINGS_PATH.read_text())['global']['appearance.ui_transparency']
     try:
-        if phase == 0:
+        if phase == 'import':
             click('Add a playlist', prefix=True)
             click('Source type · Playlist link')
             click('Playlist file', prefix=True)
@@ -145,12 +212,27 @@ def exercise(desktop, app, phase):
         locate('Synthetic Channel', 'button')
         click('Settings', 'page tab')
         click('Appearance', 'page tab')
-        initial = 70 if phase == 2 else 65
+        locate('Accent color · Amber', 'button')
+        if json.loads(SETTINGS_PATH.read_text())['global']['appearance.accent'] != 'amber':
+            raise RuntimeError('The synthetic profile lost its accent')
+        initial = {'verify-native': 75, 'edit-mixed': 65}.get(phase, 70)
         if read_setting() != initial:
             raise RuntimeError(f'Expected stored transparency {initial}')
         click(f'Video showing through screens · {initial} %')
         locate(f'◀  {initial} %  ▶', 'label')
-        if initial == 70:
+        if phase == 'edit-native':
+            # The fallback must also be able to change the stored value.
+            click('+')
+            locate('◀  75 %  ▶', 'label')
+            click('Keep')
+            locate('Video showing through screens · 75 %', 'button')
+            wait(lambda: read_setting() == 75, 'native persisted 75')
+            print('NATIVE_EDIT_VALUE=75', flush=True)
+            return
+        if phase == 'verify-native':
+            print('NATIVE_RESTART_EDITOR_VALUE=75', flush=True)
+            return
+        if phase == 'verify-mixed':
             print('RESTART_EDITOR_VALUE=70', flush=True)
             return
         click('+')
@@ -206,10 +288,24 @@ def session():
             subprocess.run(['gdbus', 'wait', '--session', '--timeout', '10', 'org.a11y.Bus'], check=True, timeout=12)
             print('Private accessibility bus available', flush=True)
             assert Atspi.init() == 0, 'AT-SPI init failed'
-            for phase in range(3):
+            rollback = sys.argv[1:] == ['--rollback']
+            if sys.argv[1:] and not rollback:
+                raise ValueError('Unexpected interaction mode')
+            phases = [('extract', 'import'), ('extract', 'edit-mixed'), ('extract', 'verify-mixed')]
+            if rollback:
+                phases.extend([('native', 'edit-native'), ('native', 'verify-native')])
+            # Snapshot the verified payloads before either launcher can run.
+            def digest(path):
+                with path.open('rb') as handle:
+                    return hashlib.file_digest(handle, 'sha256').digest()
+
+            binaries = {name: ROOT / name / 'opt/patina/patina' for name, _ in phases}
+            expected_hashes = {name: digest(path) for name, path in binaries.items()}
+            for package, phase in phases:
+                print('PHASE', phase, flush=True)
                 app_log.seek(0)
                 app_log.truncate()
-                app = subprocess.Popen([str(ROOT / 'extract/usr/bin/patina')], stdout=app_log, stderr=subprocess.STDOUT)
+                app = subprocess.Popen([str(ROOT / package / 'usr/bin/patina')], stdout=app_log, stderr=subprocess.STDOUT)
 
                 def ready():
                     assert app.poll() is None, f'app exited {app.poll()}'
@@ -222,11 +318,35 @@ def session():
                         'iptv startup: splash hidden',
                     ))
                 wait(ready, 'app startup')
+                running = Path(f'/proc/{app.pid}/exe')
+                if not running.samefile(binaries[package]) or digest(running) != expected_hashes[package]:
+                    raise RuntimeError(f'Unexpected executable launched for {phase}')
+                print('RUNNING_SHA256=' + expected_hashes[package].hex(), flush=True)
                 desktop = Atspi.get_desktop(0)
                 wait(lambda: desktop.get_child_count() > 0, 'AT-SPI app')
                 print('INTERACTION_READY', flush=True)
                 exercise(desktop, app, phase)
-                stop(app)
+                closer = XInput()
+                try:
+                    if app.poll() is not None:
+                        raise RuntimeError('App exited before the close request')
+                    closer.request_close(app.pid)
+                    status = app.wait(timeout=12)
+                    if status:
+                        raise RuntimeError(f'Unclean application exit: {status}')
+                finally:
+                    closer.close()
+                log = (ROOT / 'launch.log').read_text()
+                for marker in ('panicked at', 'storage initialization failed', 'fatal', 'migration failed',
+                               'failed to migrate', 'failed to deserialize', 'deserialization error'):
+                    if marker in log.lower():
+                        raise RuntimeError(f'Unexpected error during {package} launch: {marker}')
+                if phase != 'import':
+                    saved = json.loads(SETTINGS_PATH.read_text())['global']
+                    expected = 75 if package == 'native' else 70
+                    if saved['appearance.ui_transparency'] != expected or saved['appearance.accent'] != 'amber':
+                        raise RuntimeError(f'Unexpected settings after {phase} shutdown')
+                print('CLEAN_EXIT', package, flush=True)
                 wait(lambda: desktop.get_child_count() == 0, 'app accessibility removal')
         except Exception:
             print((ROOT / 'launch.log').read_text(), flush=True)

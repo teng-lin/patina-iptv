@@ -18,9 +18,9 @@ from preflight import NSH, ROOT, SHIPPED_FEATURES, app_feature_problems, fixture
 
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
-    MOBILE_CONTENT_MARKERS,
-    DESKTOP_NAVIGATION_MARKERS, EDITOR_PEER_MARKERS, EDITOR_RENDERER_PROPS, EDITOR_TSX, LIBRARY_PEER_MARKERS,
-    LIBRARY_TSX, NAVIGATION_TSX, PLAYBACK_PEER_MARKERS, PLAYBACK_TSX, slot_bundle_problems,
+    DESKTOP_BUNDLE_MARKERS, EDITOR_TSX, LIBRARY_TSX, NAVIGATION_TSX,
+    SCREENS_BUNDLE_MARKERS, slot_bundle_problems,
+    PLAYBACK_TSX,
 )
 
 
@@ -37,19 +37,6 @@ SCREENS_TSX = (
     "MobileScreens.tsx", "Search.tsx", "Sports.tsx", "Recordings.tsx", "VodBrowse.tsx",
     *LIBRARY_TSX, *EDITOR_TSX, *PLAYBACK_TSX, *NAVIGATION_TSX,
 )
-SCREENS_MARKERS = (
-    "SearchPilot", "RecordingsPilot", "SportsPilot", "tsx-search-title",
-    "tsx-search-results", "tsx-sports", "tsx-recordings",
-    "renderRecordings",
-    "renderSearchTitle", "renderSearchControls", "renderSearchHint",
-    "renderSearchHistory", "renderSearchResults", "renderGuideInspect",
-    "renderMissingFavoritesBanner",
-    *EDITOR_RENDERER_PROPS,
-    *MOBILE_CONTENT_MARKERS,
-)
-DESKTOP_MARKERS = ("nsh/desktop", "peerSettings", "peerRecordings", "peerSearch", "NativeGuideGrid",
-                   "NativeChannelList", "UpdatesPilot", *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
-                   *PLAYBACK_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS)
 CARGO_PROFILE = {"opt_level": "0", "debug_assertions": True, "test": False}
 
 
@@ -70,6 +57,15 @@ def check_cli(cli, revision):
         raise ValueError(f"Expected an NSH CLI built from {revision}, got {version}")
 
 
+def check_entry_source(source_path, *, screens=False):
+    label = "iOS screens entry" if screens else "iOS Settings-only entry"
+    source = Path(source_path).read_text(encoding="utf-8")
+    if "primarySettingsOnly={false}" in source:
+        raise ValueError(f"{label} must not include 'primarySettingsOnly={{false}}'")
+    if "primarySettingsOnly={true}" not in source:
+        raise ValueError(f"{label} missing 'primarySettingsOnly={{true}}'")
+
+
 def bundle_ui(cli, staging, config, *, screens=False):
     source = staging / "source/ios"
     source.mkdir(parents=True)
@@ -79,9 +75,11 @@ def bundle_ui(cli, staging, config, *, screens=False):
     if screens:
         entry = "Screens.tsx"
         shutil.copyfile(Path(__file__).with_name(entry), source / entry)
+        check_entry_source(source.parent / "MobileScreens.tsx", screens=True)
     else:
         entry = "App.tsx"
         shutil.copyfile(ROOT / "mixed/android" / entry, source / entry)
+        check_entry_source(source / entry, screens=False)
     manifest = {key: config[key] for key in ("id", "appearance", "statusBar", "schemes")}
     manifest["entry"] = entry
     (source / "nsh.json").write_text(json.dumps(manifest))
@@ -93,12 +91,12 @@ def bundle_ui(cli, staging, config, *, screens=False):
 
 def check_bundle(bundle, *, screens=False):
     js = (bundle / "bundle.js").read_text()
-    required = ("patina/desktop", "SettingsBridge", "renderSettings", "tsx-settings")
-    forbidden = DESKTOP_MARKERS
+    required = ("patina/desktop", "SettingsBridge", "primarySettingsOnly", "renderSettings", "tsx-settings")
+    forbidden = DESKTOP_BUNDLE_MARKERS
     if screens:
-        required += SCREENS_MARKERS
+        required += SCREENS_BUNDLE_MARKERS
     else:
-        forbidden += SCREENS_MARKERS
+        forbidden += SCREENS_BUNDLE_MARKERS
     problems = [f"missing {marker}" for marker in required if marker not in js]
     problems += [f"unexpected {marker}" for marker in forbidden if marker in js]
     problems += slot_bundle_problems(js, screens=screens)

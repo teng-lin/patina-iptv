@@ -19,6 +19,7 @@ from mixed.mobile_library import (
     LIBRARY_RENDERER_PROPS, MOBILE_SLOT_BRIDGE_DEPS, LIBRARY_VIEW_SLOTS, MOBILE_VIEW_SLOTS,
     DESKTOP_NAVIGATION_MARKERS, MOBILE_MARKERS, MOBILE_SLOTS, NAVIGATION_FRAME_CALLS,
     PLAYBACK_FRAME_CALLS, PLAYBACK_PEER_MARKERS, slot_bundle_problems,
+    SCREENS_BUNDLE_MARKERS, DESKTOP_BUNDLE_MARKERS,
 )
 
 ANDROID_DIR = ROOT / "mixed/android"
@@ -143,6 +144,7 @@ def check_app_entry(
             "PickerChrome.guideFrame(", "PickerChrome.channelFrame(",
             "guideAssignTitle=", "guideAssignActions=",
             "channelPickerTitle=", "channelPickerActions=",
+            "primarySettingsOnly={false}",
             "MissingFavoritesPilot.frame(",
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
@@ -163,6 +165,7 @@ def check_app_entry(
             "MixedRoot",
             "tsx-settings",
             "tsx-sports",
+            "primarySettingsOnly={true}",
             "renderSettings=",
             "renderRecordings=",
             f"{ANDROID_EXIT_PROP}=",
@@ -213,6 +216,7 @@ def check_app_entry(
             "searchChromeRenderers",
             "searchStatus=",
             "searchClear=",
+            "primarySettingsOnly={false}",
             *MOBILE_MARKERS,
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
             *MOBILE_CONTENT_MARKERS,
@@ -223,6 +227,7 @@ def check_app_entry(
             "../TextEditor",
             "SettingsBridge.frame(0)",
             "MixedRoot",
+            "primarySettingsOnly={true}",
             "renderSettings=",
             "tsx-settings",
         )
@@ -254,62 +259,12 @@ def check_bundle_stage(stage: Path, screens: bool = False):
         if not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f"Missing or empty Android TSX build artifact: {name}")
     bundle = (stage / "bundle.js").read_text(encoding="utf-8")
+    required_tokens = ("patina/desktop", "SettingsBridge", "MixedRoot", "primarySettingsOnly", "renderSettings", "tsx-settings")
+    forbidden_tokens = DESKTOP_BUNDLE_MARKERS
     if screens:
-        required_tokens = (
-            "patina/desktop",
-            "SettingsBridge",
-            "RecordingsPilot",
-            "SearchPilot",
-            "SportsPilot",
-            "MixedRoot",
-            "tsx-settings",
-            "tsx-sports",
-            "tsx-recordings",
-            "tsx-search-title",
-            "tsx-search-results",
-            "tsx-search-status",
-            "renderSettings",
-            "renderRecordings",
-            "renderGuideInspect",
-            "renderSearchTitle",
-            "renderSearchControls",
-            "renderSearchHint",
-            "renderSearchHistory",
-            "renderSearchResults",
-            *EDITOR_RENDERER_PROPS,
-            *MOBILE_CONTENT_MARKERS,
-        )
-        forbidden_tokens = (
-            "nsh/desktop",
-            "peerSettings",
-            "peerRecordings",
-            "peerSearch",
-            "NativeGuideGrid",
-            "NativeChannelList",
-            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
-        )
+        required_tokens += SCREENS_BUNDLE_MARKERS
     else:
-        required_tokens = (
-            "patina/desktop",
-            "SettingsBridge",
-            "MixedRoot",
-            "renderSettings",
-            "tsx-settings",
-        )
-        forbidden_tokens = (
-            "nsh/desktop",
-            "peerSettings",
-            "peerRecordings",
-            "peerSearch",
-            "RecordingsPilot",
-            "renderRecordings",
-            "renderGuideInspect",
-            "SearchPilot",
-            "renderSearchTitle",
-            *EDITOR_RENDERER_PROPS,
-            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
-            *MOBILE_CONTENT_MARKERS,
-        )
+        forbidden_tokens += SCREENS_BUNDLE_MARKERS
     for required in required_tokens:
         if required not in bundle:
             raise ValueError(f"Compiled Android bundle missing {required!r}")
