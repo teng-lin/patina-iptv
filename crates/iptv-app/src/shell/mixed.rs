@@ -157,7 +157,7 @@ pub struct MixedRootProps {
     pub peer_play_bar_2: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub peer_play_bar_3: Prop<Option<Slot>>,
-    pub render_settings: Prop<Option<Renderer<settings::SettingsSurface>>>,
+    pub render_settings: Prop<Option<Renderer<SettingsSurface>>>,
     #[cfg(feature = "mixed-screens")]
     pub backup: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -677,6 +677,7 @@ pub(crate) fn rail_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     })
 }
 
+use crate::screens::settings_view::SettingsSurface;
 #[cfg(feature = "mixed-screens")]
 pub(crate) use multiview::rows as multiview_rows;
 #[cfg(feature = "mixed-screens")]
@@ -698,7 +699,7 @@ pub(crate) fn play_bar_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
 pub(crate) use player_panels::actions as player_panel_actions;
 #[cfg(feature = "mixed-screens")]
 pub(crate) use search::{SearchRenderers, bind as bind_search};
-pub(crate) use settings::{SettingsSurface, bind, forward_text_ok};
+pub(crate) use settings::{bind, forward_text_ok};
 
 #[cfg(feature = "mixed-screens")]
 fn player_panel_slot(surface: usize) -> Option<Prop<Option<Slot>>> {

@@ -5,9 +5,14 @@ use crate::kit::facts::{Kit, TouchHook};
 use crate::stores::settings_screen::{EditorKind, SettingsStore};
 use nsh_core::prelude::*;
 
+#[derive(Clone, Debug, PartialEq, Eq, JsObject)]
+pub struct SettingsSurface {
+    pub surface: u32,
+}
+
 pub(crate) fn mixed_layer(
     surface: usize,
-    render: Option<Prop<Option<Renderer<crate::mixed::SettingsSurface>>>>,
+    render: Option<Prop<Option<Renderer<SettingsSurface>>>>,
     bind: impl Fn(Model) + Copy + 'static,
     covered: impl Fn() -> bool + Copy + 'static,
     store: SettingsStore,
@@ -57,7 +62,7 @@ pub(crate) fn mixed_layer(
                                 .expect("Settings renderer registered")
                                 .render(
                                     key,
-                                    crate::mixed::SettingsSurface {
+                                    SettingsSurface {
                                         surface: surface_id,
                                     },
                                 )
@@ -87,7 +92,7 @@ pub(crate) fn mixed_layer(
                             .expect("Settings renderer registered")
                             .render(
                                 key,
-                                crate::mixed::SettingsSurface {
+                                SettingsSurface {
                                     surface: surface_id,
                                 },
                             )
