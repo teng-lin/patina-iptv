@@ -269,10 +269,11 @@ class MacosReleaseHost(unittest.TestCase):
             "crates/iptv-cast/NOTICE-pyatv.md",
             "vendor/nsh-tv/LICENSE",
             "vendor/nsh-tv/README.md",
+            "vendor/meow-dns/LICENSE",
         ):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("synthetic\n")
+            path.write_text(f"synthetic {name}\n")
         runner = "crates/iptv-app/.nsh/rust-describe"
         (self.root / runner).mkdir(parents=True)
         (self.root / runner / "Cargo.toml").touch()
@@ -292,6 +293,8 @@ class MacosReleaseHost(unittest.TestCase):
             (["--macos-mixed-screens"], ["--features", "iptv-app/mixed-screens"]),
         ):
             with self.subTest(profile=profile):
+                notice = self.root / "target/notices/meow-dns-MIT.txt"
+                notice.unlink(missing_ok=True)
                 log = self.root / "cargo-args.jsonl"
                 log.unlink(missing_ok=True)
                 result = subprocess.run(
@@ -302,6 +305,7 @@ class MacosReleaseHost(unittest.TestCase):
                     timeout=30,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(notice.read_bytes(), (self.root / "vendor/meow-dns/LICENSE").read_bytes())
                 calls = [json.loads(line) for line in log.read_text().splitlines()]
                 self.assertEqual(
                     calls,
