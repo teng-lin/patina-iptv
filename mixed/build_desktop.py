@@ -34,16 +34,9 @@ SCREENS_BRIDGE_DEPS = (
     *DESKTOP_ONLY_BRIDGE_DEPS,
 )
 SETTINGS_ONLY_EXCLUDED_DEPS = (
-    "/shell/mixed/search.rs",
-    "/shell/mixed/sports.rs",
-    "/shell/mixed/recordings.rs",
-    "/screens/search_view/model.rs",
-    "/screens/recordings_view/model.rs",
+    *SCREENS_BRIDGE_DEPS,
     "/screens/recordings_view/model/pilot.rs",
-    "/screens/sports_view/model.rs",
     "/screens/sports_view/model/pilot.rs",
-    *MOBILE_SLOT_BRIDGE_DEPS,
-    *DESKTOP_ONLY_BRIDGE_DEPS,
 )
 
 
