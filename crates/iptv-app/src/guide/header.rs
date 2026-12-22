@@ -99,8 +99,8 @@ fn preview(store: GuideStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
         .justify_center()
         .on_press(move || {
             touch.notify();
-            if !idle() {
-                let hooks = store.hooks();
+            let hooks = store.hooks();
+            if !idle() && !(hooks.guide_order_open)() && !(hooks.inline_order_open)() {
                 (hooks.enter_fullscreen)();
                 (hooks.show_playing_panel)();
             }
@@ -237,6 +237,19 @@ fn details(
         )
     });
     let menu_label = computed(|| tr("More options").to_owned());
+    let current_target = move || {
+        program.with_untracked(|focused| {
+            let (guide_data, _, _, ch, p) = (*focused)?;
+            let catalog = (store.hooks().catalog)();
+            let start = iptv_core::guide::unix_of(&*catalog, p.start);
+            let end = iptv_core::guide::unix_of(&*catalog, p.end);
+            Some(match catalog.channel_key(ch) {
+                Some(key) => (Some(key), 0u64, 0usize, start, end),
+                None => (None, guide_data, ch, start, end),
+            })
+        })
+    };
+    let held_target = stored(None::<Option<(Option<String>, u64, usize, i64, i64)>>);
     let open_program_menu = move || {
         if program.with(Option::is_some) && !(store.hooks().inline_order_open)() {
             touch.notify();
@@ -333,7 +346,20 @@ fn details(
                         })
                     })
                     .test_id("guide-header-program")
-                    .on_long_press(open_program_menu)
+                    .on_press_down(move || {
+                        held_target.with(|slot| *slot = Some(current_target()));
+                    })
+                    .on_press_up(move || {
+                        held_target.with(|slot| *slot = None);
+                    })
+                    .on_long_press(move || {
+                        if let Some(pressed) = held_target.with(Option::take)
+                            && (pressed.is_none() || current_target() != pressed)
+                        {
+                            return;
+                        }
+                        open_program_menu();
+                    })
                     .on_context_menu(move |_: &nsh_core::ContextMenuEvent| open_program_menu())
                     .accessibility_actions(vec![nsh_core::AccessibilityActionDef {
                         name: "longpress".into(),
@@ -1015,5 +1041,168 @@ mod description_regressions {
         app.press("id:swap-v1").unwrap();
         app.wait_for("id:tsx-guide-header-v1 >> text:v1:surface:1")
             .unwrap();
+    }
+
+    #[test]
+    fn native_guide_header_guards_stale_long_press_and_reorder_preview() {
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts, TouchHook};
+        use crate::stores::guide::{GuideHooks, GuideStore};
+        use crate::test_support::headless::Headless;
+        use iptv_presentation::lists::ChannelList;
+        use nsh_core::prelude::*;
+
+        #[component]
+        fn NativeHeaderGuardFixture() -> impl IntoElement {
+            let now = 1_800_000_000;
+            let schedule = Rc::new(EpgSchedule::new(
+                vec![(
+                    "News".into(),
+                    vec![
+                        GuideChannel {
+                            key: ChannelKey::new("ch-1"),
+                            name: "Channel One".into(),
+                            number: 1,
+                            catchup_days: 0,
+                        },
+                        GuideChannel {
+                            key: ChannelKey::new("ch-2"),
+                            name: "Channel Two".into(),
+                            number: 2,
+                            catchup_days: 0,
+                        },
+                    ],
+                )],
+                iptv_epg::GuideStore::new(),
+                now,
+            ));
+            let list = Rc::new(ChannelList::new(0, vec![0, 1]));
+            let schedule_for_view = Rc::clone(&schedule);
+            let list_for_view = Rc::clone(&list);
+            let guide_order_open = signal(false);
+            let inline_order_open = signal(false);
+            let menu_opens = signal(0usize);
+            let fullscreen_opens = signal(0usize);
+            let store = GuideStore::new(
+                list,
+                GuideHooks {
+                    catalog: Rc::new(move || Rc::clone(&schedule) as Rc<dyn Schedule>),
+                    list_view: Rc::new(move || {
+                        iptv_presentation::lists::ListView::new(
+                            Rc::clone(&schedule_for_view) as Rc<dyn Schedule>,
+                            Rc::clone(&list_for_view),
+                        )
+                    }),
+                    guide_order_open: Rc::new(move || guide_order_open.get()),
+                    inline_order_open: Rc::new(move || inline_order_open.get()),
+                    has_active_playback: Rc::new(|| true),
+                    open_menu: Rc::new(move || {
+                        menu_opens.set(menu_opens.get_untracked() + 1);
+                    }),
+                    enter_fullscreen: Rc::new(move || {
+                        fullscreen_opens.set(fullscreen_opens.get_untracked() + 1);
+                    }),
+                    ..GuideHooks::default()
+                },
+            );
+            let store_for_move = store;
+            let kit = Kit::new(
+                ThemeFacts::new(signal(crate::theme::Theme::default())),
+                InputFacts::new(signal(crate::Input::Pointer)),
+            );
+            let touch = TouchHook::new(|| {});
+
+            view()
+                .w(px(1280.0))
+                .h(px(400.0))
+                .flex_col()
+                .child(
+                    view()
+                        .flex_row()
+                        .gap(px(12.0))
+                        .child(text(move || format!("menu-opens:{}", menu_opens.get())))
+                        .child(text(move || {
+                            format!("fullscreen-opens:{}", fullscreen_opens.get())
+                        })),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .gap(px(12.0))
+                        .child(text("focus-ch2").test_id("focus-ch2").on_press(move || {
+                            let view = (store_for_move.hooks().list_view)();
+                            store_for_move.command(
+                                crate::stores::guide::GuideCommand::ShowChannel { row: 1, view },
+                            );
+                        }))
+                        .child(
+                            text("toggle-guide-order")
+                                .test_id("toggle-guide-order")
+                                .on_press(move || guide_order_open.set(!guide_order_open.get())),
+                        )
+                        .child(
+                            text("toggle-inline-order")
+                                .test_id("toggle-inline-order")
+                                .on_press(move || inline_order_open.set(!inline_order_open.get())),
+                        ),
+                )
+                .child(super::header(store, kit, touch))
+        }
+
+        let config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<
+            NativeHeaderGuardFixture,
+        >());
+        let mut app = Headless::start_controlled(config).unwrap();
+
+        app.wait_for("id:guide-header-program").unwrap();
+        let program_id = app.screen().id("id:guide-header-program").unwrap();
+
+        // 1. PressDown on channel 0 -> focus moves to channel 1 -> LongPress is rejected.
+        app.engine().control().dispatch_event(
+            program_id,
+            nsh_core::EventKind::PressDown,
+            nsh_core::EventPayload::None,
+        );
+        app.settle();
+        app.press("id:focus-ch2").unwrap();
+        app.wait_for("text:Channel Two").unwrap();
+        app.engine().control().dispatch_event(
+            program_id,
+            nsh_core::EventKind::LongPress,
+            nsh_core::EventPayload::None,
+        );
+        app.settle();
+        assert!(
+            app.screen().matches("text:menu-opens:0").unwrap(),
+            "mid-hold focus change must reject native guide-header-program LongPress"
+        );
+
+        // 2. Fresh PressDown + LongPress on channel 1 opens menu.
+        app.engine().control().dispatch_event(
+            program_id,
+            nsh_core::EventKind::PressDown,
+            nsh_core::EventPayload::None,
+        );
+        app.settle();
+        app.engine().control().dispatch_event(
+            program_id,
+            nsh_core::EventKind::LongPress,
+            nsh_core::EventPayload::None,
+        );
+        app.settle();
+        app.wait_for("text:menu-opens:1").unwrap();
+
+        // 3. guide-preview press is blocked while guide_order_open or inline_order_open is true.
+        app.press("id:toggle-guide-order").unwrap();
+        app.press("id:guide-preview").unwrap();
+        assert!(app.screen().matches("text:fullscreen-opens:0").unwrap());
+
+        app.press("id:toggle-guide-order").unwrap();
+        app.press("id:toggle-inline-order").unwrap();
+        app.press("id:guide-preview").unwrap();
+        assert!(app.screen().matches("text:fullscreen-opens:0").unwrap());
+
+        app.press("id:toggle-inline-order").unwrap();
+        app.press("id:guide-preview").unwrap();
+        app.wait_for("text:fullscreen-opens:1").unwrap();
     }
 }
