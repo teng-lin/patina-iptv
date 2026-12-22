@@ -75,6 +75,9 @@ impl NoticePort for LiveNoticePort {
             StoreNotice::BackupCanceled => tr("Backup canceled"),
             StoreNotice::BackupChecking => tr("Checking backup…"),
             StoreNotice::BackupRestoreCanceled => tr("Scheduled restore canceled"),
+            StoreNotice::BackupReviewSuperseded => {
+                tr("Your current data and any previously scheduled restore have been kept.")
+            }
             StoreNotice::BackupRestoreScheduled => {
                 tr("Restore scheduled. Close and reopen Patina to apply it")
             }

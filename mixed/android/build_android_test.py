@@ -230,7 +230,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'renderGuideAssignTitle; renderGuideAssignActions; renderChannelPickerTitle; renderChannelPickerActions; '
             f'{mod.ANDROID_EXIT_PROP}; "{mod.ANDROID_EXIT_MARKER}"; '
             + "; ".join((
-                *MOBILE_PILOTS,
+                *MOBILE_PILOTS, *mod.LIBRARY_RENDERER_MARKERS,
                 *(json.dumps(id_) for id_ in mod.MOBILE_SLOTS.values()),
                 *(json.dumps(marker) for marker in mod.MOBILE_CONTENT_MARKERS),
             )),
@@ -356,6 +356,10 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'recordings={<View />}',
             'settings={<View />}',
             "MissingFavoritesPilot.frame(0)",
+            "GuideRepairPilot.frame(0)", "guideRepair={<View />}",
+            "PlaylistsPilot.frame(0)", "playlists={<View />}", "playlistsModal={<View />}",
+            "BackupPilot.frame(0)", "backup={<View />}",
+            "WizardPilot.frame(0)", "wizard={<View />}",
             'peerGuideSourcesModal={<View />}',
             'guideAssignPeerTitle={<View />}',
             'channelPickerPeerActions={<View />}',
@@ -393,18 +397,27 @@ class AndroidMixedChecksTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, r"frame\(1\)"):
                 mod.check_app_entry(screens, manifest, shipping, screens=True)
 
-    def test_mobile_playlists_modal_must_be_wired_on_surface_zero(self):
+    def test_mobile_playlists_renderers_must_both_be_wired(self):
         with tempfile.TemporaryDirectory() as tmp:
             screens, manifest, shipping, _, _, _, _ = self._write_screens_fixture(Path(tmp))
             source = screens.read_text(encoding="utf-8")
-            screens.write_text(source.replace("playlistsModal=", "otherSlot="), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "playlistsModal="):
+            screens.write_text(
+                source.replace("renderPlaylistsModal={playlistsModalChrome}", ""),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "renderPlaylistsModal="):
                 mod.check_app_entry(screens, manifest, shipping, screens=True)
-            screens.write_text(source.replace("playlists=", "otherSlot="), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "playlists="):
+            screens.write_text(
+                source.replace("renderPlaylists={playlistsHeaderChrome}", ""),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "renderPlaylists="):
                 mod.check_app_entry(screens, manifest, shipping, screens=True)
-            screens.write_text(source.replace("PlaylistsPilot.frame(0)", "PlaylistsPilot.frame(1)"))
-            with self.assertRaisesRegex(ValueError, r"frame\(1\)"):
+            screens.write_text(
+                source.replace("renderGuideRepair={guideRepairChrome}", ""),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "renderGuideRepair="):
                 mod.check_app_entry(screens, manifest, shipping, screens=True)
 
     def test_mobile_playback_slots_are_primary_only(self):
@@ -445,11 +458,19 @@ class AndroidMixedChecksTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, f"missing {control}"):
                         mod.check_bundle_stage(stage, screens=True)
 
-            bundle.write_text(original.replace("renderGuideInspect", ""), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "renderGuideInspect"):
-                mod.check_bundle_stage(stage, screens=True)
+            for marker in mod.LIBRARY_RENDERER_MARKERS:
+                with self.subTest(renderer=marker):
+                    bundle.write_text(original.replace(marker, ""), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, marker):
+                        mod.check_bundle_stage(stage, screens=True)
 
-            for stale in ("get guideInspect(){}", "get guideAssignTitle(){}", "get channelPickerActions(){}", "get searchTitle(){}"):
+            for stale in (
+                "get guideInspect(){}", "get guideAssignTitle(){}", "get channelPickerActions(){}",
+                "get guideRepair(){}",
+                "get playlists(){}",
+                "get playlistsModal(){}",
+                "get searchTitle(){}",
+            ):
                 with self.subTest(stale=stale):
                     bundle.write_text(original + f" {stale}", encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, "stale renderer prop"):

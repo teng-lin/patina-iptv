@@ -36,6 +36,7 @@ settings=(
     cov_sources::manage_playlists_is_offered_for_hidden_sources_and_disappears_when_empty
     cov_sources::reusing_existing_guide_source_across_playlists_shares_download
     foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse
+    foundation_repair::playlists_and_guide_repair_composition_is_window_local_and_survives_surface_reuse
     cov_settings_wizard::the_wizard_and_the_choosers
     cov_settings_wizard::a_late_result_from_a_closed_wizard_cannot_complete_its_reopened_successor
     backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library
@@ -97,7 +98,12 @@ editors=(
     keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once
 )
 playlist_navigation=combined_playlists::guide_playlist_checkbox_keeps_a_second_press_during_the_first_save
+peer_library=(
+    desktop_workflows::peer_wizard_renderer_is_window_local_and_rejects_a_retired_mount
+    desktop_workflows::peer_backup_renderer_is_window_local_and_rejects_a_retired_mount
+)
 lab=(
+    "${peer_library[@]}"
     "${editors[@]}"
     keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key
     "$playlist_navigation"
@@ -170,6 +176,7 @@ lab=(
     "${library[@]}"
     "$inspect"
     foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse
+    foundation_repair::playlists_and_guide_repair_composition_is_window_local_and_survives_surface_reuse
 )
 if [ "$(uname -s)" = Linux ]; then
     lab+=(app_updates::copying_a_verified_linux_install_command_leaves_the_download_action_open)
@@ -184,8 +191,8 @@ mobile_parity=(
     device_sync::a_pasted_text_that_is_no_code_says_so_and_closing_returns_to_the_welcome_page
 )
 fallback=app_updates::mounted_updates_uses_native_fallback_when_peer_slot_is_absent
-check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "${mobile_shared[@]}" "${mobile_parity[@]}" "$navigation" "${content[@]}" "$fallback"
-env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"
+check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "${mobile_shared[@]}" "${mobile_parity[@]}" "${peer_library[@]}" "$navigation" "${content[@]}" "$fallback"
+env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}" "${peer_library[@]}"
 PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
 # Primary-slot action contracts also run against the two mobile bundles.

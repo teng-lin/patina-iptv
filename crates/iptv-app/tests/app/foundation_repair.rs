@@ -539,3 +539,298 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
         "Undo updates the durable history entry"
     );
 }
+
+#[test]
+fn playlists_and_guide_repair_composition_is_window_local_and_survives_surface_reuse() {
+    let Some(home) = isolated!() else {
+        return;
+    };
+    let directory = crate::isolated::data_dir(home.path());
+    std::fs::create_dir_all(&directory).unwrap();
+    let server = Server::start(&[(
+        "/guide.xml",
+        support::guide(
+            support::now(),
+            &[
+                ("amber.main", "Synthetic Amber", "Synthetic Main Program"),
+                (
+                    "amber.east",
+                    "Synthetic Amber East",
+                    "Synthetic Unmatched Program",
+                ),
+            ],
+        ),
+    )]);
+    let mut store = crate::isolated::open_database(directory.join("iptv.sqlite")).unwrap();
+    let playlist = "#EXTM3U\n#EXTINF:-1 tvg-id=\"amber.main\" group-title=\"Generated\",Synthetic Amber\nhttp://stream.example.test/generated\n";
+    let path = home.path().join("0.m3u");
+    std::fs::write(&path, playlist).unwrap();
+    let source = store
+        .add_source(&Source {
+            name: "Synthetic inspection".into(),
+            config: SourceConfig::M3u(M3uSourceConfig {
+                location: SecretUrl::new(path.to_string_lossy()),
+                user_agent: None,
+                referrer: None,
+                origin: None,
+            }),
+        })
+        .unwrap();
+    let parsed = iptv_providers::m3u::parse_m3u(playlist);
+    store
+        .replace_catalog(source, &parsed.groups, &parsed.channels.items, &[], &[])
+        .unwrap();
+    store
+        .set_source_policy(
+            source,
+            SourcePolicy {
+                refresh_on_start: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .set_guide_sources(
+            source,
+            &[GuideSource {
+                feed: FeedId(1),
+                provider_index: None,
+                url: SecretUrl::new(server.url("/guide.xml")),
+                name: Some("Synthetic guide".into()),
+                enabled: true,
+                shift_minutes: 0,
+            }],
+        )
+        .unwrap();
+    store.set_active_source(source).unwrap();
+    store.set_all_playlists(false).unwrap();
+    drop(store);
+
+    let mut settings = iptv_settings::Settings::new();
+    settings
+        .set("epg.update", iptv_settings::Value::choice("on_request"))
+        .unwrap();
+    std::fs::write(directory.join("settings.json"), settings.to_json_string()).unwrap();
+
+    let mut config = EngineConfig {
+        viewport: Size::new(px(1920.0), px(1080.0)),
+        ..EngineConfig::new(Root::of::<iptv_app::App>())
+    };
+    config.environment.os = nsh_core::platform::Os::Linux;
+    config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+    #[cfg(feature = "mixed-pilot")]
+    let projected = {
+        let lab = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+        let mounted = crate::headless::mount_mixed_bundle(&mut config);
+        assert!(!lab || mounted, "Lab requires PATINA_MIXED_BUNDLE");
+        lab
+    };
+    #[cfg(not(feature = "mixed-pilot"))]
+    let projected = false;
+
+    let mut t = T::new_controlled(config);
+    t.wait("text:/Synthetic Amber/", 10);
+
+    const MAIN: &str = "id:app-ui";
+    const PEER1: &str = "id:auxiliary-player-1";
+    const PEER2: &str = "id:auxiliary-player-2";
+
+    let open_playlists = |t: &mut T, window: &str| {
+        let back = format!("{window} >> id:guide-corner-back >> label:Groups");
+        if t.shows(&back) {
+            t.press(&back);
+        }
+        t.press(&format!("{window} >> id:navigation-rail >> label:Settings"));
+        t.press(&format!(
+            "{window} >> id:settings-content >> role:tab[Playlists]"
+        ));
+        t.press(&format!(
+            "{window} >> id:settings-content >> text:Manage playlists"
+        ));
+        t.wait(&format!("{window} >> id:playlists-screen"), 5);
+        if projected {
+            t.wait(
+                &format!(
+                    "{window} >> id:playlists-screen >> id:tsx-playlists >> id:playlists-pilot-header"
+                ),
+                5,
+            );
+        } else {
+            t.gone(
+                &format!("{window} >> id:playlists-screen >> id:tsx-playlists"),
+                5,
+            );
+        }
+    };
+
+    let open_modal = |t: &mut T, window: &str| {
+        t.press(&format!(
+            "{window} >> id:playlists-list >> text:Synthetic inspection"
+        ));
+        if projected {
+            t.wait(
+                &format!(
+                    "{window} >> id:playlists-task >> id:tsx-playlists-modal >> id:playlist-actions-list"
+                ),
+                5,
+            );
+        } else {
+            t.wait(&format!("{window} >> id:playlist-actions-list"), 5);
+        }
+    };
+
+    let open_repair = |t: &mut T, window: &str, update_guide: bool| {
+        t.press(&format!(
+            "{window} >> id:playlist-actions-list >> text:Guide data"
+        ));
+        t.wait(
+            &format!("{window} >> text:Guide data · Synthetic inspection"),
+            5,
+        );
+        if update_guide {
+            t.press(&format!("{window} >> text:Update the guide now"));
+            t.wait(&format!("{window} >> text:Guide updated"), 15);
+        }
+        t.press(&format!("{window} >> text:Inspect guide coverage"));
+        t.wait(&format!("{window} >> id:guide-inspection-screen"), 5);
+        t.wait(
+            &format!("{window} >> id:guide-inspection-screen >> text:Synthetic Amber"),
+            10,
+        );
+        t.press(&format!(
+            "{window} >> id:guide-inspection-screen >> text:Synthetic Amber >> nth=0"
+        ));
+        t.wait(
+            &format!("{window} >> id:guide-inspection-screen >> text:Synthetic Amber East"),
+            10,
+        );
+        t.press(&format!(
+            "{window} >> id:guide-inspection-screen >> text:Synthetic Amber East"
+        ));
+        t.wait(
+            &format!(
+                "{window} >> id:guide-inspection-screen >> text:/Synthetic Unmatched Program/"
+            ),
+            10,
+        );
+        t.press(&format!(
+            "{window} >> id:guide-inspection-screen >> text:Add this guide choice"
+        ));
+        t.wait(&format!("{window} >> id:guide-repair-screen"), 5);
+        if projected {
+            t.wait(
+                &format!(
+                    "{window} >> id:guide-repair-screen >> id:tsx-guide-repair >> id:guide-repair-pilot-panel"
+                ),
+                5,
+            );
+        } else {
+            t.gone(
+                &format!("{window} >> id:guide-repair-screen >> id:tsx-guide-repair"),
+                5,
+            );
+        }
+    };
+
+    let window_repair_action = |window: &str, action: &str, label: &str| {
+        format!("{window} >> {}", repair_action(projected, action, label))
+    };
+
+    // Open peer desktop window (surface 1) while main Guide is focused.
+    t.key("mod+n");
+    t.wait(&format!("{PEER1} >> id:guide-ui"), 5);
+
+    // Playlists header mounts in both main and peer 1; opening the modal on
+    // peer 1 must leave main's modal closed and its header interactive.
+    open_playlists(&mut t, MAIN);
+    open_playlists(&mut t, PEER1);
+    open_modal(&mut t, PEER1);
+    t.gone(&format!("{MAIN} >> id:playlist-actions-list"), 5);
+    if projected {
+        t.wait(
+            &format!(
+                "{MAIN} >> id:tsx-playlists >> id:playlists-pilot-header >> role:button[Close]"
+            ),
+            5,
+        );
+    }
+
+    // Open the same source's modal in main too: both modals coexist independently.
+    open_modal(&mut t, MAIN);
+    t.wait(&format!("{PEER1} >> id:playlist-actions-list"), 5);
+
+    // Open Guide Repair in both main and peer 1 on the same SourceId.
+    open_repair(&mut t, MAIN, true);
+    open_repair(&mut t, PEER1, false);
+
+    // Previewing in peer 1 must route ONLY to peer 1; main must remain un-previewed.
+    t.press(&window_repair_action(
+        PEER1,
+        "preview",
+        "Preview guide changes",
+    ));
+    t.gone(
+        &format!("{PEER1} >> id:guide-repair-screen >> text:Loading…"),
+        10,
+    );
+    t.wait(
+        &window_repair_action(PEER1, "apply", "Apply guide changes"),
+        10,
+    );
+    t.gone(
+        &window_repair_action(MAIN, "apply", "Apply guide changes"),
+        5,
+    );
+    t.wait(
+        &window_repair_action(MAIN, "preview", "Preview guide changes"),
+        5,
+    );
+
+    // Teardown peer 1 while Guide Repair is mounted: main stays alive and can
+    // still preview independently.
+    let closed = t.app.press_window_close("player-window-1");
+    t.ok("close peer window while Guide Repair is mounted", closed);
+    t.gone(PEER1, 5);
+    t.press(&window_repair_action(
+        MAIN,
+        "preview",
+        "Preview guide changes",
+    ));
+    t.gone(
+        &format!("{MAIN} >> id:guide-repair-screen >> text:Loading…"),
+        10,
+    );
+    t.wait(
+        &window_repair_action(MAIN, "apply", "Apply guide changes"),
+        10,
+    );
+
+    // Return main to Guide, open replacement peer window reusing freed surface 1,
+    // and verify Playlists, Playlists Modal, and Guide Repair mount and act cleanly.
+    let back = t
+        .app
+        .back_until("main Guide reachable for surface reuse", 8, |screen| {
+            screen.matches(&format!("{MAIN} >> id:guide-ui")) == Ok(true)
+                && screen.matches(&format!("{MAIN} >> id:settings-screen")) == Ok(false)
+        });
+    t.ok("back to main Guide", back);
+    t.key("mod+n");
+    t.wait(&format!("{PEER2} >> id:guide-ui"), 5);
+    open_playlists(&mut t, PEER2);
+    open_modal(&mut t, PEER2);
+    open_repair(&mut t, PEER2, false);
+    t.press(&window_repair_action(
+        PEER2,
+        "preview",
+        "Preview guide changes",
+    ));
+    t.gone(
+        &format!("{PEER2} >> id:guide-repair-screen >> text:Loading…"),
+        10,
+    );
+    t.wait(
+        &window_repair_action(PEER2, "apply", "Apply guide changes"),
+        10,
+    );
+    let _ = &server;
+}

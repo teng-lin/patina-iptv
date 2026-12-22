@@ -142,9 +142,10 @@ PATINA_MIXED_BUNDLE="$dir/dim-tabs/bundle.js" "$bin" --exact \
 # Removing a migrated library slot must fail its mounted Lab and mobile
 # workflows at the TSX control. Keep the other slots intact in each control.
 library_dir="$dir/library-slots"
-mkdir -p "$library_dir/ios"
+mkdir -p "$library_dir/ios" "$library_dir/android"
 cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$library_dir/"
 cp mixed/ios/Screens.tsx "$library_dir/ios/"
+cp mixed/android/Screens.tsx "$library_dir/android/"
 library_fallbacks=()
 while IFS='|' read -r slot workflow selector; do
     library_fallbacks+=("$workflow")
@@ -153,8 +154,14 @@ while IFS='|' read -r slot workflow selector; do
         -e "/^[[:space:]]*$slot=\{\$/,/^[[:space:]]*\}\$/d" \
         -e "/^[[:space:]]*$slot=\{.+\}$/d" \
         mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
-    for entry in Lab.tsx ios/Screens.tsx; do
-        omitted="$library_dir/no-$slot-$(basename "$entry" .tsx)"
+    entries=(Lab.tsx ios/Screens.tsx)
+    if [[ "$slot" == renderBackup || "$slot" == renderWizard || "$slot" == renderGuideRepair ||
+          "$slot" == renderPlaylists || "$slot" == renderPlaylistsModal ]]; then
+        entries+=(android/Screens.tsx)
+    fi
+    for entry in "${entries[@]}"; do
+        label=${entry%.tsx}
+        omitted="$library_dir/no-$slot-${label//\//-}"
         "$cli" build "$library_dir/$entry" -o "$omitted"
         if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
             "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
@@ -164,22 +171,46 @@ while IFS='|' read -r slot workflow selector; do
         grep -Fq "\`$selector\` showing never happened" "$omitted.log"
     done
 done <<'LIBRARY_SLOTS'
-backup|backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library|id:tsx-backup >> id:restore-review >> id:backup-schedule
-playlists|desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet|id:tsx-playlists >> id:playlists-pilot-header
-playlistsModal|desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet|id:tsx-playlists >> id:playlists-pilot-header
-wizard|desktop_workflows::wizard_entry_add_back_and_cancellation|id:tsx-wizard >> id:wizard-welcome
-guideRepair|foundation_repair::inspected_candidate_applies_verifies_and_undoes_during_uninterrupted_viewer_playback|id:guide-repair-screen >> id:tsx-guide-repair >> id:guide-repair-pilot-panel
+renderBackup|backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library|id:tsx-backup >> id:restore-review >> id:backup-schedule
+renderPlaylists|desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet|id:tsx-playlists >> id:playlists-pilot-header
+renderPlaylistsModal|desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet|id:tsx-playlists >> id:playlists-pilot-header
+renderWizard|desktop_workflows::wizard_entry_add_back_and_cancellation|id:tsx-wizard >> id:wizard-welcome
+renderGuideRepair|foundation_repair::inspected_candidate_applies_verifies_and_undoes_during_uninterrupted_viewer_playback|id:guide-repair-screen >> id:tsx-guide-repair >> id:guide-repair-pilot-panel
 renderGuideInspect|foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount|id:guide-inspection-screen >> id:tsx-guide-inspect >> id:guide-inspect-title
 guideSources|foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal|id:app-ui >> id:guide-sources-screen >> id:tsx-guide-sources >> id:guide-sources-title
 guideSourcesModal|foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal|id:app-ui >> id:guide-sources-screen >> id:tsx-guide-sources >> id:guide-sources-title
 LIBRARY_SLOTS
 
+# Keep the retired window's actual typed command in JS after its view is gone.
+# The normal Lab and mobile bundles never import this fixture.
+peer_library_dir="$dir/peer-library"
+mkdir -p "$peer_library_dir/test-fixtures"
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$peer_library_dir/"
+cp mixed/test-fixtures/PeerLibraryProbe.tsx "$peer_library_dir/test-fixtures/"
+sed -e '/^import { nativeModule }/a\
+import { peerLibraryProbes } from "./test-fixtures/PeerLibraryProbe";
+' -e '/^mount(() => {/a\
+  const peerLibrary = peerLibraryProbes();
+' -e 's/{renderBackup}/{peerLibrary.backup}/; s/{renderWizard}/{peerLibrary.wizard}/' \
+    mixed/Lab.tsx >"$peer_library_dir/Lab.tsx"
+"$cli" build "$peer_library_dir/Lab.tsx" -o "$peer_library_dir/bundle"
+PATINA_LAB_SLOTS=1 PATINA_PEER_LIBRARY_REPLAY=1 PATINA_MIXED_BUNDLE="$peer_library_dir/bundle/bundle.js" \
+    "$bin" --exact desktop_workflows::peer_wizard_renderer_is_window_local_and_rejects_a_retired_mount \
+    desktop_workflows::peer_backup_renderer_is_window_local_and_rejects_a_retired_mount --test-threads=1
+
 # The mobile entry is also valid with its optional library slots omitted.
 # Run the same journeys with the native control assertions enabled.
-sed -E '/^[[:space:]]*(backup|guideRepair|guideSources|guideSourcesModal|playlists|playlistsModal|wizard)=\{$/,/^[[:space:]]*\}$/d; /renderGuideInspect=/d' \
+sed -E '/^[[:space:]]*(guideSources|guideSourcesModal)=\{$/,/^[[:space:]]*\}$/d; /render(Backup|GuideInspect|GuideRepair|Playlists|PlaylistsModal|Wizard)=/d' \
     mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
 "$cli" build "$library_dir/ios/Screens.tsx" -o "$library_dir/native-library"
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$library_dir/native-library/bundle.js" \
+    "$bin" --exact "${library_fallbacks[@]}" \
+    foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse --test-threads=1
+
+sed -E '/^[[:space:]]*(guideSources|guideSourcesModal)=\{$/,/^[[:space:]]*\}$/d; /render(Backup|GuideInspect|GuideRepair|Playlists|PlaylistsModal|Wizard)=/d' \
+    mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
+"$cli" build "$library_dir/android/Screens.tsx" -o "$library_dir/native-library-android"
+env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$library_dir/native-library-android/bundle.js" \
     "$bin" --exact "${library_fallbacks[@]}" --test-threads=1
 
 # Both mobile wrappers use the same ordinary editor slots. A missing action

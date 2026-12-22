@@ -40,8 +40,9 @@ impl Panel for Model {
     }
 }
 
-pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) {
+pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) -> Memo<WizardFrame> {
     Sessions::bind(surface, model, Some(touch));
+    Sessions::<Model>::frame(surface as u32)
 }
 
 fn dispatch(command: WizardCommand) -> bool {
@@ -66,10 +67,6 @@ pub struct WizardPilot;
 
 #[module]
 impl WizardPilot {
-    pub fn frame(surface: u32, _cx: &mut ModuleCx) -> Memo<WizardFrame> {
-        Sessions::<Model>::frame(surface)
-    }
-
     pub fn send(command: WizardCommand, _cx: &mut ModuleCx) {
         dispatch(command);
     }

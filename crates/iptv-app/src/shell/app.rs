@@ -1573,7 +1573,7 @@ fn ui_layers(
             {
                 let surface = stores.player.surface();
                 playlists_view::mixed_layer(
-                    crate::mixed::playlists_slots(surface),
+                    crate::mixed::playlists_renderers(),
                     move |model| crate::mixed::bind_playlists(surface, model, touch),
                     covered,
                     playlists,
@@ -1652,7 +1652,7 @@ fn ui_layers(
             {
                 let surface = stores.player.surface();
                 guide_repair_view::mixed_layer(
-                    crate::mixed::guide_repair_slot(surface),
+                    crate::mixed::guide_repair_renderer(),
                     move |model| crate::mixed::bind_guide_repair(surface, model, touch),
                     covered,
                     guide_repair,
@@ -1672,7 +1672,7 @@ fn ui_layers(
             {
                 let surface = stores.player.surface();
                 wizard_view::mixed_layer(
-                    crate::mixed::wizard_slot(surface),
+                    crate::mixed::wizard_renderer(),
                     move |model| crate::mixed::bind_wizard(surface, model, touch),
                     wizard,
                     kit,
@@ -1692,7 +1692,7 @@ fn ui_layers(
             {
                 let surface = stores.player.surface();
                 backup::mixed_layer(
-                    crate::mixed::backup_slot(surface),
+                    crate::mixed::backup_renderer(),
                     move |model| crate::mixed::bind_backup(surface, model, touch),
                     covered,
                     backup,

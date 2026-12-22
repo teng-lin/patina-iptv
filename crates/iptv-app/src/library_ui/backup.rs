@@ -34,30 +34,40 @@ pub(crate) fn layer(
 }
 
 #[cfg(feature = "mixed-screens")]
+pub(crate) type BackupRenderer = Prop<Option<Renderer<model::BackupFrame>>>;
+
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
-    slot: Option<Prop<Option<Slot>>>,
-    bind: impl Fn(model::Model) + Copy + 'static,
+    render: Option<BackupRenderer>,
+    bind: impl Fn(model::Model) -> Memo<model::BackupFrame> + Copy + 'static,
     covered: impl Fn() -> bool + Copy + 'static,
     store: BackupStore,
     kit: Kit,
     touch: TouchHook,
 ) -> impl IntoElement {
-    if let Some(slot) = slot {
-        return when(
-            move || slot.get().is_some() && store.review_id().is_some(),
-            move || {
-                bind(model::Model::mount(store).with_kit(kit).with_cover(covered));
-                view()
-                    .absolute()
-                    .inset_0()
-                    .accessibility_elements_hidden(covered)
-                    .child(slot.place(|s| s.absolute().inset_0()))
-            },
-        )
-        .otherwise(move || layer(store, kit, touch, covered))
-        .into_element();
-    }
-    layer(store, kit, touch, covered).into_element()
+    let Some(render) = render else {
+        return layer(store, kit, touch, covered).into_element();
+    };
+    when(
+        move || render.get().is_some() && store.review_id().is_some(),
+        move || {
+            let frame = bind(model::Model::mount(store).with_kit(kit).with_cover(covered));
+            view()
+                .absolute()
+                .inset_0()
+                .accessibility_elements_hidden(covered)
+                .child(dynamic(move || {
+                    let render = render.get()?;
+                    let frame = frame.get();
+                    frame.open.then(|| {
+                        let key = format!("{}:{}", frame.surface, frame.mount);
+                        render.render(key, frame).absolute().inset_0()
+                    })
+                }))
+        },
+    )
+    .otherwise(move || layer(store, kit, touch, covered))
+    .into_element()
 }
 
 fn screen(

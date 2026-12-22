@@ -1,12 +1,12 @@
 // Experimental screens are exercised separately from the desktop Settings build.
 import { nativeModule } from "nsh";
-import { Backup } from "./Backup";
+import { renderBackup } from "./Backup";
 import { CastPairing } from "./CastPairing";
 import { CustomGroups, customGroupsFrame } from "./CustomGroups";
 import { DeviceSync } from "./DeviceSync";
 import { GameCheck, gameCheckFrame } from "./GameCheck";
 import { guideInspectChrome } from "./GuideInspect";
-import { GuideRepair } from "./GuideRepair";
+import { guideRepairChrome } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { DescriptionBody, MenuBody } from "./Menu";
 import { pickerChromeRenderers } from "./PickerChrome";
@@ -15,7 +15,7 @@ import { MultiviewMenu } from "./Multiview";
 import { ParentalChrome } from "./Parental";
 import { PlayBar } from "./PlayBar";
 import { PlayerPanels } from "./PlayerPanels";
-import { PlaylistsHeader, PlaylistsModal } from "./Playlists";
+import { playlistsHeaderChrome, playlistsModalChrome } from "./Playlists";
 import { guideHeaderChrome } from "./GuideHeader";
 import { recordingsChrome } from "./Recordings";
 import { Rail, railFrame } from "./Rail";
@@ -24,7 +24,7 @@ import { Confirmation } from "./Confirmation";
 import { chooserSlot } from "./Chooser";
 import { Sports, sportsFrame } from "./Sports";
 import { updatesFor } from "./Updates";
-import { Wizard } from "./Wizard";
+import { renderWizard } from "./Wizard";
 import { organizationChrome } from "./Organization";
 import { favoritesChrome } from "./Favorites";
 import { Toast, pictureMode } from "./Notifications";
@@ -37,14 +37,12 @@ import { Window } from "nsh/desktop";
 import { MixedRoot, SettingsBridge, settingsRenderer } from "./Settings";
 
 const {
-  BackupPilot,
   CastPairingPilot,
   ChooserPilot,
   DeviceSyncPilot,
   DialogPilot,
   FavoritesPilot,
   GuideHeaderPilot,
-  GuideRepairPilot,
   GuideSourcesPilot,
   MenuPilot,
   MultiviewPilot,
@@ -55,24 +53,18 @@ const {
   ParentalPilot,
   PlayBarPilot,
   PlayerPanelsPilot,
-  PlaylistsPilot,
   RemoteEditorPilot,
   SearchPilot,
   UpdatesPilot,
-  WizardPilot,
   NativeGuideGrid,
   NativeChannelList,
 } = nativeModule<typeof import("./native")>("patina/desktop");
 const customGroups = await customGroupsFrame();
 const [
-  backupMain,
   castPairing,
   deviceSyncMain,
-  mainGuideRepair,
-  mainPlaylists,
   parental,
   remoteEditor,
-  wizardMain,
   favoritesMain, favoritesPeer, favoritesPeer2, favoritesPeer3,
   organizationMain, organizationPeer, organizationPeer2, organizationPeer3,
   chooserMain, leaveMain, chooserPeer, leavePeer,
@@ -130,14 +122,10 @@ const [
   peerRail2,
   peerRail3,
 ] = await Promise.all([
-  BackupPilot.frame(0),
   CastPairingPilot.frame(),
   DeviceSyncPilot.frame(0),
-  GuideRepairPilot.frame(0),
-  PlaylistsPilot.frame(0),
   ParentalPilot.frame(),
   RemoteEditorPilot.frame(),
-  WizardPilot.frame(0),
   FavoritesPilot.frame(0), FavoritesPilot.frame(1),
   FavoritesPilot.frame(2), FavoritesPilot.frame(3),
   OrganizationPilot.frame(0), OrganizationPilot.frame(1), OrganizationPilot.frame(2), OrganizationPilot.frame(3),
@@ -223,7 +211,7 @@ mount(() => {
     <>
       <Window id="tsx-root-mixed-screens-v1" open={false}>{null}</Window>
       <MixedRoot
-        backup={<View testID="tsx-backup" style={{ flex: 1 }}>{() => Backup(backupMain())}</View>}
+        renderBackup={renderBackup}
         customGroups={<View>{() => CustomGroups(customGroups())}</View>}
         deviceSync={<View testID="tsx-device-sync" style={{ flex: 1 }}>{() => DeviceSync(deviceSyncMain())}</View>}
         castPairing={
@@ -238,7 +226,6 @@ mount(() => {
             }
           </View>
         }
-        guideRepair={<View testID="tsx-guide-repair" style={{ width: "100%" }}>{() => GuideRepair(mainGuideRepair())}</View>}
         parental={
           <View testID="tsx-parental" style={{ flex: 1 }}>
             {() =>
@@ -250,9 +237,10 @@ mount(() => {
             }
           </View>
         }
-        playlists={<View testID="tsx-playlists" style={{ width: "100%" }}>{() => PlaylistsHeader(mainPlaylists())}</View>}
-        playlistsModal={<View testID="tsx-playlists-modal" style={{ flex: 1, pointerEvents: "box-none" }}>{() => PlaylistsModal(mainPlaylists())}</View>}
-        wizard={<View testID="tsx-wizard" style={{ flex: 1 }}>{() => Wizard(wizardMain())}</View>}
+        renderGuideRepair={guideRepairChrome}
+        renderPlaylists={playlistsHeaderChrome}
+        renderPlaylistsModal={playlistsModalChrome}
+        renderWizard={renderWizard}
         renderGuideAssignTitle={guidePicker.title}
         renderGuideAssignActions={guidePicker.actions}
         renderChannelPickerTitle={channelPicker.title}

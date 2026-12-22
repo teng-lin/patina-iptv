@@ -10,17 +10,25 @@ LIBRARY_PILOTS = (
     "MissingFavoritesPilot", "PlaylistsPilot", "WizardPilot",
 )
 LIBRARY_SLOTS = {
-    "backup": "tsx-backup",
+    "renderBackup": "tsx-backup",
     "renderGuideInspect": "tsx-guide-inspect",
     "renderMissingFavoritesBanner": "tsx-missing-favorites-banner",
-    "guideRepair": "tsx-guide-repair",
+    "renderGuideRepair": "tsx-guide-repair",
     "guideSources": "tsx-guide-sources",
     "guideSourcesModal": "tsx-guide-sources-modal",
-    "playlists": "tsx-playlists",
-    "playlistsModal": "tsx-playlists-modal",
-    "wizard": "tsx-wizard",
+    "renderPlaylists": "tsx-playlists",
+    "renderPlaylistsModal": "tsx-playlists-modal",
+    "renderWizard": "tsx-wizard",
 }
-LIBRARY_RENDERER_MARKERS = ("renderGuideInspect", "renderMissingFavoritesBanner")
+LIBRARY_RENDERER_MARKERS = (
+    "renderBackup",
+    "renderGuideInspect",
+    "renderMissingFavoritesBanner",
+    "renderGuideRepair",
+    "renderPlaylists",
+    "renderPlaylistsModal",
+    "renderWizard",
+)
 LIBRARY_MARKERS = (*LIBRARY_PILOTS, *LIBRARY_RENDERER_MARKERS, *LIBRARY_SLOTS.values())
 LIBRARY_PEER_MARKERS = ("peerGuideInspect", "peerGuideSources")
 
@@ -109,14 +117,26 @@ DESKTOP_NAVIGATION_MARKERS = (
     "DialogPilot", "UpdatesPilot", "tsx-root",
 )
 MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS, **PLAYBACK_SLOTS, **NAVIGATION_SLOTS}
-LIBRARY_VIEW_SLOTS = {slot: marker for slot, marker in LIBRARY_SLOTS.items() if slot not in LIBRARY_RENDERER_MARKERS}
-MOBILE_VIEW_SLOTS = {slot: marker for slot, marker in MOBILE_SLOTS.items() if slot not in LIBRARY_RENDERER_MARKERS and slot not in EDITOR_RENDERER_PROPS}
+LIBRARY_VIEW_SLOTS = {
+    slot: marker for slot, marker in LIBRARY_SLOTS.items()
+    if slot not in LIBRARY_RENDERER_MARKERS
+}
+MOBILE_VIEW_SLOTS = {
+    slot: marker for slot, marker in MOBILE_SLOTS.items()
+    if slot not in LIBRARY_RENDERER_MARKERS and slot not in EDITOR_RENDERER_PROPS
+}
 LIBRARY_RENDERER_PROPS = (
+    "renderBackup={renderBackup}",
     "renderGuideInspect={guideInspectChrome}",
     "renderMissingFavoritesBanner={missingFavoritesChrome}",
+    "renderGuideRepair={guideRepairChrome}",
+    "renderPlaylists={playlistsHeaderChrome}",
+    "renderPlaylistsModal={playlistsModalChrome}",
+    "renderWizard={renderWizard}",
 )
 LIBRARY_FRAME_PILOTS = tuple(
-    pilot for pilot in LIBRARY_PILOTS if pilot not in ("GuideInspectPilot", "MissingFavoritesPilot")
+    pilot for pilot in LIBRARY_PILOTS
+    if pilot not in ("BackupPilot", "GuideInspectPilot", "MissingFavoritesPilot", "GuideRepairPilot", "PlaylistsPilot", "WizardPilot")
 )
 MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS, *PLAYBACK_PILOTS, *NAVIGATION_PILOTS)
 MOBILE_MARKERS = (*MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS, *MOBILE_SLOTS.values())
@@ -130,6 +150,9 @@ STALE_RENDERER_PROPS = (
     "guideAssignActions",
     "channelPickerTitle",
     "channelPickerActions",
+    "guideRepair",
+    "playlists",
+    "playlistsModal",
     "searchTitle",
     "searchControls",
     "searchHint",
@@ -210,7 +233,7 @@ def slot_bundle_problems(source, *, screens, android=False):
     problems.extend(
         f"stale renderer prop {prop}"
         for prop in STALE_RENDERER_PROPS
-        if re.search(rf"\b{re.escape(prop)}\b", source)
+        if re.search(rf"(?<![-\w]){re.escape(prop)}(?![-\w])", source)
     )
     exit_present = any(f"{quote}{ANDROID_EXIT_MARKER}{quote}" in source for quote in ('"', "'", "`"))
     exit_expected = screens and android

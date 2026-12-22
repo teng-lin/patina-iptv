@@ -13,6 +13,7 @@ import build_ios
 from mixed.mobile_library import (
     MOBILE_CONTENT_MARKERS,
     ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_MARKERS, MOBILE_PILOTS, MOBILE_SLOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS,
+    LIBRARY_RENDERER_MARKERS,
 )
 
 
@@ -135,7 +136,7 @@ class ArtifactIdentity(unittest.TestCase):
             "renderGuideAssignTitle; renderGuideAssignActions; "
             "renderChannelPickerTitle; renderChannelPickerActions; "
             + "; ".join((
-                *MOBILE_PILOTS,
+                *MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS,
                 *(f"`{id_}`" for id_ in MOBILE_SLOTS.values()),
                 *MOBILE_CONTENT_MARKERS,
             ))

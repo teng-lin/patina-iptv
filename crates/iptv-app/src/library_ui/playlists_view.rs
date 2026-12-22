@@ -98,27 +98,32 @@ pub(crate) fn layer(
 }
 
 #[cfg(feature = "mixed-screens")]
-pub(crate) type PlaylistsSlots = (Prop<Option<Slot>>, Prop<Option<Slot>>);
+pub(crate) type PlaylistsRenderers = (
+    Prop<Option<Renderer<model::PlaylistsFrame>>>,
+    Prop<Option<Renderer<model::PlaylistsFrame>>>,
+);
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
-    slots: Option<PlaylistsSlots>,
-    bind: impl Fn(model::Model) + Copy + 'static,
+    renderers: Option<PlaylistsRenderers>,
+    bind: impl Fn(model::Model) -> Memo<model::PlaylistsFrame> + Copy + 'static,
     covered: impl Fn() -> bool + Copy + 'static,
     store: PlaylistsStore,
     kit: Kit,
     touch: TouchHook,
 ) -> impl IntoElement {
-    if let Some((header_slot, modal_slot)) = slots {
+    if let Some((render_header, render_modal)) = renderers {
         let entry = computed(move || store.editing_meta());
         let size = Scale::new();
         let only = computed(move || store.read_screen(|s| s.opened_for().is_some()));
         return when(
             move || {
-                header_slot.get().is_some() && modal_slot.get().is_some() && only.get().is_some()
+                render_header.get().is_some()
+                    && render_modal.get().is_some()
+                    && only.get().is_some()
             },
             move || {
-                bind(model::Model::mount(store, kit, covered));
+                let frame = bind(model::Model::mount(store, kit, covered));
                 dynamic(move || match only.get() {
                     Some(true) => untracked(move || {
                         view()
@@ -133,7 +138,21 @@ pub(crate) fn mixed_layer(
                                     })
                                     .absolute()
                                     .inset_0()
-                                    .child(modal_slot.place(|s| s.flex_1().w(percentage(1.0)))),
+                                    .child(dynamic(move || {
+                                        let render = render_modal.get()?;
+                                        let frame = frame.get();
+                                        (frame.open && !frame.sheet_kind.is_empty()).then(|| {
+                                            let key = format!(
+                                                "playlists-modal:{}:{}",
+                                                frame.surface, frame.mount
+                                            );
+                                            render
+                                                .render(key, frame)
+                                                .absolute()
+                                                .inset_0()
+                                                .pointer_events(PointerEvents::BoxNone)
+                                        })
+                                    })),
                             )
                             .child(dynamic(move || {
                                 let shown = entry.get();
@@ -153,7 +172,18 @@ pub(crate) fn mixed_layer(
                             .child(
                                 view()
                                     .accessibility_elements_hidden(move || contents_hidden(store))
-                                    .child(header_slot.place(|s| s.w(percentage(1.0)))),
+                                    .w(percentage(1.0))
+                                    .child(dynamic(move || {
+                                        let render = render_header.get()?;
+                                        let frame = frame.get();
+                                        frame.open.then(|| {
+                                            let key = format!(
+                                                "playlists-header:{}:{}",
+                                                frame.surface, frame.mount
+                                            );
+                                            render.render(key, frame).w(percentage(1.0))
+                                        })
+                                    })),
                             )
                             .child(list(store, kit, touch, size, true))
                             .child(
@@ -164,10 +194,20 @@ pub(crate) fn mixed_layer(
                                     .accessibility_elements_hidden(move || {
                                         store.editing_meta().is_some()
                                     })
-                                    .child(modal_slot.place(|s| {
-                                        s.absolute()
-                                            .inset_0()
-                                            .pointer_events(PointerEvents::BoxNone)
+                                    .child(dynamic(move || {
+                                        let render = render_modal.get()?;
+                                        let frame = frame.get();
+                                        (frame.open && !frame.sheet_kind.is_empty()).then(|| {
+                                            let key = format!(
+                                                "playlists-modal:{}:{}",
+                                                frame.surface, frame.mount
+                                            );
+                                            render
+                                                .render(key, frame)
+                                                .absolute()
+                                                .inset_0()
+                                                .pointer_events(PointerEvents::BoxNone)
+                                        })
                                     })),
                             )
                             .child(dynamic(move || {
