@@ -48,19 +48,27 @@ impl Model {
 
     pub(crate) fn project(self) -> Projection {
         let store = self.store;
-        let picker = store.picker_screen().expect("visible picker");
+        let (identity, pane, query) = store
+            .read_picker(|picker| {
+                (
+                    picker.generation,
+                    picker.state.pane,
+                    picker.state.query().to_owned(),
+                )
+            })
+            .expect("visible picker");
         let actions = [(0, tr("Clear"), Pane::Clear), (1, tr("Close"), Pane::Close)]
             .into_iter()
-            .map(|(action, title, pane)| PickerAction {
+            .map(|(action, title, target)| PickerAction {
                 action,
                 title: title.to_owned(),
-                focused: self.kit.keys_shown() && picker.state.pane == pane,
+                focused: self.kit.keys_shown() && pane == target,
                 ..Default::default()
             })
             .collect();
         Projection {
-            identity: picker.generation,
-            query: picker.state.query().to_owned(),
+            identity,
+            query,
             frame: PickerChromeFrame {
                 open: true,
                 scale: self.scale.get(),

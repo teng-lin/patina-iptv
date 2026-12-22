@@ -27,8 +27,7 @@ use crate::wiring::schedule_clock::clock;
 
 fn catalog(store: MultiviewStore) -> Rc<dyn Schedule> {
     store
-        .picker_screen()
-        .map(|picker| picker.catalog)
+        .read_picker(|picker| picker.catalog.clone())
         .unwrap_or_else(|| (store.hooks().default_schedule)())
 }
 
@@ -38,11 +37,7 @@ fn visible_entries(store: MultiviewStore) -> VisibleEntries {
 }
 
 fn state<T>(store: MultiviewStore, f: impl FnOnce(&ChannelPicker) -> T) -> Option<T> {
-    store
-        .picker_screen()
-        .map(|picker| picker.state)
-        .as_ref()
-        .map(f)
+    store.read_picker(|picker| f(&picker.state))
 }
 
 fn focused(store: MultiviewStore, pane: Pane) -> bool {

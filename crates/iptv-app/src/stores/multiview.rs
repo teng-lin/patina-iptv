@@ -743,8 +743,10 @@ impl MultiviewStore {
         self.picker.with(Option::is_some)
     }
 
-    pub(crate) fn picker_screen(&self) -> Option<PickerScreen> {
-        self.picker.get()
+    /// Read just the needed facts without cloning the query or the catalog
+    /// handle on every focus check. Run mutations after the read completes.
+    pub(crate) fn read_picker<T>(&self, read: impl FnOnce(&PickerScreen) -> T) -> Option<T> {
+        self.picker.with(|picker| picker.as_ref().map(read))
     }
 
     pub(crate) fn picker_command(&self, cmd: PickerCommand) {
