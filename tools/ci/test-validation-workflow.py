@@ -153,7 +153,7 @@ class Workflows(unittest.TestCase):
         self.assertIn("fetch-cli $env:NSH_CLI --platform Windows-X64", package)
         self.assertLess(package.index("mixed/check-features.py"), package.index("mixed/build_desktop.py"))
         self.assertIn('--tier mixed-screens --online', package)
-        self.assertIn('mixed/build_desktop.py" --release --screens', package)
+        self.assertIn('mixed/build_desktop.py" --release', package)
         self.assertIn("installer-screens", text)
         for name in ("release.yml", "unsigned-candidate.yml", "validation.yml"):
             self.assertNotIn("ui_mode:", (ROOT / ".github/workflows" / name).read_text())

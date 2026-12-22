@@ -80,7 +80,7 @@ try {
             }
             & python "$root/mixed/check-features.py" --target x86_64-pc-windows-msvc --tier mixed-screens --online
             if ($LASTEXITCODE -ne 0) { throw 'Mixed-screens feature graph failed.' }
-            & python "$root/mixed/build_desktop.py" --release --screens
+            & python "$root/mixed/build_desktop.py" --release
             if ($LASTEXITCODE -ne 0) { throw 'Mixed-screens release build failed.' }
             $ScreensArtifactDir = Join-Path $root 'target/mixed-desktop-screens-release'
             $ScreensDepInfo = Join-Path $env:CARGO_TARGET_DIR 'release/iptv-app.d'

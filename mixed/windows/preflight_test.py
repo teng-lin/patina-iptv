@@ -972,7 +972,7 @@ class WindowsPreflightTests(unittest.TestCase):
             "Mixed-screens Windows packaging cannot use -SkipBuild",
             "fetch-cli $env:NSH_CLI --platform Windows-X64",
             "NSH CLI does not match nsh.rev",
-            '& python "$root/mixed/build_desktop.py" --release --screens',
+            '& python "$root/mixed/build_desktop.py" --release',
             "$exe = Join-Path $targetDir 'release/iptv-app.exe'",
             "if ($screens) { $noticeArgs += '--screens' }",
             "$PSNativeCommandUseErrorActionPreference = $previousNativeErrorPreference",
@@ -980,7 +980,7 @@ class WindowsPreflightTests(unittest.TestCase):
         ):
             self.assertIn(needle, pkg)
         # Early setup: Perl PATH, pinned mpv runtime, and NSH CLI pin check must precede build_desktop.py.
-        build_idx = pkg.index('& python "$root/mixed/build_desktop.py" --release --screens')
+        build_idx = pkg.index('& python "$root/mixed/build_desktop.py" --release')
         self.assertLess(pkg.index("C:/Strawberry/perl/bin/perl.exe"), build_idx)
         self.assertLess(pkg.index('& "$PSScriptRoot/fetch-mpv-windows.ps1"'), build_idx)
         self.assertLess(pkg.index("NSH CLI does not match nsh.rev"), build_idx)
