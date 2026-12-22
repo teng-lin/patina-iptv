@@ -27,7 +27,7 @@ REAL_ICO = REPO_ROOT / "crates/iptv-app/icon.ico"
 VALID_DESKTOP_BUNDLE = (
     b'/* synthetic desktop bundle */ '
     b'nativeModule("patina/desktop"); SettingsBridge.frame(0); '
-    b'MixedRoot({ settings: "tsx-settings", peerSettings: "tsx-peer" });'
+    b'MixedRoot({ renderSettings: () => ["tsx-settings", "tsx-peer"] });'
 )
 
 
@@ -310,7 +310,7 @@ class WindowsPreflightTests(unittest.TestCase):
             for source in (REPO_ROOT / "mixed").glob("*.ts*"):
                 if source.is_file():
                     shutil.copy2(source, source_copy / source.name)
-            for name in ("LibraryPanel.tsx", "PickerChrome.tsx", "GuideHeader.tsx"):
+            for name in ("LibraryPanel.tsx", "PickerChrome.tsx", "GuideHeader.tsx", "PlayBar.tsx", "Vod.tsx"):
                 with self.subTest(missing_source=name):
                     (source_copy / name).unlink()
                     self.assertIn(f"missing desktop TSX source file: {name}", inspect(
@@ -412,6 +412,8 @@ class WindowsPreflightTests(unittest.TestCase):
         for bad_bundle in (
             b"MZ",
             b'nativeModule("patina/desktop"); SettingsBridge; MixedRoot; tsx-settings;',
+            VALID_DESKTOP_BUNDLE.replace(b"renderSettings", b"peerSettings"),
+            VALID_DESKTOP_BUNDLE.replace(b"tsx-peer", b"missing-peer"),
         ):
             with tempfile.TemporaryDirectory() as tmp:
                 stage, pin, bundle, dep = self._build_synthetic_stage(
