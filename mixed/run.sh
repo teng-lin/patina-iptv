@@ -11,7 +11,8 @@ python3 mixed/parity_test.py
 python3 mixed/build_desktop_test.py
 "$cli" build mixed/App.tsx -o target/mixed
 cargo test --locked -p iptv-app --features mixed-pilot --test app --no-run --message-format=json >target/mixed/build.jsonl
-bin=$(app_binary target/mixed/build.jsonl)
+bin=$(snapshot_app_binary "$PWD/target/mixed/build.jsonl")
+trap 'unlink "$bin"' EXIT
 check_workflows "$bin" desktop_workflows::mixed_settings_types_follow_registry
 "$bin" --exact desktop_workflows::mixed_settings_types_follow_registry
 "$cli" check mixed/App.tsx
@@ -286,11 +287,11 @@ PATINA_LAB_SLOTS=1 PATINA_PLAYER_PANELS_PROBE=1 PATINA_MISSING_FAVORITES_PROBE=1
 fallback_tmp=$(mktemp mixed/.Lab-without-updates-peer-XXXXXX)
 fallback_entry="$fallback_tmp.tsx"
 mv "$fallback_tmp" "$fallback_entry"
-trap 'unlink "$fallback_entry"' EXIT
+trap 'unlink "$bin"; unlink "$fallback_entry"' EXIT
 sed '/^[[:space:]]*peerUpdates={/d' mixed/Lab.tsx >"$fallback_entry"
 "$cli" build "$fallback_entry" -o target/mixed/lab-without-updates-peer
 PATINA_LAB_SLOTS=1 PATINA_UPDATES_MISSING_PEER=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab-without-updates-peer/bundle.js" \
     "$bin" --exact "$fallback"
 unlink "$fallback_entry"
-trap - EXIT
+trap 'unlink "$bin"' EXIT
 python3 mixed/compare.py "$bin" "$PWD/target/mixed/bundle.js" "${1:-1}"
