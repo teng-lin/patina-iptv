@@ -304,7 +304,10 @@ mod screens {
     pub(super) fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
         macro_rules! collect_missing {
             ($( $group:ident { $( $field:ident => ($prop:literal, $marker:literal), )* })*) => {
-                [$($((props.$field.get_untracked().is_none(), $prop),)*)*]
+                [
+                    (props.render_settings.get_untracked().is_none(), "renderSettings"),
+                    $($((props.$field.get_untracked().is_none(), $prop),)*)*
+                ]
                     .into_iter()
                     .filter_map(|(missing, prop)| missing.then_some(prop))
                     .collect::<Vec<_>>()
