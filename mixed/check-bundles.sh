@@ -128,10 +128,12 @@ PATINA_MIXED_BUNDLE="$dir/dim-tabs/bundle.js" "$bin" --exact \
 # Removing a migrated library slot must fail its mounted Lab and mobile
 # workflows at the TSX control. Keep the other slots intact in each control.
 library_dir="$dir/library-slots"
-mkdir -p "$library_dir/ios"
+mkdir -p "$library_dir/ios" "$library_dir/android"
 cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$library_dir/"
 cp mixed/ios/Screens.tsx "$library_dir/ios/"
+cp mixed/android/Screens.tsx "$library_dir/android/"
 library_fallbacks=()
+android_library_fallbacks=()
 while IFS='|' read -r slot workflow selector; do
     if [ "$slot" = renderGuideInspect ]; then
         library_fallbacks+=(foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse)
@@ -143,8 +145,14 @@ while IFS='|' read -r slot workflow selector; do
         -e "/^[[:space:]]*$slot=\{\$/,/^[[:space:]]*\}\$/d" \
         -e "/^[[:space:]]*$slot=\{.+\}$/d" \
         mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
-    for entry in Lab.tsx ios/Screens.tsx; do
-        omitted="$library_dir/no-$slot-$(basename "$entry" .tsx)"
+    entries=(Lab.tsx ios/Screens.tsx)
+    if [[ "$slot" == renderBackup || "$slot" == renderWizard ]]; then
+        entries+=(android/Screens.tsx)
+        android_library_fallbacks+=("$workflow")
+    fi
+    for entry in "${entries[@]}"; do
+        label=${entry%.tsx}
+        omitted="$library_dir/no-$slot-${label//\//-}"
         "$cli" build "$library_dir/$entry" -o "$omitted"
         if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
             "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
@@ -188,6 +196,12 @@ sed -E '/^[[:space:]]*(guideSources|guideSourcesModal)=\{$/,/^[[:space:]]*\}$/d;
 "$cli" build "$library_dir/ios/Screens.tsx" -o "$library_dir/native-library"
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$library_dir/native-library/bundle.js" \
     "$bin" --exact "${library_fallbacks[@]}" --test-threads=1
+
+sed -E '/^[[:space:]]*render(Backup|Wizard)=\{/d' \
+    mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
+"$cli" build "$library_dir/android/Screens.tsx" -o "$library_dir/native-library-android"
+env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$library_dir/native-library-android/bundle.js" \
+    "$bin" --exact "${android_library_fallbacks[@]}" --test-threads=1
 
 # Both mobile wrappers use the same ordinary editor slots. A missing action
 # slot must send the picker back to its complete native title and actions.

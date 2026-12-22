@@ -3798,28 +3798,49 @@ fn replay_peer_library_action(app: &mut Headless, replacement: &str) {
 }
 
 #[cfg(feature = "mixed-pilot")]
+fn peer_library_uses_lab() -> bool {
+    let lab = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    if lab || std::env::var_os("PATINA_PEER_LIBRARY_REPLAY").is_some() {
+        assert!(
+            lab && std::env::var_os("PATINA_MIXED_BUNDLE").is_some(),
+            "peer Library replay and Lab checks require the Lab bundle"
+        );
+    }
+    lab
+}
+
+#[cfg(feature = "mixed-pilot")]
 #[test]
 fn peer_wizard_renderer_is_window_local_and_rejects_a_retired_mount() {
-    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
-        return;
-    }
+    let lab = peer_library_uses_lab();
     let Some(home) = isolated!() else { return };
     let mut fixture = start_without_recordings(home);
     let app = &mut fixture.app;
     open_library_peers(app);
 
-    let pick = |window: &str| {
-        format!("{window} >> id:tsx-wizard >> id:wizard-source-picker >> id:wizard-source-back")
+    let picker = if lab {
+        "id:tsx-wizard >> id:wizard-source-picker"
+    } else {
+        "id:wizard-source-picker"
     };
+    let pick = |window: &str| format!("{window} >> {picker} >> id:wizard-source-back");
     let form = |window: &str| format!("{window} >> id:wizard-form >> id:wizard-source-type");
     let open = |app: &mut Headless, window: &str| {
         open_window_rail_item(app, window, "Settings");
-        step(app.press(&format!("{window} >> id:page-playlists")));
+        step(app.press(&format!(
+            "{window} >> id:settings-content >> role:tab[Playlists]"
+        )));
         step(app.press(&format!(
             "{window} >> id:settings-content >> text:Add a playlist"
         )));
         step(app.press(&form(window)));
         step(app.wait_for(&pick(window)));
+        if !lab {
+            step(app.wait_for_gone(
+                &format!("{window} >> id:tsx-wizard"),
+                Duration::from_secs(5),
+            ));
+        }
     };
     let [main, retired, neighbor, _] = LIBRARY_WINDOWS;
     for window in [main, retired, neighbor] {
@@ -3846,9 +3867,7 @@ fn peer_wizard_renderer_is_window_local_and_rejects_a_retired_mount() {
 #[cfg(feature = "mixed-pilot")]
 #[test]
 fn peer_backup_renderer_is_window_local_and_rejects_a_retired_mount() {
-    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
-        return;
-    }
+    let lab = peer_library_uses_lab();
     let Some(home) = isolated!() else { return };
     let archives = ["main", "retired", "neighbor", "replacement"]
         .map(|name| home.path().join(format!("{name}.patinabackup")));
@@ -3874,8 +3893,13 @@ fn peer_backup_renderer_is_window_local_and_rejects_a_retired_mount() {
         std::fs::copy(&archives[0], archive).unwrap();
     }
 
-    let review = |window: &str| format!("{window} >> id:tsx-backup >> id:restore-review");
-    let cancel = |window: &str| format!("{} >> id:backup-cancel", review(window));
+    let (panel, cancel_button) = if lab {
+        ("id:tsx-backup >> id:restore-review", "id:backup-cancel")
+    } else {
+        ("id:restore-review", "role:button[Cancel]")
+    };
+    let review = |window: &str| format!("{window} >> {panel}");
+    let cancel = |window: &str| format!("{} >> {cancel_button}", review(window));
     let open = |app: &mut Headless, window: &str, index: usize| {
         step(app.on_pick_paths(vec![archives[index].clone()]));
         step(app.press(&format!(
@@ -3887,6 +3911,12 @@ fn peer_backup_renderer_is_window_local_and_rejects_a_retired_mount() {
         step(app.wait_for(&cancel(window)));
         let name = archives[index].file_name().unwrap().to_str().unwrap();
         step(app.wait_for(&format!("{} >> text:{name}", review(window))));
+        if !lab {
+            step(app.wait_for_gone(
+                &format!("{window} >> id:tsx-backup"),
+                Duration::from_secs(5),
+            ));
+        }
     };
 
     open(app, main, 0);

@@ -92,9 +92,15 @@ editors=(
     keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once
 )
 playlist_navigation=combined_playlists::guide_playlist_checkbox_keeps_a_second_press_during_the_first_save
-lab=(
+peer_library=(
     desktop_workflows::peer_wizard_renderer_is_window_local_and_rejects_a_retired_mount
     desktop_workflows::peer_backup_renderer_is_window_local_and_rejects_a_retired_mount
+)
+lab=(
+    "${peer_library[@]}"
+)
+lab=(
+    "${peer_library[@]}"
     "${editors[@]}"
     keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key
     "$playlist_navigation"
@@ -144,7 +150,7 @@ lab=(
 mobile_shared=("${library[@]}" search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer)
 navigation=tablet_journey::tablet_welcome_rail_and_menu_route_through_the_primary_surface
 check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "${mobile_shared[@]}" "$navigation"
-env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"
+env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}" "${peer_library[@]}"
 PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
 for platform in ipad android; do
