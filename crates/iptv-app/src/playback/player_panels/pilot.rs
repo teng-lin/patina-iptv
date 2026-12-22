@@ -83,9 +83,16 @@ impl Model {
         quick_row_frame(self.kit)
     }
 
+    pub(crate) fn paint_focus(self, frame: &mut PlayerPanelFrame) {
+        if !(self.panels.hooks().keys_shown)() {
+            for action in &mut frame.actions {
+                action.focused = false;
+            }
+        }
+    }
+
     pub(crate) fn project(self) -> Projection {
         let panels = self.panels.panels_snapshot();
-        let keys = (self.panels.hooks().keys_shown)();
         let actions = QUICK_ACTIONS
             .into_iter()
             .enumerate()
@@ -94,7 +101,7 @@ impl Model {
                 action: index as u32,
                 label: quick_label(self.panels, action).to_owned(),
                 description: quick_reason(self.panels, action).map(str::to_owned),
-                focused: keys && panels.quick == Some(index),
+                focused: panels.quick == Some(index),
                 disabled: quick_disabled(self.panels, action),
             })
             .collect();

@@ -421,7 +421,11 @@ fn pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes() {
     };
     if mixed {
         step(app.wait_for("id:tsx-cast-pairing-card"));
+        step(app.wait_for("id:tsx-cast-pairing-title"));
+        step(app.wait_for("id:tsx-cast-pairing-body"));
         step(app.wait_for("id:tsx-cast-pairing-submit"));
+    } else {
+        assert!(!app.screen().matches("id:tsx-cast-pairing-card").unwrap());
     }
     step(app.wait_for(pin));
     assert!(iptv_app::player_has_source(0));
@@ -444,6 +448,17 @@ fn pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes() {
     step(app.wait_for(pin));
     step(app.type_text(pin, "012"));
     if mixed {
+        // Sensitive PIN digits stay inside the native masked input, never projected into TSX text.
+        assert!(
+            !app.screen()
+                .matches("id:tsx-cast-pairing-title >> text:/012/")
+                .unwrap()
+        );
+        assert!(
+            !app.screen()
+                .matches("id:tsx-cast-pairing-body >> text:/012/")
+                .unwrap()
+        );
         step(app.press("id:tsx-cast-pairing-submit"));
     } else {
         step(app.submit(pin));

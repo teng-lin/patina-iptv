@@ -125,6 +125,9 @@ lab=(
     desktop_workflows::mixed_guide_header_and_choosers_cover_all_four_desktop_surfaces
     desktop_workflows::mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions
     vod_library::desktop_retries_a_failed_import_and_refreshes_an_empty_one
+    casting::pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes
+    parental::number_key_entry_protects_settings_and_changes_an_existing_pin
+    parental::parental_setting_without_pin_requires_setup_under_default_policy
     sports_watch::mixed_game_check_routes_typed_answers_and_replaces_candidate_safely
     rate_match::mixed_rate_match_trial_countdown_accepts_keep_across_ticks
     play_bar_controls::mixed_play_bar_routes_transport_more_and_overlay_close
@@ -221,7 +224,8 @@ cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$probe_dir/"
 python3 mixed/player-panels-probe.py "$probe_dir/PlayerPanels.tsx"
 "$cli" build "$probe_dir/Lab.tsx" -o "$probe_dir/bundle"
 PATINA_LAB_SLOTS=1 PATINA_PLAYER_PANELS_PROBE=1 PATINA_MIXED_BUNDLE="$probe_dir/bundle/bundle.js" \
-    "$bin" --exact desktop_workflows::mixed_player_info_actions_follow_focus_and_reject_retired_sessions
+    "$bin" --exact desktop_workflows::mixed_player_info_actions_follow_focus_and_reject_retired_sessions \
+        desktop_workflows::secondary_info_panel_commands_follow_its_own_player
 # The main Lab slot remains present, while this peer must use native Updates.
 fallback_tmp=$(mktemp mixed/.Lab-without-updates-peer-XXXXXX)
 fallback_entry="$fallback_tmp.tsx"

@@ -165,6 +165,8 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub peer_play_bar_3: Prop<Option<Slot>>,
     pub render_settings: Prop<Option<Renderer<SettingsSurface>>>,
+    /// Mobile entries only acquire a Settings frame for the primary surface.
+    pub primary_settings_only: Prop<Option<bool>>,
     #[cfg(feature = "mixed-screens")]
     pub backup: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -753,9 +755,12 @@ fn surface_slot<T>(surface: usize, pick: impl FnOnce(MixedRootProps) -> [T; 4]) 
     slots.into_iter().nth(surface)
 }
 
-pub(crate) fn settings_renderer() -> Option<Prop<Option<Renderer<SettingsSurface>>>> {
-    global::<Option<MixedRootProps>>()
-        .with_untracked(|config| config.as_ref().map(|props| props.render_settings))
+pub(crate) fn settings_renderer(surface: usize) -> Option<Prop<Option<Renderer<SettingsSurface>>>> {
+    global::<Option<MixedRootProps>>().with_untracked(|config| {
+        let props = config.as_ref()?;
+        (surface == 0 || props.primary_settings_only.get_untracked() != Some(true))
+            .then_some(props.render_settings)
+    })
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) use sports::bind as bind_sports;

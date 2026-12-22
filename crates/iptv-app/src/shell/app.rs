@@ -1116,12 +1116,11 @@ fn notice_layer(
                     && crate::root::sports::watch_notice_allowed(ui)))
     };
     let state = toast::mount(surface);
+    let native = || toast::render(state, surface, placement, allowed).into_element();
     #[cfg(feature = "mixed-screens")]
-    let mixed = crate::mixed::toast(surface, state, placement, allowed);
+    let line = crate::mixed::toast(surface, state, placement, allowed).unwrap_or_else(native);
     #[cfg(not(feature = "mixed-screens"))]
-    let mixed: Option<AnyElement> = None;
-    let line =
-        mixed.unwrap_or_else(|| toast::render(state, surface, placement, allowed).into_element());
+    let line = native();
 
     view()
         .absolute()
@@ -1460,7 +1459,7 @@ fn ui_layers(
                 let surface = stores.player.surface();
                 settings_view::mixed_layer(
                     surface,
-                    crate::mixed::settings_renderer(),
+                    crate::mixed::settings_renderer(surface),
                     move |model| crate::mixed::bind(surface, model, touch),
                     covered,
                     settings,
