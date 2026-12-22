@@ -150,12 +150,11 @@ export interface SportsFrame {
   focusedTitle: string;
   eventTime: string;
   watchState: string;
+  okHint: string;
   fixtureStatus: string;
   emptyMessage: string;
-  scoresLabel: string;
   scoresVisible: boolean;
   back: number;
-  toggleScores: number;
   groups: (SportsItem)[];
   controls: (SportsItem)[];
   events: (SportsItem)[];
@@ -167,7 +166,10 @@ export interface SportsItem {
   subtitle: string;
   score: string;
   active: boolean;
+  isSwitch: boolean;
+  checked: boolean;
   action: number;
+  detailsAction: number;
 }
 
 export interface UpdatesNotesFrame {

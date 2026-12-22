@@ -3109,8 +3109,14 @@ fn mixed_sports_renders_events_and_routes_score_visibility() {
     );
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
-    step(app.wait_for("id:tsx-sports >> id:sports-event-list >> text:/Northport/"));
+
+    // Native timeline grid, preview card, and TSX header all mount together.
+    step(app.wait_for("id:sports-preview"));
+    step(app.wait_for("id:sports-game >> text:/Northport/"));
+    step(app.wait_for("id:tsx-sports >> id:sports-header"));
+
     let toggle = "id:tsx-sports >> id:sports-scores-toggle";
+    step(app.wait_for(toggle));
     let before = app
         .screen()
         .accessibility_state(toggle)
@@ -3133,6 +3139,12 @@ fn mixed_sports_renders_events_and_routes_score_visibility() {
                 .is_ok_and(|state| state.checked == Some(before))
         }),
     );
+
+    // Empty Following (Favorites) group enforces native store.controls() policy:
+    // Scores toggle disappears and only Find a team or league is offered.
+    step(app.press("id:sports-screen >> text:Favorites"));
+    step(app.wait_for_gone(toggle, WAIT));
+    step(app.wait_for("id:tsx-sports >> id:sports-controls >> role:button[Find a team or league]"));
 }
 
 #[cfg(feature = "mixed-pilot")]
@@ -3156,7 +3168,8 @@ fn mixed_sports_renders_header_status_and_routes_hub_controls() {
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
 
-    // Focused event status header must render inside TSX Sports without leaking masked scores.
+    // Focused event status header renders inside TSX Sports beside native preview and timeline.
+    step(app.wait_for("id:sports-preview"));
     step(app.wait_for("id:tsx-sports >> id:sports-focused-event"));
     step(app.wait_for("id:tsx-sports >> id:sports-event-time"));
     step(app.wait_for("id:tsx-sports >> id:sports-watch-state"));
@@ -3173,12 +3186,46 @@ fn mixed_sports_renders_header_status_and_routes_hub_controls() {
     step(app.press(toggle));
     step(app.wait_for("id:tsx-sports >> text:Show scores"));
 
-    // Activating Red Valley vs Summit focuses it and updates the TSX header.
-    step(app.press("id:tsx-sports >> id:sports-event-list >> role:button[/Red Valley/]"));
+    // Real pointer press on a live game executes the native watch journey (opens preview player,
+    // NOT Next) and updates the TSX header to Red Valley / Local C.
+    let before_opens = iptv_app::player_opens(0);
+    let game = "id:sports-game >> text:Red Valley – Summit >> nth=0";
+    step(app.press(game));
+    step(app.run_for(DELAY));
+    wait_open(app, before_opens);
     step(app.wait_for("id:tsx-sports >> id:sports-header >> text:/Red Valley/"));
     step(app.wait_for("id:tsx-sports >> id:sports-header >> text:/Local C/"));
 
-    // Pressing the projected Search hub control opens the Search screen via Rust store policy.
+    // Pressing the preserved native preview enters full screen on the same player.
+    let opens_after_preview = iptv_app::player_opens(0);
+    step(app.press("id:sports-preview"));
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    assert_eq!(
+        iptv_app::player_opens(0),
+        opens_after_preview,
+        "preview -> fullscreen must reuse the single persistent player"
+    );
+
+    // Reopen Sports hub from fullscreen via Live games strip and verify long-press opens
+    // native details menu (covering TSX header).
+    open_live_games(app);
+    step(app.press("id:recent-strip-hub"));
+    step(app.wait_for("id:tsx-sports >> id:sports-header"));
+    step(app.long_press(game));
+    wait_panel_title(app, OTHER_GAME);
+    step(app.wait_for_gone("id:tsx-sports >> id:sports-header", WAIT));
+    step(app.back());
+    step(app.wait_for_gone("id:menu-title", WAIT));
+    step(app.wait_for("id:tsx-sports >> id:sports-header"));
+
+    // Pressing the projected Search hub control opens Search (covering TSX Sports),
+    // and closing Search restores the TSX Sports header and fresh controls.
     step(app.press("id:tsx-sports >> id:sports-controls >> role:button[Search]"));
     step(app.wait_for("id:search-screen"));
+    step(app.wait_for_gone("id:tsx-sports >> id:sports-header", WAIT));
+    step(app.back());
+    step(app.wait_for_gone("id:search-screen", WAIT));
+    step(app.wait_for("id:tsx-sports >> id:sports-header"));
+    step(app.press(toggle));
+    step(app.wait_for("id:tsx-sports >> text:Hide scores"));
 }

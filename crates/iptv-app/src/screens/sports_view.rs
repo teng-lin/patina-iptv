@@ -52,6 +52,52 @@ pub(crate) fn layer(
     >,
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
+    layer_with_header(
+        store,
+        kit,
+        touch,
+        preview,
+        covered,
+        #[cfg(feature = "mixed-screens")]
+        None,
+    )
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn mixed_layer(
+    slot: Option<Prop<Option<Slot>>>,
+    bind: impl Fn(model::Model) + Copy + 'static,
+    store: SportsStore,
+    kit: Kit,
+    touch: TouchHook,
+    preview: Preview<
+        impl Fn() -> GuideHeader + Copy + 'static,
+        impl Fn() -> bool + Copy + 'static,
+        impl Fn() -> String + Copy + 'static,
+    >,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    let header_slot = slot.map(|slot| {
+        let covered_memo = computed(covered);
+        let model = model::Model::mount(store, covered_memo);
+        bind(model);
+        (slot, model)
+    });
+    layer_with_header(store, kit, touch, preview, covered, header_slot)
+}
+
+fn layer_with_header(
+    store: SportsStore,
+    kit: Kit,
+    touch: TouchHook,
+    preview: Preview<
+        impl Fn() -> GuideHeader + Copy + 'static,
+        impl Fn() -> bool + Copy + 'static,
+        impl Fn() -> String + Copy + 'static,
+    >,
+    covered: impl Fn() -> bool + Copy + 'static,
+    #[cfg(feature = "mixed-screens")] header_slot: Option<(Prop<Option<Slot>>, model::Model)>,
+) -> impl IntoElement {
     let size = Scale::new();
     let Preview {
         layout,
@@ -104,48 +150,23 @@ pub(crate) fn layer(
                     when(crate::kit::layout::sports_agenda, move || {
                         agenda::content(store, kit, touch, size, preview.clone(), covered)
                     })
-                    .otherwise(move || wide_content(store, kit, touch, size, landscape.clone()))
+                    .otherwise(move || {
+                        wide_content(
+                            store,
+                            kit,
+                            touch,
+                            size,
+                            landscape.clone(),
+                            #[cfg(feature = "mixed-screens")]
+                            header_slot,
+                        )
+                    })
                 }),
         )
         .child(when(
             move || modal.get(),
             move || dialog(store, kit, touch, size),
         ))
-}
-
-#[cfg(feature = "mixed-screens")]
-pub(crate) fn mixed_layer(
-    slot: Option<Prop<Option<Slot>>>,
-    bind: impl Fn(model::Model) + Copy + 'static,
-    store: SportsStore,
-    kit: Kit,
-    touch: TouchHook,
-    preview: Preview<
-        impl Fn() -> GuideHeader + Copy + 'static,
-        impl Fn() -> bool + Copy + 'static,
-        impl Fn() -> String + Copy + 'static,
-    >,
-    covered: impl Fn() -> bool + Copy + 'static,
-) -> impl IntoElement {
-    if let Some(slot) = slot {
-        return when(
-            move || slot.get().is_some() && model::Model::mount(store).visible(),
-            move || {
-                bind(model::Model::mount(store));
-                view()
-                    .test_id("sports-screen")
-                    .absolute()
-                    .inset_0()
-                    .pt_safe_area()
-                    .pb_safe_area()
-                    .accessibility_elements_hidden(covered)
-                    .child(slot.place(|s| s.absolute().inset_0()))
-            },
-        )
-        .otherwise(move || layer(store, kit, touch, preview.clone(), covered))
-        .into_element();
-    }
-    layer(store, kit, touch, preview, covered).into_element()
 }
 
 fn wide_content(
@@ -158,12 +179,21 @@ fn wide_content(
         impl Fn() -> bool + Copy + 'static,
         impl Fn() -> String + Copy + 'static,
     >,
+    #[cfg(feature = "mixed-screens")] header_slot: Option<(Prop<Option<Slot>>, model::Model)>,
 ) -> View {
     let layout = preview.layout;
     view()
         .flex_1()
         .min_h(px(0.0))
-        .child(header(store, kit, touch, size, preview))
+        .child(header(
+            store,
+            kit,
+            touch,
+            size,
+            preview,
+            #[cfg(feature = "mixed-screens")]
+            header_slot,
+        ))
         .child(
             view()
                 .flex_1()
@@ -275,6 +305,7 @@ fn header(
         impl Fn() -> bool + Copy + 'static,
         impl Fn() -> String + Copy + 'static,
     >,
+    #[cfg(feature = "mixed-screens")] header_slot: Option<(Prop<Option<Slot>>, model::Model)>,
 ) -> View {
     let layout = preview.layout;
     view()
@@ -283,7 +314,33 @@ fn header(
         .flex_row()
         .gap(move || size.px(COLUMN_GAP))
         .child(preview_card(store, kit, touch, size, preview))
-        .child(header_details(store, kit, touch, size))
+        .child(header_body(
+            store,
+            kit,
+            touch,
+            size,
+            #[cfg(feature = "mixed-screens")]
+            header_slot,
+        ))
+}
+
+fn header_body(
+    store: SportsStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    #[cfg(feature = "mixed-screens")] header_slot: Option<(Prop<Option<Slot>>, model::Model)>,
+) -> AnyElement {
+    #[cfg(feature = "mixed-screens")]
+    if let Some((slot, model)) = header_slot {
+        return when(
+            move || slot.get().is_some() && model.host_eligible(),
+            move || slot.place(|s| s.flex_1().min_w(px(0.0))),
+        )
+        .otherwise(move || header_details(store, kit, touch, size))
+        .into_element();
+    }
+    header_details(store, kit, touch, size).into_element()
 }
 
 fn preview_card(
@@ -476,6 +533,13 @@ fn header_watch_state_text(header: &crate::stores::sports::HubHeader) -> String 
     )
 }
 
+fn header_ok_hint_text(header: &crate::stores::sports::HubHeader) -> String {
+    header.hint.map_or_else(String::new, |hint| {
+        let league = header.event.as_ref().map(|event| &event.league);
+        hub_hint_word(hint, league).to_owned()
+    })
+}
+
 fn fixture_stale_notice(store: SportsStore) -> String {
     if !store.hub_header().load.empty_favorites
         && store.fixtures().enabled
@@ -518,19 +582,12 @@ fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -
         .child(when(
             || !ui_kit::touch_surface(),
             move || {
-                text(move || {
-                    header.with(|header| {
-                        header.hint.map_or_else(String::new, |hint| {
-                            let league = header.event.as_ref().map(|event| &event.league);
-                            hub_hint_word(hint, league).to_owned()
-                        })
-                    })
-                })
-                .font_family(SANS)
-                .text_size(move || size.text_px(HEADER_TIMES))
-                .text_color(rgb(BRIGHT_TEXT))
-                .number_of_lines(1)
-                .test_id("sports-ok-hint")
+                text(move || header.with(header_ok_hint_text))
+                    .font_family(SANS)
+                    .text_size(move || size.text_px(HEADER_TIMES))
+                    .text_color(rgb(BRIGHT_TEXT))
+                    .number_of_lines(1)
+                    .test_id("sports-ok-hint")
             },
         ))
         .child(when(
