@@ -36,6 +36,7 @@ TEST_RESULT_RE = re.compile(
 )
 MOD_RE = re.compile(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{")
 MOD_DECL_RE = re.compile(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
+USE_RE = re.compile(r"^(?:pub(?:\([^)]*\))?\s+)?use\b")
 FN_RE = re.compile(r"\b(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\(")
 TEST_ATTR_RE = re.compile(
     r"^#\s*\[\s*(?:[A-Za-z_][A-Za-z0-9_]*::)*test(?:\s*\([^]]*\))?\s*\]$",
@@ -398,7 +399,8 @@ def _scan_mod_declarations(
                 mod_stack.append((mod_match.group(1), brace_depth + 1, list(pending_cfgs)))
                 pending_path = None
                 pending_cfgs.clear()
-            elif not masked_stripped.startswith(("pub ", "pub(", "unsafe ")):
+            elif USE_RE.match(masked_stripped) or not masked_stripped.startswith(("pub ", "pub(", "unsafe ")):
+                # A re-export consumes its attributes, just like a module declaration.
                 pending_path = None
                 pending_cfgs.clear()
 
@@ -577,7 +579,7 @@ def parse_rust_tests(
                     pending_is_test = False
                     pending_is_ignored = False
                     pending_cfgs.clear()
-                elif not masked_stripped.startswith(
+                elif USE_RE.match(masked_stripped) or not masked_stripped.startswith(
                     ("pub ", "pub(", "async ", "unsafe ", "extern ", "const ")
                 ):
                     pending_attr_line = None

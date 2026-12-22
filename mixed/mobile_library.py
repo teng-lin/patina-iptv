@@ -38,6 +38,18 @@ EDITOR_FRAME_CALLS = (
     "customGroupsFrame()", "RemoteEditorPilot.frame()",
 )
 EDITOR_PEER_MARKERS = ("guideAssignPeer", "channelPickerPeer")
+# Both mobile wrappers mount the same Screens entry. Keep their artifact
+# requirements and desktop exclusions aligned, including the Settings tier.
+SCREENS_BUNDLE_MARKERS = (
+    "SearchPilot", "RecordingsPilot", "SportsPilot", "tsx-search-title",
+    "tsx-search-results", "tsx-search-status", "tsx-sports", "tsx-recordings",
+    "renderSearchTitle", "renderSearchControls", "renderSearchHint",
+    "renderSearchHistory", "renderSearchResults", "renderGuideInspect",
+)
+DESKTOP_BUNDLE_MARKERS = (
+    "nsh/desktop", "peerSettings", "peerRecordings", "peerSearch", "NativeGuideGrid",
+    "NativeChannelList", "UpdatesPilot", "tsx-root", *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
+)
 MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS}
 LIBRARY_VIEW_SLOTS = {slot: marker for slot, marker in LIBRARY_SLOTS.items() if slot != "renderGuideInspect"}
 MOBILE_VIEW_SLOTS = {slot: marker for slot, marker in MOBILE_SLOTS.items() if slot != "renderGuideInspect"}

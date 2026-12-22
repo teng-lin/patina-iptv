@@ -91,11 +91,13 @@ def graph_problems(packages, target, tier):
     return problems
 
 
-def check(targets=tuple(TARGETS), *, runner=partial(subprocess.run, timeout=60), out=sys.stdout):
+def check(targets=tuple(TARGETS), *, tiers=tuple(APP_FEATURES), offline=True, runner=partial(subprocess.run, timeout=60), out=sys.stdout):
     failed = False
     for target in targets:
-        for tier in APP_FEATURES:
-            arguments = ["--offline", "-p", "iptv-app", "--target", target]
+        for tier in tiers:
+            arguments = ["-p", "iptv-app", "--target", target]
+            if offline:
+                arguments.insert(0, "--offline")
             if tier != "default":
                 arguments.extend(["--features", tier])
             try:
@@ -122,8 +124,10 @@ def main(argv=None):
         "--target", action="append", choices=tuple(TARGETS),
         help="Check this desktop target (repeatable, defaults to all four desktop targets).",
     )
+    parser.add_argument("--tier", choices=tuple(APP_FEATURES), action="append")
+    parser.add_argument("--online", action="store_true", help="Allow fetching locked dependencies")
     args = parser.parse_args(argv)
-    return check(args.target or tuple(TARGETS))
+    return check(args.target or tuple(TARGETS), tiers=args.tier or tuple(APP_FEATURES), offline=not args.online)
 
 
 if __name__ == "__main__":
