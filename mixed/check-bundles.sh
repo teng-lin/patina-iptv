@@ -197,3 +197,23 @@ channelPickerActions|multiview_menu::changing_picker_group_or_query_reveals_sele
 customGroups|personalization_groups::custom_groups_filter_select_copy_move_rename_delete_and_restore_focus|id:custom-groups-screen >> id:tsx-custom-groups >> role:button[New group]
 remoteEditor|keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once|id:tsx-remote-editor
 EDITOR_SLOTS
+
+# Dropping a typed renderer must select the complete native implementation.
+# Use the same bundle for the failed TSX selector and the native journey.
+while IFS='|' read -r slot workflow selector; do
+    sed "/^[[:space:]]*$slot={/d" mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
+    for entry in ios android; do
+        omitted="$editor_dir/no-$slot-$entry"
+        "$cli" build "$editor_dir/$entry/Screens.tsx" -o "$omitted"
+        if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+            "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
+            echo "Missing $slot escaped $entry mounted workflow verification" >&2
+            exit 1
+        fi
+        grep -Fq "\`$selector\` showing never happened" "$omitted.log"
+        env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
+    done
+done <<'RENDERERS'
+renderGuideInspect|foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse|id:app-ui >> id:guide-inspection-screen >> id:guide-inspect-pilot-header >> id:guide-inspect-title
+renderSearchControls|search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer|id:search-screen >> id:tsx-search-clear
+RENDERERS
