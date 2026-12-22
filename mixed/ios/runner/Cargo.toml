@@ -7,6 +7,9 @@ edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
 
+[features]
+screens = ["iptv-app/mixed-screens"]
+
 [target.'cfg(target_os = "ios")'.dependencies]
 iptv-app = { path = "../../../crates/iptv-app", features = ["mixed-ui"] }
 nsh-base = { path = "../../../../nsh-patina/crates/nsh-base", default-features = false }

@@ -11,9 +11,14 @@ MIXED = "mixed-ui,nsh-platform-ios/js"
 
 
 class FeaturePreflight(unittest.TestCase):
-    def check_graph(self, target, features=""):
+    def check_graph(self, target, features=None, *, screens=False):
+        command = [sys.executable, str(PREFLIGHT), "--target", target]
+        if features is not None:
+            command.extend(["--features", features])
+        if screens:
+            command.append("--screens")
         return subprocess.run(
-            [sys.executable, str(PREFLIGHT), "--target", target, "--features", features],
+            command,
             text=True,
             capture_output=True,
             timeout=90,
@@ -36,9 +41,15 @@ class FeaturePreflight(unittest.TestCase):
         self.assert_rejected("nsh-platform-ios/js", "missing iptv-app/mixed-ui")
 
     def test_synthetic_key_broker_is_rejected(self):
-        self.assert_rejected(
-            f"{MIXED},test-support", "iptv-app/test-support replaces the Keychain broker"
-        )
+        for screens, features in (
+            (False, f"{MIXED},test-support"),
+            (True, "mixed-pilot,nsh-platform-ios/js"),
+        ):
+            with self.subTest(screens=screens):
+                result = self.check_graph("aarch64-apple-ios-sim", features, screens=screens)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("iptv-app/test-support replaces the Keychain broker", result.stderr)
+                self.assertIn("unexpected fixture iptv-runtime/test-support", result.stderr)
 
     def test_explicit_opt_in_resolves_on_device_and_simulator(self):
         for target in ("aarch64-apple-ios", "aarch64-apple-ios-sim"):
@@ -47,6 +58,20 @@ class FeaturePreflight(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"{target}: feature preflight passed", result.stdout)
                 self.assertIn("nsh-platform-ios/js and nsh-engine/js-core", result.stdout)
+
+
+    def test_screens_opt_in_resolves_on_device_and_simulator(self):
+        for target in ("aarch64-apple-ios", "aarch64-apple-ios-sim"):
+            with self.subTest(target=target):
+                result = self.check_graph(target, screens=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Resolved iptv-app/mixed-screens", result.stdout)
+
+    def test_feature_tiers_reject_each_other(self):
+        self.assert_rejected("mixed-screens,nsh-platform-ios/js", "unexpected iptv-app/mixed-screens")
+        result = self.check_graph("aarch64-apple-ios-sim", MIXED, screens=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("missing iptv-app/mixed-screens", result.stderr)
 
 
 if __name__ == "__main__":

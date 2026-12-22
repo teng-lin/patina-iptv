@@ -44,6 +44,14 @@ PATINA_VPN=1 python3 mixed/android/build_host_apk.py --apk target/mixed-input/Pa
 
 Omit both PATINA_VPN assignments for the standard pilot. The pilot uses a separate application ID. Verify touch, keyboard and persistence on the tablet and focus and Back on TV for each candidate.
 
+For the opt-in mobile multi-screen TSX entry (Search, Recordings, Sports, and Settings on primary surface 0, with no desktop `Window` or peer slots), `mixed/MobileScreens.tsx` provides the shared mobile root reused by `mixed/android/Screens.tsx` (and reusable on iOS/iPadOS without `nsh/desktop` APIs). Android selects the isolated `mixed-screens` bridge (without `mixed-pilot` or `test-support`) through `mixed/android/screens/nsh.json`:
+
+```sh
+python3 mixed/android/build_android.py --screens
+```
+
+Keep `python3 mixed/android/build_android.py` (without `--screens`) for the Settings-only `mixed-ui` Android build (`mixed/android/App.tsx`).
+
 The pinned Tizen runner constructs a Rust root and has no JavaScript host. Compiling the Rust bridge for WebAssembly only verifies the transport. The opt-in macOS packaging smoke test in `mixed/macos/package.py` bundles runtime libraries. Distribution signing and interactive checks remain separate.
 
 ## Waves 29–31 · Replacement gate
