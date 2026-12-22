@@ -70,6 +70,7 @@ tv = notices / "nsh-tv"
 tv.mkdir()
 for name in ("LICENSE", "README.md"):
     shutil.copy2(Path("vendor/nsh-tv") / name, tv / name)
+shutil.copy2("vendor/meow-dns/LICENSE", notices / "meow-dns-MIT.txt")
 subprocess.run(["cargo", "about", "generate", "--fail", "--locked", "--target", "x86_64-pc-windows-msvc",
                 *features, "--config", "about.toml", "--output-file", str(notices / "THIRD-PARTY.html"), "tools/ci/notices.hbs"], check=True)
 metadata = subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1", *features])

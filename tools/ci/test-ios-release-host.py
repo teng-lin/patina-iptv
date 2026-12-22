@@ -409,8 +409,11 @@ class IosReleaseHostTests(unittest.TestCase):
         )
 
         check = (ROOT / "tools/ci/check-ios.sh").read_text(encoding="utf-8")
-        self.assertIn("mixed/ios/preflight.py --target aarch64-apple-ios --screens", check)
-        self.assertIn("--features mixed-screens,nsh-platform-ios/js --target aarch64-apple-ios", check)
+        # A cold runner needs the Screens dependencies before the offline tree check.
+        self.assertLess(
+            check.index("cargo check --locked -p iptv-app --lib --features mixed-screens,nsh-platform-ios/js --target aarch64-apple-ios"),
+            check.index("mixed/ios/preflight.py --target aarch64-apple-ios --screens"),
+        )
 
         runner_toml = (ROOT / "mixed/ios/release-runner/Cargo.toml").read_text(encoding="utf-8")
         self.assertNotIn("nsh-ios-app", runner_toml)
