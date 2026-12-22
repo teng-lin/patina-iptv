@@ -150,6 +150,30 @@ pub struct MixedRootProps {
 #[component]
 pub fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
     #[cfg(feature = "mixed-screens")]
+    provide_context(crate::screens::cast_pairing::CastPairingSlot(
+        |model, touch, render_input, fallback| {
+            cast_pairing_pin(
+                nsh_core::element::desktop::current_window().id() == "main",
+                model,
+                touch,
+                move || render_input(),
+                fallback,
+            )
+        },
+    ));
+    #[cfg(feature = "mixed-screens")]
+    provide_context(crate::screens::parental_view::ParentalChromeSlot(
+        |model, touch, render_body, fallback| {
+            parental_chrome(
+                nsh_core::element::desktop::current_window().id() == "main",
+                model,
+                touch,
+                move || render_body(),
+                fallback,
+            )
+        },
+    ));
+    #[cfg(feature = "mixed-screens")]
     provide_context(crate::screens::updates_view::UpdatesNotesSlot {
         slot: props.updates_notes,
         is_primary: || nsh_core::element::desktop::current_window().id() == "main",

@@ -66,15 +66,16 @@ impl PinChromeModel {
     }
 
     pub(crate) fn visible(self) -> bool {
-        matches!(self.store.prompt(), Some(Prompt::Pin))
+        matches!(self.store.prompt().0, Some(Prompt::Pin))
     }
 
     pub(crate) fn project(self) -> Option<PinChrome> {
-        if !self.visible() {
+        let (prompt, ticket) = self.store.prompt();
+        if !matches!(prompt, Some(Prompt::Pin)) {
             return None;
         }
         Some(PinChrome {
-            ticket: self.store.pairing_ticket(),
+            ticket,
             covered: self.covered.get(),
             title: tr("Pair with AirPlay"),
             body: tr("Approve pairing on the receiver and enter the four-digit code it shows."),
@@ -88,9 +89,10 @@ impl PinChromeModel {
     }
 
     pub(crate) fn dispatch(self, control: PinControl, expected_ticket: Option<u64>) -> bool {
+        let (prompt, ticket) = untracked(|| self.store.prompt());
         if self.covered.get_untracked()
-            || !matches!(self.store.prompt(), Some(Prompt::Pin))
-            || untracked(|| self.store.pairing_ticket()) != expected_ticket
+            || !matches!(prompt, Some(Prompt::Pin))
+            || ticket != expected_ticket
         {
             return false;
         }
@@ -101,6 +103,18 @@ impl PinChromeModel {
         true
     }
 }
+
+/// Optional lab renderer installed by the composition root.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy)]
+pub(crate) struct CastPairingSlot(
+    pub(crate)  fn(
+        PinChromeModel,
+        TouchHook,
+        Box<dyn Fn() -> AnyElement>,
+        Box<dyn FnOnce() -> View>,
+    ) -> AnyElement,
+);
 
 /// What the commands cannot say: a missing firewall CLI, an undetected subnet, IPv6.
 fn firewall_notes(help: &FirewallHelp, firewall: FirewallKind) -> String {
@@ -136,19 +150,19 @@ pub(crate) fn layer(
     hidden: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
     when(
-        move || store.prompt().is_some(),
+        move || store.prompt().0.is_some(),
         move || {
             let scale = Scale::new();
             let (outer, card) = frame_kit(kit, scale);
             outer.accessibility_elements_hidden(hidden).child(
                 card.child(
                     when(
-                        move || matches!(store.prompt(), Some(Prompt::Forget { .. })),
+                        move || matches!(store.prompt().0, Some(Prompt::Forget { .. })),
                         move || forget_card(store, kit, touch, scale),
                     )
                     .otherwise(move || {
                         when(
-                            move || matches!(store.prompt(), Some(Prompt::Firewall { .. })),
+                            move || matches!(store.prompt().0, Some(Prompt::Firewall { .. })),
                             move || firewall_card(store, kit, touch, scale),
                         )
                         .otherwise(move || pin_card(store, kit, touch, scale, hidden))
@@ -162,7 +176,7 @@ pub(crate) fn layer(
 fn firewall_card(store: CastStore, kit: Kit, touch: TouchHook, scale: Scale) -> View {
     let wants_copy = move || {
         matches!(
-            store.prompt(),
+            store.prompt().0,
             Some(Prompt::Firewall {
                 copy_selected: true
             })
@@ -251,13 +265,17 @@ fn firewall_card(store: CastStore, kit: Kit, touch: TouchHook, scale: Scale) -> 
 }
 
 fn forget_card(store: CastStore, kit: Kit, touch: TouchHook, scale: Scale) -> View {
-    let wants_forget =
-        move || matches!(store.prompt(), Some(Prompt::Forget { selected: true, .. }));
+    let wants_forget = move || {
+        matches!(
+            store.prompt().0,
+            Some(Prompt::Forget { selected: true, .. })
+        )
+    };
     view()
         .gap(move || scale.px(14.0))
         .child(ui_kit::title(scale, move || {
             let storage = matches!(
-                store.prompt(),
+                store.prompt().0,
                 Some(Prompt::Forget {
                     reason: Error::PairingInvalid,
                     ..
@@ -340,21 +358,18 @@ fn pin_card(
     hidden: impl Fn() -> bool + Copy + 'static,
 ) -> AnyElement {
     #[cfg(feature = "mixed-screens")]
-    {
+    if let Some(slot) = use_context::<CastPairingSlot>() {
         let covered = computed(hidden);
-        crate::mixed::cast_pairing_pin(
-            nsh_core::element::desktop::current_window().id() == "main",
+        return (slot.0)(
             PinChromeModel::new(store, scale, covered),
             touch,
-            move || pin_input(store, kit, scale).into_element(),
-            move || native_pin_card(store, kit, touch, scale),
-        )
+            Box::new(move || pin_input(store, kit, scale).into_element()),
+            Box::new(move || native_pin_card(store, kit, touch, scale)),
+        );
     }
     #[cfg(not(feature = "mixed-screens"))]
-    {
-        let _ = hidden;
-        native_pin_card(store, kit, touch, scale).into_element()
-    }
+    let _ = hidden;
+    native_pin_card(store, kit, touch, scale).into_element()
 }
 
 #[cfg(test)]

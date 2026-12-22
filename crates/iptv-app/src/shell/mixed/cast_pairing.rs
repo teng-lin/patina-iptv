@@ -398,7 +398,7 @@ mod tests {
                 // Start AirPlay pairing so the Rust store opens Prompt::Pin.
                 store.select(receiver.clone());
                 tasks.pump();
-                assert_eq!(untracked(|| store.prompt()), Some(Prompt::Pin));
+                assert_eq!(untracked(|| store.prompt().0), Some(Prompt::Pin));
 
                 // Type sensitive PIN directly into native Rust store.
                 store.pairing_action(PairingAction::SetPin("9876".to_owned()));
@@ -441,7 +441,7 @@ mod tests {
                     PinControl::Cancel
                 ));
                 assert_eq!(touches.get(), 0);
-                assert_eq!(untracked(|| store.prompt()), Some(Prompt::Pin));
+                assert_eq!(untracked(|| store.prompt().0), Some(Prompt::Pin));
 
                 // Clearing cover bumps revision again; pre-cover stamp stays retired.
                 covered.set(false);
@@ -458,7 +458,7 @@ mod tests {
                     PinControl::Cancel
                 ));
                 assert_eq!(touches.get(), 0);
-                assert_eq!(untracked(|| store.prompt()), Some(Prompt::Pin));
+                assert_eq!(untracked(|| store.prompt().0), Some(Prompt::Pin));
 
                 // Live cancel closes the prompt and notifies touch.
                 assert!(send(
@@ -468,14 +468,14 @@ mod tests {
                 ));
                 tasks.pump();
                 assert_eq!(touches.get(), 1);
-                assert_eq!(untracked(|| store.prompt()), None);
+                assert_eq!(untracked(|| store.prompt().0), None);
                 first_owner.dispose();
 
                 // Reopen a fresh PIN prompt; stale mount from closed prompt cannot cancel or submit it.
                 *inner_state.plan_channel.borrow_mut() = Some(make_plan());
                 store.select(receiver);
                 tasks.pump();
-                assert_eq!(untracked(|| store.prompt()), Some(Prompt::Pin));
+                assert_eq!(untracked(|| store.prompt().0), Some(Prompt::Pin));
                 let (second_owner, ()) = nsh_core::element::create_root(|| {
                     bind(
                         PinChromeModel::new(store, Scale::new(), computed(move || covered.get())),
@@ -490,7 +490,7 @@ mod tests {
                     PinControl::Cancel
                 ));
                 assert_eq!(touches.get(), 1);
-                assert_eq!(untracked(|| store.prompt()), Some(Prompt::Pin));
+                assert_eq!(untracked(|| store.prompt().0), Some(Prompt::Pin));
 
                 // Non-primary window fallback must not overwrite primary slot or strand Window A.
                 let (peer_owner, ()) = nsh_core::element::create_root(|| {
@@ -516,7 +516,7 @@ mod tests {
                 tasks.pump();
                 assert_eq!(touches.get(), 2);
                 assert_eq!(*submitted_pins.borrow(), vec!["0421".to_owned()]);
-                assert_eq!(untracked(|| store.prompt()), None);
+                assert_eq!(untracked(|| store.prompt().0), None);
 
                 // Firewall prompt stays native: PinChromeModel reports open=false.
                 store.pairing_action(PairingAction::ShowAirPlaySetup);

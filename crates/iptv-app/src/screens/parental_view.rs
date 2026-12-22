@@ -42,6 +42,18 @@ pub(crate) struct ParentalChromeModel {
     covered: Memo<bool>,
 }
 
+/// Optional lab renderer installed by the composition root.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy)]
+pub(crate) struct ParentalChromeSlot(
+    pub(crate)  fn(
+        ParentalChromeModel,
+        TouchHook,
+        Box<dyn Fn() -> AnyElement>,
+        Box<dyn FnOnce() -> View>,
+    ) -> AnyElement,
+);
+
 #[cfg(feature = "mixed-screens")]
 impl ParentalChromeModel {
     pub(crate) fn new(store: ParentalStore, scale: Scale, covered: Memo<bool>) -> Self {
@@ -401,14 +413,21 @@ pub(crate) fn layer(
                     .bg(move || tint(kit.with_theme(|t| t.background.panel), 255));
                 #[cfg(feature = "mixed-screens")]
                 {
-                    let is_covered = computed(covered);
-                    card.child(crate::mixed::parental_chrome(
-                        nsh_core::element::desktop::current_window().id() == "main",
-                        ParentalChromeModel::new(store, size, is_covered),
-                        touch,
-                        move || native_body(store, kit, touch, size, scrolling).into_element(),
-                        move || native_card_contents(store, kit, touch, size, scrolling),
-                    ))
+                    if let Some(slot) = use_context::<ParentalChromeSlot>() {
+                        let is_covered = computed(covered);
+                        card.child((slot.0)(
+                            ParentalChromeModel::new(store, size, is_covered),
+                            touch,
+                            Box::new(move || {
+                                native_body(store, kit, touch, size, scrolling).into_element()
+                            }),
+                            Box::new(move || {
+                                native_card_contents(store, kit, touch, size, scrolling)
+                            }),
+                        ))
+                    } else {
+                        card.child(native_card_contents(store, kit, touch, size, scrolling))
+                    }
                 }
                 #[cfg(not(feature = "mixed-screens"))]
                 {

@@ -52,6 +52,20 @@ export interface BackupRow {
   action: number;
 }
 
+export interface CastPairingFrame {
+  mount: number;
+  revision: number;
+  open: boolean;
+  title: string;
+  body: string;
+  cancelLabel: string;
+  submitLabel: string;
+  scale: number;
+  titleTextSize: number;
+  bodyTextSize: number;
+  buttonTextSize: number;
+}
+
 export interface Command {
   surface: number;
   mount: number;
@@ -216,6 +230,64 @@ export interface Item {
   hold: number;
   more: number;
   delete: number;
+}
+
+export interface ParentalChromeFrame {
+  mount: number;
+  revision: number;
+  open: boolean;
+  heading: string;
+  cancelLabel: string;
+  cancelFocused: boolean;
+  cancelDisabled: boolean;
+  scale: number;
+  headingTextSize: number;
+  buttonTextSize: number;
+}
+
+export interface PlayBarFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  open: boolean;
+  buttonSize: number;
+  buttonGap: number;
+  groupGap: number;
+  textSize: number;
+  leadingWidth: number;
+  trailingWidth: number;
+  groups: (PlayBarGroup)[];
+}
+
+export interface PlayBarGroup {
+  items: (PlayBarItem)[];
+}
+
+export interface PlayBarItem {
+  id: string;
+  title: string;
+  action: number;
+  width: number;
+  iconMarkup: string;
+  textLabel?: string | null;
+  opacity: number;
+  borderColor: string;
+  background: string;
+  selected: boolean;
+  disabled: boolean;
+  busy: boolean;
+  pressed?: boolean | null;
+  expanded?: boolean | null;
+  hasPopup: boolean;
+  description?: string | null;
+  volume: boolean;
+}
+
+export interface PlayBarSelection {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
 }
 
 export interface PlaylistsActionItem {
@@ -451,6 +523,10 @@ export interface MixedRootProps extends ComponentHostProps {
   peerRecordings?: JSX.Element;
   peerRecordings2?: JSX.Element;
   peerRecordings3?: JSX.Element;
+  playBar?: JSX.Element;
+  peerPlayBar?: JSX.Element;
+  peerPlayBar2?: JSX.Element;
+  peerPlayBar3?: JSX.Element;
   settings?: JSX.Element;
   peerSettings?: JSX.Element;
   peerSettings2?: JSX.Element;
@@ -480,9 +556,16 @@ export interface MixedRootProps extends ComponentHostProps {
   guideRepair?: JSX.Element;
   playlists?: JSX.Element;
   wizard?: JSX.Element;
+  castPairing?: JSX.Element;
+  parental?: JSX.Element;
 }
 
 export declare const MixedRoot: ((props: MixedRootProps) => JSX.Element);
+
+export interface NativeCastPinInputProps extends ComponentHostProps {
+}
+
+export declare const NativeCastPinInput: ((props: NativeCastPinInputProps) => JSX.Element);
 
 export interface NativeChannelListProps extends ComponentHostProps {
 }
@@ -494,12 +577,31 @@ export interface NativeGuideGridProps extends ComponentHostProps {
 
 export declare const NativeGuideGrid: ((props: NativeGuideGridProps) => JSX.Element);
 
+export interface NativeParentalBodyProps extends ComponentHostProps {
+}
+
+export declare const NativeParentalBody: ((props: NativeParentalBodyProps) => JSX.Element);
+
+export interface NativePlayBarVolumeProps extends ComponentHostProps {
+  surface: number;
+}
+
+export declare const NativePlayBarVolume: ((props: NativePlayBarVolumeProps) => JSX.Element);
+
 export interface BackupPilotModule {
   frame(surface: number): Promise<Accessor<BackupFrame>>;
   send(command: BackupCommand): void;
 }
 
 export declare const BackupPilot: BackupPilotModule;
+
+export interface CastPairingPilotModule {
+  frame(): Promise<Accessor<CastPairingFrame>>;
+  cancel(mount: number, revision: number): void;
+  submit(mount: number, revision: number): void;
+}
+
+export declare const CastPairingPilot: CastPairingPilotModule;
 
 export interface GuideInspectPilotModule {
   frame(surface: number): Promise<Accessor<GuideInspectFrame>>;
@@ -521,6 +623,20 @@ export interface GuideSourcesPilotModule {
 }
 
 export declare const GuideSourcesPilot: GuideSourcesPilotModule;
+
+export interface ParentalPilotModule {
+  frame(): Promise<Accessor<ParentalChromeFrame>>;
+  cancel(mount: number, revision: number): void;
+}
+
+export declare const ParentalPilot: ParentalPilotModule;
+
+export interface PlayBarPilotModule {
+  frame(surface: number): Promise<Accessor<PlayBarFrame>>;
+  send(selection: PlayBarSelection): Promise<boolean>;
+}
+
+export declare const PlayBarPilot: PlayBarPilotModule;
 
 export interface PlaylistsPilotModule {
   frame(surface: number): Promise<Accessor<PlaylistsFrame>>;
