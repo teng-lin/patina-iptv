@@ -274,15 +274,23 @@ mod tests {
         });
         assert!(store.is_open(), "covered Close must not close Playlists");
 
-        // Sheet-open modal isolation: Layer::Actions projects sheet_kind="actions" with
-        // no header Close action, so stale list-level Close cannot close Playlists, while
-        // sheet Dismiss returns cleanly to Layer::List.
+        // Sheet-open modal isolation: Layer::Actions projects sheet_kind="actions" while
+        // keeping header metadata stable (so the header does not unmount and shift the
+        // list) with every header control disabled and unbound (close == 0, action == 0).
         covered.set(false);
         store.tap(Item::Playlist(SourceId(1)));
         let sheet_open = current_frame(0);
         assert_eq!(sheet_open.sheet_kind, "actions");
+        assert!(!sheet_open.title.is_empty());
         assert_eq!(sheet_open.close, 0);
-        assert!(sheet_open.actions.is_empty());
+        assert!(!sheet_open.actions.is_empty());
+        assert!(
+            sheet_open
+                .actions
+                .iter()
+                .all(|a| a.disabled && a.action == 0 && !a.focused),
+            "header actions must stay mounted-stable but disabled/unbound while sheet is open"
+        );
         assert!(!sheet_open.sheet_actions.is_empty());
         assert!(sheet_open.sheet_dismiss > 0);
         dispatch(PlaylistsCommand {
@@ -347,6 +355,191 @@ mod tests {
             action: ready.close,
         });
         assert!(!store.is_open());
+
+        owner.dispose();
+    }
+
+    #[test]
+    fn playlists_pilot_projects_action_focus_and_rejects_stale_details_source_id() {
+        use iptv_nav::Action as NavAction;
+        use iptv_presentation::library::playlists::{Act, Layer};
+        use iptv_providers::model::{M3uSourceConfig, Source, SourceConfig};
+        use iptv_providers::secret::SecretUrl;
+
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let state = Rc::new(FakePlaylistsState::default());
+        state
+            .playlists
+            .borrow_mut()
+            .push(sample_playlist(1, "Alpha"));
+        state
+            .playlists
+            .borrow_mut()
+            .push(sample_playlist(2, "Beta"));
+        state.sources.borrow_mut().insert(
+            SourceId(1),
+            Source {
+                name: "Alpha".into(),
+                config: SourceConfig::M3u(M3uSourceConfig {
+                    location: SecretUrl::new("https://one.example/list.m3u"),
+                    user_agent: None,
+                    referrer: None,
+                    origin: None,
+                }),
+            },
+        );
+        state.sources.borrow_mut().insert(
+            SourceId(2),
+            Source {
+                name: "Beta".into(),
+                config: SourceConfig::M3u(M3uSourceConfig {
+                    location: SecretUrl::new("https://two.example/list.m3u"),
+                    user_agent: None,
+                    referrer: None,
+                    origin: None,
+                }),
+            },
+        );
+
+        let (owner, (store, model)) = create_root(|| {
+            let store = PlaylistsStore::new(
+                FakePlaylistsPort {
+                    state: Rc::clone(&state),
+                },
+                ReadyTasks,
+                NoKeyboard,
+                PlaylistsHooks {
+                    request_settings_access: Rc::new(|done| done()),
+                    settings_guarded: Rc::new(|done| done()),
+                    picks_files: Rc::new(|| true),
+                    wizard_is_open: Rc::new(|| false),
+                    open_add_wizard: Rc::new(|| {}),
+                    open_custom_groups: Rc::new(|_| {}),
+                    open_epg_sources: Rc::new(|_| {}),
+                    open_organization: Rc::new(|_| {}),
+                    open_playlist_order: Rc::new(|_| {}),
+                    return_to_browse: Rc::new(|| {}),
+                },
+            );
+            let kit = Kit::new(
+                ThemeFacts::new(signal(crate::theme::Theme::default())),
+                InputFacts::new(signal(crate::Input::Keys)),
+            );
+            let model = Model::mount(store, kit, || false);
+            bind(0, model, TouchHook::new(|| {}));
+            (store, model)
+        });
+
+        store.sync_library(LibrarySync {
+            shown: Some(SourceId(1)),
+            all: false,
+            activity: BTreeMap::new(),
+        });
+        store.open();
+
+        // Focus starts on first playlist; navigating down past both playlists focuses
+        // AllPlaylists, RefreshAll, and Add in turn, projected into TSX header actions.
+        let frame0 = current_frame(0);
+        assert!(frame0.actions.iter().all(|a| !a.focused));
+
+        store.key(NavAction::MoveDown); // Beta
+        store.key(NavAction::MoveDown); // AllPlaylists
+        let frame_all = current_frame(0);
+        assert!(
+            frame_all
+                .actions
+                .iter()
+                .find(|a| a.id == "playlists-action-all")
+                .unwrap()
+                .focused
+        );
+
+        store.key(NavAction::MoveDown); // RefreshAll
+        let frame_refresh = current_frame(0);
+        assert!(
+            frame_refresh
+                .actions
+                .iter()
+                .find(|a| a.id == "playlists-action-refresh-all")
+                .unwrap()
+                .focused
+        );
+
+        store.key(NavAction::MoveDown); // Add
+        let frame_add = current_frame(0);
+        assert!(
+            frame_add
+                .actions
+                .iter()
+                .find(|a| a.id == "playlists-action-add")
+                .unwrap()
+                .focused
+        );
+
+        // Open Details for SourceId(1) and capture resolved callbacks for EditParam & CheckDetails.
+        store.tap(Item::Playlist(SourceId(1)));
+        store.act(SourceId(1), Act::Details);
+        assert_eq!(store.layer(), Layer::Details { id: SourceId(1) });
+
+        let proj_details_1 = model.project();
+        assert_eq!(proj_details_1.frame.sheet_kind, "details");
+        let edit_1_action = proj_details_1.frame.sheet_fields[0].action;
+        let check_1_action = proj_details_1.frame.sheet_actions[0].action;
+        let stale_edit_1_on_list = proj_details_1
+            .resolve(edit_1_action)
+            .expect("edit_1 resolves");
+        let stale_check_1_on_list = proj_details_1
+            .resolve(check_1_action)
+            .expect("check_1 resolves");
+        let stale_edit_1_on_2 = proj_details_1
+            .resolve(edit_1_action)
+            .expect("edit_1 resolves");
+        let stale_check_1_on_2 = proj_details_1
+            .resolve(check_1_action)
+            .expect("check_1 resolves");
+
+        // Negative control 1: after leaving Details back to List, stale Details actions are rejected.
+        store.key(NavAction::Back); // Details -> Actions
+        store.dismiss(); // Actions -> List
+        assert_eq!(store.layer(), Layer::List);
+        stale_edit_1_on_list(model);
+        stale_check_1_on_list(model);
+        assert!(
+            store.editing_meta().is_none(),
+            "stale EditParam must not open editor after leaving Details"
+        );
+        assert!(
+            state.calls.borrow().is_empty(),
+            "stale CheckDetails must not submit after leaving Details"
+        );
+
+        // Negative control 2: when Details is open for SourceId(2), stale actions bound to
+        // SourceId(1) must be rejected by SourceId re-check in Model::apply.
+        store.tap(Item::Playlist(SourceId(2)));
+        store.act(SourceId(2), Act::Details);
+        assert_eq!(store.layer(), Layer::Details { id: SourceId(2) });
+        stale_edit_1_on_2(model);
+        stale_check_1_on_2(model);
+        assert!(
+            store.editing_meta().is_none(),
+            "stale EditParam(SourceId(1)) must be rejected while viewing Details(SourceId(2))"
+        );
+        assert!(
+            state.calls.borrow().is_empty(),
+            "stale CheckDetails(SourceId(1)) must be rejected while viewing Details(SourceId(2))"
+        );
+
+        // Positive control: fresh EditParam bound to SourceId(2) succeeds.
+        let proj_details_2 = model.project();
+        let edit_2_action = proj_details_2.frame.sheet_fields[0].action;
+        proj_details_2
+            .resolve(edit_2_action)
+            .expect("edit_2 resolves")(model);
+        assert!(
+            store.editing_meta().is_some(),
+            "fresh EditParam(SourceId(2)) must open editor on Details(SourceId(2))"
+        );
 
         owner.dispose();
     }

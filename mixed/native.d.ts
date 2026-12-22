@@ -479,6 +479,7 @@ export interface MixedRootProps extends ComponentHostProps {
   updatesNotes?: JSX.Element;
   guideRepair?: JSX.Element;
   playlists?: JSX.Element;
+  playlistsModal?: JSX.Element;
   wizard?: JSX.Element;
 }
 

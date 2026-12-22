@@ -84,7 +84,7 @@ pub(crate) fn layer(
                     ui_kit::caption(size, move || words::hint(kit.keys_shown(), store.layer()))
                         .accessibility_elements_hidden(move || contents_hidden(store)),
                 )
-                .child(list(store, kit, touch, size))
+                .child(list(store, kit, touch, size, false))
                 .child(sheet(store, kit, touch, size))
                 .child(dynamic(move || {
                     let shown = entry.get();
@@ -98,21 +98,25 @@ pub(crate) fn layer(
 }
 
 #[cfg(feature = "mixed-screens")]
+pub(crate) type PlaylistsSlots = (Prop<Option<Slot>>, Prop<Option<Slot>>);
+
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
-    slot: Option<Prop<Option<Slot>>>,
+    slots: Option<PlaylistsSlots>,
     bind: impl Fn(model::Model) + Copy + 'static,
     covered: impl Fn() -> bool + Copy + 'static,
     store: PlaylistsStore,
     kit: Kit,
     touch: TouchHook,
 ) -> impl IntoElement {
-    if let Some(slot) = slot {
+    if let Some((header_slot, modal_slot)) = slots {
         let entry = computed(move || store.editing_meta());
         let size = Scale::new();
         let only = computed(move || store.read_screen(|s| s.opened_for().is_some()));
-        let in_sheet = computed(move || store.layer() != Layer::List);
         return when(
-            move || slot.get().is_some() && only.get().is_some(),
+            move || {
+                header_slot.get().is_some() && modal_slot.get().is_some() && only.get().is_some()
+            },
             move || {
                 bind(model::Model::mount(store, kit, covered));
                 dynamic(move || match only.get() {
@@ -129,7 +133,7 @@ pub(crate) fn mixed_layer(
                                     })
                                     .absolute()
                                     .inset_0()
-                                    .child(slot.place(|s| s.flex_1().w(percentage(1.0)))),
+                                    .child(modal_slot.place(|s| s.flex_1().w(percentage(1.0)))),
                             )
                             .child(dynamic(move || {
                                 let shown = entry.get();
@@ -146,26 +150,26 @@ pub(crate) fn mixed_layer(
                         ui_kit::screen_kit(kit, size)
                             .test_id("playlists-screen")
                             .accessibility_elements_hidden(covered)
-                            .child(when(
-                                move || !in_sheet.get(),
-                                move || {
-                                    view()
-                                        .accessibility_elements_hidden(move || {
-                                            contents_hidden(store)
-                                        })
-                                        .child(slot.place(|s| s.w(percentage(1.0))))
-                                },
-                            ))
-                            .child(list(store, kit, touch, size))
-                            .child(when(in_sheet, move || {
+                            .child(
                                 view()
+                                    .accessibility_elements_hidden(move || contents_hidden(store))
+                                    .child(header_slot.place(|s| s.w(percentage(1.0)))),
+                            )
+                            .child(list(store, kit, touch, size, true))
+                            .child(
+                                view()
+                                    .absolute()
+                                    .inset_0()
+                                    .pointer_events(PointerEvents::BoxNone)
                                     .accessibility_elements_hidden(move || {
                                         store.editing_meta().is_some()
                                     })
-                                    .absolute()
-                                    .inset_0()
-                                    .child(slot.place(|s| s.flex_1().w(percentage(1.0))))
-                            }))
+                                    .child(modal_slot.place(|s| {
+                                        s.absolute()
+                                            .inset_0()
+                                            .pointer_events(PointerEvents::BoxNone)
+                                    })),
+                            )
                             .child(dynamic(move || {
                                 let shown = entry.get();
                                 untracked(move || match shown {
@@ -191,12 +195,36 @@ fn yes_no(yes: bool) -> &'static str {
     if yes { tr("Yes") } else { tr("No") }
 }
 
-fn list(store: PlaylistsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
+fn list(
+    store: PlaylistsStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    playlists_only: bool,
+) -> impl IntoElement {
     let rows = element_ref();
-    let count = move || store.read_screen(|s| s.items().len()).unwrap_or(0);
+    let count = move || {
+        store
+            .read_screen(|s| {
+                if playlists_only {
+                    s.rows().len()
+                } else {
+                    s.items().len()
+                }
+            })
+            .unwrap_or(0)
+    };
     let focused_index = computed(move || {
         store
-            .read_screen(|s| s.items().iter().position(|i| *i == s.focus()))
+            .read_screen(|s| {
+                if playlists_only {
+                    s.rows()
+                        .iter()
+                        .position(|r| Item::Playlist(r.id) == s.focus())
+                } else {
+                    s.items().iter().position(|i| *i == s.focus())
+                }
+            })
             .flatten()
     });
     effect(move || {
@@ -207,6 +235,9 @@ fn list(store: PlaylistsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl 
         }
     });
     let all_index = computed(move || {
+        if playlists_only {
+            return None;
+        }
         store
             .read_screen(|s| {
                 s.items()

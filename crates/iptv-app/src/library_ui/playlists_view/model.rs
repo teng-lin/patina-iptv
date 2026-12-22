@@ -73,8 +73,8 @@ pub(super) enum Action {
     Dismiss,
     Act(SourceId, Act),
     Confirm(SourceId, bool),
-    EditParam(Param),
-    CheckDetails,
+    EditParam(SourceId, Param),
+    CheckDetails(SourceId),
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -216,20 +216,22 @@ impl Model {
         let store = self.store;
         let keys_shown = self.kit.keys_shown();
         let covered_overlay = self.covered.get();
-        let (layer, editing, task, playlist_count, has_add, has_refresh_all, has_all) = store
-            .read_screen(|s| {
-                let items = s.items();
-                (
-                    s.layer(),
-                    s.editing().is_some(),
-                    s.opened_for(),
-                    s.rows().len() as u32,
-                    items.contains(&Item::Add),
-                    items.contains(&Item::RefreshAll),
-                    items.contains(&Item::AllPlaylists),
-                )
-            })
-            .unwrap_or((Layer::List, false, None, 0, false, false, false));
+        let (layer, focus, editing, task, playlist_count, has_add, has_refresh_all, has_all) =
+            store
+                .read_screen(|s| {
+                    let items = s.items();
+                    (
+                        s.layer(),
+                        Some(s.focus()),
+                        s.editing().is_some(),
+                        s.opened_for(),
+                        s.rows().len() as u32,
+                        items.contains(&Item::Add),
+                        items.contains(&Item::RefreshAll),
+                        items.contains(&Item::AllPlaylists),
+                    )
+                })
+                .unwrap_or((Layer::List, None, false, None, 0, false, false, false));
 
         let (refreshing_count, showing_all) = store.read_library(|lib| {
             let active = lib
@@ -262,58 +264,70 @@ impl Model {
             ..PlaylistsFrame::default()
         };
 
-        match layer {
-            Layer::List => {
-                frame.close = register(Action::Close);
-                frame.close_label = tr("Close").to_owned();
-                frame.title = tr("Playlists").to_owned();
-                frame.hint = words::hint(keys_shown, layer).to_owned();
+        let in_list = layer == Layer::List;
+        if task.is_none() {
+            let header_disabled = covered || !in_list;
+            frame.close = if in_list { register(Action::Close) } else { 0 };
+            frame.close_label = tr("Close").to_owned();
+            frame.title = tr("Playlists").to_owned();
+            frame.hint = words::hint(keys_shown, Layer::List).to_owned();
 
-                let count_text = trf(
-                    "{count, plural, one {# playlist} other {# playlists}}",
-                    &[("count", playlist_count.into())],
-                );
-                let refreshing_text = words::refreshing(refreshing_count as usize);
-                frame.status_summary = if refreshing_text.is_empty() {
-                    count_text
-                } else {
-                    format!("{count_text} · {refreshing_text}")
-                };
+            let count_text = trf(
+                "{count, plural, one {# playlist} other {# playlists}}",
+                &[("count", playlist_count.into())],
+            );
+            let refreshing_text = words::refreshing(refreshing_count as usize);
+            frame.status_summary = if refreshing_text.is_empty() {
+                count_text
+            } else {
+                format!("{count_text} · {refreshing_text}")
+            };
 
-                if has_add {
-                    frame.actions.push(PlaylistsActionItem {
-                        id: "playlists-action-add".to_owned(),
-                        title: tr("+ Add playlist").to_owned(),
-                        active: false,
-                        focused: false,
-                        destructive: false,
-                        disabled: covered,
-                        action: register(Action::Add),
-                    });
-                }
-                if has_refresh_all {
-                    frame.actions.push(PlaylistsActionItem {
-                        id: "playlists-action-refresh-all".to_owned(),
-                        title: tr("Refresh all playlists").to_owned(),
-                        active: refreshing_count > 0,
-                        focused: false,
-                        destructive: false,
-                        disabled: covered,
-                        action: register(Action::RefreshAll),
-                    });
-                }
-                if has_all {
-                    frame.actions.push(PlaylistsActionItem {
-                        id: "playlists-action-all".to_owned(),
-                        title: tr("All playlists").to_owned(),
-                        active: showing_all,
-                        focused: false,
-                        destructive: false,
-                        disabled: covered,
-                        action: register(Action::AllPlaylists),
-                    });
-                }
+            if has_add {
+                frame.actions.push(PlaylistsActionItem {
+                    id: "playlists-action-add".to_owned(),
+                    title: tr("+ Add playlist").to_owned(),
+                    active: false,
+                    focused: in_list && focus == Some(Item::Add) && keys_shown,
+                    destructive: false,
+                    disabled: header_disabled,
+                    action: if in_list { register(Action::Add) } else { 0 },
+                });
             }
+            if has_refresh_all {
+                frame.actions.push(PlaylistsActionItem {
+                    id: "playlists-action-refresh-all".to_owned(),
+                    title: tr("Refresh all playlists").to_owned(),
+                    active: refreshing_count > 0,
+                    focused: in_list && focus == Some(Item::RefreshAll) && keys_shown,
+                    destructive: false,
+                    disabled: header_disabled,
+                    action: if in_list {
+                        register(Action::RefreshAll)
+                    } else {
+                        0
+                    },
+                });
+            }
+            if has_all {
+                frame.actions.push(PlaylistsActionItem {
+                    id: "playlists-action-all".to_owned(),
+                    title: tr("All playlists").to_owned(),
+                    active: showing_all,
+                    focused: in_list && focus == Some(Item::AllPlaylists) && keys_shown,
+                    destructive: false,
+                    disabled: header_disabled,
+                    action: if in_list {
+                        register(Action::AllPlaylists)
+                    } else {
+                        0
+                    },
+                });
+            }
+        }
+
+        match layer {
+            Layer::List => {}
             Layer::Actions { id, focus } => {
                 let guide = task == Some(Only::GuideActions);
                 let contextual = guide || matches!(task, Some(Only::Actions { .. }));
@@ -501,7 +515,7 @@ impl Model {
                             value,
                             error,
                             focused,
-                            action: register(Action::EditParam(param)),
+                            action: register(Action::EditParam(id, param)),
                         });
                     }
                     frame.sheet_actions.push(PlaylistsActionItem {
@@ -516,7 +530,7 @@ impl Model {
                         focused: check_focused && keys_shown,
                         destructive: false,
                         disabled: covered,
-                        action: register(Action::CheckDetails),
+                        action: register(Action::CheckDetails(id)),
                     });
                 }
             }
@@ -536,16 +550,55 @@ impl Model {
         if self.store.editing_meta().is_some() {
             return;
         }
+        let Some(layer) = self.store.read_screen(|s| s.layer()) else {
+            return;
+        };
         match action {
-            Action::Close => self.store.close(),
-            Action::Add => self.store.tap(Item::Add),
-            Action::RefreshAll => self.store.tap(Item::RefreshAll),
-            Action::AllPlaylists => self.store.tap(Item::AllPlaylists),
-            Action::Dismiss => self.store.dismiss(),
-            Action::Act(id, act) => self.store.act(id, act),
-            Action::Confirm(id, delete) => self.store.confirm(id, delete),
-            Action::EditParam(param) => self.store.edit_param(param),
-            Action::CheckDetails => self.store.check_details(),
+            Action::Close => {
+                if layer == Layer::List {
+                    self.store.close();
+                }
+            }
+            Action::Add => {
+                if layer == Layer::List {
+                    self.store.tap(Item::Add);
+                }
+            }
+            Action::RefreshAll => {
+                if layer == Layer::List {
+                    self.store.tap(Item::RefreshAll);
+                }
+            }
+            Action::AllPlaylists => {
+                if layer == Layer::List {
+                    self.store.tap(Item::AllPlaylists);
+                }
+            }
+            Action::Dismiss => {
+                if matches!(layer, Layer::Actions { .. } | Layer::Confirm { .. }) {
+                    self.store.dismiss();
+                }
+            }
+            Action::Act(id, act) => {
+                if matches!(layer, Layer::Actions { id: active, .. } if active == id) {
+                    self.store.act(id, act);
+                }
+            }
+            Action::Confirm(id, delete) => {
+                if matches!(layer, Layer::Confirm { id: active, .. } if active == id) {
+                    self.store.confirm(id, delete);
+                }
+            }
+            Action::EditParam(id, param) => {
+                if matches!(layer, Layer::Details { id: active } if active == id) {
+                    self.store.edit_param(param);
+                }
+            }
+            Action::CheckDetails(id) => {
+                if matches!(layer, Layer::Details { id: active } if active == id) {
+                    self.store.check_details();
+                }
+            }
         }
     }
 }
