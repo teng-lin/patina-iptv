@@ -124,6 +124,5 @@ python3 tools/ci/test-boundary-delay-sweep.py
 python3 tools/ci/test-flake-stress.py
 python3 tools/ci/test-settle-exit-report.py
 python3 tools/ci/test-dependency-candidate.py
-python3 tools/ci/test-candidate-handoff.py
 fi
 echo "all checks passed"

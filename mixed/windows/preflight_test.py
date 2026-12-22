@@ -1003,9 +1003,6 @@ class WindowsPreflightTests(unittest.TestCase):
         ):
             self.assertIn(needle, chk)
 
-        handoff = (REPO_ROOT / "tools/ci/candidate-handoff.ps1").read_text(encoding="utf-8")
-        self.assertIn("$env:PATINA_WINDOWS_RENDERER = 'rust'", handoff)
-
         win_wf = (REPO_ROOT / ".github/workflows/windows-package-check.yml").read_text(encoding="utf-8")
         self.assertIn("if ($env:UI_MODE -eq 'native') { $env:PATINA_WINDOWS_RENDERER = 'rust' }", win_wf)
         for key in ("PATINA_COMPILED_UI", "PATINA_LINUX_RELEASE_HOST", "PATINA_MACOS_RELEASE_HOST", "PATINA_ANDROID_MIXED_UI"):

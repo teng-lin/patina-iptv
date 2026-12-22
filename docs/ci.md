@@ -631,25 +631,6 @@ attempt and digest, handle failed-job reruns, fail closed on stale inputs,
 cancel promptly when the producer fails, keep cold-build deadlines and exercise
 both tablet and TV lanes.
 
-### Candidate handoff pilot
-
-[`candidate-handoff-pilot.yml`](../.github/workflows/candidate-handoff-pilot.yml)
-is an experiment, not a production lane
-([#336](https://github.com/teng-lin/patina-iptv/issues/336)). It builds a Windows
-release executable on one runner and packages it on another, beside a cold
-control. Its jobs run only on the `ci/candidate-artifact-handoff-336` branch, by
-push or manual dispatch, with read-only permissions and no secrets, publication
-or callers; artifacts are prefixed `pilot336-`.
-
-The consumer takes expected digests from trusted `needs` outputs, verifies the
-producer job, attempt and artifact through the API, and independently
-fingerprints source, locks, recipe, toolchain, native inputs and runtime. Only
-an explicit `cold` request or a proven absent or expired artifact falls back to
-a local build; every mismatch, unsafe archive or API error fails. The one
-normalization is the line order of Rustup's `lib/rustlib/components` receipt.
-`tools/ci/candidate-handoff.py` implements this contract. Adopting it needs a
-separate change and measurements of the integrated critical path.
-
 
 ## Runner setup and re-runs
 
