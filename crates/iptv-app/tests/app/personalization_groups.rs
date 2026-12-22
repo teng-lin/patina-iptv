@@ -44,6 +44,9 @@ fn guide_group_rename_requires_a_custom_name_and_can_restore_a_provider_name() {
     step(app.right_click("id:guide-groups >> text:Generated custom"));
     step(app.press("id:menu-panel >> text:Rename group name"));
     step(app.wait_for("text:Display name"));
+    if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        step(app.wait_for("id:tsx-organization-name >> id:edit"));
+    }
     step(app.clear("text:Generated custom"));
     step(app.submit("text:Enter text"));
     step(app.wait_for("id:app-notice >> text:Enter a group name."));
@@ -62,9 +65,22 @@ fn guide_group_rename_requires_a_custom_name_and_can_restore_a_provider_name() {
     step(app.submit("text:Custom renamed"));
     step(app.wait_for_gone("text:Display name", Duration::from_secs(5)));
 
+    step(app.right_click("id:guide-groups >> text:Custom renamed"));
+    step(app.press("id:menu-panel >> text:Rename group name"));
+    let field = "id:organization-name-sheet >> text:Custom renamed";
+    step(app.wait_for(field));
+    step(app.clear(field));
+    step(app.type_text(
+        "id:organization-name-sheet >> text:Enter text",
+        "Abandoned draft",
+    ));
+    step(app.wait_for("id:organization-name-sheet >> text:Abandoned draft"));
+    step(app.press("id:organization-name-sheet >> role:button[Cancel]"));
+    step(app.wait_for_gone("id:organization-name-sheet", Duration::from_secs(5)));
+
     step(app.right_click("id:guide-groups >> text:News"));
     step(app.press("id:menu-panel >> text:Rename group name"));
-    step(app.wait_for("text:Display name"));
+    step(app.wait_for("id:organization-name-sheet >> text:News"));
     step(app.clear("text:News"));
     step(app.type_text("text:Empty restores the provider name", "Generated news"));
     step(app.submit("text:Generated news"));
@@ -336,6 +352,10 @@ fn guide_group_controls_and_channel_visibility_work_without_a_pin() {
     };
     menu(app, "Manage hidden channels…");
     step(app.wait_for("text:Show in guide"));
+    if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        step(app.wait_for("id:tsx-organization-header >> text:Show in guide"));
+        step(app.wait_for("id:tsx-organization-controls >> text:Hide all"));
+    }
     step(app.wait_until(
         "visible channel switch",
         Duration::from_secs(5),
@@ -345,6 +365,13 @@ fn guide_group_controls_and_channel_visibility_work_without_a_pin() {
     assert!(checked(nsh_core::Checked::True)(app.screen()));
     step(app.press("text:Hide all"));
     step(app.wait_for("text:Confirm"));
+    if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        step(app.wait_for("id:tsx-organization-bulk >> text:Confirm"));
+        step(app.press_key("down"));
+        wait_for_editor_focus(app, "id:organization-choice-1", "Confirm");
+        step(app.press_key("up"));
+        wait_for_editor_focus(app, "id:organization-choice-0", "Cancel");
+    }
     step(app.press_key("enter")); // Cancel is the default.
     step(app.wait_for_gone("text:Confirm", Duration::from_secs(5)));
     assert!(checked(nsh_core::Checked::True)(app.screen()));
@@ -938,6 +965,35 @@ fn the_options_editor_action_row_reads_blocked_by_group() {
     step(app.press("text:Organize channels"));
     step(app.press("id:organization-row-0"));
     step(app.wait_for("text:Blocked by group"));
+    if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        step(app.wait_for("id:organization-native-actions >> text:Blocked by group"));
+        step(app.press_key("up"));
+        for (index, label) in [
+            "Hide channel",
+            "Blocked by group",
+            "Channel order",
+            "Rename",
+            "Use provider name",
+            "Move earlier",
+            "Move later",
+            "Move to first",
+            "Move to last",
+            "Restore provider order",
+            "Select / deselect for bulk visibility",
+            "Hide selected",
+            "Show selected",
+            "Hide all",
+            "Show all",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if index > 0 {
+                step(app.press_key("down"));
+            }
+            wait_for_editor_focus(app, &format!("id:organization-choice-{index}"), label);
+        }
+    }
     step(app.press("text:Blocked by group"));
     step(app.wait_for("id:app-notice >> text:This channel is blocked by a group."));
 }

@@ -3248,6 +3248,13 @@ fn guide_playlist_checkbox_keeps_a_second_press_during_the_first_save() {
     step(app.wait_for("id:guide-row >> text:Only Beta"));
     step(app.open_guide_groups());
     step(app.long_press("id:guide-groups >> role:tab[All playlists]"));
+    let pilot = "id:menu-panel >> id:tsx-playlist-menu";
+    if cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        step(app.wait_for(&format!("{pilot} >> role:checkbox[Alpha]")));
+    } else {
+        step(app.wait_for("id:menu-panel >> role:checkbox[Alpha]"));
+        assert!(!app.screen().matches(pilot).unwrap());
+    }
     press_twice_during_playlist_save(
         &mut app,
         &path,
@@ -3328,11 +3335,12 @@ fn favorites_fixture(
     }
     prepare(&mut store, alpha, beta);
     drop(store);
-    let app = Headless::start_controlled(EngineConfig {
+    let mut config = EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    };
+    crate::headless::configure_mobile_editor(&mut config);
+    let app = Headless::start_controlled(crate::headless::settings_config(config)).unwrap();
     (app, path, alpha, beta)
 }
 
@@ -3387,6 +3395,44 @@ fn open_favorites(app: &mut Headless) {
     step(app.wait_for_within("id:guide-row", Duration::from_secs(20)));
     crate::personalization::group(app, "Favorites");
     step(app.wait_for("role:grid[Favorites]"));
+}
+
+#[test]
+fn favorites_editor_keeps_same_named_entries_distinct_across_playlists() {
+    let Some(home) = isolated!() else { return };
+    let (mut app, path, alpha, _) = favorites_fixture(
+        &home,
+        &[("Alpha", "Shared"), ("Beta", "Shared")],
+        |_, _, _| {},
+    );
+    step(app.wait_for_within("text:Alpha bulletin", Duration::from_secs(20)));
+    step(app.wait_for_within("text:Beta bulletin", Duration::from_secs(20)));
+    open_favorites(&mut app);
+    crate::personalization::menu(&mut app, "Manage favorites…");
+    step(app.wait_for("id:favorites-editor >> text:/ · 2 of 2$/"));
+    if cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        step(app.wait_for("id:favorites-editor >> id:tsx-favorites-header"));
+    }
+    let first = "id:favorites-native-rows >> role:checkbox[/Shared/] >> nth=0";
+    let second = "id:favorites-native-rows >> role:checkbox[/Shared/] >> nth=1";
+    step(app.wait_for(second));
+    step(app.press(first));
+    step(app.wait_for("id:favorites-editor >> text:/ · 1 of 2$/"));
+    assert_eq!(
+        app.screen().accessibility_state(first).unwrap().checked,
+        Some(nsh_core::Checked::False)
+    );
+    assert_eq!(
+        app.screen().accessibility_state(second).unwrap().checked,
+        Some(nsh_core::Checked::True)
+    );
+    step(app.press("id:favorites-editor >> role:button[/^Done$/]"));
+    step(crate::isolated::wait_outside(
+        &mut app,
+        "Beta's same-named entry is the only stored favorite",
+        Duration::from_secs(5),
+        || saved_favorites(&path, alpha) == named(&[("Beta", "Shared")]),
+    ));
 }
 
 /// With All playlists on, Favorites reorder like any group (#509): the

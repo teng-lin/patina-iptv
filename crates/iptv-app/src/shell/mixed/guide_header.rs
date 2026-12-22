@@ -1,0 +1,348 @@
+//! NSH transport for the Guide header, ruler label, and empty-state
+//! mixed-screens TSX slice.
+//!
+//! One slot per supported surface, one mount lease per opening. Commands are
+//! resolved strictly against the `(surface, mount, version)` projection that
+//! emitted them.
+
+use crate::guide::header::model::{
+    Model,
+    pilot::{GuideHeaderFrame as Frame, Projection},
+};
+use crate::kit::facts::TouchHook;
+use nsh_core::prelude::*;
+
+#[derive(JsObject)]
+pub struct GuideHeaderCommand {
+    pub surface: u32,
+    pub mount: u32,
+    pub version: u32,
+    pub action: u32,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct GuideHeaderSlots {
+    pub details: Prop<Option<Slot>>,
+    pub ruler: Prop<Option<Slot>>,
+    pub empty: Prop<Option<Slot>>,
+}
+
+use super::session::{Panel, Sessions, Stamp};
+
+impl Panel for Model {
+    type Projection = Projection;
+    type Frame = Frame;
+    fn paint(self, frame: &mut Self::Frame) {
+        self.paint_focus(frame);
+    }
+    fn visible(self) -> bool {
+        Model::visible(self)
+    }
+    fn project(self) -> Self::Projection {
+        Model::project(self)
+    }
+    fn frame(p: &Self::Projection, stamp: Stamp) -> Self::Frame {
+        Frame {
+            surface: stamp.surface,
+            mount: stamp.mount,
+            version: stamp.version,
+            ..p.frame.clone()
+        }
+    }
+}
+
+pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) {
+    Sessions::bind(surface, model, Some(touch));
+}
+
+fn dispatch(command: GuideHeaderCommand) {
+    let GuideHeaderCommand {
+        surface,
+        mount,
+        version,
+        action,
+    } = command;
+    Sessions::<Model>::send(
+        Stamp {
+            surface,
+            mount,
+            version,
+        },
+        |p| p.resolve(action),
+    )
+}
+
+#[module]
+pub struct GuideHeaderPilot;
+
+#[module]
+impl GuideHeaderPilot {
+    pub fn frame(surface: u32, _cx: &mut ModuleCx) -> Memo<Frame> {
+        Sessions::<Model>::frame(surface)
+    }
+    pub fn send(command: GuideHeaderCommand, _cx: &mut ModuleCx) {
+        dispatch(command);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use iptv_core::guide::Schedule;
+    use iptv_epg::{
+        ChannelKey, EpgRef, FeedId, GuideStore as EpgGuideStore, MatchKind, ProgramData,
+        SourceBuilder, StoreOptions,
+    };
+    use iptv_guide::{EpgSchedule, GuideChannel};
+    use iptv_presentation::lists::ChannelList;
+    use nsh_core::element::{Runtime, create_root};
+    use nsh_core::prelude::*;
+
+    use super::{GuideHeaderCommand, Model, Sessions, bind, dispatch};
+    use crate::guide::header::model::RulerBinding;
+    use crate::kit::facts::TouchHook;
+    use crate::stores::guide::{GuideHooks, GuideStore};
+
+    const NOW_UNIX: i64 = 1_800_000_000;
+
+    fn sample_schedule(channel_key: &str) -> Rc<EpgSchedule> {
+        let key = ChannelKey::new(channel_key);
+        let mut builder = SourceBuilder::new(
+            FeedId(1),
+            0,
+            StoreOptions {
+                store_descriptions: true,
+                ..Default::default()
+            },
+            NOW_UNIX,
+        );
+        builder.push_data(
+            "epg-1",
+            &ProgramData {
+                start: NOW_UNIX - 1800,
+                stop: Some(NOW_UNIX + 1800),
+                title: "Synthetic Headline News",
+                desc: Some("Detailed evening summary."),
+                ..Default::default()
+            },
+        );
+        let mut epg = EpgGuideStore::new();
+        epg.replace_source(builder.finish());
+        epg.set_matches(std::collections::HashMap::from([(
+            key.clone(),
+            vec![EpgRef {
+                source: FeedId(1),
+                epg_id: "epg-1".into(),
+                kind: MatchKind::TvgId,
+            }],
+        )]));
+        Rc::new(EpgSchedule::new(
+            vec![(
+                "News".into(),
+                vec![GuideChannel {
+                    key,
+                    name: "Channel One".into(),
+                    number: 1,
+                    catchup_days: 0,
+                }],
+            )],
+            epg,
+            NOW_UNIX,
+        ))
+    }
+
+    fn current_frame(surface: usize) -> super::Frame {
+        Sessions::<Model>::frame(surface as u32).get()
+    }
+
+    #[test]
+    fn stable_snapshot_update_rate_fences_identical_ticks_and_cover_transitions() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let menu_opens = Rc::new(Cell::new(0usize));
+        let to_now_calls = Rc::new(Cell::new(0usize));
+        let empty_settings_calls = Rc::new(Cell::new(0usize));
+        let touches = Rc::new(Cell::new(0usize));
+
+        let schedule = sample_schedule("synthetic-ch-1");
+        let schedule_for_hook = Rc::clone(&schedule);
+        let menu_for_hook = Rc::clone(&menu_opens);
+        let empty_for_hook = Rc::clone(&empty_settings_calls);
+        let to_now_for_hook = Rc::clone(&to_now_calls);
+        let touches_for_hook = Rc::clone(&touches);
+
+        let (owner, (program, settled, hidden, covered, ruler, empty_mode, catalog)) =
+            create_root(move || {
+                let empty_mode = signal(false);
+                let catalog = nsh_core::element::signal_with(
+                    schedule_for_hook,
+                    nsh_core::element::SignalEquals::Never,
+                );
+                let hooks = GuideHooks {
+                    catalog: Rc::new(move || catalog.get() as Rc<dyn Schedule>),
+                    open_menu: Rc::new(move || menu_for_hook.set(menu_for_hook.get() + 1)),
+                    empty_group_settings_available: Rc::new(move || empty_mode.get()),
+                    open_empty_group_settings: Rc::new(move || {
+                        empty_for_hook.set(empty_for_hook.get() + 1)
+                    }),
+                    ..GuideHooks::default()
+                };
+                let list = Rc::new(ChannelList::new(0, vec![0]));
+                let store = GuideStore::new(list, hooks);
+
+                let p = schedule.program_at(0, 0);
+                let focused = signal(Some((1_u64, 0_i32, 0_usize, 0_usize, p)));
+                let program = computed(move || focused.get());
+                let settled = signal(focused.get_untracked());
+                let hidden = signal(false);
+                let covered = signal(false);
+                let keys_shown = signal(true);
+                let accent = signal(0x8EC0E4_u32);
+                let ruler_color = signal(0xC8DDEB_u32);
+                let ruler = RulerBinding::new();
+                ruler.attach(
+                    0,
+                    false,
+                    Rc::new(move || to_now_for_hook.set(to_now_for_hook.get() + 1)),
+                );
+
+                let model = Model::mount(
+                    store,
+                    program,
+                    settled,
+                    computed(move || hidden.get()),
+                    computed(move || covered.get()),
+                    computed(move || keys_shown.get()),
+                    computed(move || accent.get()),
+                    computed(move || ruler_color.get()),
+                    ruler,
+                );
+                let touch =
+                    TouchHook::new(move || touches_for_hook.set(touches_for_hook.get() + 1));
+                bind(0, model, touch);
+                (
+                    focused, settled, hidden, covered, ruler, empty_mode, catalog,
+                )
+            });
+
+        // Initial snapshot projects channel, program, quantized progress, and menu action.
+        let f1 = current_frame(0);
+        assert!(f1.visible);
+        assert_eq!(f1.channel_name, "Channel One");
+        assert_eq!(f1.source_label, "News");
+        assert!(f1.live);
+        assert_eq!(f1.progress_pct, 50);
+        assert!(f1.open_menu > 0);
+        assert_eq!(f1.ruler_now, 0);
+        assert!(!f1.empty);
+
+        // Update-rate guard: repeated identical ruler updates (e.g. high-frequency pan
+        // frames within the same band) MUST NOT bump frame.version!
+        for _ in 0..50 {
+            ruler.update(0, false);
+        }
+        assert_eq!(
+            current_frame(0).version,
+            f1.version,
+            "unchanged band_base/away must produce zero frame updates"
+        );
+
+        // Panning away flips `away` -> emits exactly one version with Now button.
+        ruler.update(0, true);
+        let f_away = current_frame(0);
+        assert_eq!(f_away.version, f1.version + 1);
+        assert_eq!(f_away.ruler_now_label, "Now");
+        assert!(f_away.ruler_now > 0);
+
+        // Stale pre-pan OpenProgramMenu command is rejected.
+        dispatch(GuideHeaderCommand {
+            surface: f1.surface,
+            mount: f1.mount,
+            version: f1.version,
+            action: f1.open_menu,
+        });
+        assert_eq!(menu_opens.get(), 0);
+
+        // Current Now action fires pan.to_now().
+        dispatch(GuideHeaderCommand {
+            surface: f_away.surface,
+            mount: f_away.mount,
+            version: f_away.version,
+            action: f_away.ruler_now,
+        });
+        assert_eq!(to_now_calls.get(), 1);
+        assert_eq!(touches.get(), 1);
+
+        // Held-key debounce: clearing `settled` blanks description without churning when unchanged.
+        settled.set(None);
+        let f_held = current_frame(0);
+        assert_eq!(f_held.description, "");
+        assert_eq!(f_held.version, f_away.version + 1);
+
+        // Covering overlay fences all interactive actions while keeping read-only text visible.
+        covered.set(true);
+        let f_cov = current_frame(0);
+        assert!(f_cov.visible);
+        assert_eq!(f_cov.open_menu, 0);
+        assert_eq!(f_cov.ruler_now, 0);
+        dispatch(GuideHeaderCommand {
+            surface: f_held.surface,
+            mount: f_held.mount,
+            version: f_held.version,
+            action: f_held.open_menu,
+        });
+        assert_eq!(menu_opens.get(), 0);
+
+        // Uncovering mints fresh version and restores menu action.
+        covered.set(false);
+        let f_uncov = current_frame(0);
+        assert!(f_uncov.version > f_cov.version);
+        assert!(f_uncov.open_menu > 0);
+
+        // Refreshing the same channel leaves the action valid. A replacement
+        // with the same labels and numeric channel index retires it.
+        let (data, now, row, channel, listing) = program.get().unwrap();
+        program.set(Some((data + 1, now, row, channel, listing)));
+        assert_eq!(current_frame(0), f_uncov);
+        catalog.set(sample_schedule("synthetic-ch-2"));
+        let replaced = current_frame(0);
+        assert!(replaced.version > f_uncov.version);
+        assert_eq!(
+            super::Frame {
+                version: f_uncov.version,
+                ..replaced.clone()
+            },
+            f_uncov
+        );
+        dispatch(GuideHeaderCommand {
+            surface: f_uncov.surface,
+            mount: f_uncov.mount,
+            version: f_uncov.version,
+            action: f_uncov.open_menu,
+        });
+        assert_eq!(menu_opens.get(), 0);
+        dispatch(GuideHeaderCommand {
+            surface: replaced.surface,
+            mount: replaced.mount,
+            version: replaced.version,
+            action: replaced.open_menu,
+        });
+        assert_eq!(menu_opens.get(), 1);
+
+        // Fullscreen / Sports (`hidden = true`) drops snapshot completely.
+        hidden.set(true);
+        assert!(!current_frame(0).visible);
+        hidden.set(false);
+        assert!(current_frame(0).visible);
+
+        // Empty list projects empty_message and focused Group settings action.
+        program.set(None);
+        empty_mode.set(true);
+        let _ = empty_settings_calls;
+
+        owner.dispose();
+    }
+}

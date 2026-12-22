@@ -4,6 +4,8 @@
 import { mount, nativeModule, View } from "nsh";
 import { Backup } from "./Backup";
 import { CustomGroups, customGroupsFrame } from "./CustomGroups";
+import { MenuBody } from "./Menu";
+import { Rail, railFrame } from "./Rail";
 import { guideInspectChrome } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
@@ -14,12 +16,12 @@ import { RemoteEditor } from "./RemoteEditor";
 import { Sports, sportsFrame } from "./Sports";
 import { Wizard } from "./Wizard";
 import { searchChromeRenderers } from "./Search";
-import type { RemoteEditorCommand, SearchCommand } from "./native";
+import type { MenuCommand, RemoteEditorCommand, SearchCommand } from "./native";
 import { editorFor } from "./TextEditor";
 import { SettingsBridge, Settings, Pages } from "./Settings";
 
 const {
-  BackupPilot, GuideRepairPilot, GuideSourcesPilot,
+  BackupPilot, GuideRepairPilot, GuideSourcesPilot, MenuPilot,
   MixedRoot, PickerChrome, PlaylistsPilot, RecordingsPilot, RemoteEditorPilot, SearchPilot, WizardPilot,
 } = nativeModule<typeof import("./native")>("patina/desktop");
 
@@ -28,6 +30,7 @@ export async function mountMobileScreens() {
     backup, guideRepair, guideSources, playlists, wizard,
     sportsMain, mainRecordings, mainSettings,
     guideAssign, channelPicker, customGroups, remoteEditor,
+    rail, menu, playlistMenu,
   ] = await Promise.all([
     BackupPilot.frame(0),
     GuideRepairPilot.frame(0),
@@ -41,8 +44,13 @@ export async function mountMobileScreens() {
     PickerChrome.channelFrame(0),
     customGroupsFrame(),
     RemoteEditorPilot.frame(),
+    railFrame(0),
+    MenuPilot.menuFrame(0),
+    MenuPilot.playlistMenuFrame(0),
   ]);
 
+  const sendMenu = (command: MenuCommand) => MenuPilot.sendMenu(command);
+  const sendPlaylistMenu = (command: MenuCommand) => MenuPilot.sendPlaylistMenu(command);
   const sendSearch = (command: SearchCommand) => SearchPilot.send(command);
   const sendRemote = (command: RemoteEditorCommand) => RemoteEditorPilot.send(command);
   mount(() => {
@@ -51,6 +59,9 @@ export async function mountMobileScreens() {
     const channel = pickerChrome(channelPicker, false);
     return (
       <MixedRoot
+        rail={<View style={{ flex: 1 }}>{() => Rail(rail())}</View>}
+        menu={<View testID="tsx-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(menu(), sendMenu)}</View>}
+        playlistMenu={<View testID="tsx-playlist-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(playlistMenu(), sendPlaylistMenu)}</View>}
         backup={
           <View testID="tsx-backup" style={{ flex: 1 }}>
             {() => Backup(backup())}
