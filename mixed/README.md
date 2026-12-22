@@ -42,6 +42,11 @@ macOS, `./mixed/build-desktop.sh` wraps the desktop Python builder.
   toolchain to check the generated ARM64 runner and writes verified JS and
   bytecode. Building a debug host APK is a separate step using a generic NSH
   APK as input to [`build_host_apk.py`](android/build_host_apk.py).
+  The stock Android host builds embedded Screens by default using
+  `tools/sync-host.sh` and the checked-in Android Screens runner lock.
+  To rebuild with native Rust views, export `PATINA_ANDROID_RENDERER=rust`
+  before host sync, `tools/ci/notices.sh --android` and Gradle. Use the same
+  renderer for every ABI. The pilot application ID stays separate.
 - **iOS** builds a separate arm64 simulator runner. It uses the mobile
   Settings entry by default and the shared mobile Screens entry with
   `--screens`. Use `--bundle-only` for JS and bytecode verification without

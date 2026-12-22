@@ -18,12 +18,21 @@ if [ -z "$runner_workspace" ]; then
     runner_workspace="crates/iptv-app/.nsh/rust"
   fi
 fi
-for pair in linux:x86_64-unknown-linux-gnu macos:aarch64-apple-darwin android:aarch64-linux-android ios:aarch64-apple-ios; do
-  platform=${pair%%:*}
-  triple=${pair#*:}
-  cargo deny --locked --exclude-dev --manifest-path "$runner_workspace/rust-$platform/Cargo.toml" \
-    --target "$triple" --config deny.toml "${deny_checks[@]}"
-done
+if [[ ${2:-} == --android-mixed-screens ]]; then
+  # Screens uses the JS runner instead of the generated rust-android crate.
+  cmp tools/ci/android-screens.Cargo.lock "$runner_workspace/Cargo.lock"
+  for triple in aarch64-linux-android armv7-linux-androideabi; do
+    cargo deny --locked --exclude-dev --manifest-path "$runner_workspace/android/Cargo.toml" \
+      --no-default-features --features js,svg --target "$triple" --config deny.toml "${deny_checks[@]}"
+  done
+else
+  for pair in linux:x86_64-unknown-linux-gnu macos:aarch64-apple-darwin android:aarch64-linux-android ios:aarch64-apple-ios; do
+    platform=${pair%%:*}
+    triple=${pair#*:}
+    cargo deny --locked --exclude-dev --manifest-path "$runner_workspace/rust-$platform/Cargo.toml" \
+      --target "$triple" --config deny.toml "${deny_checks[@]}"
+  done
+fi
 # The loadable engine uses Cargo.lock directly. It never appears in the
 # generated runner graph, even for a package that ships both libraries.
 for triple in x86_64-unknown-linux-gnu aarch64-linux-android armv7-linux-androideabi x86_64-linux-android aarch64-apple-darwin x86_64-pc-windows-msvc; do

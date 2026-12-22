@@ -80,7 +80,7 @@ jobs:
         env:
           IPTV_DENY_ADVISORIES: ${{ inputs.advisories }}
         run: |
-          bash tools/ci/notices.sh
+          bash tools/ci/notices.sh --android
           (cd hosts/android && ./gradlew --no-daemon :app:generateLicenseReport)
           mkdir -p hosts/android/app/build/nsh/assets/notices
           cp -R target/notices/. hosts/android/app/build/nsh/assets/notices/

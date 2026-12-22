@@ -244,7 +244,20 @@ class ReleaseHost(unittest.TestCase):
         )
         cargo.chmod(0o755)
         env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
-        for profile, flags in (([], []), (["--linux-mixed-screens"], ["--features", "iptv-app/mixed-screens"])):
+        android = "mixed/android/screens/.nsh/rust-describe"
+        (self.root / android).mkdir(parents=True)
+        (self.root / android / "Cargo.toml").touch()
+        native = runner
+        screens_flags = ["--features", "iptv-app/mixed-screens"]
+        for profile, renderer, runner, flags, audit in (
+            ([], None, native, [], []),
+            (["--linux-mixed-screens"], None, native, screens_flags, ["--linux-mixed-screens"]),
+            (["--android"], None, android, screens_flags, ["--android-mixed-screens"]),
+            (["--android"], "rust", native, [], []),
+        ):
+            env.pop("PATINA_ANDROID_RENDERER", None)
+            if renderer:
+                env["PATINA_ANDROID_RENDERER"] = renderer
             with self.subTest(profile=profile):
                 log = self.root / "cargo-args.jsonl"
                 log.unlink(missing_ok=True)
@@ -262,7 +275,7 @@ class ReleaseHost(unittest.TestCase):
                      "--manifest-path", f"{runner}/Cargo.toml", "tools/ci/notices.hbs"],
                     ["metadata", "--locked", "--manifest-path", f"{runner}/Cargo.toml", "--format-version", "1"],
                 ])
-                self.assertEqual((self.root / "audit-args.txt").read_text().splitlines(), [runner, *profile])
+                self.assertEqual((self.root / "audit-args.txt").read_text().splitlines(), [runner, *audit])
 
     def test_candidate_preflight_rejects_dirty_or_unpinned_nsh(self):
         revision = (ROOT / "nsh.rev").read_text().strip()

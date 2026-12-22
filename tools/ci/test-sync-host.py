@@ -8,7 +8,6 @@ import stat
 import subprocess
 import tempfile
 import unittest
-import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SYNC_HOST = ROOT / "tools/sync-host.sh"

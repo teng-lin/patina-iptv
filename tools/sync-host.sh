@@ -8,7 +8,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 source "$root/tools/ci/locked-build-env.sh"
-renderer=${PATINA_ANDROID_RENDERER:-mixed-screens}
+renderer=${PATINA_ANDROID_RENDERER-mixed-screens}
 case "$renderer" in
   mixed-screens)
     app="$root/mixed/android/screens"

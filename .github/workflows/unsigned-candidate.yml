@@ -150,7 +150,7 @@ jobs:
       - name: Generate Rust and NSH notices
         if: matrix.abi == 'arm64-v8a'
         run: |
-          bash tools/ci/notices.sh
+          bash tools/ci/notices.sh --android
           test -s target/notices/runner-components.json
           mv target/notices target/android-native/notices
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

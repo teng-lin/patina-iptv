@@ -213,23 +213,29 @@
         "hosts/android/settings.gradle.kts",
         "tools/ci/package-android.sh",
         ".github/workflows/android.yml",
-        ".github/workflows/android-smoke.yml"
+        ".github/workflows/android-smoke.yml",
+        "tools/sync-host.sh",
+        "hosts/android/app/build.gradle.kts",
+        "mixed/android/screens/nsh.json"
       ],
       "marker_checks": [
         {
           "path": ".github/workflows/android.yml",
           "substring": "check-android-artifacts.py"
+        },
+        {
+          "path": "tools/sync-host.sh",
+          "substring": "PATINA_ANDROID_RENDERER-mixed-screens"
         }
       ],
-      "settings_renderer": "rust-native",
-      "compile_status": "rust-native",
-      "artifact_status": "rust-native",
-      "runtime_status": "rust-native",
+      "settings_renderer": "tsx-embedded",
+      "compile_status": "tsx-unverified",
+      "artifact_status": "tsx-unverified",
+      "runtime_status": "tsx-unverified",
       "retirement_ready": false,
       "evidence_paths": [],
       "blocking_evidence": [
-        "Shipping Android runners launch the Rust root",
-        "Android phone/tablet/TV APKs require Rust Settings view.rs and editors.rs"
+        "Verify the stock tablet and TV release packages, including upgrade and native rollback with a disposable profile. Pilot package IDs provide separate evidence."
       ]
     },
     {
@@ -267,7 +273,7 @@
       ],
       "blocking_evidence": [
         "Only development ARM64 APK and portable script checks have been verified; no Play Store or directRelease APK qualification",
-        "No physical Android tablet/TV runtime verification (touch/IME/rotation) and UpdatesPilot surface-0 wiring remains unmounted on Android Screens"
+        "Stock release still needs physical tablet and TV verification, including touch, IME, rotation and update-panel behavior"
       ]
     },
     {
