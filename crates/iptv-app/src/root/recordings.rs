@@ -161,6 +161,9 @@ pub(crate) fn hooks(ui: Owner, player: crate::playback::player::Player) -> Recor
         stop_playback: Rc::new(move || {
             crate::playback::player_keys::stop_playback(ui);
         }),
+        stop_recording_for_delete: Rc::new(move |id, replacement| {
+            crate::playback::player::stop_recording_for_delete(ui, id, replacement.as_ref());
+        }),
         return_to_player: Rc::new(move || {
             crate::root::chrome::apply(
                 ui,
@@ -248,6 +251,7 @@ mod tests {
                 checkpoint_before_playback: Rc::new(|| true),
                 play_recording: Rc::new(|_, _, _| {}),
                 stop_playback: Rc::new(|| {}),
+                stop_recording_for_delete: Rc::new(|_, _| {}),
                 return_to_player: Rc::new(|| {}),
                 now_minute: Rc::new(|| 100),
                 close_description: Rc::new(|| {}),
