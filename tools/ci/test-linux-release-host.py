@@ -79,10 +79,13 @@ class ReleaseHost(unittest.TestCase):
         self.assertEqual(env["CARGO_TARGET_DIR"], str(self.root / "cargo"))
 
     def test_matching_image_with_missing_renderer_is_rejected(self):
-        bundle = screens_bundle().replace(b"renderWizard", b"missing")
-        self.exe.write_bytes(b"\x7fELF " + HOST.RELEASE_MARKER + b" " + bundle)
-        with self.assertRaisesRegex(ValueError, "renderWizard"):
-            HOST.verify_image(self.exe, "mixed-screens", bundle)
+        from mixed.desktop_artifact import REQUIRED_SCREENS_RENDERERS
+        for prop, _ in REQUIRED_SCREENS_RENDERERS:
+            with self.subTest(omitted_renderer=prop):
+                bundle = screens_bundle().replace(prop.encode(), b"missing")
+                self.exe.write_bytes(b"\x7fELF " + HOST.RELEASE_MARKER + b" " + bundle)
+                with self.assertRaisesRegex(ValueError, prop):
+                    HOST.verify_image(self.exe, "mixed-screens", bundle)
 
     def fake_candidate(self):
         bundle = screens_bundle()

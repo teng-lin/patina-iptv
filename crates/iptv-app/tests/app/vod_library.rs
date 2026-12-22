@@ -375,12 +375,20 @@ fn sports_stays_on_both_catalog_rails_and_right_reopens_it_from_live_tv() {
         return;
     };
     let (_server, _) = seed_discovery(&home);
-    let mut app = Headless::start_controlled(engine(Idiom::Desktop)).unwrap();
+    let mut app =
+        Headless::start_controlled(crate::headless::settings_config(engine(Idiom::Desktop)))
+            .unwrap();
     step(app.wait_for("id:guide-row >> text:Generated live"));
     let surface = player(&app);
 
     crate::browse_fixture::open_rail_item(&mut app, "Movies");
     step(app.wait_for("id:vod-screen >> label:/^Generated Aurora ·/"));
+    if cfg!(feature = "mixed-screens")
+        && std::env::var_os("PATINA_LAB_SLOTS").is_some()
+        && std::env::var_os("PATINA_MIXED_BUNDLE").is_some()
+    {
+        step(app.wait_for("id:tsx-vod-browse-nav"));
+    }
     let sports = "id:vod-screen >> role:tab[Sports]";
     step(app.wait_for(sports));
     step(app.press("id:vod-screen >> role:tab[Shows]"));
@@ -2370,6 +2378,10 @@ impl ProviderControl {
 /// A local Xtream Codes server answering as `provider` says at each
 /// request. Its base URL.
 fn provider_server(provider: Arc<ProviderControl>) -> String {
+    provider_server_with_series(provider, false)
+}
+
+fn provider_server_with_series(provider: Arc<ProviderControl>, series: bool) -> String {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -2446,6 +2458,7 @@ fn provider_server(provider: Arc<ProviderControl>) -> String {
                         r#""container_extension":"mp4"}]"#
                     )
                     .to_owned(),
+                    "get_series_info" if series => SERIES_INFO.to_owned(),
                     _ => "[]".to_owned(),
                 };
                 ("200 OK", body)
@@ -2969,13 +2982,12 @@ fn an_import_switched_off_opens_that_playlists_import_switch() {
     step(app.wait_for_import("text:Generated Aurora"));
 }
 
-/// Covers the browse renderer on all four desktop surfaces and the existing
-/// main-window detail slot. Run with a Lab bundle and without one to exercise
-/// both renderer placement and native fallback.
+/// Keep peer browse headers mounted while the main detail changes, then open
+/// the same typed detail renderer in a peer and exercise its independent mount.
 #[test]
 fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot() {
     let Some(home) = isolated!() else { return };
-    let base = provider_server(provider(false, true));
+    let base = provider_server_with_series(provider(false, true), true);
     let (path, source) = provider_playlist(&home, &base, true);
     let mut store = crate::isolated::open_database(&path).unwrap();
     let live = iptv_providers::m3u::parse_m3u(
@@ -2988,13 +3000,17 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
         ]"#,
     ))
     .unwrap();
+    let series = iptv_providers::xtream::parse_series_list(&HttpResponse::ok(
+        r#"[{"series_id":19,"name":"Generated Voyage","last_modified":"1700000200"}]"#,
+    ))
+    .unwrap();
     store
         .replace_catalog(
             source,
             &live.groups,
             &live.channels.items,
             &movies.items,
-            &[],
+            &series.items,
         )
         .unwrap();
     drop(store);
@@ -3003,9 +3019,13 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
     #[cfg(feature = "mixed-pilot")]
     let (config, mounted_tsx) = {
         let mut config = config;
-        let mounted = crate::headless::mount_mixed_bundle(&mut config)
-            && std::env::var_os("PATINA_LAB_SLOTS").is_some();
-        (config, mounted)
+        let mounted = crate::headless::mount_mixed_bundle(&mut config);
+        let lab = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+        assert!(!lab || mounted, "Lab requires a mounted bundle");
+        (
+            config,
+            mounted && lab && std::env::var_os("PATINA_VOD_DETAIL_NATIVE").is_none(),
+        )
     };
     #[cfg(not(feature = "mixed-pilot"))]
     let mounted_tsx = false;
@@ -3043,6 +3063,7 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
         step(app.press_key("mod+n"));
         step(app.wait_for(&format!("id:auxiliary-player-{id} >> id:guide-ui")));
     }
+    let mounted_browse = expects_mixed_browse();
     let heading = browse_text("heading");
     let mut peer_headings = Vec::new();
     for id in 1..iptv_core::multiview::MAX_SURFACES {
@@ -3065,6 +3086,33 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
     let aurora = format!("{main} >> id:vod-title >> text:/Generated Aurora/");
     let beacon = format!("{main} >> id:vod-title >> text:/Generated Beacon/");
     step(app.wait_for(&aurora));
+    let verify_browse = |app: &mut Headless| {
+        if mounted_browse {
+            step(app.wait_for(&format!("{main} >> id:tsx-vod-browse-source")));
+            step(app.wait_for(&format!("{main} >> id:tsx-vod-browse-nav")));
+            step(app.wait_for(&format!("{main} >> id:tsx-vod-browse-tools")));
+            step(app.wait_for("id:auxiliary-player-1 >> id:tsx-vod-browse-nav"));
+            step(app.wait_for("id:auxiliary-player-1 >> id:tsx-vod-browse-tools"));
+            step(app.wait_for(&format!(
+                "{main} >> id:tsx-vod-browse-tools >> label:Sort · Name"
+            )));
+            step(app.press(&format!("{main} >> id:vod-tool-sort")));
+            step(app.wait_for(&format!(
+                "{main} >> id:tsx-vod-browse-tools >> label:Sort · Recently added"
+            )));
+            assert!(
+                app.screen()
+                    .matches(
+                        "id:auxiliary-player-1 >> id:tsx-vod-browse-tools >> label:Sort · Name"
+                    )
+                    .unwrap(),
+                "sorting main VOD browse must not mutate peer surface 1 sort tool"
+            );
+        } else {
+            assert_eq!(app.screen().count("id:tsx-vod-browse-nav").unwrap(), 0);
+            assert_eq!(app.screen().count("id:tsx-vod-browse-tools").unwrap(), 0);
+        }
+    };
     step(app.press(&aurora));
     step(app.wait_for_gone(&main_heading, Duration::from_secs(5)));
 
@@ -3158,6 +3206,7 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
         assert_eq!(app.screen().id(&grid).unwrap(), grid_node);
         step(app.press(&format!("{main} >> id:vod-browse-heading")));
         step(app.wait_for(&format!("{main} >> id:vod-category")));
+        verify_browse(&mut app);
         step(app.press(&beacon));
         step(app.wait_for_gone(&main_heading, Duration::from_secs(5)));
         step(app.wait_for("id:tsx-vod-detail >> id:vod-pilot-detail-header"));
@@ -3194,6 +3243,9 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
         step(app.back());
         step(app.wait_for(&main_heading));
         step(app.wait_for(&beacon));
+        step(app.press(&format!("{main} >> id:vod-browse-heading")));
+        step(app.wait_for(&format!("{main} >> id:vod-category")));
+        verify_browse(&mut app);
         step(app.press(&beacon));
         step(app.wait_for_gone(&main_heading, Duration::from_secs(5)));
         step(app.wait_for(&format!("{native_detail} >> text:Generated Beacon")));
@@ -3207,4 +3259,134 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
     for (node, selector) in peer_headings {
         assert_eq!(app.screen().id(&selector).unwrap(), node);
     }
+
+    let peer = "id:auxiliary-player-1";
+    if mounted_browse {
+        step(app.press(&format!("{peer} >> id:vod-nav-shows")));
+        step(app.wait_for(&format!(
+            "{peer} >> id:vod-browse-heading >> text:All shows"
+        )));
+        step(app.press(&format!("{peer} >> id:vod-nav-movies")));
+        step(app.wait_for(&format!(
+            "{peer} >> id:vod-browse-heading >> text:All movies"
+        )));
+    }
+    let detail_title = |window: &str, title: &str| {
+        let header = if mounted_tsx {
+            "id:tsx-vod-detail >> id:vod-pilot-detail-header"
+        } else {
+            "id:vod-detail-info-native"
+        };
+        format!("{window} >> {header} >> text:{title}")
+    };
+    let open_peer_title = |app: &mut Headless, window: &str| {
+        let title = format!("{window} >> id:vod-title >> text:/Generated Aurora/");
+        step(app.wait_for(&title));
+        step(app.press(&title));
+        step(app.wait_for(&detail_title(window, "Generated Aurora")));
+        let native = format!("{window} >> id:vod-detail-actions-native");
+        if mounted_tsx {
+            step(app.wait_for(&format!(
+                "{window} >> id:tsx-vod-detail >> id:vod-action-block"
+            )));
+            assert_eq!(app.screen().count(&native).unwrap(), 0);
+        } else {
+            step(app.wait_for(&format!("{native} >> text:Play")));
+            assert_eq!(
+                app.screen()
+                    .count(&format!("{window} >> id:tsx-vod-detail"))
+                    .unwrap(),
+                0
+            );
+        }
+    };
+    let main_title = detail_title(main, "Generated Beacon");
+    let main_node = app.screen().id(&main_title).unwrap();
+    open_peer_title(&mut app, peer);
+    assert_eq!(app.screen().id(&main_title).unwrap(), main_node);
+    let peer_block = |window: &str| {
+        let control = if mounted_tsx {
+            "id:vod-action-block"
+        } else {
+            "role:button[Block content]"
+        };
+        format!("{window} >> {control}")
+    };
+    let replay = std::env::var_os("PATINA_VOD_REPLAY").is_some();
+    assert!(
+        !replay || mounted_tsx,
+        "VOD replay requires mounted Lab bundle"
+    );
+    let replay_action = |app: &mut Headless, window: &str, count: usize| {
+        step(app.press(&format!("{window} >> id:replay-vod-action")));
+        step(app.wait_for(&format!("{window} >> text:VOD replay complete {count}")));
+        assert_eq!(app.screen().count("text:Choose a new PIN").unwrap(), 0);
+    };
+    if replay {
+        step(app.press(&format!("{peer} >> id:save-vod-action")));
+        step(app.wait_for(&format!("{peer} >> text:Saved VOD action 1")));
+    }
+    step(app.press(&peer_block(peer)));
+    let peer_pin = format!("{peer} >> id:parental-layer >> text:Choose a new PIN");
+    step(app.wait_for(&peer_pin));
+    step(app.press(&format!("{peer} >> id:parental-cancel")));
+    step(app.wait_for_gone(&peer_pin, Duration::from_secs(5)));
+    step(app.wait_for(&peer_block(peer)));
+    if replay {
+        // The captured action was retired by the cover even though this detail
+        // is still mounted and displays the same title and action label.
+        replay_action(&mut app, peer, 1);
+        step(app.press(&format!("{peer} >> id:save-vod-action")));
+        step(app.wait_for(&format!("{peer} >> text:Saved VOD action 2")));
+    }
+    step(app.press_window_close("player-window-1"));
+    step(app.wait_for_gone(peer, Duration::from_secs(5)));
+    if replay {
+        replay_action(&mut app, main, 2);
+    }
+    step(app.press_key("mod+n"));
+    let replacement = "id:auxiliary-player-4";
+    step(app.wait_for(&format!("{replacement} >> id:guide-ui")));
+    crate::desktop_workflows::open_window_rail_item(&mut app, replacement, "Movies");
+    open_peer_title(&mut app, replacement);
+    if replay {
+        // Same item, same surface, fresh mount. An old command must remain inert.
+        replay_action(&mut app, replacement, 3);
+    }
+    step(app.press(&peer_block(replacement)));
+    let replacement_pin = format!("{replacement} >> id:parental-layer >> text:Choose a new PIN");
+    step(app.wait_for(&replacement_pin));
+    step(app.press(&format!("{replacement} >> id:parental-cancel")));
+    step(app.wait_for_gone(&replacement_pin, Duration::from_secs(5)));
+    step(app.wait_for(&peer_block(replacement)));
+    assert_eq!(app.screen().id(&main_title).unwrap(), main_node);
+
+    // The typed season control stays with the existing native virtualized list.
+    let close = format!("{replacement} >> id:vod-screen >> label:Close");
+    step(app.press(&close));
+    step(app.wait_for(&format!("{replacement} >> id:vod-title")));
+    step(app.press(&close));
+    step(app.wait_for_gone(
+        &format!("{replacement} >> id:vod-screen"),
+        Duration::from_secs(5),
+    ));
+    crate::desktop_workflows::open_window_rail_item(&mut app, replacement, "Shows");
+    step(app.press(&format!(
+        "{replacement} >> id:vod-title >> text:/Generated Voyage/"
+    )));
+    let season = if mounted_tsx {
+        "id:vod-season"
+    } else {
+        "role:button[Season 1]"
+    };
+    step(app.wait_for(&format!("{replacement} >> {season}")));
+    step(app.wait_for(&format!(
+        "{replacement} >> id:vod-episode >> text:/Generated First/"
+    )));
+    step(app.press(&format!("{replacement} >> {season}")));
+    step(app.wait_for(&format!("{replacement} >> role:button[Season 2]")));
+    step(app.wait_for(&format!(
+        "{replacement} >> id:vod-episode >> text:/Generated Third/"
+    )));
+    assert_eq!(app.screen().id(&main_title).unwrap(), main_node);
 }

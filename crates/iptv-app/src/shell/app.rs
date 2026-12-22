@@ -1531,9 +1531,12 @@ fn ui_layers(
             #[cfg(feature = "mixed-screens")]
             {
                 vod_view::mixed_layer(
-                    crate::mixed::vod_slot(surface),
-                    crate::mixed::vod_browse_renderer(),
+                    vod_view::VodRenderers {
+                        detail: crate::mixed::vod_detail_renderer(),
+                        browse: crate::mixed::vod_browse_renderer(),
+                    },
                     move |model| crate::mixed::bind_vod(surface, model, touch),
+                    move |model| crate::mixed::bind_vod_browse(surface, model, touch),
                     vod,
                     kit,
                     touch,

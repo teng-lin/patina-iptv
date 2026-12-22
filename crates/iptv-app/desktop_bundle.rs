@@ -27,6 +27,8 @@ const STALE_LIBRARY_SLOT_PROPS: &[&str] = &[
     "guideRepair",
     "playlists",
     "playlistsModal",
+    "vodBrowse",
+    "vodDetail",
 ];
 
 fn has_quoted_literal(payload: &str, id: &str) -> bool {

@@ -5,10 +5,6 @@ import { PATINA_THEME } from "./settingsTheme";
 
 const { VodPilot } = nativeModule<typeof import("./native")>("patina/desktop");
 
-export async function vodFrame(surface: number) {
-  return VodPilot.frame(surface);
-}
-
 export function VodDetailInfo(panel: VodFrame) {
   if (!panel.visible) return null;
 
@@ -52,6 +48,11 @@ export function VodDetailInfo(panel: VodFrame) {
       </Text>
     </View>
   );
+
+  if (panel.seasonOnly) {
+    const season = panel.actions.find((item) => item.id === "vod-season");
+    return season ? actionButton(season) : null;
+  }
 
   return (
     <View
@@ -107,9 +108,15 @@ export function VodDetailInfo(panel: VodFrame) {
             paddingTop: panel.gap,
           }}
         >
-          {panel.actions.map(actionButton)}
+          {panel.actions.filter((item) => item.id !== "vod-season").map(actionButton)}
         </View>
       ) : null}
     </View>
   );
+}
+
+export function renderVodDetail(panel: VodFrame) {
+  return panel.seasonOnly
+    ? VodDetailInfo(panel)
+    : <View testID="tsx-vod-detail">{VodDetailInfo(panel)}</View>;
 }

@@ -1204,12 +1204,57 @@ export interface VodActionItem {
   action: number;
 }
 
-export interface VodBrowseText {
+export interface VodBrowseCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface VodBrowseFrame {
+  part: string;
+  surface: number;
+  mount: number;
+  version: number;
   text: string;
-  heading: boolean;
+  sourceLabel: string;
   fontFamily: string;
   fontSize: number;
   color: string;
+  focusedColor: string;
+  focusedBg: string;
+  panelBg: string;
+  touchSize: number;
+  radius: number;
+  scale: number;
+  action: number;
+  sourceAction: number;
+  sourceFocused: boolean;
+  showClose: boolean;
+  closeLabel: string;
+  closeIcon: string | ImageAsset;
+  closeAction: number;
+  navExpanded: boolean;
+  navWidth: number;
+  tabs: (VodBrowseTab)[];
+  tools: (VodBrowseTool)[];
+}
+
+export interface VodBrowseTab {
+  id: string;
+  label: string;
+  icon: string | ImageAsset;
+  selected: boolean;
+  focused: boolean;
+  action: number;
+}
+
+export interface VodBrowseTool {
+  id: string;
+  label: string;
+  icon: string | ImageAsset;
+  focused: boolean;
+  action: number;
 }
 
 export interface VodCommand {
@@ -1235,6 +1280,7 @@ export interface VodFrame {
   buttonRadius: number;
   buttonTextSize: number;
   isSeries: boolean;
+  seasonOnly: boolean;
   actions: (VodActionItem)[];
 }
 
@@ -1346,8 +1392,8 @@ export interface MixedRootProps extends ComponentHostProps {
   peerUpdates?: JSX.Element;
   peerUpdates2?: JSX.Element;
   peerUpdates3?: JSX.Element;
-  vodDetail?: JSX.Element;
-  renderVodBrowse?: (value: VodBrowseText) => JSX.Element;
+  renderVodDetail?: (value: VodFrame) => JSX.Element;
+  renderVodBrowse?: (value: VodBrowseFrame) => JSX.Element;
   renderGuideRepair?: (value: GuideRepairFrame) => JSX.Element;
   renderPlaylists?: (value: PlaylistsFrame) => JSX.Element;
   renderPlaylistsModal?: (value: PlaylistsFrame) => JSX.Element;
@@ -1633,8 +1679,13 @@ export interface UpdatesPilotModule {
 
 export declare const UpdatesPilot: UpdatesPilotModule;
 
+export interface VodBrowsePilotModule {
+  send(command: VodBrowseCommand): void;
+}
+
+export declare const VodBrowsePilot: VodBrowsePilotModule;
+
 export interface VodPilotModule {
-  frame(surface: number): Promise<Accessor<VodFrame>>;
   send(command: VodCommand): void;
 }
 

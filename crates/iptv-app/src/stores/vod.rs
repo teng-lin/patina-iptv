@@ -121,9 +121,13 @@ pub(crate) struct VodCatalogView {
     pub(crate) search_visible: bool,
     pub(crate) search_focused: bool,
     pub(crate) search_text: String,
+    pub(crate) generation: u64,
+    pub(crate) source_id: Option<i64>,
+    pub(crate) source_ids: Vec<i64>,
     pub(crate) source_name: Option<String>,
     pub(crate) category_count: usize,
     pub(crate) chosen_category_index: usize,
+    pub(crate) active_category: Option<(i64, String)>,
     pub(crate) active_category_name: Option<String>,
     pub(crate) continue_watching: bool,
 }
@@ -166,6 +170,7 @@ pub(crate) struct VodDetailsView {
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DetailTargetFacts {
+    pub(crate) generation: u64,
     pub(crate) item: Key,
     pub(crate) incarnation: String,
     pub(crate) play: Option<Key>,
@@ -359,6 +364,8 @@ pub(crate) struct VodStore {
     reads: Stored<Reads>,
     episode_end_generation: Stored<u64>,
     trailer_open: Signal<Option<TrailerOpen>>,
+    #[cfg(feature = "mixed-screens")]
+    authorization_intent: Signal<u64>,
 }
 
 impl VodStore {
@@ -376,6 +383,8 @@ impl VodStore {
             reads: stored(Reads::default()),
             episode_end_generation: stored(0),
             trailer_open: signal(None),
+            #[cfg(feature = "mixed-screens")]
+            authorization_intent: signal(0),
             deps: stored(Rc::new(Deps {
                 port: Rc::new(port),
                 tasks: Rc::new(tasks),
@@ -491,9 +500,13 @@ impl VodStore {
                 search_visible: s.search_open || !s.query.text.is_empty(),
                 search_focused: s.control == Control::Search && s.search_open,
                 search_text: s.query.text.clone(),
+                generation: s.generation,
+                source_id: s.query.source,
+                source_ids: s.sources.iter().map(|src| src.id).collect(),
                 source_name,
                 category_count: s.categories.len() + 2,
                 chosen_category_index,
+                active_category: s.query.category.clone(),
                 active_category_name,
                 continue_watching: s.query.continue_watching,
             }
@@ -580,6 +593,7 @@ impl VodStore {
                     .as_ref()
                     .filter(|_| s.open)
                     .map(|details| DetailTargetFacts {
+                        generation: s.generation,
                         item: details.item.key.clone(),
                         incarnation: details.incarnation.clone(),
                         play: play_target(s),
@@ -590,6 +604,32 @@ impl VodStore {
                             .map(|operation| (s.generation, operation)),
                     }),
             }
+        })
+    }
+
+    fn begin_authorization(self) -> u64 {
+        // Retire queued mixed commands before the check can suspend. Native
+        // authorization and async reply ownership continue to use generation.
+        #[cfg(feature = "mixed-screens")]
+        self.authorization_intent
+            .update(|intent| *intent = intent.wrapping_add(1));
+        self.screen.with_untracked(|s| s.generation)
+    }
+
+    /// Mixed command identity changes as soon as an authorization request starts.
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn authorization_intent(self) -> u64 {
+        self.authorization_intent.get()
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn detail_seasons(self) -> Vec<u32> {
+        self.screen.with(|s| {
+            s.details
+                .as_ref()
+                .filter(|_| s.open)
+                .map(|details| details.seasons())
+                .unwrap_or_default()
         })
     }
 
@@ -840,12 +880,6 @@ impl VodStore {
     pub(crate) fn close_search(self) {
         if self.is_live() {
             self.screen.update(|s| s.close_search());
-        }
-    }
-
-    pub(crate) fn cycle_season(self, step: isize) {
-        if self.is_live() {
-            self.screen.update(|s| s.cycle_season(step));
         }
     }
 
@@ -1346,7 +1380,7 @@ impl VodStore {
         let Some(deps) = self.deps() else {
             return;
         };
-        let generation = self.screen.with_untracked(|s| s.generation);
+        let generation = self.begin_authorization();
         let target = Target::vod(&item);
         let current = Box::new(move || self.accepts_reply(generation));
         (deps.hooks.request_parental)(
@@ -1454,7 +1488,7 @@ impl VodStore {
         if expected.is_none() && !(deps.hooks.vod_playing_item_is)(&key) {
             deps.port.parental_content_closed();
         }
-        let generation = self.screen.with_untracked(|s| s.generation);
+        let generation = self.begin_authorization();
         let target = Target::vod(&key);
         let current = Box::new(move || self.accepts_reply(generation));
         (deps.hooks.request_parental)(

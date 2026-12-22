@@ -210,9 +210,9 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub peer_updates_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
-    pub vod_detail: Prop<Option<Slot>>,
+    pub render_vod_detail: Prop<Option<Renderer<crate::screens::vod_view::model::VodFrame>>>,
     #[cfg(feature = "mixed-screens")]
-    pub render_vod_browse: Prop<Option<Renderer<vod::VodBrowseText>>>,
+    pub render_vod_browse: Prop<Option<Renderer<vod::VodBrowseFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub render_guide_repair: Prop<Option<Renderer<guide_repair::Frame>>>,
     #[cfg(feature = "mixed-screens")]
@@ -589,6 +589,7 @@ fn registry_with_root<C: Component>() -> Registry {
         .module::<chooser::ChooserPilot>()
         .module::<organization::OrganizationPilot>()
         .module::<vod::VodPilot>()
+        .module::<vod::VodBrowsePilot>()
         .module::<wizard::WizardPilot>()
         .module::<confirmation::DialogPilot>()
         .module::<notifications::NotificationsPilot>()
@@ -914,16 +915,15 @@ pub(crate) fn wizard_renderer() -> Option<crate::library_ui::wizard_view::Wizard
         .with_untracked(|config| config.as_ref().map(|props| props.render_wizard))
 }
 #[cfg(feature = "mixed-screens")]
-pub(crate) use vod::bind as bind_vod;
+pub(crate) use vod::{bind as bind_vod, bind_browse as bind_vod_browse};
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn vod_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+pub(crate) fn vod_detail_renderer() -> Option<crate::screens::vod_view::VodDetailRenderer> {
     global::<Option<MixedRootProps>>()
-        .get_untracked()
-        .and_then(|props| (surface == 0).then_some(props.vod_detail))
+        .with_untracked(|config| config.as_ref().map(|props| props.render_vod_detail))
 }
 
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn vod_browse_renderer() -> Option<Prop<Option<Renderer<vod::VodBrowseText>>>> {
+pub(crate) fn vod_browse_renderer() -> Option<Prop<Option<Renderer<vod::VodBrowseFrame>>>> {
     global::<Option<MixedRootProps>>()
         .with_untracked(|config| config.as_ref().map(|props| props.render_vod_browse))
 }
@@ -1139,6 +1139,7 @@ mod tests {
                     "SettingsBridge",
                     "SportsPilot",
                     "UpdatesPilot",
+                    "VodBrowsePilot",
                     "VodPilot",
                     "WizardPilot",
                 ]

@@ -23,6 +23,8 @@ REQUIRED_LIBRARY_RENDERERS = (
 REQUIRED_SCREENS_ONLY_RENDERERS = (
     ("renderPlayerStatus", "tsx-player-status"),
     ("renderStartupRecovery", "tsx-startup-recovery"),
+    ("renderVodBrowse", "tsx-vod-browse-nav"),
+    ("renderVodDetail", "tsx-vod-detail"),
 )
 
 REQUIRED_SCREENS_RENDERERS = (
@@ -38,6 +40,8 @@ STALE_LIBRARY_SLOT_PROPS = (
     "guideRepair",
     "playlists",
     "playlistsModal",
+    "vodBrowse",
+    "vodDetail",
 )
 
 _NULLISH_VALUE = re.compile(
@@ -94,9 +98,20 @@ def _renderer_binding(text, prop) -> bool | None:
     return found_valid
 
 
+def required_screens_renderer_problems(text):
+    """Check the required Screens bindings and marker literals for every packaged host."""
+    problems = []
+    for prop, marker in REQUIRED_SCREENS_RENDERERS:
+        if not _renderer_binding(text, prop):
+            problems.append(f"Missing screens renderer binding: {prop}")
+        elif not _has_quoted_literal(text, marker):
+            problems.append(f"Missing screens renderer marker: {marker} ({prop})")
+    return problems
+
+
 def verify_bundle_payload(text, *, screens=False, subject="desktop"):
     """Validate compiled desktop TSX payload against the shared profile and
-    9-prop required-renderer contract matching crates/iptv-app/desktop_bundle.rs."""
+    required-renderer contract matching crates/iptv-app/desktop_bundle.rs."""
     expected, unexpected = (
         (SCREENS_PROFILE, SETTINGS_PROFILE) if screens else (SETTINGS_PROFILE, SCREENS_PROFILE)
     )
@@ -106,11 +121,9 @@ def verify_bundle_payload(text, *, screens=False, subject="desktop"):
         )
 
     if screens:
-        for prop, marker in REQUIRED_SCREENS_RENDERERS:
-            if not _renderer_binding(text, prop):
-                raise ValueError(f"Missing screens renderer binding: {prop}")
-            if not _has_quoted_literal(text, marker):
-                raise ValueError(f"Missing screens renderer marker: {marker} ({prop})")
+        problems = required_screens_renderer_problems(text)
+        if problems:
+            raise ValueError(problems[0])
         for stale in STALE_LIBRARY_SLOT_PROPS:
             if _renderer_binding(text, stale) is not None:
                 raise ValueError(

@@ -82,6 +82,7 @@ fn live_port_enables_only_the_protection_for_the_content_kind() {
 pub(crate) struct FakeParentalState {
     pub(crate) has_pin: Cell<bool>,
     pub(crate) check_locked: Cell<bool>,
+    pub(crate) check_reply: RefCell<Option<futures_channel::oneshot::Receiver<()>>>,
     pub(crate) fail_grant: Cell<bool>,
     pub(crate) fail_enable_protection: Cell<bool>,
     pub(crate) fail_refresh: Cell<bool>,
@@ -154,7 +155,13 @@ impl ParentalPort for FakeParentalPort {
             .calls
             .borrow_mut()
             .push(format!("check({})", target.id));
-        Box::pin(async move { if locked { Err(Error::Locked) } else { Ok(()) } })
+        let pending = self.state.check_reply.borrow_mut().take();
+        Box::pin(async move {
+            if let Some(pending) = pending {
+                let _ = pending.await;
+            }
+            if locked { Err(Error::Locked) } else { Ok(()) }
+        })
     }
 
     fn verify_pin(&self, _target: Target, _pin: Pin) -> BoxFuture<Result<VerifiedGrant, Error>> {
@@ -213,14 +220,14 @@ impl TaskPort for ReadyTasks {
     }
 }
 
-struct LogNotices(Rc<FakeParentalState>);
+pub(crate) struct LogNotices(pub(crate) Rc<FakeParentalState>);
 impl NoticePort for LogNotices {
     fn notify(&self, notice: StoreNotice) {
         self.0.notices.borrow_mut().push(notice);
     }
 }
 
-struct NoKeyboard;
+pub(crate) struct NoKeyboard;
 impl KeyboardPort for NoKeyboard {
     fn dismiss_keyboard(&self) {}
 }

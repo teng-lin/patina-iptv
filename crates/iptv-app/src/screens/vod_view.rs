@@ -15,8 +15,10 @@ use crate::stores::vod::{VodMessage, VodStatusFact, VodStore};
 
 mod browse_copy;
 mod browser;
+#[cfg(all(test, feature = "mixed-screens"))]
+pub(crate) use browse_copy::{ACTION_CYCLE_SOURCE, ACTION_OPEN_CATEGORIES, ACTION_SORT};
 #[cfg(feature = "mixed-screens")]
-pub(crate) use browse_copy::VodBrowseText;
+pub(crate) use browse_copy::{BrowseModel, BrowseProjection, VodBrowseFrame};
 mod empty;
 #[cfg(feature = "mixed-screens")]
 pub(crate) mod model;
@@ -25,7 +27,7 @@ pub(crate) mod model;
 pub(super) struct DetailActionSpec {
     pub(super) id: &'static str,
     pub(super) control: Control,
-    pub(super) label: &'static str,
+    pub(super) label: String,
 }
 
 #[cfg(feature = "mixed-screens")]
@@ -37,7 +39,7 @@ pub(super) fn detail_action_specs(store: VodStore) -> Vec<DetailActionSpec> {
         specs.push(DetailActionSpec {
             id: "vod-retry",
             control: Control::Retry,
-            label: tr("Retry"),
+            label: tr("Retry").to_owned(),
         });
     }
     specs.push(DetailActionSpec {
@@ -47,25 +49,26 @@ pub(super) fn detail_action_specs(store: VodStore) -> Vec<DetailActionSpec> {
             tr("Resume")
         } else {
             tr("Play")
-        },
+        }
+        .to_owned(),
     });
     specs.push(DetailActionSpec {
         id: "vod-action-restart",
         control: Control::Restart,
-        label: tr("Play from beginning"),
+        label: tr("Play from beginning").to_owned(),
     });
     if details.has_next_episode {
         specs.push(DetailActionSpec {
             id: "vod-action-next",
             control: Control::Next,
-            label: tr("Next episode"),
+            label: tr("Next episode").to_owned(),
         });
     }
     if details.has_trailer {
         specs.push(DetailActionSpec {
             id: "vod-action-trailer",
             control: Control::Trailer,
-            label: tr("Trailer"),
+            label: tr("Trailer").to_owned(),
         });
     }
     specs.push(DetailActionSpec {
@@ -75,8 +78,16 @@ pub(super) fn detail_action_specs(store: VodStore) -> Vec<DetailActionSpec> {
             tr("Unblock content")
         } else {
             tr("Block content")
-        },
+        }
+        .to_owned(),
     });
+    if details.is_series {
+        specs.push(DetailActionSpec {
+            id: "vod-season",
+            control: Control::Seasons,
+            label: format!("{} {}", tr("Season"), details.season),
+        });
+    }
     specs
 }
 
@@ -115,6 +126,10 @@ pub(super) fn apply_detail_action(store: VodStore, control: Control) -> bool {
             }
             store.set_control(Control::Trailer);
             store.activate_control(Control::Trailer);
+            true
+        }
+        Control::Seasons => {
+            store.activate_control(Control::Seasons);
             true
         }
         Control::Block => {
@@ -380,7 +395,25 @@ fn episode_row(
     })
 }
 
-fn episodes(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
+fn native_season_control(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
+    button(
+        store,
+        kit,
+        touch,
+        size,
+        Control::Seasons,
+        move || format!("{} {}", tr("Season"), store.details().season),
+        move || store.activate_control(Control::Seasons),
+    )
+}
+
+fn episodes(
+    store: VodStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    season: AnyElement,
+) -> impl IntoElement {
     let rows = element_ref();
     let chosen = move || store.details().chosen_episode_index;
     effect(move || {
@@ -388,15 +421,6 @@ fn episodes(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl In
             rows.scroll_to_index(at as u32, percentage(0.5), px(0.0), false);
         }
     });
-    let season = button(
-        store,
-        kit,
-        touch,
-        size,
-        Control::Seasons,
-        move || format!("{} {}", tr("Season"), store.details().season),
-        move || store.cycle_season(1),
-    );
     let empty = when(
         move || store.details().episodes_empty,
         move || {
@@ -523,16 +547,21 @@ fn details(
     touch: TouchHook,
     size: Scale,
     detail_info: impl Fn(Scale) -> AnyElement + Copy + 'static,
-    tsx_detail_active: impl Fn() -> bool + Copy + 'static,
+    season_control: impl Fn() -> AnyElement + Copy + 'static,
+    tsx_detail_active: bool,
 ) -> impl IntoElement {
     let page = ui_kit::FocusScroll::new();
     let seasons = when(
         move || store.details().is_series,
         move || {
             page.control(
-                view()
-                    .h(move || size.px(260.0))
-                    .child(episodes(store, kit, touch, size)),
+                view().h(move || size.px(260.0)).child(episodes(
+                    store,
+                    kit,
+                    touch,
+                    size,
+                    season_control(),
+                )),
                 move || matches!(store.chrome().control, Control::Seasons | Control::Episodes),
             )
         },
@@ -546,7 +575,7 @@ fn details(
                     .h(move || px(crate::kit::viewport::size().height.0 * 0.75)),
             )
             .child(when(
-                move || !tsx_detail_active(),
+                move || !tsx_detail_active,
                 move || {
                     page.control(native_detail_actions(store, kit, touch, size), move || {
                         matches!(
@@ -571,8 +600,7 @@ fn detail_screen(
     touch: TouchHook,
     size: Scale,
     covered: impl Fn() -> bool + Copy + 'static,
-    detail_info: impl Fn(Scale) -> AnyElement + Copy + 'static,
-    tsx_detail_active: impl Fn() -> bool + Copy + 'static,
+    detail_content: impl Fn(Scale) -> AnyElement + Copy + 'static,
 ) -> View {
     view()
         .absolute()
@@ -584,14 +612,7 @@ fn detail_screen(
         .bg(move || rgb(kit.with_theme(|t| t.background.window)))
         .test_id("vod-screen")
         .accessibility_elements_hidden(covered)
-        .child(details(
-            store,
-            kit,
-            touch,
-            size,
-            detail_info,
-            tsx_detail_active,
-        ))
+        .child(detail_content(size))
         .child(when(
             move || kit.back_controls(),
             move || {
@@ -622,8 +643,7 @@ fn library_screen(
     touch: TouchHook,
     size: Scale,
     covered: impl Fn() -> bool + Copy + 'static,
-    detail_info: impl Fn(Scale) -> AnyElement + Copy + 'static,
-    tsx_detail_active: impl Fn() -> bool + Copy + 'static,
+    detail_content: impl Fn(Scale) -> AnyElement + Copy + 'static,
 ) -> View {
     let header = ui_kit::header_kit(
         kit,
@@ -689,7 +709,7 @@ fn library_screen(
     });
     let content = when(
         move || store.chrome().has_details,
-        move || details(store, kit, touch, size, detail_info, tsx_detail_active),
+        move || detail_content(size),
     )
     .otherwise(move || shelf_catalog(store, kit, touch, size));
     ui_kit::screen_kit(kit, size)
@@ -704,61 +724,59 @@ fn library_screen(
         .child(content)
 }
 
-fn layer_with_detail_info(
+fn layer_with_details(
     store: VodStore,
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
-    detail_info: impl Fn(Scale) -> AnyElement + Copy + 'static,
-    browse_renderer: Option<Prop<Option<Renderer<browse_copy::VodBrowseText>>>>,
-    tsx_detail_active: impl Fn() -> bool + Copy + 'static,
+    detail_content: impl Fn(Scale) -> AnyElement + Copy + 'static,
+    browse_renderer: Option<Prop<Option<Renderer<browse_copy::VodBrowseFrame>>>>,
+    bind_browse: Option<
+        impl Fn(Scale, Memo<bool>) -> Memo<browse_copy::VodBrowseFrame> + Copy + 'static,
+    >,
 ) -> impl IntoElement {
     let size = Scale::new();
+    let covered_memo = computed(covered);
     when(
         move || store.is_open(),
         move || {
             when(
                 move || store.chrome().in_browser,
                 move || {
-                    browser::screen(
-                        store,
-                        kit,
-                        touch,
-                        size,
-                        covered,
-                        browse_copy::BrowseCopy::new(browse_renderer),
+                    let screen =
+                        move |copy| browser::screen(store, kit, touch, size, covered, copy);
+                    when(
+                        move || browse_renderer.is_some_and(|r| r.get().is_some()),
+                        move || {
+                            let controls = bind_browse.map(|bind| bind(size, covered_memo));
+                            screen(browse_copy::BrowseCopy::new(browse_renderer, controls))
+                        },
                     )
+                    .otherwise(move || screen(browse_copy::BrowseCopy::new(None, None)))
                 },
             )
             .otherwise(move || {
                 when(
                     move || store.chrome().has_details,
-                    move || {
-                        detail_screen(
-                            store,
-                            kit,
-                            touch,
-                            size,
-                            covered,
-                            detail_info,
-                            tsx_detail_active,
-                        )
-                    },
+                    move || detail_screen(store, kit, touch, size, covered, detail_content),
                 )
-                .otherwise(move || {
-                    library_screen(
-                        store,
-                        kit,
-                        touch,
-                        size,
-                        covered,
-                        detail_info,
-                        tsx_detail_active,
-                    )
-                })
+                .otherwise(move || library_screen(store, kit, touch, size, covered, detail_content))
             })
         },
     )
+}
+
+fn native_details(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> AnyElement {
+    details(
+        store,
+        kit,
+        touch,
+        size,
+        move |size| browser::hero_info(store, size).into_element(),
+        move || native_season_control(store, kit, touch, size).into_element(),
+        false,
+    )
+    .into_element()
 }
 
 #[cfg(any(not(feature = "mixed-screens"), feature = "test-support"))]
@@ -768,47 +786,91 @@ pub(crate) fn layer(
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    layer_with_detail_info(
+    layer_with_details(
         store,
         kit,
         touch,
         covered,
-        move |size| browser::hero_info(store, size).into_element(),
+        move |size| native_details(store, kit, touch, size),
         None,
-        || false,
+        None::<fn(Scale, Memo<bool>) -> Memo<browse_copy::VodBrowseFrame>>,
     )
 }
 
 #[cfg(feature = "mixed-screens")]
+pub(crate) type VodDetailRenderer = Prop<Option<Renderer<model::VodFrame>>>;
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) struct VodRenderers {
+    pub(crate) detail: Option<VodDetailRenderer>,
+    pub(crate) browse: Option<Prop<Option<Renderer<browse_copy::VodBrowseFrame>>>>,
+}
+
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
-    slot: Option<Prop<Option<Slot>>>,
-    browse_renderer: Option<Prop<Option<Renderer<browse_copy::VodBrowseText>>>>,
-    bind: impl Fn(model::Model) + Copy + 'static,
+    VodRenderers {
+        detail: render,
+        browse: browse_renderer,
+    }: VodRenderers,
+    bind: impl Fn(model::Model) -> Memo<model::VodFrame> + Copy + 'static,
+    bind_browse: impl Fn(browse_copy::BrowseModel) -> Memo<browse_copy::VodBrowseFrame> + Copy + 'static,
     store: VodStore,
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    let tsx_active =
-        move || slot.is_some_and(|slot| slot.get().is_some()) && store.chrome().has_details;
-    layer_with_detail_info(
+    layer_with_details(
         store,
         kit,
         touch,
         covered,
         move |size| {
-            let Some(slot) = slot else {
-                return browser::hero_info(store, size).into_element();
+            let Some(render) = render else {
+                return native_details(store, kit, touch, size);
             };
-            when(tsx_active, move || {
-                bind(model::Model::mount(store, kit, size, computed(covered)));
-                slot.place(|slot| slot)
-            })
-            .otherwise(move || browser::hero_info(store, size))
+            when(
+                move || render.get().is_some(),
+                move || {
+                    let frame = bind(model::Model::mount(store, kit, size, computed(covered)));
+                    let part = move |season_only: bool| {
+                        dynamic(move || {
+                            let render = render.get()?;
+                            let mut frame = frame.get();
+                            if !frame.visible {
+                                return None;
+                            }
+                            frame.season_only = season_only;
+                            let key = format!(
+                                "vod-detail:{}:{}:{season_only}",
+                                frame.surface, frame.mount
+                            );
+                            Some(render.render(key, frame).w(percentage(1.0)))
+                        })
+                        .into_element()
+                    };
+                    details(
+                        store,
+                        kit,
+                        touch,
+                        size,
+                        move |_| part(false),
+                        move || part(true),
+                        true,
+                    )
+                },
+            )
+            .otherwise(move || native_details(store, kit, touch, size))
             .into_element()
         },
         browse_renderer,
-        tsx_active,
+        Some(move |size, covered_memo| {
+            bind_browse(browse_copy::BrowseModel::mount(
+                store,
+                kit,
+                size,
+                covered_memo,
+            ))
+        }),
     )
     .into_element()
 }
@@ -907,7 +969,19 @@ mod tests {
             "Fallback plot text.",
         )]);
         if props.use_mixed_none {
-            mixed_layer(None, None, |_| {}, store, kit, touch, || false).into_element()
+            mixed_layer(
+                super::VodRenderers {
+                    detail: None,
+                    browse: None,
+                },
+                |_| unreachable!(),
+                |_| computed(super::VodBrowseFrame::default),
+                store,
+                kit,
+                touch,
+                || false,
+            )
+            .into_element()
         } else {
             layer(store, kit, touch, || false).into_element()
         }
@@ -954,7 +1028,7 @@ mod tests {
 
     #[derive(Clone, PartialEq, Props)]
     struct MountedSlotHostProps {
-        pub vod_detail: Prop<Option<Slot>>,
+        pub render_vod_detail: Prop<Option<Renderer<model::VodFrame>>>,
     }
 
     #[component]
@@ -969,9 +1043,12 @@ mod tests {
         view()
             .flex_1()
             .child(mixed_layer(
-                Some(props.vod_detail),
-                None,
+                super::VodRenderers {
+                    detail: Some(props.render_vod_detail),
+                    browse: None,
+                },
                 move |model: model::Model| crate::mixed::bind_vod(0, model, touch),
+                move |model: super::BrowseModel| crate::mixed::bind_vod_browse(0, model, touch),
                 store,
                 kit,
                 touch,
@@ -1008,15 +1085,13 @@ mod tests {
         let js = r#"
             import { append, component, element, insert, prop } from "nsh:rt";
             import { mount, nativeModule } from "nsh";
-            const { MountedSlotHost, VodPilot } = nativeModule("patina/desktop");
-            const frame = await VodPilot.frame(0);
+            const { MountedSlotHost } = nativeModule("patina/desktop");
             mount(() => component(MountedSlotHost, {
-                get vodDetail() {
+                renderVodDetail(f) {
                     const slot = element("view");
                     prop(slot, "testID", "tsx-vod-detail");
                     insert(slot, () => {
-                        const f = frame();
-                        if (!f.visible) return null;
+                        if (!f.visible || f.seasonOnly) return null;
                         const box = element("view");
                         prop(box, "testID", "vod-pilot-detail-header");
                         const title = element("text");
@@ -1084,5 +1159,96 @@ mod tests {
             text_of(&app, "vod-pilot-plot").as_deref(),
             Some("Updated synthetic plot.")
         );
+    }
+
+    #[derive(Clone, PartialEq, Props)]
+    struct BrowseFallbackHostProps {
+        attach_renderer: bool,
+    }
+
+    #[component]
+    fn BrowseFallbackHost(props: BrowseFallbackHostProps) -> impl IntoElement {
+        let kit = test_kit();
+        let touch = TouchHook::new(|| {});
+        let store = make_store(vec![test_card("m-browse", "Browse Film", "Plot.")]);
+        store.back();
+        let binds = signal(0usize);
+        let renderer_sig = signal(None::<Renderer<super::VodBrowseFrame>>);
+        let renderer_prop = Prop::bind(move || renderer_sig.get());
+        let browse_renderer = props.attach_renderer.then_some(renderer_prop);
+        view()
+            .flex_1()
+            .child(mixed_layer(
+                super::VodRenderers {
+                    detail: None,
+                    browse: browse_renderer,
+                },
+                move |model: model::Model| crate::mixed::bind_vod(0, model, touch),
+                move |model: super::BrowseModel| {
+                    binds.update(|n| *n += 1);
+                    crate::mixed::bind_vod_browse(0, model, touch)
+                },
+                store,
+                kit,
+                touch,
+                || false,
+            ))
+            .child(
+                view()
+                    .absolute()
+                    .bottom(px(10.0))
+                    .right(px(10.0))
+                    .w(px(120.0))
+                    .h(px(40.0))
+                    .test_id("test-toggle-browse-renderer")
+                    .role(AccessibilityRole::Button)
+                    .label("Toggle browse renderer")
+                    .on_press(move || {
+                        if renderer_sig.get_untracked().is_some() {
+                            renderer_sig.set(None);
+                        } else {
+                            renderer_sig.set(Some(Renderer::new(
+                                |_frame: &super::VodBrowseFrame| {
+                                    view().test_id("test-tsx-browse-attached").into_element()
+                                },
+                            )));
+                        }
+                    }),
+            )
+            .child(
+                text(move || format!("browse-binds:{}", binds.get())).test_id("test-browse-binds"),
+            )
+    }
+
+    #[test]
+    fn browse_native_fallback_does_not_bind_session_and_renderer_reattach_rotates_mount() {
+        // 1. Native fallback (browse_renderer = None): must NOT bind Sessions::<BrowseModel>.
+        let root_none =
+            nsh_core::element::Root::new::<BrowseFallbackHost>(|| BrowseFallbackHostProps {
+                attach_renderer: false,
+            });
+        let mut app_none = crate::test_support::headless::Headless::start_controlled(
+            nsh_engine::EngineConfig::new(root_none),
+        )
+        .unwrap();
+        app_none.wait_for("text:browse-binds:0").unwrap();
+
+        // 2. Reactive attach -> detach -> reattach on the same in_browser session:
+        //    must stay unbound while None, bind once on attach, dispose on detach, and
+        //    rebind (rotating mount) on reattach.
+        let root_toggle =
+            nsh_core::element::Root::new::<BrowseFallbackHost>(|| BrowseFallbackHostProps {
+                attach_renderer: true,
+            });
+        let mut app_toggle = crate::test_support::headless::Headless::start_controlled(
+            nsh_engine::EngineConfig::new(root_toggle),
+        )
+        .unwrap();
+        app_toggle.wait_for("text:browse-binds:0").unwrap();
+        app_toggle.press("id:test-toggle-browse-renderer").unwrap();
+        app_toggle.wait_for("text:browse-binds:1").unwrap();
+        app_toggle.press("id:test-toggle-browse-renderer").unwrap();
+        app_toggle.press("id:test-toggle-browse-renderer").unwrap();
+        app_toggle.wait_for("text:browse-binds:2").unwrap();
     }
 }

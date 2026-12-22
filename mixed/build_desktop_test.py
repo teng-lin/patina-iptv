@@ -24,6 +24,8 @@ SCREENS_BUNDLE = (
     b'const wizardFn = () => View({testID:"tsx-wizard"});'
     b'const status = () => View({testID:"tsx-player-status"});'
     b'const recovery = () => View({testID:"tsx-startup-recovery"});'
+    b'const vodBrowseFn = () => View({testID:"tsx-vod-browse-nav"});'
+    b'const vodDetailFn = () => View({testID:"tsx-vod-detail"});'
     b'MixedRoot({'
     b'renderBackup:backupFn,'
     b'renderGuideInspect:inspectFn,'
@@ -33,7 +35,9 @@ SCREENS_BUNDLE = (
     b'renderPlaylistsModal:playlistsModalFn,'
     b'renderWizard:wizardFn,'
     b'renderPlayerStatus:status,'
-    b'renderStartupRecovery:recovery'
+    b'renderStartupRecovery:recovery,'
+    b'renderVodBrowse:vodBrowseFn,'
+    b'renderVodDetail:vodDetailFn'
     b'});'
 )
 
@@ -347,6 +351,8 @@ class DesktopArtifact(unittest.TestCase):
             (b"renderWizard", b"wizardFn", b"tsx-wizard"),
             (b"renderPlayerStatus", b"status", b"tsx-player-status"),
             (b"renderStartupRecovery", b"recovery", b"tsx-startup-recovery"),
+            (b"renderVodBrowse", b"vodBrowseFn", b"tsx-vod-browse-nav"),
+            (b"renderVodDetail", b"vodDetailFn", b"tsx-vod-detail"),
         ):
             assignment = prop + b":" + binding
             for missing, script in (
@@ -406,6 +412,8 @@ class DesktopArtifact(unittest.TestCase):
         for prop, binding, component in (
             ("renderPlayerStatus", "playerStatusChrome", "PlayerStatus.tsx"),
             ("renderStartupRecovery", "startupRecoveryChrome", "Recovery.tsx"),
+            ("renderVodBrowse", "vodBrowseText", "VodBrowse.tsx"),
+            ("renderVodDetail", "renderVodDetail", "Vod.tsx"),
         ):
             with self.subTest(prop=prop):
                 self.assertIn(f"{prop}={{{binding}}}", lab)

@@ -190,6 +190,9 @@ cp mixed/ios/Screens.tsx "$gate_dir/ios/"
 cp mixed/android/Screens.tsx "$gate_dir/android/"
 cp mixed/test-fixtures/PlaylistsGateProbe.tsx "$gate_dir/test-fixtures/"
 gate_workflow=desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet
+strict_vod_desktop=vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot
+strict_vod_tablet=vod_library::tablet_vod_browse_survives_resize_and_opens_details
+check_workflows "$bin" "$gate_workflow" "$strict_vod_desktop" "$strict_vod_tablet"
 required=$(python3 -c 'from mixed.desktop_artifact import SCREENS_REQUIRED_RENDERERS; print("\n".join(SCREENS_REQUIRED_RENDERERS))')
 all_missing=$(paste -sd "|" - <<<"$required")
 all_missing=${all_missing//|/, }
@@ -219,6 +222,12 @@ for platform in desktop ipad android; do
     "$cli" build "$gate_dir/$entry" -o "$gate_dir/$platform-bundle"
     "${device_env[@]}" PATINA_SCREENS_GATE_TEST=present \
         PATINA_MIXED_BUNDLE="$gate_dir/$platform-bundle/bundle.js" "$bin" --exact "$gate_workflow"
+    vod_workflow="$strict_vod_desktop"
+    if [ "$platform" != desktop ]; then
+        vod_workflow="$strict_vod_tablet"
+    fi
+    "${device_env[@]}" IPTV_TEST_DEVICE_SIGNALS=1 PATINA_SCREENS_GATE_TEST=present PATINA_LAB_SLOTS=1 \
+        PATINA_MIXED_BUNDLE="$gate_dir/$platform-bundle/bundle.js" "$bin" --exact "$vod_workflow"
     while IFS= read -r slot; do
         if [ "$slot" = renderSettings ] && [ "$source" = MobileScreens.tsx ]; then
             sed '/^        renderSettings={/,/^        }$/d' "mixed/$source" >"$gate_dir/$source"
@@ -335,6 +344,8 @@ MOBILE_CHROME
 
 # Dropping a typed renderer must select the complete native implementation.
 # Use the same bundle for the failed TSX selector and the native journey.
+tablet_vod=vod_library::tablet_vod_browse_survives_resize_and_opens_details
+check_workflows "$bin" "$tablet_vod"
 while IFS='|' read -r slot workflow selector; do
     check_workflows "$bin" "$workflow"
     sed "/^[[:space:]]*$slot={/d" mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
@@ -352,12 +363,18 @@ while IFS='|' read -r slot workflow selector; do
         grep -Fq "\`$selector\` showing never happened" "$omitted.log"
         env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
             PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
+        if [ "$slot" = renderVodBrowse ]; then
+            IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+                PATINA_LAB_SLOTS=1 PATINA_VOD_BROWSE_NATIVE=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+                "$bin" --exact "$tablet_vod"
+        fi
     done
 done <<'RENDERERS'
 renderGuideInspect|foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount|id:guide-inspection-screen >> id:tsx-guide-inspect >> id:guide-inspect-title
 renderMissingFavoritesBanner|combined_playlists::mixed_missing_favorites_banner_renders_tsx_and_removes_or_falls_back|id:tsx-missing-favorites-banner >> id:missing-favorites-banner
 renderPlayerStatus|play_bar_controls::mixed_mobile_player_status_mounts_fences_and_falls_back|id:tsx-player-status >> id:player-retry
 renderSearchControls|search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer|id:search-screen >> id:tsx-search-clear
+renderVodBrowse|vod_library::sports_stays_on_both_catalog_rails_and_right_reopens_it_from_live_tv|id:tsx-vod-browse-nav
 RENDERERS
 
 # Use the same tablet journey to prove each navigation slot is exercised.
@@ -501,16 +518,81 @@ while IFS='|' read -r slot workflow selector; do
             exit 1
         fi
         grep -Fq "\`$selector\` showing never happened" "$omitted.log"
+        if [ "$slot" = renderVodDetail ]; then
+            PATINA_LAB_SLOTS=1 PATINA_VOD_DETAIL_NATIVE=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+                "$bin" --exact "$workflow"
+            IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+                PATINA_LAB_SLOTS=1 PATINA_VOD_DETAIL_NATIVE=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+                "$bin" --exact "$tablet_vod"
+        fi
     done
 done <<'PLAYBACK_SLOTS'
 multiviewMenu|multiview_heard::mixed_multiview_menu_routes_focus_sound_and_rejects_a_reused_tile_command|id:tsx-multiview-menu >> role:menuitem[Listen to this]
 gameCheck|sports_watch::mixed_game_check_routes_typed_answers_and_replaces_candidate_safely|id:tsx-game-check >> id:game-check-no
 castPairing|casting::pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes|id:tsx-cast-pairing-card
 parental|parental::guide_data_mutations_wait_for_pin_and_cancel_keeps_the_store|id:tsx-parental-chrome
-vodDetail|vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot|id:tsx-vod-detail >> id:vod-pilot-detail-header
+renderVodDetail|vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot|id:tsx-vod-detail >> id:vod-pilot-detail-header
 rateMatchWarning|rate_match::a_switch_after_the_dwell_and_its_trial|id:rate-match-notice >> id:tsx-toast >> text:/Back cancels/
 pictureModeTrial|rate_match::mixed_rate_match_trial_countdown_accepts_keep_across_ticks|id:tsx-rate-match >> id:keep-picture-mode
 PLAYBACK_SLOTS
+
+# The desktop entry must also detect a missing detail renderer while retaining
+# the independently mounted browse renderer, then complete its native fallback.
+vod_workflow=vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot
+check_workflows "$bin" "$vod_workflow"
+sed '/^[[:space:]]*renderVodDetail={/d' mixed/Lab.tsx >"$playback_dir/Lab.tsx"
+"$cli" build "$playback_dir/Lab.tsx" -o "$playback_dir/no-vod-Lab"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$playback_dir/no-vod-Lab/bundle.js" \
+    "$bin" --exact "$vod_workflow" >"$playback_dir/no-vod-Lab.log" 2>&1; then
+    echo "Missing VOD detail renderer escaped mounted Lab workflow" >&2
+    exit 1
+fi
+grep -Fq "\`id:tsx-vod-detail >> id:vod-pilot-detail-header\` showing never happened" "$playback_dir/no-vod-Lab.log"
+PATINA_LAB_SLOTS=1 PATINA_VOD_DETAIL_NATIVE=1 PATINA_MIXED_BUNDLE="$playback_dir/no-vod-Lab/bundle.js" \
+    "$bin" --exact "$vod_workflow"
+
+# Reintroduce main-only rendering to disprove the peer placement assertions.
+sed 's/renderVodDetail={renderVodDetail}/renderVodDetail={(frame) => frame.surface === 0 ? renderVodDetail(frame) : null}/' \
+    mixed/Lab.tsx >"$playback_dir/Lab.tsx"
+"$cli" build "$playback_dir/Lab.tsx" -o "$playback_dir/primary-vod-only"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$playback_dir/primary-vod-only/bundle.js" \
+    "$bin" --exact "$vod_workflow" >"$playback_dir/primary-vod-only.log" 2>&1; then
+    echo "Primary-only VOD detail renderer escaped peer verification" >&2
+    exit 1
+fi
+grep -Fq "\`id:auxiliary-player-1 >> id:tsx-vod-detail >> id:vod-pilot-detail-header >> text:Generated Aurora\` showing never happened" "$playback_dir/primary-vod-only.log"
+
+# Omitting Browse must keep the independently mounted Detail renderer usable.
+sed '/^[[:space:]]*renderVodBrowse={/d' mixed/Lab.tsx >"$playback_dir/Lab.tsx"
+"$cli" build "$playback_dir/Lab.tsx" -o "$playback_dir/no-vod-browse-Lab"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$playback_dir/no-vod-browse-Lab/bundle.js" \
+    "$bin" --exact "$vod_workflow" >"$playback_dir/no-vod-browse-Lab.log" 2>&1; then
+    echo "Missing VOD browse renderer escaped mounted Lab workflow" >&2
+    exit 1
+fi
+grep -Fq "\`id:auxiliary-player-1 >> id:tsx-vod-browse-heading\` showing never happened" "$playback_dir/no-vod-browse-Lab.log"
+PATINA_LAB_SLOTS=1 PATINA_VOD_BROWSE_NATIVE=1 PATINA_MIXED_BUNDLE="$playback_dir/no-vod-browse-Lab/bundle.js" \
+    "$bin" --exact "$vod_workflow"
+
+# Capture a genuine VOD command and replay after cover, close, and reuse.
+mkdir -p "$playback_dir/test-fixtures"
+cp mixed/test-fixtures/VodDetailProbe.tsx "$playback_dir/test-fixtures/"
+for source in Lab MobileScreens; do
+    sed -e '/^import { renderVodDetail }/a\
+import { vodDetailProbe } from "./test-fixtures/VodDetailProbe";
+' -e '/^[[:space:]]*mount(() => {/a\
+    const vodProbe = vodDetailProbe();
+' -e 's/renderVodDetail={renderVodDetail}/renderVodDetail={vodProbe}/' \
+        "mixed/$source.tsx" >"$playback_dir/$source.tsx"
+done
+for entry in Lab.tsx ios/Screens.tsx android/Screens.tsx; do
+    label=${entry%.tsx}
+    probe="$playback_dir/vod-probe-${label//\//-}"
+    "$cli" build "$playback_dir/$entry" -o "$probe"
+    PATINA_LAB_SLOTS=1 PATINA_VOD_REPLAY=1 PATINA_MIXED_BUNDLE="$probe/bundle.js" \
+        "$bin" --exact "$vod_workflow"
+done
+cp mixed/MobileScreens.tsx "$playback_dir/MobileScreens.tsx"
 
 workflow=play_bar_controls::mixed_mobile_playback_controls_keep_the_native_player_and_overlays
 # The Android-only exit toast and ordinary primary notification are independent.

@@ -1383,6 +1383,7 @@ screens/updates_view/model.rs	stores::updates::UpdatesStore
 screens/vod_view.rs	stores::vod::VodMessage
 screens/vod_view.rs	stores::vod::VodStatusFact
 screens/vod_view.rs	stores::vod::VodStore
+screens/vod_view/browse_copy.rs	stores::vod::VodStore
 screens/vod_view/browser.rs	stores::vod::VodStore
 screens/vod_view/empty.rs	stores::vod::VodStore
 screens/vod_view/model.rs	stores::vod::VodDetailsView
