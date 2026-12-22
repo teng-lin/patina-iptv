@@ -488,7 +488,7 @@ fn status_for(
         |check| match check.status {
             ReleaseStatus::Current => tr("Patina is up to date.").to_owned(),
             ReleaseStatus::Ahead => {
-                if check.installed_version.contains('-') && !check.release.is_prerelease() {
+                if check.installed_version.contains("-beta.") && !check.release.is_prerelease() {
                     tr("This beta build is ahead of the latest stable release.").to_owned()
                 } else {
                     tr("This build is newer than the latest public release.").to_owned()

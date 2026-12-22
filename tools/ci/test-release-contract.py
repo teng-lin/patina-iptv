@@ -37,6 +37,9 @@ class Contract(unittest.TestCase):
     def test_android_distribution_upgrade_numbers_are_stable_and_bounded(self):
         version = module('version')
         self.assertEqual(version.android_version_code('0.1.5'), 10_100_599)
+        self.assertEqual(version.android_version_code('0.3.0-alpha.1'), 10_300_000)
+        self.assertEqual(version.sparkle_version('0.3.0-alpha.1'), "0.3.0.0")
+        self.assertEqual(version.tizen_widget_version('0.3.0-alpha.1'), "0.3.0")
         self.assertEqual(version.android_version_code('0.3.0-beta.1'), 10_300_001)
         self.assertEqual(version.android_version_code('0.3.0-beta.2'), 10_300_002)
         self.assertEqual(version.android_version_code('0.3.0'), 10_300_099)
@@ -45,7 +48,7 @@ class Contract(unittest.TestCase):
         self.assertEqual(codes, sorted(set(codes)))
         for value in (
             '0.1.5-beta', '0.1.5-beta.0', '0.1.5-beta.01', '0.1.5-beta.99',
-            '0.1.5-alpha.1', '01.2.3', '1.100.0', '0.1.1000', '209.0.0-beta.1', '210.0.0',
+            '0.1.5-alpha.2', '0.1.5-alpha.01', '01.2.3', '1.100.0', '0.1.1000', '209.0.0-beta.1', '210.0.0',
         ):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 version.android_version_code(value)
@@ -78,7 +81,7 @@ class Contract(unittest.TestCase):
             return code
 
         for value in (
-            "0.0.0", "0.1.5", "0.1.14", "0.2.0", "0.3.0-beta.1", "0.3.0-beta.98",
+            "0.0.0", "0.1.5", "0.1.14", "0.2.0", "0.3.0-alpha.1", "0.3.0-beta.1", "0.3.0-beta.98",
             "0.3.0", "0.99.999", "1.0.0", "7.12.345", "208.99.999",
         ):
             with self.subTest(value=value):
@@ -107,9 +110,9 @@ class Contract(unittest.TestCase):
         match = re.search(r"-notmatch '([^']+)'", script)
         self.assertIsNotNone(match)
         pattern = re.compile(match.group(1))
-        for valid in ("0.2.2", "0.2.3-beta.1", "1.0.0-beta.98"):
+        for valid in ("0.2.2", "0.3.0-alpha.1", "0.2.3-beta.1", "1.0.0-beta.98"):
             self.assertIsNotNone(pattern.fullmatch(valid), valid)
-        for invalid in ("0.2.3-beta.0", "0.2.3-alpha.1", "01.2.3"):
+        for invalid in ("0.2.3-beta.0", "0.2.3-alpha.2", "01.2.3"):
             self.assertIsNone(pattern.fullmatch(invalid), invalid)
 
     def test_tizen_widget_version_is_numeric_and_orders_beta_below_stable(self):

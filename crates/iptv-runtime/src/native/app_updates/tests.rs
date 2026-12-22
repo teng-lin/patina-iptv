@@ -343,6 +343,36 @@ fn beta_versions_precede_stable_and_are_rejected_on_stable_channel() {
     );
     beta_manifest["packages"][0]["versionCode"] = json!(109_900_001);
 
+    let earlier_alpha = InstalledPackage {
+        version: "9.8.7-alpha.1",
+        android_code: Some(100_800_700),
+        ..installed()
+    };
+    assert!(matches!(
+        selection::select(&release(), earlier_alpha, Channel::Stable),
+        Some(UpdateResult::Available { .. })
+    ));
+    let alpha = || InstalledPackage {
+        version: "9.9.0-alpha.1",
+        android_code: Some(109_900_000),
+        ..installed()
+    };
+    for channel in [Channel::Stable, Channel::Beta] {
+        assert!(selection::version_for_channel("9.9.0-alpha.1", channel).is_none());
+        assert_eq!(
+            selection::select(&release(), alpha(), channel),
+            Some(UpdateResult::Current)
+        );
+    }
+    assert!(matches!(
+        selection::select(&beta_manifest, alpha(), Channel::Beta),
+        Some(UpdateResult::Available { .. })
+    ));
+    assert_eq!(
+        selection::select(&beta_manifest, alpha(), Channel::Stable),
+        None
+    );
+
     // Stable channel refuses a beta manifest outright.
     assert_eq!(
         selection::select(&beta_manifest, installed(), Channel::Stable),

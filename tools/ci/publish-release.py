@@ -193,9 +193,9 @@ def stable_version(tag):
     return tuple(map(int, match.groups())) if match else None
 
 
-def is_beta_tag(tag):
+def is_prerelease_tag(tag):
     return re.fullmatch(
-        r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.([1-9][0-9]*)",
+        r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-(?:alpha\.1|beta\.[1-9][0-9]*)",
         tag or "",
     ) is not None
 
@@ -240,8 +240,8 @@ def publish(directory, tag, notes=None, rehearsal=False):
     for name in sorted(set(present) - {path.name for path in files}):
         must("release", "delete-asset", tag, name, "--yes")
     if not rehearsal:
-        if is_beta_tag(tag):
-            # Beta releases are always published as GitHub Pre-releases so
+        if is_prerelease_tag(tag):
+            # Alpha and beta releases are always published as GitHub Pre-releases so
             # stable clients reading releases/latest/download/update.json never see them.
             must("release", "edit", tag, "--draft=false", "--prerelease=true", "--latest=false")
         else:

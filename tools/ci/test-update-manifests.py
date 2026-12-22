@@ -74,6 +74,7 @@ class UpdateManifestTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("update_manifest", HERE / "update_manifest.py")
         manifest = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(manifest)
+        self.assertEqual(manifest.android_version_code("0.3.0-alpha.1"), checker.version_code("0.3.0-alpha.1"))
         self.assertEqual(manifest.android_version_code("1.2.3"), checker.version_code("1.2.3"))
         self.assertEqual(manifest.android_version_code("1.2.3-beta.1"), checker.version_code("1.2.3-beta.1"))
 

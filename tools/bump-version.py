@@ -8,16 +8,17 @@ import tomllib
 
 
 VERSION_RE = re.compile(
-    r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-beta\.([1-9][0-9]*))?"
+    r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-alpha\.1|-beta\.([1-9][0-9]*))?"
 )
 
 
 def parse_version(value):
     match = VERSION_RE.fullmatch(value)
     if not match:
-        raise ValueError("Version must be MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta.N (no leading zeros)")
+        raise ValueError("Version must be MAJOR.MINOR.PATCH[-alpha.1|-beta.N] (no leading zeros)")
     major, minor, patch = int(match[1]), int(match[2]), int(match[3])
-    beta = int(match[4]) if match[4] is not None else None
+    # Alpha 1 uses the single free stage before beta 1. Never reuse a published code.
+    beta = 0 if value.endswith("-alpha.1") else int(match[4]) if match[4] is not None else None
     # Sort key: stable (1, 0) sorts above any beta (0, N) for the same core version.
     return (major, minor, patch, 1 if beta is None else 0, 0 if beta is None else beta)
 
@@ -70,7 +71,7 @@ def bump(root, requested, dry_run=False):
         ))
     # Each standalone workspace names a subset of Patina crates. Keep its
     # own package version independent while updating those local crates.
-    for relative in ("fuzz/Cargo.lock", "experiments/meow-rs/Cargo.lock"):
+    for relative in ("fuzz/Cargo.lock", "experiments/meow-rs/Cargo.lock", "mixed/android/Cargo.lock"):
         if (root / relative).is_file():
             locks.append((relative, names, set()))
     tizen_manifest = root / "hosts/tizen-nsh/Cargo.toml"
@@ -114,11 +115,13 @@ def bump(root, requested, dry_run=False):
     config["version"] = version
     changes[manifest] = updated
     changes[config_path] = json.dumps(config, indent=2) + "\n"
-    android_screens_config_path = root / "mixed/android/screens/nsh.json"
-    if android_screens_config_path.is_file():
+    for relative in ("mixed/android/nsh.json", "mixed/android/screens/nsh.json"):
+        android_screens_config_path = root / relative
+        if not android_screens_config_path.is_file():
+            continue
         screens_config = json.loads(android_screens_config_path.read_text())
         if screens_config.get("version") != current:
-            raise ValueError("mixed/android/screens/nsh.json version is out of sync")
+            raise ValueError(f"{relative} version is out of sync")
         screens_config["version"] = version
         changes[android_screens_config_path] = json.dumps(screens_config, indent=2) + "\n"
     if not dry_run:
@@ -129,7 +132,7 @@ def bump(root, requested, dry_run=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("version", help="patch, minor, major, beta, or an explicit MAJOR.MINOR.PATCH[-beta.N]")
+    parser.add_argument("version", help="patch, minor, major, beta, or an explicit MAJOR.MINOR.PATCH[-alpha.1|-beta.N]")
     parser.add_argument("--dry-run", action="store_true", help="validate and preview without writing")
     args = parser.parse_args()
     try:

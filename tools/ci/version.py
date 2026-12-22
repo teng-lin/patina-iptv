@@ -6,16 +6,17 @@ from pathlib import Path
 import tomllib
 
 VERSION_RE = re.compile(
-    r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-beta\.([1-9][0-9]*))?"
+    r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-alpha\.1|-beta\.([1-9][0-9]*))?"
 )
 
 
 def parse_version(version):
     match = VERSION_RE.fullmatch(version or "")
     if not match:
-        raise ValueError("Android distribution requires MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta.N")
+        raise ValueError("Android distribution requires MAJOR.MINOR.PATCH[-alpha.1|-beta.N]")
     major, minor, patch = int(match[1]), int(match[2]), int(match[3])
-    beta = int(match[4]) if match[4] is not None else None
+    # Alpha 1 uses the single free stage before beta 1. Never reuse a published code.
+    beta = 0 if version.endswith("-alpha.1") else int(match[4]) if match[4] is not None else None
     return major, minor, patch, beta
 
 

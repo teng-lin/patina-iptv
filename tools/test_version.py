@@ -111,6 +111,12 @@ class VersionTests(unittest.TestCase):
         self.assertEqual(probe.read_text(), (self.root / "Cargo.lock").read_text()
                          + '\n[[package]]\nname = "synthetic-probe"\nversion = "0.1.0"\n')
 
+    def test_alpha_uses_one_stage_and_advances_to_beta_one(self):
+        self.assertEqual(bump_version.bump(self.root, "1.3.0-alpha.1"), ("1.2.3", "1.3.0-alpha.1"))
+        with self.assertRaises(ValueError):
+            bump_version.bump(self.root, "1.3.0-alpha.2")
+        self.assertEqual(bump_version.bump(self.root, "beta"), ("1.3.0-alpha.1", "1.3.0-beta.1"))
+
     def test_beta_bump_and_graduation_to_stable(self):
         self.assertEqual(bump_version.bump(self.root, "beta"), ("1.2.3", "1.3.0-beta.1"))
         self.assertEqual(bump_version.bump(self.root, "beta"), ("1.3.0-beta.1", "1.3.0-beta.2"))
