@@ -15,7 +15,7 @@ import tempfile
 import tomllib
 
 from preflight import (
-    NSH, ROOT, SHIPPED_FEATURES, app_feature_problems, fixture_problems, pinned_revision, require_screens,
+    NSH, ROOT, SHIPPED_FEATURES, app_feature_problems, fixture_problems, pinned_revision,
 )
 
 sys.path.insert(0, str(ROOT))
@@ -72,8 +72,7 @@ def check_entry_source(source_path, *, wrapper_path):
         raise ValueError(f"{label} {problem}")
 
 
-def bundle_ui(cli, staging, config, *, screens=True):
-    require_screens(screens)
+def bundle_ui(cli, staging, config):
     source = staging / "source/ios"
     source.mkdir(parents=True)
     for name in MOBILE_SCREENS_TSX:
@@ -90,8 +89,7 @@ def bundle_ui(cli, staging, config, *, screens=True):
     return bundle
 
 
-def check_bundle(bundle, *, screens=True):
-    require_screens(screens)
+def check_bundle(bundle):
     js = (bundle / "bundle.js").read_text()
     required = (
         "patina/desktop", "SettingsBridge", "primarySettingsOnly", "renderSettings", "tsx-settings",
@@ -106,8 +104,7 @@ def check_bundle(bundle, *, screens=True):
         raise ValueError("Missing iOS TSX bytecode")
 
 
-def check_fixture_isolation(packages, *, screens=True):
-    require_screens(screens)
+def check_fixture_isolation(packages):
     problems = app_feature_problems(packages.get("iptv-app", set()))
     if problems:
         raise ValueError(", ".join(problems))

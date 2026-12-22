@@ -137,7 +137,7 @@ class ArtifactIdentity(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing SearchPilot"):
                 build_ios.check_bundle(bundle)
             js.write_text(screens)
-            build_ios.check_bundle(bundle, screens=True)
+            build_ios.check_bundle(bundle)
             for original, changed, expected in (
                 ("renderRecordings:recordingsChrome", "renderRecordings:undefined", "renderRecordings"),
                 ('"recording-delete-confirmation"', '"recording-delete-confirmation-placeholder"',
@@ -396,12 +396,19 @@ class BundleCli(unittest.TestCase):
                 self.assertEqual(build.call_args.args[2], {"id": "org.example.synthetic"})
                 self.assertEqual(build.call_args.kwargs, {})
 
-    def test_legacy_mode_is_rejected_before_staging(self):
+    def test_obsolete_screens_keyword_is_rejected_before_staging(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
             stage = root / "stage"
-            with self.assertRaisesRegex(ValueError, "requires MobileScreens"):
-                build_ios.bundle_ui("unused", stage, {}, screens=False)
+            for value in (False, True):
+                with self.subTest(fn="bundle_ui", screens=value), self.assertRaises(TypeError):
+                    build_ios.bundle_ui("unused", stage, {}, screens=value)
+                with self.subTest(fn="check_bundle", screens=value), self.assertRaises(TypeError):
+                    build_ios.check_bundle(stage, screens=value)
+                with self.subTest(fn="check_fixture_isolation", screens=value), self.assertRaises(TypeError):
+                    build_ios.check_fixture_isolation({}, screens=value)
+                with self.subTest(fn="app_feature_problems", screens=value), self.assertRaises(TypeError):
+                    build_ios.app_feature_problems(set(), screens=value)
             self.assertFalse(stage.exists())
 
 

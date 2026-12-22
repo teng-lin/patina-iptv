@@ -360,6 +360,26 @@ class IosReleaseHostTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "fixture"):
             HOST.checked_release_runner(bad_fixture, manifest)
 
+    def test_check_preflight_device_enforces_screens_and_rejects_fixtures(self):
+        good = {
+            "iptv-app": {"mixed-screens"},
+            "nsh-platform-ios": {"js"},
+            "nsh-engine": {"js-core"},
+        }
+        with mock.patch.object(HOST, "resolved_features", return_value=good) as resolved:
+            HOST.check_preflight_device()
+            resolved.assert_called_once_with(HOST.TARGET, HOST.IOS_FEATURES)
+
+        for label, bad, pattern in (
+            ("missing mixed-screens", {**good, "iptv-app": set()}, "missing iptv-app/mixed-screens"),
+            ("mixed-pilot", {**good, "iptv-app": {"mixed-screens", "mixed-pilot"}}, "mixed-pilot"),
+            ("missing ios js", {**good, "nsh-platform-ios": set()}, "missing nsh-platform-ios/js"),
+            ("fixture", {**good, "iptv-app": {"mixed-screens", "test-support"}}, "unexpected fixture"),
+        ):
+            with self.subTest(case=label), mock.patch.object(HOST, "resolved_features", return_value=bad):
+                with self.assertRaisesRegex(ValueError, pattern):
+                    HOST.check_preflight_device()
+
     def test_notices_audit_and_require_quickjs_inventory_entries(self):
         notices = self.root / "notices"
         notices.mkdir()

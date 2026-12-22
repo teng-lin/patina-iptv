@@ -69,14 +69,7 @@ def resolved_features(target, selection):
     return SHIPPED_FEATURES["enabled"](graph)
 
 
-def require_screens(screens):
-    # The device release tool still passes the former mode keyword.
-    if screens is not True:
-        raise ValueError("iOS TSX tooling requires MobileScreens")
-
-
-def app_feature_problems(features, *, screens=True):
-    require_screens(screens)
+def app_feature_problems(features):
     problems = []
     if "mixed-screens" not in features:
         problems.append("missing iptv-app/mixed-screens")
