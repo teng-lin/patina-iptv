@@ -107,6 +107,7 @@ library_ui/epg_sources_view/model.rs	stores::epg_sources::EpgSourcesStore
 library_ui/guide_assign_view.rs	stores::guide_assign::GuideAssignStore
 library_ui/guide_assign_view.rs	stores::guide_assign::NowFact
 library_ui/guide_assign_view.rs	stores::guide_assign::RowFact
+library_ui/guide_assign_view/mixed.rs	stores::guide_assign::GuideAssignStore
 library_ui/guide_inspect_view.rs	stores::guide_inspect::GuideInspectStore
 library_ui/guide_inspect_view/model.rs	stores::guide_inspect::GuideInspectStore
 library_ui/guide_repair_view.rs	stores::guide_repair::GuideRepairStore
@@ -288,6 +289,8 @@ playback/multiview/pointer.rs	root::play_bar::shown
 playback/multiview/pointer.rs	root::play_bar::used
 playback/multiview_picker.rs	stores::multiview::MultiviewStore
 playback/multiview_picker.rs	stores::multiview::PickerCommand
+playback/multiview_picker/mixed.rs	stores::multiview::MultiviewStore
+playback/multiview_picker/mixed.rs	stores::multiview::PickerCommand
 playback/multiview_view.rs	stores::multiview::MultiviewStore
 playback/multiview_view.rs	stores::multiview::State
 playback/multiview_view.rs	stores::multiview::SurfaceStatusFact

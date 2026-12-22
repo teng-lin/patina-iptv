@@ -66,6 +66,8 @@ desktop=(
     desktop_workflows::secondary_window_opens_settings_and_syncs_preferences_independently
 )
 lab=(
+    cov_sources_assign::choosing_a_channels_guide_data
+    multiview_menu::changing_picker_group_or_query_reveals_selection_after_touch_scrolling
     desktop_workflows::recordings_keyboard_action_cursor_highlights_target_and_isolates_windows
     desktop_workflows::search_chrome_is_independent_across_desktop_windows_and_surface_reuse
     search_history::search_tabs_switch_between_native_channel_and_program_rows

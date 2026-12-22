@@ -764,12 +764,15 @@ struct PickerCoord(Owner);
 impl PickerCoord {
     fn catalog(self) -> Rc<dyn Schedule> {
         store(self.0)
-            .and_then(|s| s.picker_catalog())
+            .and_then(|s| s.picker_screen().map(|picker| picker.catalog))
             .unwrap_or_else(crate::schedule)
     }
 
     fn state<T>(self, f: impl FnOnce(&ChannelPicker) -> T) -> Option<T> {
-        store(self.0).and_then(|s| s.picker_state()).as_ref().map(f)
+        store(self.0)
+            .and_then(|s| s.picker_screen().map(|picker| picker.state))
+            .as_ref()
+            .map(f)
     }
 
     fn refresh_args(self) -> (Vec<usize>, Vec<usize>, VisibleEntries) {

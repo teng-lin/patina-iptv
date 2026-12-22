@@ -10,6 +10,8 @@ mod guide_repair;
 #[cfg(feature = "mixed-screens")]
 mod guide_sources;
 #[cfg(feature = "mixed-screens")]
+mod pickers;
+#[cfg(feature = "mixed-screens")]
 mod playlists;
 #[cfg(feature = "mixed-screens")]
 mod recordings;
@@ -73,6 +75,38 @@ pub struct MixedRootProps {
     pub peer_recordings_2: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub peer_recordings_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_peer_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_peer_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_peer_2_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_peer_2_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_peer_3_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_peer_3_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_peer_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_peer_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_peer_2_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_peer_2_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_peer_3_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_peer_3_actions: Prop<Option<Slot>>,
     pub settings: Prop<Option<Slot>>,
     pub peer_settings: Prop<Option<Slot>>,
     pub peer_settings_2: Prop<Option<Slot>>,
@@ -228,6 +262,7 @@ pub fn registry() -> Registry {
         .module::<guide_inspect::GuideInspectPilot>()
         .module::<guide_repair::GuideRepairPilot>()
         .module::<guide_sources::GuideSourcesPilot>()
+        .module::<pickers::PickerChrome>()
         .module::<playlists::PlaylistsPilot>()
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
@@ -376,6 +411,47 @@ pub(crate) fn wizard_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     primary_slot(surface, |p| p.wizard)
 }
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) use pickers::{bind_channel as bind_channel_picker, bind_guide as bind_guide_assign};
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn picker_slots(
+    surface: usize,
+    guide: bool,
+) -> Option<crate::kit::picker_chrome::Slots> {
+    let props = global::<Option<MixedRootProps>>().get_untracked()?;
+    let (title, actions) = match (guide, surface) {
+        (true, 0) => (props.guide_assign_title, props.guide_assign_actions),
+        (true, 1) => (
+            props.guide_assign_peer_title,
+            props.guide_assign_peer_actions,
+        ),
+        (true, 2) => (
+            props.guide_assign_peer_2_title,
+            props.guide_assign_peer_2_actions,
+        ),
+        (true, 3) => (
+            props.guide_assign_peer_3_title,
+            props.guide_assign_peer_3_actions,
+        ),
+        (false, 0) => (props.channel_picker_title, props.channel_picker_actions),
+        (false, 1) => (
+            props.channel_picker_peer_title,
+            props.channel_picker_peer_actions,
+        ),
+        (false, 2) => (
+            props.channel_picker_peer_2_title,
+            props.channel_picker_peer_2_actions,
+        ),
+        (false, 3) => (
+            props.channel_picker_peer_3_title,
+            props.channel_picker_peer_3_actions,
+        ),
+        _ => return None,
+    };
+    Some(crate::kit::picker_chrome::Slots { title, actions })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -418,6 +494,7 @@ mod tests {
                     "GuideInspectPilot",
                     "GuideRepairPilot",
                     "GuideSourcesPilot",
+                    "PickerChrome",
                     "PlaylistsPilot",
                     "RecordingsPilot",
                     "SearchPilot",
