@@ -414,6 +414,7 @@ struct PlaybackRegistry {
 
 struct ActivePlayback {
     job: JobId,
+    target: iptv_core::parental::Target,
     ticket: u64,
     relay: iptv_net::recording_file::RecordingFile,
 }
@@ -435,13 +436,21 @@ impl PlaybackRegistry {
         surface: usize,
         ticket: u64,
         job: JobId,
+        target: iptv_core::parental::Target,
         relay: iptv_net::recording_file::RecordingFile,
     ) -> bool {
         if !self.is_current(surface, ticket) {
             return false;
         }
-        self.active
-            .insert(surface, ActivePlayback { job, ticket, relay });
+        self.active.insert(
+            surface,
+            ActivePlayback {
+                job,
+                target,
+                ticket,
+                relay,
+            },
+        );
         true
     }
 
@@ -1518,7 +1527,13 @@ impl Runtime {
             .playback
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .activate(surface, prepared.ticket, prepared.id, prepared.relay);
+            .activate(
+                surface,
+                prepared.ticket,
+                prepared.id,
+                prepared.target,
+                prepared.relay,
+            );
         if !accepted {
             return Err(Error::unavailable("Recording unavailable"));
         }
@@ -1602,6 +1617,19 @@ impl Runtime {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .close_source(surface, &source.url)
     }
+    pub(crate) fn recording_uses_grant(&self, target: &iptv_core::parental::Target) -> bool {
+        !self.recordings.is_detached()
+            && self
+                .recordings
+                .shared()
+                .playback
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .active
+                .values()
+                .any(|playback| &playback.target == target)
+    }
+
     pub async fn recording_file(&self, id: JobId) -> Result<PathBuf, Error> {
         self.recording_file_with_target(id)
             .await

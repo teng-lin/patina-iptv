@@ -3741,6 +3741,61 @@ fn secondary_window_recording_delete_preserves_new_playback() {
             (JobId(890), "Generated recording 01"),
             (JobId(891), "Generated recording 02"),
         ],
+        crate::recordings_transport::DeleteReplacement::Keep,
+    );
+}
+
+#[test]
+fn secondary_window_delete_retires_grant_after_replacement_is_canceled() {
+    let Some(home) = isolated!() else { return };
+    use iptv_core::recording::{JobId, Status};
+
+    let database = home.data_dir().join("iptv.sqlite");
+    let media = iptv_runtime::recordings::media_directory(&home.data_dir());
+    let id = JobId(890);
+    let mut fixture = start_with_store(
+        home,
+        |settings| {
+            settings
+                .set("parental.live_enabled", Setting::Bool(true))
+                .unwrap();
+        },
+        3,
+        1,
+        Os::Linux,
+        |store| {
+            let job = store.recording_job(id).unwrap().unwrap();
+            store
+                .set_parental_credential(&crate::parental::pin_2468())
+                .unwrap();
+            store
+                .set_parental_blocked(&iptv_core::parental::Target::recording(&job.request), true)
+                .unwrap();
+            assert!(
+                store
+                    .transition_recording(id, Status::Scheduled, Status::Completed, 18800, "")
+                    .unwrap()
+            );
+            std::fs::create_dir_all(&media).unwrap();
+            std::fs::write(media.join("890.ts"), vec![0x47; 18800]).unwrap();
+        },
+    );
+    crate::recordings_transport::seed_other_recording(&database, id);
+    let app = &mut fixture.app;
+    step(app.press_key("mod+n"));
+    let window = "id:auxiliary-player-1";
+    step(app.wait_for(&format!("{window} >> id:guide-ui")));
+    open_window_rail_item(app, window, "Recordings");
+    crate::recordings_transport::play_during_recording_delete(
+        app,
+        &database,
+        1,
+        Os::Linux,
+        [
+            (id, "Generated recording 01"),
+            (JobId(98), "Generated other program"),
+        ],
+        crate::recordings_transport::DeleteReplacement::CancelBefore,
     );
 }
 

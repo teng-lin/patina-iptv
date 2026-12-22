@@ -16,6 +16,7 @@ use crate::stores::vod::{VodDetailsView, VodStore};
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct DetailActionTarget {
     generation: u64,
+    authorization_intent: u64,
     item: Key,
     incarnation: String,
     intent: DetailIntent,
@@ -74,6 +75,7 @@ impl DetailActionTarget {
         };
         Some(Self {
             generation: target.generation,
+            authorization_intent: store.authorization_intent(),
             item: target.item.clone(),
             incarnation: target.incarnation.clone(),
             intent,

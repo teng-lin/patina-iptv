@@ -21,6 +21,7 @@ pub(crate) struct FakeVodState {
     pub(crate) catalog_cancels: usize,
     pub(crate) closed_parental: usize,
     pub(crate) fail_catalog: bool,
+    pub(crate) catalog_page_size: Option<usize>,
     pub(crate) fail_next_catalog: bool,
     pub(crate) fail_trailer_open: bool,
     pub(crate) block_parental: bool,
@@ -106,7 +107,7 @@ impl VodPort for FakeVodPort {
         let (offset, limit, filters) = match query {
             ListQuery::Catalog { offset, .. } => (
                 offset,
-                usize::MAX,
+                state.catalog_page_size.unwrap_or(usize::MAX),
                 Some((state.sources.clone(), state.categories.clone())),
             ),
             ListQuery::Discovery(query) => (query.offset, query.bounded_limit() as usize, None),
@@ -122,7 +123,7 @@ impl VodPort for FakeVodPort {
                 (start, loaded.max(DISCOVERY_PAGE) as usize, None)
             }
         };
-        let skip = if filters.is_some() {
+        let skip = if filters.is_some() && state.catalog_page_size.is_none() {
             0
         } else {
             offset as usize
