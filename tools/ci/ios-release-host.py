@@ -46,6 +46,7 @@ RUNNER_SOURCE = ROOT / "mixed/ios/release-runner"
 SHIPPING_MANIFEST = ROOT / "crates/iptv-app/nsh.json"
 MARKER_REL = Path("nsh/patina-renderer.json")
 RELEASE_MARKER = b"patina-ios-release-host-v1"
+EMBEDDED_BYTECODE_MAGIC = b"PATINA-IOS-NSHC\0"
 SCREENS_MARKER = SCREENS_PROFILE.encode()
 SETTINGS_MARKER = SETTINGS_PROFILE.encode()
 IOS_FEATURES = "mixed-screens,nsh-platform-ios/js"
@@ -57,7 +58,16 @@ REQUIRED_IOS_BYTECODE_ATOMS = (
     *(prop.encode() for prop, _ in SHARED_SCREENS_RENDERERS),
     *(marker.encode() for _, marker in SHARED_SCREENS_RENDERERS),
 )
-FORBIDDEN_IOS_DESKTOP_ATOMS = (
+FORBIDDEN_IOS_BINARY_MARKERS = (
+    SCREENS_MARKER,
+    SETTINGS_MARKER,
+    b"tsx-pip-controls",
+    b"tsx-sports-preview",
+    b"tsx-sports-rail",
+    b"tsx-peer-sports",
+    b"tsx-root",
+)
+FORBIDDEN_IOS_BYTECODE_ATOMS = (
     b"renderPipControls",
     b"supportsPipSoundBadge",
     b"tsx-pip-controls",
@@ -65,6 +75,7 @@ FORBIDDEN_IOS_DESKTOP_ATOMS = (
 )
 FORBIDDEN_RUST_MARKERS = (
     RELEASE_MARKER,
+    EMBEDDED_BYTECODE_MAGIC,
     SCREENS_MARKER,
     SETTINGS_MARKER,
     b"primarySettingsOnly",
@@ -207,7 +218,30 @@ def verify_macho_device(binary, *, tool_runner=_run_tool):
             )
 
 
-def verify_image(binary, mode, bytecode=None, *, check_macho=True, tool_runner=_run_tool):
+def extract_embedded_bytecode(image):
+    pos = image.find(EMBEDDED_BYTECODE_MAGIC)
+    if pos == -1:
+        raise ValueError("iOS candidate lacks framed embedded UI bytecode header")
+    if image.find(EMBEDDED_BYTECODE_MAGIC, pos + len(EMBEDDED_BYTECODE_MAGIC)) != -1:
+        raise ValueError("iOS candidate contains ambiguous embedded UI bytecode headers")
+    header_end = pos + len(EMBEDDED_BYTECODE_MAGIC) + 8
+    if header_end > len(image):
+        raise ValueError("Truncated embedded UI bytecode header")
+    length = int.from_bytes(image[pos + len(EMBEDDED_BYTECODE_MAGIC) : header_end], "little")
+    if length == 0 or header_end + length > len(image):
+        raise ValueError("Invalid embedded UI bytecode length in iOS candidate")
+    return bytes(image[header_end : header_end + length])
+
+
+def verify_image(
+    binary,
+    mode,
+    bytecode=None,
+    *,
+    expected_bundle_sha=None,
+    check_macho=True,
+    tool_runner=_run_tool,
+):
     with binary.open("rb") as source:
         magic = source.read(4)
         if magic not in MACHO_MAGICS:
@@ -222,19 +256,30 @@ def verify_image(binary, mode, bytecode=None, *, check_macho=True, tool_runner=_
             else:
                 if image.find(RELEASE_MARKER) == -1:
                     raise ValueError("iOS candidate lacks packaged release host marker")
-                if image.find(SETTINGS_MARKER) != -1 or image.find(SCREENS_MARKER) != -1:
-                    raise ValueError("iOS candidate contains desktop profile marker")
-                for forbidden in FORBIDDEN_IOS_DESKTOP_ATOMS:
+                for forbidden in FORBIDDEN_IOS_BINARY_MARKERS:
                     if image.find(forbidden) != -1:
                         raise ValueError(
                             f"iOS candidate contains desktop-only marker {forbidden!r}"
                         )
+                embedded = extract_embedded_bytecode(image)
+                for forbidden in FORBIDDEN_IOS_BYTECODE_ATOMS:
+                    if forbidden in embedded:
+                        raise ValueError(
+                            f"iOS candidate bytecode contains desktop-only atom {forbidden!r}"
+                        )
                 for atom in REQUIRED_IOS_BYTECODE_ATOMS:
-                    if image.find(atom) == -1:
+                    if atom not in embedded:
                         raise ValueError(
                             f"iOS candidate lacks required MobileScreens bytecode atom {atom!r}"
                         )
-                if bytecode is not None and (not bytecode or image.find(bytecode) == -1):
+                if (
+                    expected_bundle_sha is not None
+                    and hashlib.sha256(embedded).hexdigest() != expected_bundle_sha
+                ):
+                    raise ValueError(
+                        "iOS candidate embedded bytecode SHA-256 does not match renderer marker"
+                    )
+                if bytecode is not None and (not bytecode or embedded != bytecode):
                     raise ValueError(
                         "iOS candidate executable lacks the exact embedded MobileScreens bytecode"
                     )
@@ -354,6 +399,7 @@ def install_candidate(app_dir, evidence, *, check_macho=True, tool_runner=_run_t
         candidate,
         "mixed-screens",
         bytecode,
+        expected_bundle_sha=manifest["bundle_sha256"],
         check_macho=check_macho,
         tool_runner=tool_runner,
     )
@@ -401,6 +447,46 @@ def verify_mpvkit_receipt(mpvkit):
         raise ValueError("Fetch the guarded MPVKit first with tools/fetch-mpvkit.sh")
 
 
+def stage_runner_manifest(runner_dir):
+    manifest = runner_dir / "Cargo.toml"
+    text = manifest.read_text(encoding="utf-8")
+    iptv_app_rel = "../../../crates/iptv-app"
+    nsh_rel = "../../../../nsh-patina/"
+    if iptv_app_rel not in text or nsh_rel not in text:
+        raise ValueError("Unexpected path layout in mixed/ios/release-runner/Cargo.toml")
+    # Match Cargo's lexical path resolution relative to ROOT so symlinked sibling
+    # checkouts do not create duplicate package identities in Cargo.lock.
+    rewritten = text.replace(iptv_app_rel, str(ROOT / "crates/iptv-app")).replace(
+        nsh_rel, f"{ROOT.parent / 'nsh-patina'}/"
+    )
+    manifest.write_text(rewritten, encoding="utf-8")
+    return manifest
+
+
+def verify_runner_lock(runner_lock, root_lock=ROOT / "Cargo.lock"):
+    root_packages = {
+        (pkg["name"], pkg["version"]): (pkg.get("source"), pkg.get("checksum"))
+        for pkg in tomllib.loads(root_lock.read_text(encoding="utf-8"))["package"]
+    }
+    runner_packages = tomllib.loads(runner_lock.read_text(encoding="utf-8"))["package"]
+    saw_runner = False
+    for pkg in runner_packages:
+        key = (pkg["name"], pkg["version"])
+        identity = (pkg.get("source"), pkg.get("checksum"))
+        if key == (RUNNER, "0.1.0") and identity == (None, None):
+            saw_runner = True
+            continue
+        expected = root_packages.get(key)
+        if expected is None:
+            raise ValueError(f"iOS runner lock introduced unpinned package {key[0]} {key[1]}")
+        if identity != expected:
+            raise ValueError(
+                f"iOS runner lock drifted from root Cargo.lock for {key[0]} {key[1]}"
+            )
+    if not saw_runner:
+        raise ValueError(f"iOS runner lock is missing {RUNNER} 0.1.0")
+
+
 def build_candidate(app_dir, evidence, nsh, mpvkit):
     validate_candidate_host(nsh)
     exe_name, min_os, config = package_info(app_dir, screens=True)
@@ -433,7 +519,7 @@ def build_candidate(app_dir, evidence, nsh, mpvkit):
         runner_dir = evidence / "runner"
         shutil.copytree(RUNNER_SOURCE, runner_dir)
         shutil.copy2(ROOT / "Cargo.lock", runner_dir / "Cargo.lock")
-        manifest = runner_dir / "Cargo.toml"
+        manifest = stage_runner_manifest(runner_dir)
 
         cargo_target = Path(
             os.environ.get("CARGO_TARGET_DIR", ROOT / "target/ios-release-host-cargo")
@@ -445,6 +531,7 @@ def build_candidate(app_dir, evidence, nsh, mpvkit):
             IPTV_RS_MPVKIT=str(mpvkit),
             IPHONEOS_DEPLOYMENT_TARGET=min_os,
             PATINA_IOS_COMPILED_UI=str(bundle_nshc),
+            PATINA_IOS_SHIPPING_MANIFEST=str(SHIPPING_MANIFEST),
         )
         env.pop("PATINA_AIRPLAY_PROBE", None)
 
@@ -453,6 +540,7 @@ def build_candidate(app_dir, evidence, nsh, mpvkit):
             [cargo, "tree", *base_args, "-e", "normal,features", "--prefix", "none", "-f", "{p}|{f}", "--color", "never"],
             cwd=ROOT, env=env, capture_output=True, text=True, check=True, timeout=120,
         )
+        verify_runner_lock(runner_dir / "Cargo.lock")
         check_fixture_isolation(SHIPPED_FEATURES["enabled"](graph.stdout), screens=True)
 
         log_path = staging / "build.jsonl"
@@ -557,12 +645,14 @@ def verify(app_dir, mode=None, evidence=None, *, check_macho=True, tool_runner=_
         raise ValueError("iOS renderer marker binary does not match Info.plist")
     binary = executable_path(app_dir, exe_name)
     bytecode = None
+    expected_bundle_sha = None
     if declared == "mixed-screens":
-        if not isinstance(marker.get("bundle_sha256"), str) or not marker["bundle_sha256"]:
+        expected_bundle_sha = marker.get("bundle_sha256")
+        if not isinstance(expected_bundle_sha, str) or not expected_bundle_sha:
             raise ValueError("iOS mixed-screens marker is missing bundle_sha256")
         if evidence is not None:
             manifest, bytecode_path, _ = verify_evidence_manifest(evidence, exe_name)
-            if marker.get("bundle_sha256") != manifest["bundle_sha256"]:
+            if expected_bundle_sha != manifest["bundle_sha256"]:
                 raise ValueError("iOS package marker differs from embedded build evidence")
             if sha256_file(binary) != manifest["binary_sha256"]:
                 raise ValueError("iOS package executable differs from embedded build evidence")
@@ -570,7 +660,14 @@ def verify(app_dir, mode=None, evidence=None, *, check_macho=True, tool_runner=_
     else:
         if "bundle_sha256" in marker or "js_sha256" in marker:
             raise ValueError("Native iOS rollback declares an embedded bundle")
-    verify_image(binary, declared, bytecode, check_macho=check_macho, tool_runner=tool_runner)
+    verify_image(
+        binary,
+        declared,
+        bytecode,
+        expected_bundle_sha=expected_bundle_sha,
+        check_macho=check_macho,
+        tool_runner=tool_runner,
+    )
     return declared
 
 
