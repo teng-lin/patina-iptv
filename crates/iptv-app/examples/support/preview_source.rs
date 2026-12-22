@@ -20,35 +20,8 @@ use nsh_platform_windows as platform;
 pub const ENV_VAR: &str = "PATINA_PREVIEW_UI_BUNDLE";
 
 #[cfg(any(test, feature = "mixed-ui"))]
-const SETTINGS_PROFILE: &str = "tsx-root-mixed-ui-v1";
-#[cfg(any(test, feature = "mixed-ui"))]
-const SCREENS_PROFILE: &str = "tsx-root-mixed-screens-v1";
-
-#[cfg(any(test, feature = "mixed-ui"))]
-fn has_quoted_literal(payload: &str, id: &str) -> bool {
-    ['"', '\'', '`']
-        .into_iter()
-        .any(|quote| payload.contains(&format!("{quote}{id}{quote}")))
-}
-
-#[cfg(any(test, feature = "mixed-ui"))]
-fn validate_bundle_payload(path: &Path, payload: &str, screens: bool) -> Result<(), String> {
-    if payload.trim().is_empty() {
-        return Err(format!("{ENV_VAR} {} is empty", path.display()));
-    }
-    let (expected, unexpected) = if screens {
-        (SCREENS_PROFILE, SETTINGS_PROFILE)
-    } else {
-        (SETTINGS_PROFILE, SCREENS_PROFILE)
-    };
-    if !has_quoted_literal(payload, expected) || has_quoted_literal(payload, unexpected) {
-        return Err(format!(
-            "{ENV_VAR} {} must contain profile {expected:?} and exclude {unexpected:?}; rebuild the matching TSX entry",
-            path.display()
-        ));
-    }
-    Ok(())
-}
+#[path = "../../desktop_bundle.rs"]
+mod desktop_bundle;
 
 #[cfg(any(test, feature = "mixed-ui"))]
 fn load_bundle_source(path: &Path, screens: bool) -> Result<String, String> {
@@ -58,10 +31,8 @@ fn load_bundle_source(path: &Path, screens: bool) -> Result<String, String> {
             path.display()
         ));
     }
-    let payload = std::fs::read_to_string(path)
-        .map_err(|error| format!("cannot read {ENV_VAR} {}: {error}", path.display()))?;
-    validate_bundle_payload(path, &payload, screens)?;
-    Ok(payload)
+    desktop_bundle::read_verified(path, screens)
+        .map_err(|error| format!("cannot load {ENV_VAR} {}: {error}", path.display()))
 }
 
 /// Build the desktop `AppSource` for a preview example.
@@ -105,7 +76,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn accepts_matching_settings_and_screens_bundles() {
+    fn accepts_settings_but_rejects_screens_marker_without_renderers() {
         let dir = tempfile::tempdir().unwrap();
         let settings = dir.path().join("settings.js");
         std::fs::write(&settings, r#"const id = "tsx-root-mixed-ui-v1";"#).unwrap();
@@ -113,7 +84,7 @@ mod tests {
         std::fs::write(&screens, "const id = 'tsx-root-mixed-screens-v1';").unwrap();
 
         assert!(load_bundle_source(&settings, false).is_ok());
-        assert!(load_bundle_source(&screens, true).is_ok());
+        assert!(load_bundle_source(&screens, true).is_err());
     }
 
     #[test]

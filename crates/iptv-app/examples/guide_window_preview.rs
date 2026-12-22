@@ -221,7 +221,7 @@ fn main() -> impl std::process::Termination {
     #[cfg(windows)]
     use nsh_platform_windows as platform;
     platform::set_components(iptv_app::components);
-    let source = match preview_source::app_source(|| platform::Root::of::<iptv_app::App>()) {
+    let source = match preview_source::app_source(platform::Root::of::<iptv_app::App>) {
         Ok(source) => source,
         Err(error) => {
             eprintln!("{error}");

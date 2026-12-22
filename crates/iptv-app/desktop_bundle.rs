@@ -221,10 +221,9 @@ fn renderer_binding(payload: &str, name: &str) -> Binding {
     binding
 }
 
-/// Check the bundle's identity and required typed renderer slots against the
-/// compiled registry, then stage those exact bytes at the path included by the
-/// desktop executable.
-pub fn stage(input: &Path, output: &Path, screens: bool) -> io::Result<()> {
+/// Return the exact bytes checked against the compiled registry. Callers
+/// must use this payload because another build may replace the file.
+pub fn read_verified(input: &Path, screens: bool) -> io::Result<String> {
     let payload = fs::read_to_string(input)?;
     let (expected, unexpected) = if screens {
         (SCREENS, SETTINGS)
@@ -296,6 +295,5 @@ pub fn stage(input: &Path, output: &Path, screens: bool) -> io::Result<()> {
             }
         }
     }
-    // Do not reopen the input after verification: a builder may replace it.
-    fs::write(output, payload)
+    Ok(payload)
 }

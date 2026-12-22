@@ -31,7 +31,8 @@ use std::{env, path::Path};
 fn main() {
     let args: Vec<_> = env::args_os().collect();
     let screens = args[1] == "screens";
-    if let Err(error) = desktop_bundle::stage(Path::new(&args[2]), Path::new(&args[3]), screens) {
+    if let Err(error) = desktop_bundle::read_verified(Path::new(&args[2]), screens)
+        .and_then(|payload| std::fs::write(&args[3], payload)) {
         eprintln!("{error}");
         std::process::exit(1);
     }

@@ -76,7 +76,8 @@ fn main() {
             println!("cargo:rerun-if-changed={}", bundle.display());
             let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
             let screens = std::env::var_os("CARGO_FEATURE_MIXED_SCREENS").is_some();
-            desktop_bundle::stage(&bundle, &out.join("patina-ui.js"), screens)
+            desktop_bundle::read_verified(&bundle, screens)
+                .and_then(|payload| std::fs::write(out.join("patina-ui.js"), payload))
                 .expect("stage compiled desktop UI");
         }
         println!("cargo:rustc-cfg=patina_embedded_ui");

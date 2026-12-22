@@ -134,7 +134,7 @@ fn main() {
     env_logger::init();
     use nsh_platform_linux as platform;
     platform::set_components(iptv_app::components);
-    let source = match preview_source::app_source(|| platform::Root::of::<iptv_app::App>()) {
+    let source = match preview_source::app_source(platform::Root::of::<iptv_app::App>) {
         Ok(source) => source,
         Err(error) => {
             eprintln!("{error}");
