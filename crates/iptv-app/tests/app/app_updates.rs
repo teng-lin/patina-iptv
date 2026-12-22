@@ -1681,18 +1681,6 @@ fn resume_playback_settings() -> Settings {
     settings
 }
 
-fn read_schedule(fixture_path: &std::path::Path) -> Option<serde_json::Value> {
-    let schedule = iptv_runtime::backup::sibling(fixture_path.parent().unwrap(), "app-update")
-        .join("schedule.json");
-    std::fs::read(&schedule)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-}
-
-fn android_direct_apk() -> serde_json::Value {
-    serde_json::json!({"directApk":true,"versionCode":42,"androidApi":36})
-}
-
 /// The signed 9.8.7 manifest and its signature, served where a release
 /// build looks for them.
 fn serve_signed_9_8_7(releases: &Releases) {
@@ -1759,21 +1747,31 @@ fn resume_local_c(path: &std::path::Path, source: iptv_store_sqlite::SourceId) {
 #[test]
 fn unreachable_android_tv_launch_feed_stays_quiet_over_resumed_playback() {
     fn here() {}
-    let Some(home) = super::isolated::run_with_env(std::any::type_name_of_val(&here), ANDROID_ENV)
-    else {
+    let Some(home) = super::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("IPTV_TEST_DEVICE_SIGNALS", "1"),
+            ("IPTV_TEST_PLATFORM", "android"),
+        ],
+    ) else {
         return;
     };
     let api = Api::start();
-    let mut fixture = personalization::launch_prepared(
-        home,
-        resume_playback_settings(),
-        resume_local_c,
-        |_| {},
-        |_| {},
-    );
+    let mut settings = Settings::new();
+    for (key, value) in [
+        ("general.resume_last_channel", true),
+        ("guide.autoplay", false),
+    ] {
+        settings.set(key, Value::Bool(value)).unwrap();
+    }
+    let mut fixture =
+        personalization::launch_prepared(home, settings, resume_local_c, |_| {}, |_| {});
     let app = &mut fixture.app;
     super::device_signals::report(app, "tv", false, true);
-    android_distribution(app, android_direct_apk());
+    android_distribution(
+        app,
+        serde_json::json!({"directApk":true,"versionCode":42,"androidApi":36}),
+    );
     step(app.wait_outside(
         "automatic check runs alongside resumed playback",
         Duration::from_secs(20),
@@ -1783,11 +1781,15 @@ fn unreachable_android_tv_launch_feed_stays_quiet_over_resumed_playback() {
     let opens = iptv_app::player_opens(0);
 
     api.disconnect();
+    let schedule = iptv_runtime::backup::sibling(fixture.path.parent().unwrap(), "app-update")
+        .join("schedule.json");
     step(app.wait_outside(
         "the unreachable feed records a failed check",
         Duration::from_secs(10),
         || {
-            read_schedule(&fixture.path)
+            std::fs::read(&schedule)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
                 .is_some_and(|state| state["failures"] == 1 && state["last_success"].is_null())
         },
     ));
