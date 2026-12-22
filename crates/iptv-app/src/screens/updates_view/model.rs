@@ -8,7 +8,11 @@ use crate::kit::{
     scale::Scale,
     ui_kit,
 };
+#[cfg(feature = "mixed-screens")]
+use crate::stores::updates::{PanelActionIdentity, PanelTargetKind};
 use crate::stores::updates::{PanelFact, UpdatesStore};
+#[cfg(feature = "mixed-screens")]
+use std::cell::RefCell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -56,7 +60,21 @@ impl PanelAction {
             label,
             enabled,
             focused: self != Self::Close && fact.focus == self as usize,
+            #[cfg(feature = "mixed-screens")]
+            action_version: 0,
         })
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn identity(self, fact: &PanelFact) -> PanelActionIdentity {
+        let kind = match self {
+            Self::Check => PanelTargetKind::Check,
+            Self::Primary => PanelTargetKind::Primary,
+            Self::Manual | Self::Skip => PanelTargetKind::Release,
+            Self::Later | Self::Close => PanelTargetKind::Opening,
+            Self::Cancel => PanelTargetKind::Cancel,
+        };
+        fact.action_identity(kind)
     }
 }
 
@@ -66,6 +84,39 @@ pub(crate) struct PanelControl {
     pub(crate) label: &'static str,
     pub(crate) enabled: bool,
     pub(crate) focused: bool,
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) action_version: u32,
+}
+
+// Each mounted action retains its ID while its private target stays valid.
+// Losing eligibility retires the ID; a later reappearance gets a fresh one.
+#[cfg(feature = "mixed-screens")]
+#[derive(Default)]
+struct ActionVersions {
+    active: [Option<(PanelActionIdentity, u32)>; PanelAction::ORDER.len()],
+    next: u32,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl ActionVersions {
+    fn version(&mut self, action: PanelAction, identity: Option<PanelActionIdentity>) -> u32 {
+        let entry = &mut self.active[action as usize];
+        let Some(identity) = identity else {
+            *entry = None;
+            return 0;
+        };
+        if let Some((old, version)) = entry.as_ref()
+            && *old == identity
+        {
+            return *version;
+        }
+        self.next = self
+            .next
+            .checked_add(1)
+            .expect("update action version exhausted");
+        *entry = Some((identity, self.next));
+        self.next
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -157,12 +208,32 @@ impl PanelModel {
         size: Scale,
         covered: Memo<bool>,
     ) -> Self {
+        #[cfg(feature = "mixed-screens")]
+        let versions = RefCell::new(ActionVersions::default());
         let projection = computed(move || {
             let fact = store.panel_fact();
             let back = kit.back_controls();
+            let prompt_open = store.prompt_open();
+            let covered = covered.get();
+            #[cfg(feature = "mixed-screens")]
+            let mut versions = versions.borrow_mut();
             let controls = PanelAction::ORDER
                 .into_iter()
-                .filter_map(|action| action.control(&fact, back))
+                .filter_map(|action| {
+                    let control = action.control(&fact, back);
+                    #[cfg(feature = "mixed-screens")]
+                    let control = {
+                        let identity = control
+                            .filter(|c| c.enabled && !prompt_open && !covered)
+                            .map(|_| action.identity(&fact));
+                        let version = versions.version(action, identity);
+                        control.map(|mut c| {
+                            c.action_version = version;
+                            c
+                        })
+                    };
+                    control
+                })
                 .collect();
             PanelProjection {
                 fact,
@@ -172,8 +243,8 @@ impl PanelModel {
                 panel_bg: kit.with_theme(|t| t.background.panel),
                 #[cfg(feature = "mixed-screens")]
                 keys_shown: kit.keys_shown(),
-                prompt_open: store.prompt_open(),
-                covered: covered.get(),
+                prompt_open,
+                covered,
                 title: tr("App updates"),
                 notes_title: tr("Release notes"),
             }
@@ -217,17 +288,12 @@ impl PanelModel {
     /// Revalidate against the live owner after a possibly queued JS event. A
     /// shared discovery result may have changed even before its frame renders.
     #[cfg(feature = "mixed-screens")]
-    pub(crate) fn dispatch(self, expected: &PanelProjection, action: PanelAction) {
-        if !self.store.is_open()
-            || self.store.prompt_open()
-            || self.covered.get_untracked()
-            || expected.prompt_open
-            || expected.covered
-        {
+    pub(crate) fn dispatch(self, expected: PanelActionIdentity, action: PanelAction) {
+        if !self.store.is_open() || self.store.prompt_open() || self.covered.get_untracked() {
             return;
         }
         let fact = self.store.panel_fact();
-        if fact != expected.fact
+        if action.identity(&fact) != expected
             || !action
                 .control(&fact, self.kit.back_controls())
                 .is_some_and(|c| c.enabled)
