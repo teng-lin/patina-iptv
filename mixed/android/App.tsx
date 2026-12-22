@@ -9,6 +9,7 @@ const main = await SettingsBridge.frame(0);
 // Window, and no secondary peer/lab slots.
 mount(() => (
   <MixedRoot
+    primarySettingsOnly={true}
     renderSettings={({ surface }) =>
       surface === 0 ? (
         <View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>
