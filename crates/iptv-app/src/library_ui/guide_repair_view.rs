@@ -323,8 +323,30 @@ fn indirect(store: GuideRepairStore, size: Scale) -> impl IntoElement {
 }
 
 fn rows(store: GuideRepairStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
-    let list = element_ref();
+    let visible_rows = computed(move || store.read_screen(|s| s.rows()).unwrap_or_default());
     let focused = computed(move || store.focused_index());
+    row_list(store, kit, touch, size, visible_rows, focused)
+}
+
+fn row_key(row: &Row) -> String {
+    match row {
+        Row::Mapping(key) => format!("mapping:{}:{}", key.source.0, key.content.as_str()),
+        Row::Remove(key) => format!("remove:{}:{}", key.source.0, key.content.as_str()),
+        Row::History(id) => format!("history:{id}"),
+        // The remaining row variants have no payload and occur once per screen.
+        _ => format!("{row:?}"),
+    }
+}
+
+fn row_list(
+    store: GuideRepairStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    visible_rows: Memo<Vec<Row>>,
+    focused: Memo<Option<usize>>,
+) -> impl IntoElement {
+    let list = element_ref();
     effect(move || {
         if let Some(index) = focused.get()
             && kit.keys_shown()
@@ -333,76 +355,80 @@ fn rows(store: GuideRepairStore, kit: Kit, touch: TouchHook, size: Scale) -> imp
         }
     });
     nsh_core::element::list(
-        move || store.read_screen(|s| s.rows().len()).unwrap_or(0),
+        move || visible_rows.with(Vec::len),
         move |at| {
-            let row = move || {
-                store
-                    .read_screen(|s| s.rows().get(at.index()).cloned())
-                    .flatten()
-            };
-            let mark = move || {
-                Mark::of(
-                    kit.keys_shown()
-                        && store
-                            .read_screen(|s| {
-                                s.rows().get(at.index()).is_some_and(|r| s.focus == *r)
-                            })
-                            .unwrap_or(false),
-                    false,
-                )
-            };
-            list_rows::row(size, ROW_TWO, mark)
-                .test_id("guide-repair-row")
-                .role(move || {
-                    if matches!(row(), Some(Row::Mapping(_))) {
-                        AccessibilityRole::Checkbox
-                    } else {
-                        AccessibilityRole::Button
-                    }
-                })
-                .accessibility_state(move || AccessibilityState {
-                    checked: if let Some(Row::Mapping(key)) = row() {
-                        Some(
-                            if store
-                                .read_screen(|s| {
-                                    s.request
-                                        .mappings
-                                        .iter()
-                                        .find(|r| r.channel == key)
-                                        .is_some_and(|r| r.replace_explicit)
-                                })
-                                .unwrap_or(false)
-                            {
-                                Checked::True
-                            } else {
-                                Checked::False
-                            },
+            let identity =
+                computed(move || visible_rows.with(|items| items.get(at.index()).cloned()));
+            // NSH can recycle the cell even when a keyed logical row vanishes.
+            // Give the pressable child its own key so a pending release cannot
+            // be delivered to a different row when that cell is rebound.
+            dynamic(move || {
+                identity.get().map(|row| {
+                    let key = row_key(&row);
+                    let row = stored(row);
+                    let mark = move || {
+                        Mark::of(
+                            kit.keys_shown()
+                                && store
+                                    .read_screen(|s| row.with(|r| s.focus == *r))
+                                    .unwrap_or(false),
+                            false,
                         )
-                    } else {
-                        None
-                    },
-                    ..Default::default()
+                    };
+                    list_rows::row(size, ROW_TWO, mark)
+                        .key(key)
+                        .test_id("guide-repair-row")
+                        .role(if row.with(|r| matches!(r, Row::Mapping(_))) {
+                            AccessibilityRole::Checkbox
+                        } else {
+                            AccessibilityRole::Button
+                        })
+                        .accessibility_state(move || AccessibilityState {
+                            checked: row.with(|r| {
+                                let Row::Mapping(key) = r else {
+                                    return None;
+                                };
+                                Some(
+                                    if store
+                                        .read_screen(|s| {
+                                            s.request
+                                                .mappings
+                                                .iter()
+                                                .find(|r| r.channel == *key)
+                                                .is_some_and(|r| r.replace_explicit)
+                                        })
+                                        .unwrap_or(false)
+                                    {
+                                        Checked::True
+                                    } else {
+                                        Checked::False
+                                    },
+                                )
+                            }),
+                            ..Default::default()
+                        })
+                        .child(
+                            ui_kit::label(size, move || row.with(|r| title(store, r)))
+                                .text_color(move || mark().text()),
+                        )
+                        .child(
+                            ui_kit::detail(size, move || row.with(|r| detail(store, r)))
+                                .text_color(move || mark().secondary()),
+                        )
+                        .on_press(move || {
+                            let Some(row) = row.try_with(|r| r.clone()) else {
+                                return;
+                            };
+                            if visible_rows.with_untracked(|rows| rows.contains(&row)) {
+                                touch.notify();
+                                store.activate(row);
+                            }
+                        })
                 })
-                .child(
-                    ui_kit::label(size, move || {
-                        row().map(|r| title(store, &r)).unwrap_or_default()
-                    })
-                    .text_color(move || mark().text()),
-                )
-                .child(
-                    ui_kit::detail(size, move || {
-                        row().map(|r| detail(store, &r)).unwrap_or_default()
-                    })
-                    .text_color(move || mark().secondary()),
-                )
-                .on_press(move || {
-                    touch.notify();
-                    if let Some(row) = row() {
-                        store.activate(row);
-                    }
-                })
+            })
         },
     )
+    .key_at(move |index| visible_rows.with(|rows| rows.get(index).map(row_key)))
     .estimated_item_size(move || size.px(ROW_TWO))
     .element_ref(&list)
     .flex_1()
@@ -513,7 +539,6 @@ fn virtualized_rows(
     touch: TouchHook,
     size: Scale,
 ) -> impl IntoElement {
-    let list = element_ref();
     let visible_rows = computed(move || {
         store
             .read_screen(|s| {
@@ -525,89 +550,10 @@ fn virtualized_rows(
             .unwrap_or_default()
     });
     let focused = computed(move || {
-        store
-            .read_screen(|s| visible_rows.with(|list| list.iter().position(|r| *r == s.focus)))
-            .flatten()
+        let focus = store.read_screen(|s| s.focus.clone())?;
+        visible_rows.with(|list| list.iter().position(|r| *r == focus))
     });
-    effect(move || {
-        if let Some(index) = focused.get()
-            && kit.keys_shown()
-        {
-            list.scroll_to_index(index as u32, percentage(0.5), px(0.0), false);
-        }
-    });
-    nsh_core::element::list(
-        move || visible_rows.with(Vec::len),
-        move |at| {
-            let row = move || visible_rows.with(|items| items.get(at.index()).cloned());
-            let mark = move || {
-                Mark::of(
-                    kit.keys_shown()
-                        && store
-                            .read_screen(|s| {
-                                visible_rows.with(|items| {
-                                    items.get(at.index()).is_some_and(|r| s.focus == *r)
-                                })
-                            })
-                            .unwrap_or(false),
-                    false,
-                )
-            };
-            list_rows::row(size, ROW_TWO, mark)
-                .test_id("guide-repair-row")
-                .role(move || {
-                    if matches!(row(), Some(Row::Mapping(_))) {
-                        AccessibilityRole::Checkbox
-                    } else {
-                        AccessibilityRole::Button
-                    }
-                })
-                .accessibility_state(move || AccessibilityState {
-                    checked: if let Some(Row::Mapping(key)) = row() {
-                        Some(
-                            if store
-                                .read_screen(|s| {
-                                    s.request
-                                        .mappings
-                                        .iter()
-                                        .find(|r| r.channel == key)
-                                        .is_some_and(|r| r.replace_explicit)
-                                })
-                                .unwrap_or(false)
-                            {
-                                Checked::True
-                            } else {
-                                Checked::False
-                            },
-                        )
-                    } else {
-                        None
-                    },
-                    ..Default::default()
-                })
-                .child(
-                    ui_kit::label(size, move || {
-                        row().map(|r| title(store, &r)).unwrap_or_default()
-                    })
-                    .text_color(move || mark().text()),
-                )
-                .child(
-                    ui_kit::detail(size, move || {
-                        row().map(|r| detail(store, &r)).unwrap_or_default()
-                    })
-                    .text_color(move || mark().secondary()),
-                )
-                .on_press(move || {
-                    touch.notify();
-                    if let Some(row) = row() {
-                        store.activate(row);
-                    }
-                })
-        },
-    )
-    .estimated_item_size(move || size.px(ROW_TWO))
-    .element_ref(&list)
-    .flex_1()
+    row_list(store, kit, touch, size, visible_rows, focused)
 }
 
 #[cfg(feature = "mixed-screens")]
@@ -1263,5 +1209,179 @@ mod tests {
         app.press("text:Back").unwrap();
         app.wait_for_gone("id:guide-repair-screen", nsh_testing::WAIT)
             .unwrap();
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    fn row_identity_fixture(mixed: bool, paged: bool) -> impl IntoElement {
+        let state = Rc::new(FakeGuideRepairState::default());
+        let store = GuideRepairStore::new(
+            FakeGuideRepairPort {
+                state: Rc::clone(&state),
+            },
+            ReadyTasks,
+            Quiet,
+            GuideRepairHooks {
+                protected_settings_if: Rc::new(|current, run| {
+                    if current() {
+                        run();
+                    }
+                }),
+                dismiss_inspection_input: Rc::new(|| {}),
+                inspection_cancel_token: Rc::new(|| None),
+            },
+        );
+        if paged {
+            let total = model::MAX_MAPPING_CHANGES;
+            let limit = model::MAX_PREVIEW_PAGE;
+            let mappings: Vec<_> = (1..=total)
+                .map(|i| {
+                    let id = format!("channel-{i}");
+                    let name = format!("Generated page channel {i}");
+                    *state.channel.borrow_mut() = Some(info(&id, &name, Choice::Automatic));
+                    store.add(key(&id), configured("generated.epg"), WINDOW);
+                    model::MappingPreview {
+                        channel: key(&id),
+                        name,
+                        before: Choice::Automatic,
+                        after: configured("generated.epg"),
+                        explicit_replacement: false,
+                    }
+                })
+                .collect();
+            let page = |offset| {
+                let mut plan = preview();
+                plan.mapping_count = total;
+                plan.indirect_count = 0;
+                plan.mappings = mappings.iter().skip(offset).take(limit).cloned().collect();
+                plan.next_mapping = (offset + limit < total).then_some(offset + limit);
+                plan
+            };
+            *state.preview.borrow_mut() = Some(Ok(page(0)));
+            *state.page.borrow_mut() = Some(Ok(page(limit)));
+            store.activate(Row::Preview);
+        } else {
+            for (id, name) in [("channel-a", "Generated A"), ("channel-b", "Generated B")] {
+                *state.channel.borrow_mut() = Some(info(id, name, Choice::Automatic));
+                store.add(key(id), configured("generated.epg"), WINDOW);
+            }
+        }
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Pointer)),
+        );
+        view()
+            .flex_1()
+            .child(text("Change rows independently").on_press(move || {
+                if paged {
+                    store.activate(Row::MoreMappings);
+                } else {
+                    store.activate(Row::Remove(key("channel-a")));
+                }
+            }))
+            .child(text(move || {
+                format!("Pending mappings: {}", store.pending_repairs())
+            }))
+            .child(text(move || {
+                let target = key(if paged { "channel-201" } else { "channel-b" });
+                let present = store
+                    .read_screen(|s| s.request.mappings.iter().any(|r| r.channel == target))
+                    .unwrap_or(false);
+                format!("Target present: {present}")
+            }))
+            .child(if mixed {
+                virtualized_rows(store, kit, TouchHook::new(|| {}), Scale::new()).into_element()
+            } else {
+                rows(store, kit, TouchHook::new(|| {}), Scale::new()).into_element()
+            })
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[component]
+    fn MixedRowIdentityFixture() -> impl IntoElement {
+        row_identity_fixture(true, false)
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[component]
+    fn NativeRowIdentityFixture() -> impl IntoElement {
+        row_identity_fixture(false, false)
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    fn check_delayed_row_press(mut app: Headless, first: &str, second: &str, pending: usize) {
+        app.wait_for(first).unwrap();
+        app.wait_for("text:Target present: true").unwrap();
+        let label = app.screen().id(first).unwrap();
+        let nodes = app.screen().layout_nodes();
+        let held = nodes.iter().find(|n| n.id == label).unwrap().parent;
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n.id == held && n.test_id.as_deref() == Some("guide-repair-row"))
+        );
+        app.engine()
+            .control()
+            .dispatch_event(held, EventKind::PressDown, EventPayload::None);
+        // Another input replaces the visible row while the press is held.
+        // The pending release must not act on the new row at that position.
+        press_button(&mut app, "Change rows independently");
+        app.wait_for_gone(first, nsh_testing::WAIT).unwrap();
+        app.wait_for(second).unwrap();
+        app.wait_for(&format!("text:Pending mappings: {pending}"))
+            .unwrap();
+        for kind in [EventKind::PressUp, EventKind::Press] {
+            app.engine()
+                .control()
+                .dispatch_event(held, kind, EventPayload::None);
+        }
+        app.settle();
+        assert!(
+            app.screen().shows("Target present: true"),
+            "the delayed press removed a different mapping"
+        );
+        // A fresh press on the new target still performs the ordinary removal.
+        app.press(second).unwrap();
+        app.wait_for("text:Target present: false").unwrap();
+        app.wait_for(&format!("text:Pending mappings: {}", pending - 1))
+            .unwrap();
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn a_delayed_virtual_repair_row_press_cannot_remove_a_different_mapping() {
+        check_delayed_row_press(
+            start::<MixedRowIdentityFixture>(),
+            "text:Remove · Generated A",
+            "text:Remove · Generated B",
+            1,
+        );
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn a_delayed_native_repair_row_press_cannot_remove_a_different_mapping() {
+        check_delayed_row_press(
+            start::<NativeRowIdentityFixture>(),
+            "text:Remove · Generated A",
+            "text:Remove · Generated B",
+            1,
+        );
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[component]
+    fn MixedPageIdentityFixture() -> impl IntoElement {
+        row_identity_fixture(true, true)
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn a_delayed_virtual_repair_row_press_cannot_retarget_on_same_count_page_turn() {
+        check_delayed_row_press(
+            start::<MixedPageIdentityFixture>(),
+            "text:Remove · Generated page channel 1",
+            "text:Remove · Generated page channel 201",
+            model::MAX_MAPPING_CHANGES,
+        );
     }
 }

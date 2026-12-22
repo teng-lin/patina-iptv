@@ -1419,7 +1419,7 @@ fn ui_layers(
             {
                 let surface = stores.player.surface();
                 playlists_view::mixed_layer(
-                    crate::mixed::playlists_slot(surface),
+                    crate::mixed::playlists_slots(surface),
                     move |model| crate::mixed::bind_playlists(surface, model, touch),
                     covered,
                     playlists,

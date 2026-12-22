@@ -1,5 +1,6 @@
 //! The playlists screen's wording (iptv-rs's own).
 
+use crate::kit::guide_source::{LinkDisplay, format_link};
 use crate::kit::i18n::{clock_style, tr, trf};
 
 use iptv_library::{ImportErrorKind, Playlist};
@@ -180,14 +181,8 @@ pub(crate) fn status(
     }
 }
 
-/// A guide link for display: the address without user info, query values
-/// hidden (accounts and tokens go there).
-pub fn masked_link(link: &str) -> String {
-    crate::kit::guide_source::masked_link(link)
-}
-
-/// Where the playlist's guide comes from.
-pub fn guide_line(p: &Playlist) -> String {
+/// Where the playlist's guide comes from, formatting unnamed guide links with `display`.
+pub(crate) fn guide_line_with(p: &Playlist, display: LinkDisplay) -> String {
     let on: Vec<_> = p.guides.iter().filter(|g| g.enabled).collect();
     let from = match (on.as_slice(), p.guides.len()) {
         (_, 0) => tr("none").to_owned(),
@@ -196,7 +191,7 @@ pub fn guide_line(p: &Playlist) -> String {
         ([one], _) => one
             .name
             .clone()
-            .unwrap_or_else(|| masked_link(one.url.expose())),
+            .unwrap_or_else(|| format_link(one.url.expose(), display)),
         (on, all) if on.len() == all => trf(
             "{count, plural, one {# source} other {# sources}}",
             &[("count", all.into())],
@@ -212,6 +207,11 @@ pub fn guide_line(p: &Playlist) -> String {
     } else {
         guide
     }
+}
+
+/// Where the playlist's guide comes from.
+pub fn guide_line(p: &Playlist) -> String {
+    guide_line_with(p, LinkDisplay::Native)
 }
 
 /// New details that did not import.
@@ -302,16 +302,23 @@ pub fn param_placeholder(p: Param, prefilled: bool) -> &'static str {
 }
 
 /// A detail as the form shows it: logins and MAC addresses hidden, links
-/// without accounts or tokens.
-pub fn param_value(form: &Form, p: Param) -> String {
-    let value = form.value(p);
+/// formatted with `display`.
+pub(crate) fn param_value_with(form: &Form, p: Param, display: LinkDisplay) -> String {
     if p.field().is_masked(Shown::Form) {
-        "••••••••".to_owned()
-    } else if p.is_link() {
-        masked_link(&value)
+        return "••••••••".to_owned();
+    }
+    let value = form.value(p);
+    if p.is_link() {
+        format_link(&value, display)
     } else {
         value
     }
+}
+
+/// A detail as the form shows it: logins and MAC addresses hidden, links
+/// without accounts or tokens.
+pub fn param_value(form: &Form, p: Param) -> String {
+    param_value_with(form, p, LinkDisplay::Native)
 }
 
 /// What deleting `p` takes away, and what the guide does next.
@@ -369,19 +376,23 @@ mod tests {
     #[test]
     fn links_never_show_credentials() {
         assert_eq!(
-            masked_link("http://guide.example.test:8080/xmltv.php?username=u1&password=p1"),
+            crate::kit::guide_source::masked_link(
+                "http://guide.example.test:8080/xmltv.php?username=u1&password=p1"
+            ),
             "http://guide.example.test:8080/xmltv.php?username=•••&password=•••"
         );
         assert_eq!(
-            masked_link("https://user:secret@guide.example.test/epg.xml.gz#x"),
+            crate::kit::guide_source::masked_link(
+                "https://user:secret@guide.example.test/epg.xml.gz#x"
+            ),
             "https://guide.example.test/epg.xml.gz"
         );
         assert_eq!(
-            masked_link("http://guide.example.test/e.xml?token"),
+            crate::kit::guide_source::masked_link("http://guide.example.test/e.xml?token"),
             "http://guide.example.test/e.xml?•••"
         );
         assert_eq!(
-            masked_link("http://guide.example.test"),
+            crate::kit::guide_source::masked_link("http://guide.example.test"),
             "http://guide.example.test"
         );
     }
@@ -586,7 +597,7 @@ mod tests {
         assert_eq!(param_value(&portal, Param::Mac), "••••••••");
         // A link without a scheme keeps its host and path.
         assert_eq!(
-            masked_link("panel.example.test/x?a=1&&b"),
+            crate::kit::guide_source::masked_link("panel.example.test/x?a=1&&b"),
             "panel.example.test/x?a=•••&•••"
         );
     }

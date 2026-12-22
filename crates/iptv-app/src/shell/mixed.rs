@@ -166,6 +166,8 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub playlists: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
+    pub playlists_modal: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
     pub remote_editor: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub wizard: Prop<Option<Slot>>,
@@ -377,10 +379,15 @@ pub(crate) fn sports_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     primary_slot(surface, |p| p.sports)
 }
 #[cfg(feature = "mixed-screens")]
+pub(crate) type PlaylistsSlots = (Prop<Option<Slot>>, Prop<Option<Slot>>);
+#[cfg(feature = "mixed-screens")]
 pub(crate) use playlists::bind as bind_playlists;
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn playlists_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
-    primary_slot(surface, |p| p.playlists)
+pub(crate) fn playlists_slots(surface: usize) -> Option<PlaylistsSlots> {
+    Some((
+        primary_slot(surface, |p| p.playlists)?,
+        primary_slot(surface, |p| p.playlists_modal)?,
+    ))
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) use guide_inspect::bind as bind_guide_inspect;

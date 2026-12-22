@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Check iOS Settings TSX prerequisites against the locked iptv-app feature graph."""
+"""Check the iOS TSX feature tiers against the locked iptv-app dependency graph."""
 
 import argparse
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 
@@ -10,6 +11,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 NSH = (ROOT.parent / "nsh-patina").resolve()
 TARGETS = ("aarch64-apple-ios-sim", "aarch64-apple-ios")
+SHIPPED_FEATURES = runpy.run_path(ROOT / "tools/ci/shipped-features.py")
 
 
 def output(args, directory):
@@ -39,14 +41,17 @@ def resolved_features(target, selection):
     # introduce nsh-engine features that are absent from the app binary.
     command = [
         "cargo", "tree", "--locked", "--offline", "--color", "never",
-        "--target", target, "--package", "iptv-app", "--edges", "normal",
+        "--target", target, "--package", "iptv-app", "--edges", "normal,features",
         "--prefix", "none", "--format", "{p}|{f}",
     ]
     if selection:
         command.extend(["--features", selection])
     resolved = {}
-    for row in output(command, ROOT).splitlines():
-        identity, _, features = row.removesuffix(" (*)").partition("|")
+    graph = output(command, ROOT)
+    for row in graph.splitlines():
+        identity, separator, features = row.removesuffix(" (*)").partition("|")
+        if not separator:
+            continue  # Feature-edge rows have no package source.
         name, _, _ = identity.partition(" ")
         if name not in paths:
             continue
@@ -60,7 +65,26 @@ def resolved_features(target, selection):
         resolved[name] = enabled
     if missing := paths.keys() - resolved.keys():
         raise ValueError(f"Cargo did not report {', '.join(sorted(missing))} for {target}")
-    return resolved
+    return SHIPPED_FEATURES["enabled"](graph)
+
+
+def app_feature_problems(features, *, screens=False):
+    problems = []
+    if "mixed-ui" not in features:
+        problems.append("missing iptv-app/mixed-ui")
+    if screens and "mixed-screens" not in features:
+        problems.append("missing iptv-app/mixed-screens")
+    if not screens and "mixed-screens" in features:
+        problems.append("unexpected iptv-app/mixed-screens")
+    if "mixed-pilot" in features:
+        problems.append("unexpected iptv-app/mixed-pilot")
+    return problems
+
+
+def fixture_problems(packages):
+    problems = SHIPPED_FEATURES["problems"](packages)
+    problems.extend(f"package {name}" for name in sorted({"nsh-testing", "nsh-dev"} & packages.keys()))
+    return problems
 
 
 def main():
@@ -73,12 +97,16 @@ def main():
     )
     parser.add_argument("--target", choices=TARGETS, default=TARGETS[0])
     parser.add_argument(
-        "--features", default="", help="Cargo feature selection. Default uses the app defaults."
+        "--features", help="Override the Cargo feature selection for this check."
     )
+    parser.add_argument("--screens", action="store_true", help="Check the MobileScreens feature tier.")
     args = parser.parse_args()
+    selection = args.features
+    if selection is None:
+        selection = "mixed-screens,nsh-platform-ios/js" if args.screens else ""
     try:
         revision = pinned_revision()
-        features = resolved_features(args.target, args.features)
+        features = resolved_features(args.target, selection)
     except subprocess.CalledProcessError as error:
         print(f"Could not check the iOS graph. {error.stderr.strip()}", file=sys.stderr)
         return 2
@@ -86,18 +114,24 @@ def main():
         print(f"Could not check the iOS graph. {error}", file=sys.stderr)
         return 2
 
-    required = (("iptv-app", "mixed-ui"), ("nsh-platform-ios", "js"), ("nsh-engine", "js-core"))
-    problems = [
+    problems = app_feature_problems(features["iptv-app"], screens=args.screens)
+    required = (("nsh-platform-ios", "js"), ("nsh-engine", "js-core"))
+    problems.extend(
         f"missing {name}/{feature}" for name, feature in required if feature not in features[name]
-    ]
-    if "test-support" in features["iptv-app"]:
-        problems.append("iptv-app/test-support replaces the Keychain broker")
+    )
+    for fixture in fixture_problems(features):
+        if fixture == "iptv-app/test-support":
+            problems.append("iptv-app/test-support replaces the Keychain broker")
+        else:
+            problems.append(f"unexpected fixture {fixture}")
     if problems:
         print(f"{args.target}: " + ", ".join(problems), file=sys.stderr)
         return 1
 
     print(f"{args.target}: feature preflight passed at NSH {revision}")
     print("Resolved iptv-app/mixed-ui, nsh-platform-ios/js and nsh-engine/js-core.")
+    if args.screens:
+        print("Resolved iptv-app/mixed-screens for MobileScreens.")
     print("Startup, packaging and runtime behavior still need verification.")
     return 0
 

@@ -117,7 +117,7 @@ mod tests {
                 feed: FeedId(feed),
                 provider_index: None,
                 url: SecretUrl::new(
-                    "https://acct:s3cr3t@provider.example.test/epg.xml?token=private999",
+                    "https://acct:s3cr3t@provider.example.test/api/pathTok77/epg.xml?token=private999#frag",
                 ),
                 name: name.map(str::to_owned),
                 enabled: true,
@@ -210,12 +210,24 @@ mod tests {
         assert_eq!(modal_frame.close, 0, "modal must fence header Close");
         assert_eq!(modal_frame.modal_kind, "actions");
         assert_eq!(modal_frame.modal_title, "Masked Guide");
-        assert!(modal_frame.modal_subtitle.contains("token=•••"));
+        assert!(
+            modal_frame
+                .modal_subtitle
+                .contains("https://provider.example.test/…")
+        );
         let serialized = format!("{modal_frame:?}");
-        for forbidden in ["acct", "s3cr3t", "private999"] {
+        for forbidden in [
+            "acct",
+            "s3cr3t",
+            "pathTok77",
+            "epg.xml",
+            "token",
+            "private999",
+            "frag",
+        ] {
             assert!(
                 !serialized.contains(forbidden),
-                "GuideSourcesFrame leaked credential fragment: {forbidden}"
+                "GuideSourcesFrame leaked URL path/credential fragment {forbidden:?}: {serialized}"
             );
         }
 
@@ -272,17 +284,46 @@ mod tests {
         });
         assert_eq!(h.store.view().unwrap().layer, Layer::List);
 
-        // Native edit sheet (AddLink) hides TSX projection so raw URL input never crosses.
+        // Native edit sheet (AddLink) keeps TSX header mounted (open=true) while
+        // fencing Close/modal and rejecting stale commands before touch.
         h.store.tap_item(Item::Add);
-        assert!(!current_frame(0).open);
+        let while_editing = current_frame(0);
+        assert!(
+            while_editing.open,
+            "GuideSources header must stay mounted during native edit sheet"
+        );
+        assert!(while_editing.header_hidden);
+        assert_eq!(while_editing.close, 0);
+        assert_eq!(while_editing.modal_kind, "");
+        assert!(while_editing.version > back_to_list.version);
+        let touches_before_edit = h.touches.get();
+        dispatch(GuideSourcesCommand {
+            surface: back_to_list.surface,
+            mount: back_to_list.mount,
+            version: back_to_list.version,
+            action: back_to_list.close,
+        });
+        assert!(h.store.is_open());
+        assert_eq!(h.touches.get(), touches_before_edit);
+
         h.store.cancel_edit();
         let after_edit = current_frame(0);
         assert!(after_edit.open);
-        assert!(after_edit.version > back_to_list.version);
+        assert!(after_edit.close > 0);
+        assert!(after_edit.version > while_editing.version);
 
-        // Overlay cover (e.g. GuideInspection) fences commands and mints fresh version on uncover.
+        // Overlay cover (e.g. GuideInspection) keeps TSX header mounted while
+        // fencing commands and minting a fresh version on uncover.
         h.covered.set(true);
-        assert!(!current_frame(0).open);
+        let while_covered = current_frame(0);
+        assert!(
+            while_covered.open,
+            "covered GuideSources header must stay mounted to prevent layout jump"
+        );
+        assert!(while_covered.header_hidden);
+        assert_eq!(while_covered.close, 0);
+        assert_eq!(while_covered.modal_kind, "");
+        assert!(while_covered.version > after_edit.version);
         dispatch(GuideSourcesCommand {
             surface: after_edit.surface,
             mount: after_edit.mount,
@@ -290,11 +331,13 @@ mod tests {
             action: after_edit.close,
         });
         assert!(h.store.is_open());
+        assert_eq!(h.touches.get(), touches_before_edit);
 
         h.covered.set(false);
         let uncovered = current_frame(0);
         assert!(uncovered.open);
-        assert!(uncovered.version > after_edit.version);
+        assert!(uncovered.close > 0);
+        assert!(uncovered.version > while_covered.version);
         dispatch(GuideSourcesCommand {
             surface: after_edit.surface,
             mount: after_edit.mount,
@@ -302,6 +345,7 @@ mod tests {
             action: after_edit.close,
         });
         assert!(h.store.is_open());
+        assert_eq!(h.touches.get(), touches_before_edit);
 
         // TV mode hides Close button.
         h.back_controls.set(false);
@@ -318,6 +362,74 @@ mod tests {
         assert!(!h.store.is_open());
 
         h.dispose();
+
+        // Unnamed source in Actions and Confirm modals must never leak path tokens into modal_title/body.
+        let unnamed = Harness::open(0, vec![secret_line(11, None)]);
+        unnamed.store.tap_item(Item::Source(FeedId(11)));
+        let unnamed_actions = current_frame(0);
+        assert_eq!(
+            unnamed_actions.modal_title,
+            "https://provider.example.test/…"
+        );
+        let remove_act = unnamed_actions
+            .actions
+            .iter()
+            .find(|a| a.destructive)
+            .expect("Remove action")
+            .action;
+        dispatch(GuideSourcesCommand {
+            surface: unnamed_actions.surface,
+            mount: unnamed_actions.mount,
+            version: unnamed_actions.version,
+            action: remove_act,
+        });
+        let confirm = current_frame(0);
+        assert_eq!(confirm.modal_kind, "confirm");
+        let serialized_confirm = format!("{confirm:?}");
+        for forbidden in [
+            "acct",
+            "s3cr3t",
+            "pathTok77",
+            "epg.xml",
+            "token",
+            "private999",
+            "frag",
+        ] {
+            assert!(
+                !serialized_confirm.contains(forbidden),
+                "GuideSourcesFrame confirm leaked {forbidden:?}: {serialized_confirm}"
+            );
+        }
+        unnamed.dispose();
+
+        // Malformed or incomplete URLs fail closed in Actions and Confirm modals.
+        for (idx, raw) in [
+            "secret:tok://provider.example.test/a",
+            "https://secret://provider.example.test/a",
+            r"https://acct:s3cr3t\@provider.example.test/a",
+            "acct:s3cr3t@provider.example.test/epg.xml",
+            "https://acct:s3cr3t",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let feed = FeedId(20 + idx as u32);
+            let mut line = secret_line(feed.0, None);
+            line.source.url = SecretUrl::new(raw);
+            let malformed = Harness::open(0, vec![line]);
+            malformed.store.tap_item(Item::Source(feed));
+            let frame = current_frame(0);
+            assert_eq!(frame.modal_title, "•••", "raw={raw:?}");
+            assert_eq!(frame.modal_subtitle, "Added by you · •••", "raw={raw:?}");
+            let serialized = format!("{frame:?}");
+            for forbidden in ["acct", "s3cr3t", "secret", "tok", "provider.example.test"] {
+                assert!(
+                    !serialized.contains(forbidden),
+                    "malformed GuideSourcesFrame leaked {forbidden:?} for {raw:?}: {serialized}"
+                );
+            }
+            malformed.dispose();
+        }
     }
 
     #[test]
