@@ -1368,6 +1368,7 @@ screens/sports_view/agenda.rs	stores::sports::SportsStore
 screens/sports_view/model.rs	stores::sports::Pane
 screens/sports_view/model.rs	stores::sports::SportsControl
 screens/sports_view/model.rs	stores::sports::SportsStore
+screens/sports_view/model/pilot.rs	stores::sports::HubHint
 screens/sports_view/model/pilot.rs	stores::sports::Pane
 screens/sports_view/model/pilot.rs	stores::sports::SportsControl
 screens/sports_view/timeline.rs	stores::sports::ChoiceOrder
@@ -1442,6 +1443,7 @@ shell/app.rs	root::player::build_secondary_player_store_with
 shell/app.rs	root::player::can_return
 shell/app.rs	root::player::facts
 shell/app.rs	root::player::playing
+shell/app.rs	root::player::return_target
 shell/app.rs	root::player::surface
 shell/app.rs	root::player_windows::build_player_windows_store
 shell/app.rs	root::rate_match::bind

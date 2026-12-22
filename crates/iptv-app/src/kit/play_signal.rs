@@ -141,3 +141,11 @@ pub(crate) struct SeekAction {
     pub(crate) phase: SeekPhase,
     pub(crate) continuation: Option<SeekContinuation>,
 }
+
+/// The live playback target that a preview ReturnToPlayer action opens.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReturnTarget {
+    Stream { session: u64, token: u64 },
+    InterruptedCast,
+}

@@ -1,6 +1,6 @@
-import { nativeModule, Scroll, Text, View } from "nsh";
+import { Image, nativeModule, Scroll, Text, View } from "nsh";
 
-import type { SportsFrame, SportsItem } from "./native";
+import type { SportsFrame, SportsItem, SportsRailItem } from "./native";
 
 const { SportsPilot } =
   nativeModule<typeof import("./native")>("patina/desktop");
@@ -9,6 +9,177 @@ export function sportsChrome(panel: SportsFrame) {
   return (
     <View testID="tsx-sports" style={{ flex: 1 }}>
       {Sports(panel)}
+    </View>
+  );
+}
+
+export function sportsPreviewChrome(panel: SportsFrame) {
+  if (!panel.visible || panel.agenda) return null;
+  const p = panel.preview;
+  const send = (action: number) =>
+    SportsPilot.send({
+      surface: panel.surface,
+      mount: panel.mount,
+      version: panel.version,
+      action,
+    });
+  return (
+    <View testID="tsx-sports-preview" style={{ flexShrink: 0 }}>
+      <View
+        testID="sports-preview"
+        accessible
+        role="button"
+        accessibilityLabel={p.openLabel}
+        accessibilityState={{ disabled: !p.canOpen }}
+        onPress={p.canOpen && p.openAction ? () => send(p.openAction) : undefined}
+        style={{
+          width: p.width,
+          height: p.height,
+          overflow: "hidden",
+          borderRadius: 10,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: p.playing ? "#00000000" : p.idleBackground,
+        }}
+      >
+        {!p.playing ? (
+          <Text
+            style={{
+              fontFamily: p.captionFontFamily,
+              fontSize: p.captionFontSize || 14,
+              color: "#FFFFFFA6",
+            }}
+          >
+            {p.idleLabel}
+          </Text>
+        ) : null}
+        {p.playing ? (
+          <View
+            style={{
+              position: "absolute",
+              bottom: 0,
+              left: 0,
+              right: 0,
+              paddingHorizontal: p.captionPadX,
+              paddingVertical: p.captionPadY,
+              backgroundColor: "#000000AA",
+              pointerEvents: "none",
+            }}
+          >
+            <Text
+              style={{
+                fontFamily: p.captionFontFamily,
+                fontSize: p.captionFontSize,
+                color: "#F5F3EE",
+                numberOfLines: 1,
+              }}
+            >
+              {p.caption}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+      {p.backShown ? (
+        <View
+          testID="sports-corner-back"
+          accessible
+          role="button"
+          accessibilityLabel={p.backLabel}
+          onPress={p.backAction ? () => send(p.backAction) : undefined}
+          style={{
+            position: "absolute",
+            left: p.backLeft,
+            top: p.backTop,
+            width: p.backSize,
+            height: p.backSize,
+            borderRadius: p.backSize / 2,
+            backgroundColor: p.backBackground,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Image
+            src={p.backIcon}
+            style={{ width: 22, height: 22, tintColor: "#FFFFFF" }}
+          />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+export function sportsRailChrome(panel: SportsFrame) {
+  if (!panel.visible || panel.agenda || !panel.rail.visible) return null;
+  const r = panel.rail;
+  const send = (action: number) =>
+    SportsPilot.send({
+      surface: panel.surface,
+      mount: panel.mount,
+      version: panel.version,
+      action,
+    });
+  const row = (item: SportsRailItem) => (
+    <View
+      accessible
+      role="tab"
+      accessibilityLabel={item.label}
+      accessibilityState={{ selected: item.selected }}
+      onPress={() => send(item.action)}
+      style={{
+        height: item.height,
+        marginHorizontal: item.sideMargin,
+        marginVertical: r.margin,
+        paddingHorizontal: r.padding,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: r.gap,
+        borderRadius: r.radius,
+        backgroundColor: item.background,
+        overflow: "hidden",
+      }}
+    >
+      <Image
+        src={item.icon}
+        style={{
+          width: r.iconSize,
+          height: r.iconSize,
+          flexShrink: 0,
+          tintColor: item.color,
+        }}
+      />
+      <Text
+        accessibilityElementsHidden={!r.expanded}
+        style={{
+          color: item.color,
+          fontSize: r.textSize,
+          fontFamily: r.fontFamily,
+          numberOfLines: 1,
+          textOverflow: "ellipsis",
+          flex: 1,
+          opacity: r.expanded ? 1 : 0,
+        }}
+      >
+        {item.label}
+      </Text>
+    </View>
+  );
+  return (
+    <View
+      testID="tsx-sports-rail"
+      style={{
+        width: r.width,
+        flex: 1,
+        flexShrink: 0,
+        overflow: "hidden",
+        paddingVertical: 8,
+        backgroundColor: r.background,
+      }}
+    >
+      <View testID="sports-navigation-rail" style={{ flex: 1 }}>
+        <View>{r.rows.filter((item) => !item.bottom).map(row)}</View>
+        <View style={{ flex: 1 }} />
+        <View>{r.rows.filter((item) => item.bottom).map(row)}</View>
+      </View>
     </View>
   );
 }

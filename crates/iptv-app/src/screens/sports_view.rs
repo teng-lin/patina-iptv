@@ -39,6 +39,8 @@ pub(crate) struct Preview<L, P, N> {
     pub playing: P,
     pub label: N,
     pub fixture: Option<ImageSrc>,
+    #[cfg(feature = "mixed-screens")]
+    pub target: Option<std::rc::Rc<dyn Fn() -> Option<crate::kit::play_signal::ReturnTarget>>>,
 }
 
 #[cfg(any(not(feature = "mixed-screens"), feature = "test-support"))]
@@ -65,15 +67,31 @@ pub(crate) fn layer(
 }
 
 #[cfg(feature = "mixed-screens")]
-type HeaderRenderer = (
+pub(super) type HeaderRenderer = (
     Prop<Option<Renderer<model::pilot::SportsFrame>>>,
     model::Model,
     Memo<model::pilot::SportsFrame>,
 );
 
 #[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy)]
+pub(crate) struct SportsRenderers {
+    pub header: Prop<Option<Renderer<model::pilot::SportsFrame>>>,
+    pub preview: Prop<Option<Renderer<model::pilot::SportsFrame>>>,
+    pub rail: Prop<Option<Renderer<model::pilot::SportsFrame>>>,
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy)]
+struct MountedRenderers {
+    renderers: SportsRenderers,
+    model: model::Model,
+    frame: Memo<model::pilot::SportsFrame>,
+}
+
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
-    renderer: Option<Prop<Option<Renderer<model::pilot::SportsFrame>>>>,
+    renderers: Option<SportsRenderers>,
     bind: impl Fn(model::Model) -> Memo<model::pilot::SportsFrame> + Copy + 'static,
     store: SportsStore,
     kit: Kit,
@@ -85,14 +103,66 @@ pub(crate) fn mixed_layer(
     >,
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    let header_renderer = renderer.map(|render| {
+    let size = Scale::new();
+    let Preview {
+        layout,
+        playing,
+        label,
+        fixture,
+        target,
+    } = preview;
+    let preview_target = target.unwrap_or_else(|| std::rc::Rc::new(|| None));
+    let adjusted_layout = move || {
+        let guide = layout();
+        if guide.stacked() && !playing() {
+            GuideHeader::side_by_side(size)
+        } else {
+            guide
+        }
+    };
+    let has_fixture = fixture.is_some();
+    let mounted = renderers.map(|renderers| {
         let covered_memo = computed(covered);
-        let slot_present = computed(move || render.get().is_some());
-        let model = model::Model::mount(store, covered_memo, slot_present);
+        let slot_present = computed(move || {
+            renderers.header.get().is_some()
+                || renderers.preview.get().is_some()
+                || renderers.rail.get().is_some()
+        });
+        let model = model::Model::mount_wide(
+            store,
+            covered_memo,
+            slot_present,
+            model::WideChrome {
+                kit,
+                size,
+                layout: std::rc::Rc::new(adjusted_layout),
+                playing: std::rc::Rc::new(playing),
+                target: preview_target,
+                label: std::rc::Rc::new(label),
+                has_fixture,
+            },
+        );
         let frame = bind(model);
-        (render, model, frame)
+        MountedRenderers {
+            renderers,
+            model,
+            frame,
+        }
     });
-    layer_with_chrome(store, kit, touch, preview, covered, header_renderer)
+    layer_with_chrome(
+        store,
+        kit,
+        touch,
+        Preview {
+            layout: adjusted_layout,
+            playing,
+            label,
+            fixture,
+            target: None,
+        },
+        covered,
+        mounted,
+    )
 }
 
 fn layer_with_chrome(
@@ -105,7 +175,7 @@ fn layer_with_chrome(
         impl Fn() -> String + Copy + 'static,
     >,
     covered: impl Fn() -> bool + Copy + 'static,
-    #[cfg(feature = "mixed-screens")] header_renderer: Option<HeaderRenderer>,
+    #[cfg(feature = "mixed-screens")] mounted: Option<MountedRenderers>,
 ) -> impl IntoElement {
     let size = Scale::new();
     let Preview {
@@ -113,6 +183,7 @@ fn layer_with_chrome(
         playing,
         label,
         fixture,
+        ..
     } = preview;
     let preview = Preview {
         layout: move || {
@@ -126,6 +197,8 @@ fn layer_with_chrome(
         playing,
         label,
         fixture,
+        #[cfg(feature = "mixed-screens")]
+        target: None,
     };
     let modal =
         computed(move || matches!(store.pane(), Pane::StartOver(..) | Pane::FixtureConsent(_)));
@@ -165,7 +238,7 @@ fn layer_with_chrome(
                             preview.clone(),
                             covered,
                             #[cfg(feature = "mixed-screens")]
-                            header_renderer,
+                            mounted.map(|m| (m.renderers.header, m.model, m.frame)),
                         )
                     })
                     .otherwise(move || {
@@ -176,7 +249,7 @@ fn layer_with_chrome(
                             size,
                             landscape.clone(),
                             #[cfg(feature = "mixed-screens")]
-                            header_renderer,
+                            mounted,
                         )
                     })
                 }),
@@ -197,7 +270,7 @@ fn wide_content(
         impl Fn() -> bool + Copy + 'static,
         impl Fn() -> String + Copy + 'static,
     >,
-    #[cfg(feature = "mixed-screens")] header_renderer: Option<HeaderRenderer>,
+    #[cfg(feature = "mixed-screens")] mounted: Option<MountedRenderers>,
 ) -> View {
     let layout = preview.layout;
     view()
@@ -210,7 +283,7 @@ fn wide_content(
             size,
             preview,
             #[cfg(feature = "mixed-screens")]
-            header_renderer,
+            mounted,
         ))
         .child(
             view()
@@ -220,7 +293,17 @@ fn wide_content(
                 .bg(move || rgb(kit.with_theme(|theme| theme.background.window)))
                 .child(when(
                     move || !store.exploring(),
-                    move || navigation(store, kit, touch, size, layout),
+                    move || {
+                        navigation_slot(
+                            store,
+                            kit,
+                            touch,
+                            size,
+                            layout,
+                            #[cfg(feature = "mixed-screens")]
+                            mounted,
+                        )
+                    },
                 ))
                 .child(groups(store, kit, touch, size))
                 .child(
@@ -247,6 +330,38 @@ fn wide_content(
 fn has_timeline_content(store: SportsStore) -> bool {
     let group = store.focus().group;
     !store.group_events(&group).is_empty() || !store.absences(&group).is_empty()
+}
+
+fn navigation_slot(
+    store: SportsStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    layout: impl Fn() -> GuideHeader + Copy + 'static,
+    #[cfg(feature = "mixed-screens")] mounted: Option<MountedRenderers>,
+) -> AnyElement {
+    #[cfg(feature = "mixed-screens")]
+    if let Some(mounted) = mounted {
+        return when(
+            move || mounted.renderers.rail.get().is_some() && mounted.model.host_eligible(),
+            move || {
+                view()
+                    .flex_shrink_0()
+                    .flex_col()
+                    .self_stretch()
+                    .child(dynamic(move || {
+                        let render = mounted.renderers.rail.get()?;
+                        let f = mounted.frame.get();
+                        (f.mount != 0 && f.visible && f.rail.visible).then(|| {
+                            render.render(format!("sports-rail:{}:{}", f.surface, f.mount), f)
+                        })
+                    }))
+            },
+        )
+        .otherwise(move || navigation(store, kit, touch, size, layout))
+        .into_element();
+    }
+    navigation(store, kit, touch, size, layout).into_element()
 }
 
 fn navigation(
@@ -323,7 +438,7 @@ fn header(
         impl Fn() -> bool + Copy + 'static,
         impl Fn() -> String + Copy + 'static,
     >,
-    #[cfg(feature = "mixed-screens")] header_renderer: Option<HeaderRenderer>,
+    #[cfg(feature = "mixed-screens")] mounted: Option<MountedRenderers>,
 ) -> View {
     let layout = preview.layout;
     view()
@@ -331,15 +446,57 @@ fn header(
         .p(px(PREVIEW_MARGIN))
         .flex_row()
         .gap(move || size.px(COLUMN_GAP))
-        .child(preview_card(store, kit, touch, size, preview))
+        .child(preview_slot(
+            store,
+            kit,
+            touch,
+            size,
+            preview,
+            #[cfg(feature = "mixed-screens")]
+            mounted,
+        ))
         .child(header_body(
             store,
             kit,
             touch,
             size,
             #[cfg(feature = "mixed-screens")]
-            header_renderer,
+            mounted,
         ))
+}
+
+fn preview_slot(
+    store: SportsStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    preview: Preview<
+        impl Fn() -> GuideHeader + Copy + 'static,
+        impl Fn() -> bool + Copy + 'static,
+        impl Fn() -> String + Copy + 'static,
+    >,
+    #[cfg(feature = "mixed-screens")] mounted: Option<MountedRenderers>,
+) -> AnyElement {
+    #[cfg(feature = "mixed-screens")]
+    if let Some(mounted) = mounted
+        && preview.fixture.is_none()
+    {
+        return when(
+            move || mounted.renderers.preview.get().is_some() && mounted.model.host_eligible(),
+            move || {
+                view().flex_shrink_0().child(dynamic(move || {
+                    let render = mounted.renderers.preview.get()?;
+                    let f = mounted.frame.get();
+                    (f.mount != 0 && f.visible).then(|| {
+                        render.render(format!("sports-preview:{}:{}", f.surface, f.mount), f)
+                    })
+                }))
+            },
+        )
+        .otherwise(move || preview_card(store, kit, touch, size, preview.clone()))
+        .into_element();
+    }
+    preview_card(store, kit, touch, size, preview).into_element()
 }
 
 fn header_body(
@@ -347,16 +504,16 @@ fn header_body(
     kit: Kit,
     touch: TouchHook,
     size: Scale,
-    #[cfg(feature = "mixed-screens")] header_renderer: Option<HeaderRenderer>,
+    #[cfg(feature = "mixed-screens")] mounted: Option<MountedRenderers>,
 ) -> AnyElement {
     #[cfg(feature = "mixed-screens")]
-    if let Some((render, model, frame)) = header_renderer {
+    if let Some(mounted) = mounted {
         return when(
-            move || model.host_eligible(),
+            move || mounted.renderers.header.get().is_some() && mounted.model.host_eligible(),
             move || {
                 view().flex_1().min_w(px(0.0)).child(dynamic(move || {
-                    let render = render.get()?;
-                    let f = frame.get();
+                    let render = mounted.renderers.header.get()?;
+                    let f = mounted.frame.get();
                     (f.mount != 0 && f.visible).then(|| {
                         render.render(format!("sports-header:{}:{}", f.surface, f.mount), f)
                     })
@@ -385,6 +542,7 @@ fn preview_card(
         playing,
         label,
         fixture,
+        ..
     } = preview;
     let idle = move || !playing();
     let fixture_art = fixture.is_some();
@@ -399,10 +557,7 @@ fn preview_card(
         .justify_center()
         .role(AccessibilityRole::Button)
         .label(|| tr("Back to the player"))
-        .accessibility_state(move || AccessibilityState {
-            disabled: !can_open(),
-            ..Default::default()
-        })
+        .disabled(move || !can_open())
         .on_press(move || {
             if can_open() {
                 touch.notify();

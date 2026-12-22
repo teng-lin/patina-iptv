@@ -38,7 +38,11 @@ SHARED_SCREENS_RENDERERS = (
 
 # These bindings are required by desktop distribution, independent of the
 # desktop/iOS/Android startup check.
-REQUIRED_DESKTOP_ONLY_RENDERERS = (("renderPipControls", "tsx-pip-controls"),)
+REQUIRED_DESKTOP_ONLY_RENDERERS = (
+    ("renderPipControls", "tsx-pip-controls"),
+    ("renderSportsPreview", "tsx-sports-preview"),
+    ("renderSportsRail", "tsx-sports-rail"),
+)
 REQUIRED_SCREENS_RENDERERS = (*SHARED_SCREENS_RENDERERS, *REQUIRED_DESKTOP_ONLY_RENDERERS)
 
 SCREENS_REQUIRED_RENDERERS = dict(REQUIRED_SCREENS_RENDERERS)

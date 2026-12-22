@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
-from desktop_artifact import SHARED_SCREENS_RENDERERS, verify_bundle_file
+from desktop_artifact import REQUIRED_SCREENS_RENDERERS, verify_bundle_file
 
 ROOT = Path(__file__).resolve().parents[1]
 NSH = Path(os.environ.get(
@@ -156,11 +156,14 @@ fn main() {
             ("renderStartupRecovery", "        renderStartupRecovery={startupRecoveryChrome}\n"),
             ("renderVodBrowse", "        renderVodBrowse={vodBrowseText}\n"),
             ("renderVodDetail", "        renderVodDetail={renderVodDetail}\n"),
+            ("renderPipControls", "        renderPipControls={pipControlsChrome}\n"),
+            ("renderSportsPreview", "        renderSportsPreview={sportsPreviewChrome}\n"),
+            ("renderSportsRail", "        renderSportsRail={sportsRailChrome}\n"),
             ("renderRecordings", "        renderRecordings={recordingsChrome}\n"),
         )
         self.assertEqual(
             {prop for prop, _ in required_lines},
-            {prop for prop, _ in SHARED_SCREENS_RENDERERS},
+            {prop for prop, _ in REQUIRED_SCREENS_RENDERERS},
         )
         for prop, line in required_lines:
             with self.subTest(omitted=prop):
@@ -189,15 +192,6 @@ fn main() {
                 self.assert_rejected("screens", mutated)
                 with self.assertRaisesRegex(ValueError, "recording-delete-confirmation"):
                     verify_bundle_file(mutated, screens=True)
-
-    def test_omitting_desktop_pip_controls_fails_desktop_staging(self):
-        bundle = self._build_lab_variant(
-            "omit-desktop-pip",
-            lambda text: text.replace("        renderPipControls={pipControlsChrome}\n", "", 1),
-            release=True,
-        )
-        result = self.assert_rejected("screens", bundle)
-        self.assertIn("renderPipControls", result.stderr)
 
     def test_nullish_required_renderer_binding_is_rejected(self):
         screens = self.bundles["screens", True].read_bytes()

@@ -1242,12 +1242,16 @@ fn ui_layers(
                                     .unwrap_or_default()
                             },
                             fixture: None,
+                            #[cfg(feature = "mixed-screens")]
+                            target: Some(std::rc::Rc::new(move || {
+                                crate::root::player::return_target(ui)
+                            })),
                         };
                         let covered = move || Overlay::Sports.accessibility_covered(ui);
                         #[cfg(feature = "mixed-screens")]
                         {
                             crate::screens::sports_view::mixed_layer(
-                                crate::mixed::sports_renderer(),
+                                crate::mixed::sports_renderers(),
                                 move |model| crate::mixed::bind_sports(surface, model, touch),
                                 store,
                                 kit,

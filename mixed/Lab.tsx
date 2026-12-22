@@ -26,7 +26,7 @@ import { remoteEditorChrome } from "./RemoteEditor";
 import { Confirmation } from "./Confirmation";
 import { startupRecoveryChrome } from "./Recovery";
 import { chooserSlot } from "./Chooser";
-import { sportsChrome } from "./Sports";
+import { sportsChrome, sportsPreviewChrome, sportsRailChrome } from "./Sports";
 import { updatesFor } from "./Updates";
 import { renderWizard } from "./Wizard";
 import { organizationChrome } from "./Organization";
@@ -256,6 +256,8 @@ mount(() => {
         renderVodBrowse={vodBrowseText}
         renderVodDetail={renderVodDetail}
         renderSports={sportsChrome}
+        renderSportsPreview={sportsPreviewChrome}
+        renderSportsRail={sportsRailChrome}
         renderGuideInspect={guideInspectChrome}
         renderMissingFavoritesBanner={missingFavoritesChrome}
         renderPlayerStatus={playerStatusChrome}
