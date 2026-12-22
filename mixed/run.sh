@@ -119,6 +119,9 @@ lab=(
     personalization_overlay::a_host_that_asks_before_leaving_confirms_back_on_the_welcome_screen
     desktop_workflows::mixed_guide_header_and_choosers_cover_all_four_desktop_surfaces
     desktop_workflows::mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions
+    casting::pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes
+    parental::number_key_entry_protects_settings_and_changes_an_existing_pin
+    parental::parental_setting_without_pin_requires_setup_under_default_policy
     sports_watch::mixed_game_check_routes_typed_answers_and_replaces_candidate_safely
     rate_match::mixed_rate_match_trial_countdown_accepts_keep_across_ticks
     play_bar_controls::mixed_play_bar_routes_transport_more_and_overlay_close

@@ -267,3 +267,25 @@ for platform in ipad android; do
     env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" \
         PATINA_MIXED_BUNDLE="$fallback/bundle.js" "$bin" --exact --test-threads=1 "$navigation" "$playlist_navigation"
 done
+
+# Omitting Cast Pairing or Parental chrome from Lab.tsx must fail the mounted TSX
+# assertions and fall back cleanly to the native sensitive PIN/pairing flows.
+pinpair_dir="$dir/pinpair-slots"
+mkdir -p "$pinpair_dir"
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$pinpair_dir/"
+while IFS='|' read -r slot workflow selector; do
+    sed -E "/^        $slot=\{\$/,/^[ ]{8}\}\$/d" mixed/Lab.tsx >"$pinpair_dir/Lab.tsx"
+    omitted="$pinpair_dir/no-$slot"
+    "$cli" build "$pinpair_dir/Lab.tsx" -o "$omitted"
+    if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+        "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
+        echo "Missing $slot escaped mounted Lab workflow verification" >&2
+        exit 1
+    fi
+    grep -Fq "\`$selector\` showing never happened" "$omitted.log"
+    env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+        "$bin" --exact "$workflow"
+done <<'PINPAIR_SLOTS'
+castPairing|casting::pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes|id:tsx-cast-pairing-card
+parental|parental::parental_setting_without_pin_requires_setup_under_default_policy|id:tsx-parental-chrome
+PINPAIR_SLOTS
