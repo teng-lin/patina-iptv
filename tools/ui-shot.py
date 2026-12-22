@@ -60,11 +60,8 @@ APP_ID = "org.example.patina.page-state"
 APP_EXAMPLE = "guide_window_preview"
 APP_PREVIEW_ID = "com.hantekllc.iptvrs.guidepreview"
 UI_BUNDLE_ENV = preview_bundle.UI_BUNDLE_ENV
-APP_RENDERERS = ("mixed-screens", "rust")
-APP_RENDERER_CONFIG = {
-    renderer: preview_bundle.RENDERER_CONFIG[renderer]
-    for renderer in APP_RENDERERS
-}
+APP_RENDERERS = preview_bundle.RENDERERS
+APP_RENDERER_CONFIG = preview_bundle.RENDERER_CONFIG
 DEFAULT_SIZE = (1280, 720)
 # The whole app: how long its window may take to open, how long the first
 # screen gets to load, and the pause after each key.

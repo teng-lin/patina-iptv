@@ -115,7 +115,7 @@ class IosReleaseHostTests(unittest.TestCase):
             "opt_level": "3",
             "target": HOST.TARGET,
             "entry": "mixed/ios/Screens.tsx",
-            "features": ["mixed-ui", "mixed-screens", "nsh-platform-ios/js"],
+            "features": ["mixed-screens", "nsh-platform-ios/js"],
             "binary": "Patina",
             "bundle_sha256": HOST.sha256_file(self.evidence / "bundle.nshc"),
             "js_sha256": HOST.sha256_file(self.evidence / "bundle.js"),
@@ -152,7 +152,7 @@ class IosReleaseHostTests(unittest.TestCase):
         self.assertEqual(marker["renderer"], "rust")
         self.assertNotIn("bundle_sha256", marker)
 
-        for bad_marker in HOST.FORBIDDEN_RUST_MARKERS:
+        for bad_marker in (*HOST.FORBIDDEN_RUST_MARKERS, b"tsx-root-mixed-ui-v1"):
             self.exe.write_bytes(b"\xcf\xfa\xed\xfe " + bad_marker)
             with self.subTest(bad_marker=bad_marker), self.assertRaises(ValueError):
                 HOST.verify(self.app, "rust", tool_runner=fake_device_tool)
@@ -233,10 +233,11 @@ class IosReleaseHostTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "renderBackup"):
             HOST.verify(self.app, tool_runner=fake_device_tool)
 
-        # Desktop-only TSX marker in binary fails closed.
-        self.exe.write_bytes(candidate.read_bytes() + b" tsx-pip-controls")
-        with self.assertRaisesRegex(ValueError, "desktop-only"):
-            HOST.verify(self.app, tool_runner=fake_device_tool)
+        # Desktop-only TSX markers (including retired Settings-only profile) fail closed.
+        for marker in (b"tsx-pip-controls", HOST.SCREENS_MARKER, b"tsx-root-mixed-ui-v1"):
+            self.exe.write_bytes(candidate.read_bytes() + b" " + marker)
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "desktop-only"):
+                HOST.verify(self.app, tool_runner=fake_device_tool)
 
         # Desktop-only atom leaked into embedded bytecode fails closed (even self-contained).
         bad_bytecode = mobile_screens_bytecode() + b"\x00supportsPipSoundBadge"
@@ -320,7 +321,7 @@ class IosReleaseHostTests(unittest.TestCase):
                 "reason": "compiler-artifact",
                 "manifest_path": str(ROOT / "crates/iptv-app/Cargo.toml"),
                 "target": {"name": "iptv_app", "kind": ["lib"]},
-                "features": ["mixed-ui", "mixed-screens"],
+                "features": ["mixed-screens"],
             },
             {
                 "reason": "compiler-artifact",
@@ -355,7 +356,7 @@ class IosReleaseHostTests(unittest.TestCase):
 
         # Fixture feature rejected.
         bad_fixture = [dict(r) for r in base_records]
-        bad_fixture[0]["features"] = ["mixed-ui", "mixed-screens", "test-support"]
+        bad_fixture[0]["features"] = ["mixed-screens", "test-support"]
         with self.assertRaisesRegex(ValueError, "fixture"):
             HOST.checked_release_runner(bad_fixture, manifest)
 

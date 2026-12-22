@@ -13,18 +13,12 @@ if str(ROOT) not in sys.path:
 
 from mixed.desktop_artifact import (  # noqa: E402
     SCREENS_ENTRY,
-    SETTINGS_ENTRY,
     verify_bundle_payload,
 )
 
 UI_BUNDLE_ENV = "PATINA_PREVIEW_UI_BUNDLE"
-RENDERERS = ("tsx", "mixed-screens", "rust")
+RENDERERS = ("mixed-screens", "rust")
 RENDERER_CONFIG = {
-    "tsx": {
-        "features": "test-support,mixed-ui",
-        "entry": SETTINGS_ENTRY,
-        "screens": False,
-    },
     "mixed-screens": {
         "features": "test-support,mixed-screens",
         "entry": SCREENS_ENTRY,

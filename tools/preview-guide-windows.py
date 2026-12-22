@@ -51,8 +51,8 @@ def main():
     parser.add_argument('--no-build', action='store_true')
     parser.add_argument('--walkthrough', action='store_true')
     parser.add_argument('--pip', action='store_true', help='Use compact PiP for each walkthrough player')
-    parser.add_argument('--renderer', choices=RENDERERS, default='tsx', help='UI renderer for the preview (default: tsx)')
-    parser.add_argument('--ui-bundle', default=None, help='Pre-built .js UI bundle for --renderer tsx or mixed-screens')
+    parser.add_argument('--renderer', choices=RENDERERS, default='mixed-screens', help='UI renderer for the preview (default: mixed-screens)')
+    parser.add_argument('--ui-bundle', default=None, help='Pre-built .js UI bundle for --renderer mixed-screens')
     args = parser.parse_args()
     if args.pip and not args.walkthrough:
         parser.error('--pip requires --walkthrough')
