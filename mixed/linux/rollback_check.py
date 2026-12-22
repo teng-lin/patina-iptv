@@ -25,6 +25,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -341,16 +342,19 @@ def prepare_binaries(
     entry = package_check.SCREENS_ENTRY if screens else package_check.SETTINGS_ENTRY
     bundle = package_check.build_tsx_bundle(nsh_cli, tsx_dir, entry=entry)
 
+    verified_mixed = work / "verified-mixed-patina"
     if screens:
-        verified_mixed = package_check.snapshot_release_binary(
-            mixed_binary, bundle, work / "verified-mixed-patina", screens=True
-        )
-        package_check.verify_embedded_binary(verified_mixed, bundle, screens=True)
+        package_check.snapshot_release_binary(mixed_binary, bundle, verified_mixed, screens=True)
     else:
-        verified_mixed = mixed_binary
-        package_check.verify_embedded_binary(verified_mixed, bundle)
-    verify_native_binary(native_binary, bundle)
-    return verified_mixed, native_binary, bundle
+        shutil.copy2(mixed_binary, verified_mixed)
+    package_check.verify_embedded_binary(verified_mixed, bundle, screens=screens)
+
+    # The installed native candidate can be replaced by an updater between
+    # verification and packaging. Stage only the private copy we inspected.
+    verified_native = work / "verified-native-patina"
+    shutil.copy2(native_binary, verified_native)
+    verify_native_binary(verified_native, bundle)
+    return verified_mixed, verified_native, bundle
 
 
 def main() -> int:
