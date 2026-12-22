@@ -282,6 +282,44 @@ deadline when a timer fires. A newer action may have replaced it. Derive
 local calendar boundaries in the applicable time zone. A local day can be
 shorter or longer than 24 hours.
 
+### Composing Rust and TSX views
+
+The window owns the native input, focus, virtualized lists, guide grid and
+video surface. A TSX panel can render labels, layout and controls from a
+typed frame. Keep the panel's feature model next to its native view. The
+operation that acts on a command owns authorization, admission and the
+recheck after a delay. A second renderer must use that same decision.
+
+For ordinary controls that appear in several windows, try one typed renderer
+that receives the current window's frame. Give simultaneous placements
+distinct keys. Keep native components under their existing owner. When
+adding a separate slot for each window, explain which placement or lifetime
+requires it. A new wrapper that asks callers to synchronize a second window
+identifier has increased the work of adding a window.
+
+The [session implementation](../crates/iptv-app/src/shell/mixed/session.rs)
+checks the surface, mount and projection version. The feature determines
+when a projection changes. Include the private identity of the action's
+target, even when its label stays the same. For example, two repair plans
+can show equal counts while referring to different channels. A page turn
+can replace the item at row zero. Keep credentials and raw source addresses
+out of display frames. Recheck the target and the active input owner before
+applying an action.
+
+Review a migration by changing one thing. Add a window, replace a row under
+a pending action, or change the refusal order shared by two entry points.
+Count the independent decisions, registrations and synchronization steps
+that must change. Check the following in a mounted workflow.
+
+- Observe a control specific to the intended renderer and exercise it.
+  Remove its binding and verify that the same test detects the omission.
+- Open two windows with different targets. Cover one, close it, reuse its
+  surface and replay its old command. Only a fresh command may affect the
+  replacement. Late cleanup must leave the new binding intact.
+- Run the native fallback separately. Check keyboard focus, Back, accessibility
+  and that each action has one active control. Verify the packaged host and
+  [rollback procedure](../mixed/rollout.md) before changing a default.
+
 ### Windows and the window set
 
 [Desktop window symmetry](window-symmetry.md) is a composition rule. Every
