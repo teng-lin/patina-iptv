@@ -46,7 +46,7 @@ pub(crate) fn mixed_layer(
         return when(
             move || slot.get().is_some() && store.review_id().is_some(),
             move || {
-                bind(model::Model::mount(store).with_kit(kit));
+                bind(model::Model::mount(store).with_kit(kit).with_cover(covered));
                 view()
                     .absolute()
                     .inset_0()

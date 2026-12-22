@@ -76,7 +76,7 @@ impl BackupPilot {
 
 #[cfg(test)]
 mod tests {
-    use nsh_core::element::Runtime;
+    use nsh_core::element::{Runtime, signal};
 
     use super::{BackupCommand, BackupFrame, Model, Sessions, bind, dispatch};
     use crate::library_ui::backup::model::test_support::BackupHarness;
@@ -143,6 +143,50 @@ mod tests {
             "Schedule restore must invoke native stage_restore"
         );
 
+        harness.dispose();
+    }
+
+    #[test]
+    fn covered_restore_drops_old_commands_and_only_schedules_once_after_uncover() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let harness = BackupHarness::open_review(None);
+        let (touch, touches) = BackupHarness::touch_hook();
+        let covered = harness.owner.run(|| {
+            let hidden = signal(false);
+            bind(0, harness.model.with_cover(move || hidden.get()), touch);
+            hidden
+        });
+        let schedule = |frame: &BackupFrame| {
+            dispatch(BackupCommand {
+                surface: frame.surface,
+                mount: frame.mount,
+                version: frame.version,
+                action: frame.actions[0].action,
+            })
+        };
+        let before = current_frame(0);
+        covered.set(true);
+        assert!(!schedule(&before));
+        let under = current_frame(0);
+        assert!(under.actions.iter().all(|button| button.disabled));
+        assert!(!schedule(&under));
+        covered.set(false);
+        assert!(!schedule(&before));
+        assert_eq!(touches.get(), 0);
+        let fresh = current_frame(0);
+        assert!(schedule(&fresh));
+        assert!(!schedule(&fresh));
+        harness.poll();
+        assert_eq!(
+            harness
+                .calls()
+                .iter()
+                .filter(|c| *c == "stage_restore")
+                .count(),
+            1
+        );
+        assert_eq!(touches.get(), 1);
         harness.dispose();
     }
 

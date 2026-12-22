@@ -21,11 +21,21 @@ pub(crate) enum Action {
 pub(crate) struct Model {
     store: BackupStore,
     kit: Option<Kit>,
+    covered: Option<Memo<bool>>,
 }
 
 impl Model {
     pub(crate) fn mount(store: BackupStore) -> Self {
-        Self { store, kit: None }
+        Self {
+            store,
+            kit: None,
+            covered: None,
+        }
+    }
+
+    pub(crate) fn with_cover(mut self, covered: impl Fn() -> bool + 'static) -> Self {
+        self.covered = Some(computed(covered));
+        self
     }
 
     pub(crate) fn with_kit(mut self, kit: Kit) -> Self {
@@ -124,6 +134,13 @@ impl Model {
             });
         }
 
+        // Keep the review visible behind its modal while retiring its commands.
+        if self.covered.is_some_and(|cover| cover.get()) {
+            actions.clear();
+            for button in &mut frame.actions {
+                button.disabled = true;
+            }
+        }
         BackupProjection { frame, actions }
     }
 }
