@@ -261,6 +261,21 @@ PATINA_LAB_SLOTS=1 PATINA_PEER_LIBRARY_REPLAY=1 PATINA_MIXED_BUNDLE="$peer_libra
     "$bin" --exact desktop_workflows::peer_wizard_renderer_is_window_local_and_rejects_a_retired_mount \
     desktop_workflows::peer_backup_renderer_is_window_local_and_rejects_a_retired_mount --test-threads=1
 
+# Capture a TSX confirmation command and replay it after Cancel and reopen.
+recordings_probe="$dir/recordings-confirm-probe"
+mkdir -p "$recordings_probe/test-fixtures"
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$recordings_probe/"
+cp mixed/test-fixtures/RecordingsConfirmProbe.tsx "$recordings_probe/test-fixtures/"
+sed -e 's|import { recordingsChrome } from "./Recordings";|import { recordingsConfirmProbe } from "./test-fixtures/RecordingsConfirmProbe";|' \
+    -e '/^mount(() => {/a\
+  const recordingsChrome = recordingsConfirmProbe();
+' mixed/Lab.tsx >"$recordings_probe/Lab.tsx"
+"$cli" build "$recordings_probe/Lab.tsx" -o "$recordings_probe/bundle"
+recordings_peer=desktop_workflows::recordings_controls_follow_the_reused_surface_and_close_only_their_own_window_panel
+check_workflows "$bin" "$recordings_peer"
+PATINA_LAB_SLOTS=1 PATINA_RECORDINGS_REPLAY=1 PATINA_MIXED_BUNDLE="$recordings_probe/bundle/bundle.js" \
+    "$bin" --exact "$recordings_peer"
+
 # The mobile entry is also valid with its optional library slots omitted.
 # The four-window inspection journey also proves that Settings is native in
 # peer windows, despite the mobile renderer being mounted in the main window.
@@ -324,6 +339,14 @@ renderRemoteEditor|keyboard_remote_settings::a_keyboard_attached_to_a_tablet_sho
 renderSports|sports_watch::mixed_sports_renders_events_and_routes_score_visibility|id:tsx-sports >> id:sports-header
 MOBILE_CHROME
 
+# Check the actual confirmation in both intact mobile Screens entries.
+recordings_workflow=recordings::tablet_lists_cancels_and_deletes_scheduled_jobs_without_editing_them
+check_workflows "$bin" "$recordings_workflow"
+IPTV_TEST_PLATFORM=ipad IPTV_TEST_DEVICE_SIGNALS=1 PATINA_LAB_SLOTS=1 \
+    PATINA_MIXED_BUNDLE="$PWD/target/mixed/mobile/bundle.js" "$bin" --exact "$recordings_workflow"
+IPTV_TEST_PLATFORM=android IPTV_TEST_DEVICE_SIGNALS=1 PATINA_LAB_SLOTS=1 \
+    PATINA_MIXED_BUNDLE="$PWD/target/mixed/android/bundle.js" "$bin" --exact "$recordings_workflow"
+
 # Dropping a typed renderer must select the complete native implementation.
 # Use the same bundle for the failed TSX selector and the native journey.
 while IFS='|' read -r slot workflow selector; do
@@ -345,6 +368,7 @@ while IFS='|' read -r slot workflow selector; do
             PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
     done
 done <<'RENDERERS'
+renderRecordings|recordings::tablet_lists_cancels_and_deletes_scheduled_jobs_without_editing_them|id:tsx-recordings >> id:recording-delete-confirmation
 renderGuideInspect|foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount|id:guide-inspection-screen >> id:tsx-guide-inspect >> id:guide-inspect-title
 renderMissingFavoritesBanner|combined_playlists::mixed_missing_favorites_banner_renders_tsx_and_removes_or_falls_back|id:tsx-missing-favorites-banner >> id:missing-favorites-banner
 renderPlayerStatus|play_bar_controls::mixed_mobile_player_status_mounts_fences_and_falls_back|id:tsx-player-status >> id:player-retry

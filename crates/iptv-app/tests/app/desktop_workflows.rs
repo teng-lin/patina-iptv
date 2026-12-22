@@ -3555,7 +3555,11 @@ fn recordings_controls_follow_the_reused_surface_and_close_only_their_own_window
     let peer = "id:auxiliary-player-3 >> id:recordings-screen";
     let more = format!("{peer} >> role:button[/^More options for Generated recording 02/]");
     let header = format!("{peer} >> id:recordings-pilot-header");
-    let dialog = format!("{peer} >> id:recording-delete-confirmation");
+    let dialog = format!("{peer} >> id:tsx-recordings >> id:recording-delete-confirmation");
+    let cancel = format!("{dialog} >> role:button[Cancel]");
+    let confirm = format!("{dialog} >> role:button[Delete recording]");
+    let replay = std::env::var_os("PATINA_RECORDINGS_REPLAY").is_some();
+    let probe = format!("{peer} >> id:recordings-confirm-probe");
     step(app.press(&more));
     step(app.press(&format!("{header} >> role:button[Cancel recording]")));
     step(app.wait_for(&format!(
@@ -3563,19 +3567,17 @@ fn recordings_controls_follow_the_reused_surface_and_close_only_their_own_window
     )));
     step(app.press(&more));
     step(app.press(&format!("{header} >> role:button[Delete recording]")));
-    step(app.wait_until(
-        "delete confirmation is mounted",
-        Duration::from_secs(5),
-        |screen| {
-            screen.matches(&dialog).unwrap()
-                || screen
-                    .matches(&format!("{peer} >> id:recordings-pilot-confirm"))
-                    .unwrap()
-        },
-    ));
-    assert!(
-        app.screen().matches(&dialog).unwrap(),
-        "confirmation must use the native modal"
+    step(app.wait_for(&format!(
+        "{dialog} >> text:Delete this recording permanently?"
+    )));
+    step(app.wait_for(&format!("{dialog} >> text:Generated recording 02")));
+    step(app.wait_for(&cancel));
+    step(app.wait_for(&confirm));
+    assert_eq!(
+        app.screen()
+            .count(&format!("{peer} >> id:recording-delete-confirmation"))
+            .unwrap(),
+        1
     );
     assert!(
         app.screen()
@@ -3585,9 +3587,11 @@ fn recordings_controls_follow_the_reused_surface_and_close_only_their_own_window
     );
     assert!(!app.screen().matches(&controls(3)).unwrap());
     assert!(app.screen().matches(&controls(1)).unwrap());
-    // Keyboard Select initially chooses Cancel, as in the native renderer.
-    let confirm_delete_btn = format!("{dialog} >> role:button[Delete recording]");
-    step(app.press_key("enter"));
+    if replay {
+        step(app.press(&format!("{probe} >> id:recordings-save-confirm")));
+        step(app.wait_for(&format!("{probe} >> id:recordings-confirm-saved")));
+    }
+    step(app.press(&cancel));
     step(app.wait_for_gone(&dialog, Duration::from_secs(5)));
     step(app.wait_for(&header));
     // Reopening delete confirmation on the same row proves Cancel kept the job
@@ -3597,7 +3601,11 @@ fn recordings_controls_follow_the_reused_surface_and_close_only_their_own_window
     step(app.press(&delete_row));
     step(app.wait_for(&dialog));
     step(app.wait_for(&format!("{dialog} >> text:Generated recording 02")));
-    step(app.press(&confirm_delete_btn));
+    if replay {
+        step(app.press(&format!("{probe} >> id:recordings-replay-confirm")));
+        step(app.wait_for(&format!("{probe} >> id:recordings-confirm-replayed")));
+    }
+    step(app.press(&confirm));
     step(app.wait_for_gone(&dialog, Duration::from_secs(5)));
     step(app.wait_outside(
         "only the confirmed recording is deleted",
@@ -3682,7 +3690,8 @@ fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
     open_window_rail_item(app, "id:auxiliary-player-1", "Recordings");
     let peer = "id:auxiliary-player-1 >> id:recordings-screen";
     let header = format!("{peer} >> id:recordings-pilot-header");
-    let dialog = format!("{peer} >> id:recording-delete-confirmation");
+    let dialog = format!("{peer} >> id:tsx-recordings >> id:recording-delete-confirmation");
+    let cancel_btn = format!("{dialog} >> role:button[Cancel]");
     step(app.wait_for(&format!("{peer} >> id:recordings-close")));
 
     // Open the action strip for the completed recording in the peer window.
@@ -3753,9 +3762,9 @@ fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
     );
 
     // Pressing Enter invokes the visibly highlighted Delete recording action and
-    // opens the native confirmation dialog only in the peer window.
+    // opens the typed confirmation dialog only in the peer window.
     step(app.press_key("enter"));
-    step(app.wait_for(&dialog));
+    wait_selected(app, &cancel_btn);
     assert!(!app.screen().matches(&header).unwrap());
     assert!(
         app.screen()
@@ -3763,7 +3772,7 @@ fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
             .unwrap()
     );
 
-    // Native modal defaults to Cancel on Enter; dismissing restores TSX actions.
+    // Enter selects Cancel, restoring the Recordings header.
     // Re-opening actions via keyboard ("m") resets cursor to Play recording, and
     // pointer click on unselected Delete recording still opens confirmation.
     step(app.press_key("enter"));

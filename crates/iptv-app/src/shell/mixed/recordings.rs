@@ -259,6 +259,80 @@ mod tests {
     }
 
     #[test]
+    fn delete_confirmation_rejects_hidden_superseded_and_disposed_commands() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let first = RecordingsHarness::open(vec![sample_job(10, "First", Status::Completed)]);
+        let (touch_first, touches_first) = RecordingsHarness::touch_hook();
+        first.owner.run(|| bind(0, first.model, touch_first));
+        first.store().request_delete(JobId(10));
+        let original = current_frame(0);
+        let confirm = |frame: &super::Frame| {
+            dispatch(RecordingsCommand {
+                surface: frame.surface,
+                mount: frame.mount,
+                version: frame.version,
+                action: frame.confirm.as_ref().unwrap().confirm_action,
+            });
+        };
+
+        // Dispatch must observe the cover even before a renderer reads its next frame.
+        let first_calls = first.calls();
+        first.set_covered(true);
+        confirm(&original);
+        first.set_covered(false);
+        confirm(&original);
+        let uncovered = current_frame(0);
+        assert!(uncovered.version > original.version);
+        assert_eq!(uncovered.confirm, original.confirm);
+        assert_eq!(first.calls(), first_calls);
+        assert_eq!(touches_first.get(), 0);
+
+        first.replace_jobs(vec![sample_job(20, "Superseding", Status::Completed)]);
+        first.store().request_delete(JobId(20));
+        let superseding = current_frame(0);
+        assert_eq!(
+            superseding.confirm.as_ref().unwrap().recording_title,
+            "Superseding"
+        );
+        let first_calls = first.calls();
+        confirm(&uncovered);
+        assert_eq!(current_frame(0), superseding);
+        assert_eq!(first.calls(), first_calls);
+        assert_eq!(touches_first.get(), 0);
+
+        first.dispose();
+        confirm(&superseding);
+        let replacement =
+            RecordingsHarness::open(vec![sample_job(20, "Replacement", Status::Completed)]);
+        let (touch_replacement, touches_replacement) = RecordingsHarness::touch_hook();
+        replacement
+            .owner
+            .run(|| bind(0, replacement.model, touch_replacement));
+        replacement.store().request_delete(JobId(20));
+        let fresh = current_frame(0);
+        assert_ne!(fresh.mount, superseding.mount);
+        let replacement_calls = replacement.calls();
+        confirm(&superseding);
+        assert_eq!(current_frame(0), fresh);
+        assert_eq!(replacement.calls(), replacement_calls);
+        assert_eq!(touches_replacement.get(), 0);
+
+        confirm(&fresh);
+        let calls = replacement.calls();
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| *call == "delete_recording(20)")
+                .count(),
+            1
+        );
+        assert_eq!(touches_replacement.get(), 1);
+        replacement.dispose();
+    }
+
+    #[test]
     fn old_mount_callbacks_cannot_affect_replacement_model() {
         let rt = Runtime::default();
         let _entered = rt.enter();
