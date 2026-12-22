@@ -26,7 +26,7 @@ class ReleaseHost(unittest.TestCase):
         manifest = json.loads((ROOT / "crates/iptv-app/nsh.json").read_text())
         self.version = manifest["version"]
         (self.native / "nsh/app.json").write_text(json.dumps({
-            key: manifest[key] for key in ("name", "id", "appearance", "schemes", "version")
+            key: manifest[key] for key in ("name", "id", "appearance", "schemes", "version", "window")
         }))
         self.exe = self.native / "Patina"
         self.exe.write_bytes(b"\x7fELF native synthetic")
@@ -147,11 +147,27 @@ class ReleaseHost(unittest.TestCase):
     def test_unexpected_package_option_is_rejected_before_replacing_native(self):
         self.fake_candidate()
         path = self.native / "nsh/app.json"
-        info = json.loads(path.read_text())
-        info["dataDir"] = "synthetic-other-profile"
-        path.write_text(json.dumps(info))
-        with self.assertRaises(ValueError):
-            HOST.install_candidate(self.native, self.exe.name, self.evidence)
+        original = json.loads(path.read_text())
+        for option, value in (("dataDir", "synthetic-other-profile"), ("links", [{"host": "example.com", "paths": ["/*"]}])):
+            info = dict(original, **{option: value})
+            path.write_text(json.dumps(info))
+            with self.subTest(option=option), self.assertRaises(ValueError):
+                HOST.install_candidate(self.native, self.exe.name, self.evidence)
+        self.assertEqual(self.exe.read_bytes(), b"\x7fELF native synthetic")
+
+    def test_window_default_size_mismatch_or_missing_is_rejected(self):
+        self.fake_candidate()
+        path = self.native / "nsh/app.json"
+        original = json.loads(path.read_text())
+        for bad_window in (None, {}, {"defaultSize": {"width": 960, "height": 540}}):
+            info = dict(original)
+            if bad_window is None:
+                info.pop("window", None)
+            else:
+                info["window"] = bad_window
+            path.write_text(json.dumps(info))
+            with self.subTest(bad_window=bad_window), self.assertRaisesRegex(ValueError, "window"):
+                HOST.install_candidate(self.native, self.exe.name, self.evidence)
         self.assertEqual(self.exe.read_bytes(), b"\x7fELF native synthetic")
 
     def test_workflow_keeps_native_default_and_explicit_candidate_audit(self):
@@ -170,6 +186,10 @@ class ReleaseHost(unittest.TestCase):
         self.assertIn('patina-linux-release-host-v1', main)
         self.assertIn('platform::Limits::standalone()', main)
         self.assertIn('login_item: true', main)
+        self.assertIn('.with_app_id(Some(app_id))', main)
+        self.assertIn('.with_url_schemes(schemes.iter().map(String::as_str))', main)
+        self.assertIn('.with_main_window(main_window_json)', main)
+        self.assertIn('"defaultSize"', main)
 
     def test_candidate_preflight_rejects_dirty_or_unpinned_nsh(self):
         revision = (ROOT / "nsh.rev").read_text().strip()

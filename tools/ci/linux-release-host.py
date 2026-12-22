@@ -55,15 +55,22 @@ def package_info(directory, *, screens=False):
     expected = read_json(ROOT / "crates/iptv-app/nsh.json")
     if expected.get("root") != "App" or expected.get("rust") != ".":
         raise ValueError("Expected the shipping native NSH package scaffold")
-    for key in ("name", "id", "appearance", "schemes", "version"):
+    for key in ("name", "id", "appearance", "schemes", "version", "window"):
         if info.get(key) != expected.get(key):
             raise ValueError(f"Unexpected Linux package identity field {key}")
     if screens:
         # The embedded executable matches the current packaged host's options.
         # A future manifest option must be wired deliberately, not dropped.
-        for key in ("dataDir", "logDir", "fileTypes", "singleInstance", "application"):
+        for key in ("dataDir", "logDir", "fileTypes", "singleInstance", "application", "links"):
             if key in info:
                 raise ValueError(f"Embedded Linux release host does not support package field {key}")
+        default_size = info.get("window", {}).get("defaultSize") if isinstance(info.get("window"), dict) else None
+        if not isinstance(default_size, dict):
+            raise ValueError("Missing Linux package window.defaultSize")
+        for axis in ("width", "height"):
+            value = default_size.get(axis)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"Invalid Linux package window.defaultSize.{axis}")
     if (directory / "nsh/bundle.nshc").exists():
         raise ValueError("Unexpected external NSH bytecode in the Linux Rust/embedded package")
 
