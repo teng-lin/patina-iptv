@@ -135,7 +135,7 @@ pub(crate) mod mixed {
         }
 
         pub(crate) fn visible(self) -> bool {
-            self.store.is_open() && !self.store.covered()
+            self.store.is_open() && !(self.store.hooks().covered)()
         }
 
         pub(crate) fn project(self) -> Projection {

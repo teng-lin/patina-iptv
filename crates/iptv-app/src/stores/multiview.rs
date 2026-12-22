@@ -272,11 +272,6 @@ impl MultiviewStore {
             .with(|m| m.as_ref().is_some_and(|m| m.detour().is_none()))
     }
 
-    pub(crate) fn covered(&self) -> bool {
-        let covered = self.hooks.with(|hooks| hooks.covered.clone());
-        covered()
-    }
-
     pub(crate) fn detour(&self) -> bool {
         self.session
             .with(|m| m.as_ref().is_some_and(|m| m.detour().is_some()))

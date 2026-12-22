@@ -105,7 +105,7 @@ fn panel(kit: Kit) -> Rgba {
 pub fn toolbar(store: MultiviewStore, kit: Kit, mixed: Mounted) -> impl IntoElement {
     let hooks = store.hooks();
     let chrome_shows = hooks.chrome_shows.clone();
-    let shown = computed(move || chrome_shows() && !store.covered());
+    let shown = computed(move || chrome_shows() && !(store.hooks().covered)());
     let limit = move || with_state(store, device_limit).flatten();
     let add_hook = hooks.add.clone();
     let exit_hook = hooks.exit.clone();
@@ -251,7 +251,7 @@ pub fn tile_buttons(
     let hooks = store.hooks();
     let chrome_shows = hooks.chrome_shows.clone();
     let several = move || with_state(store, |m| m.tiles().len() > 1).unwrap_or(false);
-    let shown = computed(move || chrome_shows() && several() && !store.covered());
+    let shown = computed(move || chrome_shows() && several() && !(store.hooks().covered)());
     let name = move || {
         with_state(store, |m| {
             m.tiles().get(index).map(|t| tile_name(store, t.channel))
@@ -362,7 +362,7 @@ fn hint_shown(store: MultiviewStore) -> bool {
 /// The keys' hint at the top center, until the first key or the deadline.
 pub fn hint(store: MultiviewStore, kit: Kit, mixed: Mounted) -> impl IntoElement {
     when(
-        move || hint_shown(store) && !store.covered(),
+        move || hint_shown(store) && !(store.hooks().covered)(),
         move || {
             view()
                 .absolute()

@@ -127,7 +127,7 @@ impl Projection {
 
 impl Model {
     pub(crate) fn visible(self) -> bool {
-        self.renderer.get().is_some() && self.store.is_open() && !self.store.covered()
+        self.renderer.get().is_some() && self.store.is_open() && !(self.store.hooks().covered)()
     }
 
     pub(crate) fn project(self) -> Projection {

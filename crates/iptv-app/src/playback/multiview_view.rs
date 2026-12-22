@@ -127,7 +127,7 @@ pub fn layer(
     };
     view()
         .test_id("multiview-ui")
-        .accessibility_elements_hidden(move || !open() || store.covered())
+        .accessibility_elements_hidden(move || !open() || (store.hooks().covered)())
         .absolute()
         .inset_0()
         .pointer_events(move || {
