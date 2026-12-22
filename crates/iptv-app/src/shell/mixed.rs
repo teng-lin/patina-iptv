@@ -887,19 +887,21 @@ pub(crate) fn search_renderers() -> Option<SearchRenderers> {
     })
 }
 
-fn surface_allowed(props: &MixedRootProps, surface: usize) -> bool {
-    surface < crate::playback::player::SURFACES
-        && (surface == 0 || props.primary_settings_only.get_untracked() != Some(true))
-}
-
-fn surface_route<T>(surface: usize, pick: impl FnOnce(&MixedRootProps) -> T) -> Option<T> {
+// Settings follows live renderer replacement. Other projections take a
+// snapshot at mount and subscribe only to their own slot after selection.
+fn tracked_surface_route<T>(surface: usize, pick: impl FnOnce(&MixedRootProps) -> T) -> Option<T> {
     if surface >= crate::playback::player::SURFACES {
         return None;
     }
-    global::<Option<MixedRootProps>>().with_untracked(|config| {
+    global::<Option<MixedRootProps>>().with(|config| {
         let props = config.as_ref()?;
-        surface_allowed(props, surface).then(|| pick(props))
+        (surface == 0 || props.primary_settings_only.get() != Some(true)).then(|| pick(props))
     })
+}
+
+#[cfg(any(feature = "mixed-screens", test))]
+fn surface_route<T>(surface: usize, pick: impl FnOnce(&MixedRootProps) -> T) -> Option<T> {
+    untracked(|| tracked_surface_route(surface, pick))
 }
 
 #[cfg(feature = "mixed-screens")]
@@ -918,8 +920,10 @@ fn surface_slot<T>(
     surface_route(surface, pick)?.into_iter().nth(surface)
 }
 
-pub(crate) fn settings_renderer(surface: usize) -> Option<Prop<Option<Renderer<SettingsSurface>>>> {
-    surface_route(surface, |props| props.render_settings)
+pub(crate) fn tracked_settings_renderer(
+    surface: usize,
+) -> Option<Prop<Option<Renderer<SettingsSurface>>>> {
+    tracked_surface_route(surface, |props| props.render_settings)
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) use sports::bind as bind_sports;
@@ -1311,7 +1315,7 @@ mod tests {
 
         // Unmounted root yields None for all surfaces.
         global::<Option<MixedRootProps>>().set(None);
-        assert!(settings_renderer(0).is_none());
+        assert!(tracked_settings_renderer(0).is_none());
         #[cfg(feature = "mixed-screens")]
         {
             assert!(player_status_renderer(0).is_none());
@@ -1335,7 +1339,7 @@ mod tests {
                 ..Default::default()
             }));
             for surface in 0..SURFACES {
-                assert!(settings_renderer(surface).is_some());
+                assert!(tracked_settings_renderer(surface).is_some());
                 #[cfg(feature = "mixed-screens")]
                 {
                     assert!(player_status_renderer(surface).is_some());
@@ -1353,7 +1357,7 @@ mod tests {
                 }
             }
             for oob in [SURFACES, SURFACES + 1, usize::MAX] {
-                assert!(settings_renderer(oob).is_none());
+                assert!(tracked_settings_renderer(oob).is_none());
                 #[cfg(feature = "mixed-screens")]
                 {
                     assert!(player_status_renderer(oob).is_none());
@@ -1376,7 +1380,7 @@ mod tests {
             primary_settings_only: Prop::from(Some(true)),
             ..Default::default()
         }));
-        assert!(settings_renderer(0).is_some());
+        assert!(tracked_settings_renderer(0).is_some());
         #[cfg(feature = "mixed-screens")]
         {
             assert!(player_status_renderer(0).is_some());
@@ -1392,7 +1396,7 @@ mod tests {
             assert!(device_sync_slot(0).is_some());
         }
         for peer in 1..=SURFACES {
-            assert!(settings_renderer(peer).is_none());
+            assert!(tracked_settings_renderer(peer).is_none());
             #[cfg(feature = "mixed-screens")]
             {
                 assert!(player_status_renderer(peer).is_none());
@@ -1428,7 +1432,7 @@ mod tests {
             move || {
                 computed(move || {
                     runs.set(runs.get() + 1);
-                    settings_renderer(1).is_some()
+                    surface_route(1, |_| ()).is_some()
                 })
             }
         });
@@ -1444,9 +1448,9 @@ mod tests {
         }));
         assert!(memo.get());
         assert_eq!(runs.get(), 1);
-        assert!(settings_renderer(1).is_none());
+        assert!(surface_route(1, |_| ()).is_none());
 
         global::<Option<MixedRootProps>>().set(None);
-        drop(owner);
+        owner.dispose();
     }
 }
