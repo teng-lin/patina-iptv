@@ -32,6 +32,7 @@ SCREENS_BRIDGE_DEPS = (
     "/shell/mixed/guide_header.rs",
     "/shell/mixed/device_sync.rs",
     "/shell/mixed/confirmation.rs",
+    "/shell/mixed/recovery.rs",
     "/shell/mixed/organization.rs",
     "/library_ui/organization_view/mixed.rs",
     "/shell/mixed/vod.rs",

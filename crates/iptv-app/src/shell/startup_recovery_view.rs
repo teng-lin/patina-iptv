@@ -9,6 +9,29 @@ use super::startup_view::{Cause, Notice};
 use crate::kit::facts::{Kit, TouchHook};
 use crate::stores::chrome::ChromeStore;
 
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy)]
+pub(crate) struct MountedRecovery(pub(super) ChromeStore);
+
+#[cfg(feature = "mixed-screens")]
+impl MountedRecovery {
+    pub(super) fn failure(self) -> Option<super::startup_view::StoreFailure> {
+        self.0.store_startup_failure()
+    }
+
+    pub(super) fn covered(self) -> bool {
+        (self.0.hooks().recovery_covered)()
+    }
+
+    pub(super) fn keys_shown(self) -> bool {
+        self.0.keys_shown()
+    }
+
+    pub(super) fn activate(self, action: RecoveryAction) {
+        (self.0.hooks().recovery_activate)(action);
+    }
+}
+
 pub(crate) fn store_failure_layer(
     chrome: ChromeStore,
     kit: Kit,
@@ -75,21 +98,13 @@ pub(crate) fn store_failure_layer(
                 },
             );
             let confirm_fresh_card = move || {
-                let confirmation = Confirmation {
-                    kind: Kind::Recovery,
-                    read: confirm_fresh_prompt,
-                    choose: |chrome, choice| match choice {
-                        ConfirmChoice::Cancel => (chrome.hooks().recovery_cancel_fresh)(),
-                        ConfirmChoice::StartFresh => (chrome.hooks().recovery_confirm_fresh)(),
-                    },
-                };
                 view()
                     .test_id("store-recovery-confirm-fresh")
                     .role(AccessibilityRole::Alert)
                     .p(move || size.px(16.0))
                     .rounded(px(crate::theme::RADIUS))
                     .bg(move || rgb(kit.with_theme(|t| t.background.window)))
-                    .child(confirmation.body(chrome, kit, touch, size))
+                    .child(reset_confirmation().body(chrome, kit, touch, size))
             };
             let instructions = move || {
                 tr(match cause_kind() {
@@ -121,6 +136,71 @@ pub(crate) fn store_failure_layer(
                     _ => "Open the details to see what prevented Patina from loading your library.",
                 })
             };
+            let native_controls = move || {
+                view()
+                    .gap(move || size.px(14.0))
+                    .child(
+                        when(move || confirming().is_some(), confirm_fresh_card).otherwise(
+                            move || {
+                                action_buttons(
+                                    chrome,
+                                    (kit, touch),
+                                    size,
+                                    scrolling,
+                                    retry,
+                                    expanded,
+                                    working,
+                                    has_action,
+                                    focus_at,
+                                )
+                            },
+                        ),
+                    )
+                    .child(when(
+                        move || retry() == Retry::Failed,
+                        move || {
+                            ui_kit::body(size, tr("Patina still can’t open your library."))
+                                .role(AccessibilityRole::Alert)
+                                .text_color(rgb(ui_kit::ERROR))
+                        },
+                    ))
+                    .child(failure_notice(chrome, size))
+            };
+            #[cfg(feature = "mixed-screens")]
+            let controls_body = move || {
+                if let Some(render) = crate::mixed::startup_recovery_renderer() {
+                    return when(
+                        move || render.get().is_some(),
+                        move || {
+                            let frame = crate::mixed::bind_startup_recovery(
+                                MountedRecovery(chrome),
+                                kit,
+                                touch,
+                                size,
+                            );
+                            when(
+                                move || frame.get().open,
+                                move || {
+                                    dynamic(move || {
+                                        let render = render.get()?;
+                                        let frame = frame.get();
+                                        frame.open.then(|| {
+                                            let key = format!("startup-recovery:{}", frame.mount);
+                                            render.render(key, frame)
+                                        })
+                                    })
+                                },
+                            )
+                            .otherwise(native_controls)
+                        },
+                    )
+                    .otherwise(native_controls)
+                    .into_element();
+                }
+                native_controls().into_element()
+            };
+            #[cfg(not(feature = "mixed-screens"))]
+            let controls_body = native_controls;
             let content = view()
                 .gap(move || size.px(14.0))
                 .child(when(
@@ -131,30 +211,7 @@ pub(crate) fn store_failure_layer(
                     move || key_message().is_none(),
                     move || setup_view::paragraph(size, instructions),
                 ))
-                .child(
-                    when(move || confirming().is_some(), confirm_fresh_card).otherwise(move || {
-                        action_buttons(
-                            chrome,
-                            (kit, touch),
-                            size,
-                            scrolling,
-                            retry,
-                            expanded,
-                            working,
-                            has_action,
-                            focus_at,
-                        )
-                    }),
-                )
-                .child(when(
-                    move || retry() == Retry::Failed,
-                    move || {
-                        ui_kit::body(size, tr("Patina still can’t open your library."))
-                            .role(AccessibilityRole::Alert)
-                            .text_color(rgb(ui_kit::ERROR))
-                    },
-                ))
-                .child(failure_notice(chrome, size))
+                .child(controls_body())
                 .child(when(expanded, move || failure_details(chrome, kit, size)));
             setup_view::frame_kit(
                 kit,
@@ -169,12 +226,22 @@ pub(crate) fn store_failure_layer(
     )
 }
 
+pub(super) fn reset_confirmation() -> Confirmation<ConfirmChoice> {
+    Confirmation {
+        kind: Kind::Recovery,
+        read: confirm_fresh_prompt,
+        choose: |chrome, choice| match choice {
+            ConfirmChoice::Cancel => (chrome.hooks().recovery_cancel_fresh)(),
+            ConfirmChoice::StartFresh => (chrome.hooks().recovery_confirm_fresh)(),
+        },
+    }
+}
+
 fn confirm_fresh_prompt(chrome: ChromeStore) -> Prompt<ConfirmChoice> {
     use crate::kit::i18n::tr;
 
-    let controls = chrome
-        .store_startup_failure()
-        .map(|failure| failure.controls);
+    let failure = chrome.store_startup_failure();
+    let controls = failure.as_ref().map(|failure| failure.controls);
     Prompt {
         title: tr("Start with an empty library?"),
         body: tr(
@@ -197,6 +264,11 @@ fn confirm_fresh_prompt(chrome: ChromeStore) -> Prompt<ConfirmChoice> {
         ],
         focused: controls.and_then(Recovery::confirming_start_fresh),
         disabled: controls.is_some_and(Recovery::working) || (chrome.hooks().recovery_covered)(),
+        #[cfg(feature = "mixed-screens")]
+        reset_context: failure.map(|failure| super::confirmation::ResetContext {
+            failure: failure.id,
+            actions: failure.controls.actions(),
+        }),
     }
 }
 
@@ -373,6 +445,15 @@ fn file_key_warning() -> &'static str {
     )
 }
 
+pub(super) fn notice_description(notice: Notice) -> String {
+    match notice {
+        Notice::Message(reason) => crate::kit::i18n::tr(reason).to_owned(),
+        Notice::Rejection(rejection) => {
+            crate::kit::backup_words::recovery_rejection_description(rejection)
+        }
+    }
+}
+
 fn failure_notice(
     chrome: ChromeStore,
     scale: crate::kit::scale::Scale,
@@ -384,14 +465,8 @@ fn failure_notice(
         let notice = chrome
             .store_startup_failure()
             .and_then(|failure| failure.notice)?;
-        let message = match notice {
-            Notice::Message(reason) => crate::kit::i18n::tr(reason).to_owned(),
-            Notice::Rejection(rejection) => {
-                crate::kit::backup_words::recovery_rejection_description(rejection)
-            }
-        };
         Some(
-            ui_kit::body(scale, message)
+            ui_kit::body(scale, notice_description(notice))
                 .test_id("store-recovery-error")
                 .role(AccessibilityRole::Alert)
                 .text_color(rgb(ui_kit::ERROR)),

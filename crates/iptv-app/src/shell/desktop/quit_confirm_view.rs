@@ -54,5 +54,7 @@ fn prompt(chrome: ChromeStore) -> Prompt<QuitChoice> {
         ],
         focused: chrome.quit_confirm(),
         disabled: false,
+        #[cfg(feature = "mixed-screens")]
+        reset_context: None,
     }
 }

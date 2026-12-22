@@ -97,6 +97,11 @@ editors=(
     keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once
 )
 playlist_navigation=combined_playlists::guide_playlist_checkbox_keeps_a_second_press_during_the_first_save
+recovery=(
+    corrupt_library_recovery::corrupt_library_start_fresh_requires_confirmation_defaults_to_cancel_and_opens_wizard
+    corrupt_library_recovery::wrong_key_shows_credential_store_retry_and_never_offers_start_fresh
+    corrupt_library_recovery::corrupt_library_restore_backup_rejects_bad_archive_then_restores_valid_library
+)
 lab=(
     "${editors[@]}"
     keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key
@@ -146,7 +151,7 @@ lab=(
     search_history::keyboard_search_keeps_the_editor_and_reaches_named_results_at_narrow_width
     desktop_workflows::closing_the_main_window_during_a_capture_asks_whether_to_stop_and_quit
     desktop_workflows::explicit_quit_replaces_the_window_close_while_the_recorder_starts
-    corrupt_library_recovery::corrupt_library_start_fresh_requires_confirmation_defaults_to_cancel_and_opens_wizard
+    "${recovery[@]}"
     desktop_workflows::navigation_rail_matches_rust_clicks_keys_and_selection_in_each_window
     app_updates::a_held_release_check_disables_cached_downloads_and_keeps_remote_focus_on_enabled_actions
     app_updates::mounted_updates_route_four_windows_and_accept_discovery_after_initiator_closes
@@ -216,6 +221,8 @@ for platform in ipad android; do
     mobile_bundle="$PWD/$mobile_dir/bundle.js"
     check_workflows "$bin" "${mobile_editors[@]}" "${mobile_playback_slots[@]}"
     PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_shared[@]}" "${mobile_playback_slots[@]}"
+    IPTV_TEST_PLATFORM="$platform" PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" \
+        "$bin" --test-threads=1 --exact "${recovery[@]}"
     IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
         PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_editors[@]}" "${mobile_parity[@]}" "$navigation" "$playlist_navigation" "$inspect" "${content[@]}"
     IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \

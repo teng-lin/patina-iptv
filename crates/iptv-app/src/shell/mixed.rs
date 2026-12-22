@@ -52,6 +52,8 @@ mod rate_match;
 #[cfg(feature = "mixed-screens")]
 mod recordings;
 #[cfg(feature = "mixed-screens")]
+mod recovery;
+#[cfg(feature = "mixed-screens")]
 mod remote_editor;
 #[cfg(feature = "mixed-screens")]
 mod search;
@@ -239,6 +241,8 @@ pub struct MixedRootProps {
     pub quit_dialog: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub recovery_dialog: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub render_startup_recovery: Prop<Option<Renderer<recovery::RecoveryFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub organization_header: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -547,12 +551,26 @@ pub fn registry() -> Registry {
         .module::<confirmation::DialogPilot>()
         .module::<notifications::NotificationsPilot>()
         .module::<play_bar::PlayBarPilot>()
+        .module::<recovery::RecoveryPilot>()
         .register::<play_bar::NativePlayBarVolume>();
     r
 }
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) use confirmation::bind as bind_confirmation;
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) use recovery::bind as bind_startup_recovery;
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn startup_recovery_renderer() -> Option<Prop<Option<Renderer<recovery::RecoveryFrame>>>>
+{
+    if nsh_core::element::desktop::current_window().id() != "main" {
+        return None;
+    }
+    global::<Option<MixedRootProps>>()
+        .with_untracked(|config| config.as_ref().map(|props| props.render_startup_recovery))
+}
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn confirmation_slot(kind: super::confirmation::Kind) -> Option<Prop<Option<Slot>>> {
@@ -1080,6 +1098,7 @@ mod tests {
                     "PlaylistsPilot",
                     "RailPilot",
                     "RecordingsPilot",
+                    "RecoveryPilot",
                     "RemoteEditorPilot",
                     "SearchPilot",
                     "SettingsBridge",
