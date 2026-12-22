@@ -336,16 +336,83 @@ mod tests {
         });
         assert_eq!(menu_opens.get(), 1);
 
-        // Fullscreen / Sports (`hidden = true`) drops snapshot completely.
+        // Fullscreen / Sports (`hidden = true`) drops snapshot completely and
+        // rotates `program_target` on unhide so pre-hide gestures stay retired.
         hidden.set(true);
         assert!(!current_frame(0).visible);
         hidden.set(false);
-        assert!(current_frame(0).visible);
+        let f_unhidden = current_frame(0);
+        assert!(f_unhidden.visible);
+        assert_ne!(
+            f_unhidden.program_target, replaced.program_target,
+            "hide -> show cycle must rotate program_target"
+        );
 
         // Empty list projects empty_message and focused Group settings action.
         program.set(None);
         empty_mode.set(true);
         let _ = empty_settings_calls;
+
+        owner.dispose();
+    }
+
+    #[test]
+    fn empty_state_actions_reject_apply_while_guide_order_is_open() {
+        use crate::guide::header::model::Action;
+
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let remove_calls = Rc::new(Cell::new(0usize));
+        let settings_calls = Rc::new(Cell::new(0usize));
+        let remove_for_hook = Rc::clone(&remove_calls);
+        let settings_for_hook = Rc::clone(&settings_calls);
+
+        let (owner, (order_open, missing_empty, model)) = create_root(move || {
+            let order_open = signal(true);
+            let missing_empty = signal(true);
+            let hooks = GuideHooks {
+                guide_order_open: Rc::new(move || order_open.get()),
+                missing_favorites_empty: Rc::new(move || missing_empty.get()),
+                missing_favorites_confirm_removal: Rc::new(move || {
+                    remove_for_hook.set(remove_for_hook.get() + 1)
+                }),
+                empty_group_settings_available: Rc::new(|| true),
+                open_empty_group_settings: Rc::new(move || {
+                    settings_for_hook.set(settings_for_hook.get() + 1)
+                }),
+                ..GuideHooks::default()
+            };
+            let list = Rc::new(ChannelList::new(0, vec![]));
+            let store = GuideStore::new(list, hooks);
+            let model = Model::mount(
+                store,
+                computed(|| None),
+                signal(None),
+                computed(|| false),
+                computed(|| false),
+                computed(|| true),
+                computed(|| 0x8EC0E4_u32),
+                computed(|| 0xC8DDEB_u32),
+                RulerBinding::new(),
+            );
+            (order_open, missing_empty, model)
+        });
+
+        // While guide_order_open is true, both empty-state actions are blocked.
+        model.apply(Action::RemoveMissingFavorites);
+        missing_empty.set(false);
+        model.apply(Action::OpenEmptyGroupSettings);
+        assert_eq!(remove_calls.get(), 0);
+        assert_eq!(settings_calls.get(), 0);
+
+        // Once guide_order_open closes, each action executes when its state matches.
+        order_open.set(false);
+        model.apply(Action::OpenEmptyGroupSettings);
+        assert_eq!(settings_calls.get(), 1);
+        missing_empty.set(true);
+        model.apply(Action::RemoveMissingFavorites);
+        assert_eq!(remove_calls.get(), 1);
 
         owner.dispose();
     }

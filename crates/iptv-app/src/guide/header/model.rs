@@ -142,7 +142,16 @@ impl Model {
     }
 
     pub(crate) fn visible(self) -> bool {
-        !self.hidden.get()
+        let visible = !self.hidden.get();
+        if !visible {
+            self.program_target.with(|state| {
+                if state.0.is_some() {
+                    state.0 = None;
+                    state.1 = state.1.wrapping_add(1);
+                }
+            });
+        }
+        visible
     }
 
     pub(crate) fn apply(self, action: Action) {
@@ -166,20 +175,24 @@ impl Model {
                 }
             }
             Action::RemoveMissingFavorites => {
-                if self.store.list_len() == 0
+                let hooks = self.store.hooks();
+                if !(hooks.guide_order_open)()
+                    && self.store.list_len() == 0
                     && self.store.facts().game_guide.is_none()
-                    && (self.store.hooks().missing_favorites_empty)()
+                    && (hooks.missing_favorites_empty)()
                 {
-                    (self.store.hooks().missing_favorites_confirm_removal)();
+                    (hooks.missing_favorites_confirm_removal)();
                 }
             }
             Action::OpenEmptyGroupSettings => {
-                if self.store.list_len() == 0
+                let hooks = self.store.hooks();
+                if !(hooks.guide_order_open)()
+                    && self.store.list_len() == 0
                     && self.store.facts().game_guide.is_none()
-                    && (self.store.hooks().empty_group_settings_available)()
-                    && !(self.store.hooks().missing_favorites_empty)()
+                    && (hooks.empty_group_settings_available)()
+                    && !(hooks.missing_favorites_empty)()
                 {
-                    (self.store.hooks().open_empty_group_settings)();
+                    (hooks.open_empty_group_settings)();
                 }
             }
         }
