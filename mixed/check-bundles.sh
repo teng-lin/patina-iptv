@@ -409,7 +409,7 @@ if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
     echo "Missing exit renderer escaped mounted Android verification" >&2
     exit 1
 fi
-grep -Fq '`id:exit-confirmation >> id:tsx-exit-confirmation` showing never happened' "$omitted.log"
+grep -Fq "\`id:exit-confirmation >> id:tsx-exit-confirmation\` showing never happened" "$omitted.log"
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$exit_workflow"
 IPTV_TEST_PLATFORM=android PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
 # Omitting Cast Pairing or Parental chrome from Lab.tsx must fail the mounted TSX
