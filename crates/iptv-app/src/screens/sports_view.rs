@@ -41,6 +41,7 @@ pub(crate) struct Preview<L, P, N> {
     pub fixture: Option<ImageSrc>,
 }
 
+#[cfg(any(not(feature = "mixed-screens"), feature = "test-support"))]
 pub(crate) fn layer(
     store: SportsStore,
     kit: Kit,
