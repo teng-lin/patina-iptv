@@ -35,8 +35,11 @@ impl Panel for GuideModel {
     fn project(self) -> Projection {
         self.project()
     }
-    fn frame(p: &Projection, _: Stamp) -> Self::Frame {
-        p.frame.clone()
+    fn frame(p: &Projection, stamp: Stamp) -> Self::Frame {
+        PickerChromeFrame {
+            surface: stamp.surface,
+            ..p.frame.clone()
+        }
     }
 }
 
@@ -58,10 +61,6 @@ impl Panel for GuideActions {
     }
 }
 
-pub(crate) fn bind_guide(surface: usize, model: GuideModel, touch: TouchHook) {
-    Sessions::bind(surface, model, None);
-    Sessions::bind(surface, GuideActions(model), Some(touch));
-}
 fn guide_frame(surface: u32) -> Memo<PickerChromeFrame> {
     let visual = Sessions::<GuideModel>::frame(surface);
     let stamp = Sessions::<GuideActions>::frame(surface);
@@ -74,6 +73,16 @@ fn guide_frame(surface: u32) -> Memo<PickerChromeFrame> {
         }
         frame
     })
+}
+
+pub(crate) fn bind_guide(
+    surface: usize,
+    model: GuideModel,
+    touch: TouchHook,
+) -> Memo<PickerChromeFrame> {
+    Sessions::bind(surface, model, None);
+    Sessions::bind(surface, GuideActions(model), Some(touch));
+    guide_frame(surface as u32)
 }
 fn guide_send(command: PickerChromeCommand) {
     Sessions::<GuideActions>::send(command.stamp(), |p| {
@@ -91,8 +100,11 @@ impl Panel for ChannelModel {
     fn project(self) -> Projection {
         self.project()
     }
-    fn frame(p: &Projection, _: Stamp) -> Self::Frame {
-        p.frame.clone()
+    fn frame(p: &Projection, stamp: Stamp) -> Self::Frame {
+        PickerChromeFrame {
+            surface: stamp.surface,
+            ..p.frame.clone()
+        }
     }
 }
 
@@ -113,10 +125,6 @@ impl Panel for ChannelActions {
     }
 }
 
-pub(crate) fn bind_channel(surface: usize, model: ChannelModel, touch: TouchHook) {
-    Sessions::bind(surface, model, None);
-    Sessions::bind(surface, ChannelActions(model), Some(touch));
-}
 fn channel_frame(surface: u32) -> Memo<PickerChromeFrame> {
     let visual = Sessions::<ChannelModel>::frame(surface);
     let stamp = Sessions::<ChannelActions>::frame(surface);
@@ -130,6 +138,16 @@ fn channel_frame(surface: u32) -> Memo<PickerChromeFrame> {
         frame
     })
 }
+
+pub(crate) fn bind_channel(
+    surface: usize,
+    model: ChannelModel,
+    touch: TouchHook,
+) -> Memo<PickerChromeFrame> {
+    Sessions::bind(surface, model, None);
+    Sessions::bind(surface, ChannelActions(model), Some(touch));
+    channel_frame(surface as u32)
+}
 fn channel_send(command: PickerChromeCommand) {
     Sessions::<ChannelActions>::send(command.stamp(), |p| {
         let action = p.action(command.action)?;
@@ -141,12 +159,6 @@ fn channel_send(command: PickerChromeCommand) {
 pub struct PickerChrome;
 #[module]
 impl PickerChrome {
-    pub fn guide_frame(surface: u32, _cx: &mut ModuleCx) -> Memo<PickerChromeFrame> {
-        guide_frame(surface)
-    }
-    pub fn channel_frame(surface: u32, _cx: &mut ModuleCx) -> Memo<PickerChromeFrame> {
-        channel_frame(surface)
-    }
     pub fn guide_send(command: PickerChromeCommand, _cx: &mut ModuleCx) {
         guide_send(command);
     }
@@ -202,8 +214,7 @@ mod tests {
             port.push_channel(SourceId(1), "first", "Same name");
             let _first_load = port.push_load();
             store.open(0);
-            bind_guide(0, model, TouchHook::new(|| {}));
-            let frame = guide_frame(0);
+            let frame = bind_guide(0, model, TouchHook::new(|| {}));
             let initial = frame.get();
             assert!(initial.open);
             assert_ne!(initial.mount, 0);
@@ -266,8 +277,7 @@ mod tests {
                 })
             };
             open();
-            bind_channel(1, model, TouchHook::new(|| {}));
-            let frame = channel_frame(1);
+            let frame = bind_channel(1, model, TouchHook::new(|| {}));
             let first = frame.get();
             assert_ne!(first.mount, 0);
             covered.set(true);
@@ -296,5 +306,152 @@ mod tests {
             assert!(!store.picker_is_open());
         });
         owner.dispose();
+    }
+
+    #[test]
+    fn peer_surfaces_isolate_window_bound_frames_and_reject_cross_surface_and_stale_commands() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (root, ()) = nsh_core::element::create_root(|| {
+            // Guide Assign on main (surface 0) and peer (surface 1) simultaneously.
+            let port0 = Rc::new(FakePort::default());
+            let store0 =
+                GuideAssignStore::new(port0.clone(), port0.clone(), port0.clone(), port0.clone());
+            port0.push_channel(SourceId(1), "main-ch", "Main");
+            let _load0 = port0.push_load();
+            store0.open(0);
+
+            let port1 = Rc::new(FakePort::default());
+            let store1 =
+                GuideAssignStore::new(port1.clone(), port1.clone(), port1.clone(), port1.clone());
+            port1.push_channel(SourceId(2), "peer-ch", "Peer");
+            let _load1 = port1.push_load();
+            store1.open(0);
+
+            let touch = || TouchHook::new(|| {});
+            let (owner0, frame0) = nsh_core::element::create_root(|| {
+                bind_guide(
+                    0,
+                    GuideModel::new(
+                        store0,
+                        computed(|| false),
+                        kit(),
+                        computed(|| 1.0),
+                        computed(|| 1.0),
+                    ),
+                    touch(),
+                )
+            });
+            let (owner1, frame1) = nsh_core::element::create_root(|| {
+                bind_guide(
+                    1,
+                    GuideModel::new(
+                        store1,
+                        computed(|| false),
+                        kit(),
+                        computed(|| 1.0),
+                        computed(|| 1.0),
+                    ),
+                    touch(),
+                )
+            });
+
+            let snap0 = frame0.get();
+            let snap1 = frame1.get();
+            assert_eq!(snap0.surface, 0);
+            assert_eq!(snap1.surface, 1);
+            assert_ne!(snap0.mount, snap1.mount);
+
+            // Negative control: cross-surface command (surface 0's stamp aimed at surface 1)
+            // and unknown action are rejected on both windows.
+            guide_send(PickerChromeCommand {
+                surface: 1,
+                mount: snap0.mount,
+                version: snap0.version,
+                action: 3,
+            });
+            guide_send(command(&snap1, 99));
+            assert!(port0.chosen.borrow().is_empty());
+            assert!(port1.chosen.borrow().is_empty());
+
+            // Valid peer action dispatches only to surface 1.
+            guide_send(command(&snap1, 3));
+            assert!(port0.chosen.borrow().is_empty());
+            assert_eq!(port1.chosen.borrow().len(), 1);
+            assert_eq!(port1.chosen.borrow()[0].1, "peer-ch");
+
+            // Disposing peer owner retires surface 1 without affecting main surface 0.
+            owner1.dispose();
+            guide_send(command(&snap1, 3));
+            assert_eq!(port1.chosen.borrow().len(), 1);
+            guide_send(command(&snap0, 3));
+            assert_eq!(port0.chosen.borrow().len(), 1);
+            assert_eq!(port0.chosen.borrow()[0].1, "main-ch");
+            owner0.dispose();
+
+            // Channel Picker on peer surface 3 with overlapping replacement: late cleanup
+            // of the retired owner must preserve the replacement binding.
+            let hooks_a = test_hooks();
+            let catalog_a = (hooks_a.default_schedule)();
+            let store_a = MultiviewStore::new(hooks_a);
+            store_a.picker_command(PickerCommand::Open {
+                group: iptv_presentation::lists::ListId::All,
+                channel: None,
+                catalog: catalog_a,
+            });
+            let hooks_b = test_hooks();
+            let catalog_b = (hooks_b.default_schedule)();
+            let store_b = MultiviewStore::new(hooks_b);
+            store_b.picker_command(PickerCommand::Open {
+                group: iptv_presentation::lists::ListId::All,
+                channel: None,
+                catalog: catalog_b,
+            });
+
+            let (owner_a, frame_a) = nsh_core::element::create_root(|| {
+                bind_channel(
+                    3,
+                    ChannelModel::new(
+                        store_a,
+                        computed(|| false),
+                        kit(),
+                        computed(|| 1.0),
+                        computed(|| 1.0),
+                    ),
+                    touch(),
+                )
+            });
+            let snap_a = frame_a.get();
+            assert_eq!(snap_a.surface, 3);
+
+            let (owner_b, frame_b) = nsh_core::element::create_root(|| {
+                bind_channel(
+                    3,
+                    ChannelModel::new(
+                        store_b,
+                        computed(|| false),
+                        kit(),
+                        computed(|| 1.0),
+                        computed(|| 1.0),
+                    ),
+                    touch(),
+                )
+            });
+            let snap_b = frame_b.get();
+            assert_eq!(snap_b.surface, 3);
+            assert_ne!(snap_b.mount, snap_a.mount);
+
+            // Late cleanup of owner_a must not clear surface 3's replacement binding,
+            // and stale snap_a must not close store_b.
+            owner_a.dispose();
+            channel_send(command(&snap_a, 1));
+            assert!(store_b.picker_is_open());
+
+            // Fresh snap_b closes store_b.
+            channel_send(command(&snap_b, 1));
+            assert!(!store_b.picker_is_open());
+            owner_b.dispose();
+        });
+        root.dispose();
     }
 }

@@ -201,13 +201,19 @@ class AndroidMixedChecksTest(unittest.TestCase):
             + ']);\n'
             'const sendSearch = (c) => SearchPilot.send(c);\n'
             'const search = searchChromeRenderers(sendSearch);\n'
+            'const guide = pickerChromeRenderers(true);\n'
+            'const channel = pickerChromeRenderers(false);\n'
             'mount(() => {\n'
             '  return (\n'
             '    <MixedRoot\n'
             + "".join(f'      {slot}={{<View testID="{marker}" />}}\n'
                       for slot, marker in mod.MOBILE_VIEW_SLOTS.items())
             + f"      {mod.LIBRARY_RENDERER_PROP}\n"
-            + '      renderSearchTitle={search.title}\n'
+            + '      renderGuideAssignTitle={guide.title}\n'
+            '      renderGuideAssignActions={guide.actions}\n'
+            '      renderChannelPickerTitle={channel.title}\n'
+            '      renderChannelPickerActions={channel.actions}\n'
+            '      renderSearchTitle={search.title}\n'
             '      renderSearchControls={search.controls}\n'
             '      renderSearchHint={search.hint}\n'
             '      renderSearchHistory={search.history}\n'
@@ -224,7 +230,8 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'nativeModule("patina/desktop"); SettingsBridge; RecordingsPilot; SearchPilot; SportsPilot; '
             'MixedRoot; renderSettings; renderRecordings; renderGuideInspect; "tsx-settings"; "tsx-sports"; "tsx-recordings"; "tsx-search-title"; '
             '"tsx-search-results"; "tsx-search-status"; renderSearchTitle; renderSearchControls; '
-            'renderSearchHint; renderSearchHistory; renderSearchResults; renderGuideInspect; '
+            'renderSearchHint; renderSearchHistory; renderSearchResults; '
+            'renderGuideAssignTitle; renderGuideAssignActions; renderChannelPickerTitle; renderChannelPickerActions; '
             + "; ".join((*MOBILE_PILOTS, *(json.dumps(id_) for id_ in mod.MOBILE_SLOTS.values()))),
             encoding="utf-8",
         )
@@ -319,6 +326,10 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'peerGuideSourcesModal={<View />}',
             'guideAssignPeerTitle={<View />}',
             'channelPickerPeerActions={<View />}',
+            'PickerChrome.guideFrame(0)',
+            'PickerChrome.channelFrame(0)',
+            'guideAssignTitle={<View />}',
+            'channelPickerActions={<View />}',
             'searchStatus={<View />}',
             'SettingsBridge.frame(1)',
             'railFrame(1)',

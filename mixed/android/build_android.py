@@ -13,10 +13,10 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
-    EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS,
-    LIBRARY_RENDERER_PROP, MOBILE_SLOT_BRIDGE_DEPS, LIBRARY_VIEW_SLOTS, MOBILE_VIEW_SLOTS,
-    DESKTOP_NAVIGATION_MARKERS, MOBILE_MARKERS, MOBILE_SLOTS, NAVIGATION_FRAME_CALLS,
-    slot_bundle_problems,
+    DESKTOP_NAVIGATION_MARKERS, EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, EDITOR_RENDERER_PROPS,
+    LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS, LIBRARY_RENDERER_PROP, LIBRARY_VIEW_SLOTS,
+    MOBILE_MARKERS, MOBILE_SLOT_BRIDGE_DEPS, MOBILE_SLOTS, MOBILE_VIEW_SLOTS,
+    NAVIGATION_FRAME_CALLS, slot_bundle_problems,
 )
 
 ANDROID_DIR = ROOT / "mixed/android"
@@ -133,6 +133,9 @@ def check_app_entry(
             "settings=",
             "recordings=",
             "RecordingsPilot.frame(",
+            "PickerChrome.guideFrame(", "PickerChrome.channelFrame(",
+            "guideAssignTitle=", "guideAssignActions=",
+            "channelPickerTitle=", "channelPickerActions=",
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
         required_tokens = (
@@ -146,6 +149,7 @@ def check_app_entry(
             "sportsFrame(0)",
             "SearchPilot.send",
             "searchChromeRenderers",
+            "pickerChromeRenderers",
             "MixedRoot",
             "tsx-settings",
             "tsx-sports",
@@ -161,6 +165,7 @@ def check_app_entry(
             *EDITOR_FRAME_CALLS,
             *NAVIGATION_FRAME_CALLS,
             *(f"{slot}=" for slot in MOBILE_VIEW_SLOTS),
+            *(f"{prop}=" for prop in EDITOR_RENDERER_PROPS),
         )
         label = "Android screens entry"
         checked_source = combined
@@ -256,6 +261,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "renderSearchHint",
             "renderSearchHistory",
             "renderSearchResults",
+            *EDITOR_RENDERER_PROPS,
         )
         forbidden_tokens = (
             "nsh/desktop",
@@ -284,7 +290,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "renderGuideInspect",
             "SearchPilot",
             "renderSearchTitle",
-            "renderGuideInspect",
+            *EDITOR_RENDERER_PROPS,
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
     for required in required_tokens:

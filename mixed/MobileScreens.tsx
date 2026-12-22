@@ -9,7 +9,7 @@ import { Rail, railFrame } from "./Rail";
 import { guideInspectChrome } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
-import { pickerChrome } from "./PickerChrome";
+import { pickerChromeRenderers } from "./PickerChrome";
 import { PlaylistsHeader, PlaylistsModal } from "./Playlists";
 import { recordingsChrome } from "./Recordings";
 import { RemoteEditor } from "./RemoteEditor";
@@ -22,14 +22,14 @@ import { SettingsBridge, Settings, Pages } from "./Settings";
 
 const {
   BackupPilot, GuideRepairPilot, GuideSourcesPilot, MenuPilot,
-  MixedRoot, PickerChrome, PlaylistsPilot, RemoteEditorPilot, SearchPilot, WizardPilot,
+  MixedRoot, PlaylistsPilot, RemoteEditorPilot, SearchPilot, WizardPilot,
 } = nativeModule<typeof import("./native")>("patina/desktop");
 
 export async function mountMobileScreens() {
   const [
     backup, guideRepair, guideSources, playlists, wizard,
     sportsMain, mainSettings,
-    guideAssign, channelPicker, customGroups, remoteEditor,
+    customGroups, remoteEditor,
     rail, menu, playlistMenu,
   ] = await Promise.all([
     BackupPilot.frame(0),
@@ -39,8 +39,6 @@ export async function mountMobileScreens() {
     WizardPilot.frame(0),
     sportsFrame(0),
     SettingsBridge.frame(0),
-    PickerChrome.guideFrame(0),
-    PickerChrome.channelFrame(0),
     customGroupsFrame(),
     RemoteEditorPilot.frame(),
     railFrame(0),
@@ -54,8 +52,8 @@ export async function mountMobileScreens() {
   const sendRemote = (command: RemoteEditorCommand) => RemoteEditorPilot.send(command);
   mount(() => {
     const search = searchChromeRenderers(sendSearch);
-    const guide = pickerChrome(guideAssign, true);
-    const channel = pickerChrome(channelPicker, false);
+    const guide = pickerChromeRenderers(true);
+    const channel = pickerChromeRenderers(false);
     return (
       <MixedRoot
         rail={<View style={{ flex: 1 }}>{() => Rail(rail())}</View>}
@@ -95,10 +93,10 @@ export async function mountMobileScreens() {
             {() => Wizard(wizard())}
           </View>
         }
-        guideAssignTitle={guide.title}
-        guideAssignActions={guide.actions}
-        channelPickerTitle={channel.title}
-        channelPickerActions={channel.actions}
+        renderGuideAssignTitle={guide.title}
+        renderGuideAssignActions={guide.actions}
+        renderChannelPickerTitle={channel.title}
+        renderChannelPickerActions={channel.actions}
         customGroups={<View>{() => CustomGroups(customGroups())}</View>}
         remoteEditor={<View style={{ flex: 1 }}>{() => RemoteEditor(remoteEditor(), sendRemote)}</View>}
         renderSearchTitle={search.title}

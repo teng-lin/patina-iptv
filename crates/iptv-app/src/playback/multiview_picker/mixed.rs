@@ -2,7 +2,7 @@
 use crate::kit::{
     facts::{Kit, TouchHook},
     i18n::tr,
-    picker_chrome::{PickerAction, PickerChromeFrame, Projection, Slots},
+    picker_chrome::{PickerAction, PickerChromeFrame, Projection, Renderers},
 };
 use crate::stores::multiview::{MultiviewStore, PickerCommand};
 use iptv_presentation::channel_picker::Pane;
@@ -86,25 +86,25 @@ impl Model {
 }
 
 pub(crate) fn layer(
-    slots: Option<Slots>,
-    bind: impl Fn(Model) + Copy + 'static,
+    renderers: Option<Renderers>,
+    bind: impl Fn(Model) -> Memo<PickerChromeFrame> + Copy + 'static,
     store: MultiviewStore,
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> AnyElement {
-    let Some(slots) = slots else {
+    let Some(renderers) = renderers else {
         return super::layer(store, kit, touch, covered).into_element();
     };
     dynamic(move || {
-        if !slots.present() {
+        if !renderers.present() {
             return super::layer(store, kit, touch, covered).into_element();
         }
         when(
             move || store.picker_is_open(),
             move || {
                 super::screen(store, kit, touch, covered, move |size| {
-                    bind(Model::new(
+                    let frame = bind(Model::new(
                         store,
                         computed(covered),
                         kit,
@@ -112,8 +112,8 @@ pub(crate) fn layer(
                         computed(move || size.get() * crate::kit::scale::font_factor()),
                     ));
                     (
-                        slots.title.place(|s| s).into_element(),
-                        vec![slots.actions.place(|s| s).into_element()],
+                        renderers.place_title("channel-picker", frame),
+                        vec![renderers.place_actions("channel-picker", frame)],
                     )
                 })
             },

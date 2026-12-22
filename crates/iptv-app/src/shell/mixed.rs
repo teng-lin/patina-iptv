@@ -118,37 +118,17 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub render_recordings: Prop<Option<Renderer<recordings::Frame>>>,
     #[cfg(feature = "mixed-screens")]
-    pub guide_assign_title: Prop<Option<Slot>>,
+    pub render_guide_assign_title:
+        Prop<Option<Renderer<crate::kit::picker_chrome::PickerChromeFrame>>>,
     #[cfg(feature = "mixed-screens")]
-    pub guide_assign_actions: Prop<Option<Slot>>,
+    pub render_guide_assign_actions:
+        Prop<Option<Renderer<crate::kit::picker_chrome::PickerChromeFrame>>>,
     #[cfg(feature = "mixed-screens")]
-    pub guide_assign_peer_title: Prop<Option<Slot>>,
+    pub render_channel_picker_title:
+        Prop<Option<Renderer<crate::kit::picker_chrome::PickerChromeFrame>>>,
     #[cfg(feature = "mixed-screens")]
-    pub guide_assign_peer_actions: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub guide_assign_peer_2_title: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub guide_assign_peer_2_actions: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub guide_assign_peer_3_title: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub guide_assign_peer_3_actions: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub channel_picker_title: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub channel_picker_actions: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub channel_picker_peer_title: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub channel_picker_peer_actions: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub channel_picker_peer_2_title: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub channel_picker_peer_2_actions: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub channel_picker_peer_3_title: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub channel_picker_peer_3_actions: Prop<Option<Slot>>,
+    pub render_channel_picker_actions:
+        Prop<Option<Renderer<crate::kit::picker_chrome::PickerChromeFrame>>>,
     pub render_settings: Prop<Option<Renderer<settings::SettingsSurface>>>,
     #[cfg(feature = "mixed-screens")]
     pub backup: Prop<Option<Slot>>,
@@ -657,41 +637,22 @@ pub(crate) fn wizard_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
 pub(crate) use pickers::{bind_channel as bind_channel_picker, bind_guide as bind_guide_assign};
 
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn picker_slots(
-    surface: usize,
-    guide: bool,
-) -> Option<crate::kit::picker_chrome::Slots> {
-    let props = global::<Option<MixedRootProps>>().get_untracked()?;
-    let (title, actions) = match (guide, surface) {
-        (true, 0) => (props.guide_assign_title, props.guide_assign_actions),
-        (true, 1) => (
-            props.guide_assign_peer_title,
-            props.guide_assign_peer_actions,
-        ),
-        (true, 2) => (
-            props.guide_assign_peer_2_title,
-            props.guide_assign_peer_2_actions,
-        ),
-        (true, 3) => (
-            props.guide_assign_peer_3_title,
-            props.guide_assign_peer_3_actions,
-        ),
-        (false, 0) => (props.channel_picker_title, props.channel_picker_actions),
-        (false, 1) => (
-            props.channel_picker_peer_title,
-            props.channel_picker_peer_actions,
-        ),
-        (false, 2) => (
-            props.channel_picker_peer_2_title,
-            props.channel_picker_peer_2_actions,
-        ),
-        (false, 3) => (
-            props.channel_picker_peer_3_title,
-            props.channel_picker_peer_3_actions,
-        ),
-        _ => return None,
-    };
-    Some(crate::kit::picker_chrome::Slots { title, actions })
+pub(crate) fn picker_renderers(guide: bool) -> Option<crate::kit::picker_chrome::Renderers> {
+    global::<Option<MixedRootProps>>().with_untracked(|config| {
+        let props = config.as_ref()?;
+        let (title, actions) = if guide {
+            (
+                props.render_guide_assign_title,
+                props.render_guide_assign_actions,
+            )
+        } else {
+            (
+                props.render_channel_picker_title,
+                props.render_channel_picker_actions,
+            )
+        };
+        Some(crate::kit::picker_chrome::Renderers { title, actions })
+    })
 }
 
 #[cfg(feature = "mixed-screens")]
