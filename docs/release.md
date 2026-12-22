@@ -1,5 +1,17 @@
 # Releases and CI
 
+## Development preview 0.3.0-alpha.1
+
+For this tag only, the operator sets the repository variable `ALPHA_RELEASE_SHA`
+to the reviewed tip of `develop/0.3.0` and pushes the protected tag
+`v0.3.0-alpha.1` there. Remove the variable after publication. The plan and
+manifest signer both check that identity. Only documentation and the listed
+release tooling may differ from the [tested PR source](https://github.com/teng-lin/patina-iptv/actions/runs/51089684843).
+That PR did not seal shipping artifacts. Release skips the full Validation
+suite, builds fresh Android and desktop packages, and retains the usual
+signing, package checks and prerelease publication. Other tags and manual
+promotions retain the normal policy.
+
 [The validation guide](ci.md) is the authoritative matrix for PR, master, nightly
 and release-candidate checks, lane selection, required-check migration and retained
 evidence. The shared tested plan drives host checks; do not infer coverage from

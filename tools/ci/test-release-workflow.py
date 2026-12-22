@@ -653,7 +653,25 @@ class Workflow(unittest.TestCase):
         for name in ("manifest", "publish"):
             self.assertNotIn("secrets", without_comments(self.jobs[name]), name)
 
-    def test_the_key_is_used_only_for_a_commit_on_master(self):
+    def test_alpha_requires_approved_tag_and_complete_packages(self):
+        gate = self.step("plan", "bash tools/ci/alpha-release.sh")
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/tags/v0.3.0-alpha.1'", gate)
+        self.assertIn('bash tools/ci/alpha-release.sh', self.step("sign-manifest", "on-master"))
+        context = run(**TAG_PUSH)
+        context["needs"].update(plan={"result": "success", "outputs": {"alpha": "true", "candidate": ""}},
+                                tests={"result": "skipped"}, package={"result": "success"})
+        for name, expected in (("tests", False), ("package", True)):
+            condition = re.search(r'^    if: (.*)$', self.jobs[name], re.M)[1]
+            self.assertEqual(truthy(evaluate(condition, context)), expected)
+        for name in PACKAGE_SIGNING_JOBS:
+            condition = re.search(r'^    if: (.*)$', self.jobs[name], re.M)[1]
+            for package, tests, allowed in (("success", "skipped", True), ("skipped", "skipped", False),
+                                            ("failure", "skipped", False), ("success", "failure", False)):
+                context["needs"]["package"]["result"] = package
+                context["needs"]["tests"]["result"] = tests
+                self.assertEqual(truthy(evaluate(condition, context)), allowed)
+
+    def test_the_key_requires_master_or_approved_alpha(self):
         job = self.jobs["sign-manifest"]
         self.assertIn("fetch-depth: 0", job)
         check = self.step("sign-manifest", "sign-update-manifest.py on-master")

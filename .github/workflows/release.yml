@@ -34,6 +34,7 @@ jobs:
   plan:
     runs-on: ubuntu-24.04
     outputs:
+      alpha: ${{ steps.alpha.outputs.approved }}
       candidate: ${{ steps.candidate.outputs.run }}
       commit: ${{ steps.candidate.outputs.commit }}
       version: ${{ steps.candidate.outputs.version }}
@@ -100,6 +101,13 @@ jobs:
       - name: Require every native pin to be published
         timeout-minutes: 5
         run: python3 tools/ci/native-pins-published.py
+      - id: alpha
+        if: github.event_name == 'push' && github.ref == 'refs/tags/v0.3.0-alpha.1'
+        env:
+          ALPHA_RELEASE_SHA: ${{ vars.ALPHA_RELEASE_SHA }}
+        run: |
+          bash tools/ci/alpha-release.sh
+          echo "approved=true" >> "$GITHUB_OUTPUT"
       - name: Select and verify an exact trusted candidate
         id: candidate
         env:
@@ -189,16 +197,15 @@ jobs:
           path: target/candidate-manifest.json
           if-no-files-found: error
   tests:
-    # Full validation runs at this exact candidate SHA; never inherit PR mode
-    # or accept a green report from an unrelated nightly commit.
+    # The approved alpha builds unsigned packages directly from the protected tag.
     needs: plan
-    if: needs.plan.outputs.candidate == ''
+    if: needs.plan.outputs.candidate == '' && needs.plan.outputs.alpha != 'true'
     uses: ./.github/workflows/validation.yml
     with:
       tier: release
   windows-sign:
     needs: [plan, tests, package]
-    if: always() && needs.plan.result == 'success' && ((needs.plan.outputs.candidate != '' && needs.package.result == 'skipped' && needs.tests.result == 'skipped') || (needs.package.result == 'success' && needs.tests.result == 'success')) && (github.event_name == 'push' || inputs.platforms != 'android')
+    if: always() && needs.plan.result == 'success' && ((needs.plan.outputs.candidate != '' && needs.package.result == 'skipped' && needs.tests.result == 'skipped') || (needs.package.result == 'success' && (needs.tests.result == 'success' || (needs.plan.outputs.alpha == 'true' && needs.tests.result == 'skipped')))) && (github.event_name == 'push' || inputs.platforms != 'android')
     environment:
       name: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal && 'release-rehearsal' || 'release' }}
     runs-on: windows-2025
@@ -296,7 +303,7 @@ jobs:
       windows: ${{ github.event_name == 'push' || inputs.platforms != 'android' }}
   sign:
     needs: [plan, tests, package]
-    if: always() && needs.plan.result == 'success' && ((needs.plan.outputs.candidate != '' && needs.package.result == 'skipped' && needs.tests.result == 'skipped') || (needs.package.result == 'success' && needs.tests.result == 'success'))
+    if: always() && needs.plan.result == 'success' && ((needs.plan.outputs.candidate != '' && needs.package.result == 'skipped' && needs.tests.result == 'skipped') || (needs.package.result == 'success' && (needs.tests.result == 'success' || (needs.plan.outputs.alpha == 'true' && needs.tests.result == 'skipped'))))
     environment:
       name: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal && 'release-rehearsal' || 'release' }}
     strategy:
@@ -481,12 +488,17 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      # Fails closed before the key is used: a v* tag on an unmerged commit
-      # cannot get a release signed. A rehearsal has only a throwaway key.
-      - name: Require the released commit on master
+      - name: Require master ancestry or recheck the approved development alpha
+        env:
+          ALPHA_RELEASE_SHA: ${{ vars.ALPHA_RELEASE_SHA }}
+          APPROVED_ALPHA: ${{ needs.plan.outputs.alpha }}
         run: |
           if [ "$REHEARSAL" != true ]; then
-            python3 tools/ci/sign-update-manifest.py on-master "${PROMOTED_COMMIT:-$GITHUB_SHA}"
+            if [ "$APPROVED_ALPHA" = true ]; then
+              bash tools/ci/alpha-release.sh
+            else
+              python3 tools/ci/sign-update-manifest.py on-master "${PROMOTED_COMMIT:-$GITHUB_SHA}"
+            fi
           fi
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
