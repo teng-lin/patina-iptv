@@ -291,7 +291,7 @@ fn recordings_open_play_delete_and_close() {
     assert_eq!(state.played.get(), 1);
 
     // Request delete + confirm_delete calls port::delete_recording(7).
-    store.request_delete(JobId(7));
+    store.row_action(JobId(7), RecordingAction::Delete);
     if let Some(choice) = store.read_screen(|s| s.delete_choice()) {
         store.confirm_delete(choice);
     }
@@ -360,7 +360,7 @@ fn recordings_open_and_delete_failures_notify_and_preserve_job() {
     );
 
     // 2. delete_recording failure preserves the job and surfaces an error while open.
-    store.request_delete(JobId(7));
+    store.row_action(JobId(7), RecordingAction::Delete);
     if let Some(choice) = store.read_screen(|s| s.delete_choice()) {
         store.confirm_delete(choice);
     }

@@ -152,6 +152,7 @@ fake-store	stores/recordings.rs	tests::a_job_recording_past_its_end_is_active_on
 fake-store	stores/recordings.rs	tests::a_removed_menu_target_and_a_dismissed_choice_cannot_delete
 fake-store	stores/recordings.rs	tests::back_retires_playback_while_the_recording_source_is_opening
 fake-store	stores/recordings.rs	tests::back_retires_the_recording_choice_before_a_late_parental_check
+fake-store	stores/recordings.rs	tests::canceling_delete_keeps_another_recording_opening
 fake-store	stores/recordings.rs	tests::cast_starting_during_relay_preparation_clears_pending_playback_without_adoption
 fake-store	stores/recordings.rs	tests::channel_recording_matches_the_airing_and_owning_playlist
 fake-store	stores/recordings.rs	tests::list_reuse_controls

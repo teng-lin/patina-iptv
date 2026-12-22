@@ -143,7 +143,7 @@ impl Polls {
 
     fn delete(&mut self, id: JobId) {
         self.on_store(move |store| {
-            store.request_delete(id);
+            store.row_action(id, RecordingAction::Delete);
             let choice = store.read_screen(|s| s.delete_choice()).unwrap();
             store.confirm_delete(choice);
         });

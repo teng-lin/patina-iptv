@@ -70,6 +70,7 @@ impl RecordingsPilot {
 #[cfg(test)]
 mod tests {
     use iptv_core::recording::{JobId, Status};
+    use iptv_presentation::recording::RecordingAction;
     use nsh_core::element::Runtime;
 
     use super::{RecordingsCommand, bind, dispatch};
@@ -269,7 +270,7 @@ mod tests {
         let first = RecordingsHarness::open(vec![sample_job(10, "First", Status::Completed)]);
         let (touch_first, touches_first) = RecordingsHarness::touch_hook();
         first.owner.run(|| bind(0, first.model, touch_first));
-        first.store().request_delete(JobId(10));
+        first.store().row_action(JobId(10), RecordingAction::Delete);
         let original = current_frame(0);
         let confirm = |frame: &super::Frame| {
             dispatch(RecordingsCommand {
@@ -293,7 +294,7 @@ mod tests {
         assert_eq!(touches_first.get(), 0);
 
         first.replace_jobs(vec![sample_job(20, "Superseding", Status::Completed)]);
-        first.store().request_delete(JobId(20));
+        first.store().row_action(JobId(20), RecordingAction::Delete);
         let superseding = current_frame(0);
         assert_eq!(
             superseding.confirm.as_ref().unwrap().recording_title,
@@ -313,7 +314,9 @@ mod tests {
         replacement
             .owner
             .run(|| bind(0, replacement.model, touch_replacement));
-        replacement.store().request_delete(JobId(20));
+        replacement
+            .store()
+            .row_action(JobId(20), RecordingAction::Delete);
         let fresh = current_frame(0);
         assert_ne!(fresh.mount, superseding.mount);
         let replacement_calls = replacement.calls();
