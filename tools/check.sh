@@ -49,80 +49,11 @@ fi
 # The core plan also compiles the app unit tests without test-support.
 python3 tools/ci/check-plan.py run --tier "$tier" --host "$host" ${part:+--part "$part"}
 if [ "${IPTV_HELPERS_CHECKED:-false}" != true ]; then
-IPTV_REAL_CARGO="$(command -v cargo)" python3 tools/ci/test-locked-cargo.py
-python3 tools/ci/test-mpvkit-notices.py
-python3 tools/ci/test-macos-source-notices.py
-python3 tools/ci/test-macos-dmg.py
-python3 tools/ci/test-linux-native-notices.py
-python3 tools/ci/test-linux-release-host.py
-python3 tools/ci/test-macos-release-host.py
-python3 tools/ci/test-ios-release-host.py
-python3 tools/ci/test-desktop-vpn-packaging.py
-python3 tools/ci/test-crypto-native-notices.py
-python3 tools/ci/check-package-lock.py
-python3 tools/ci/test-package-lock.py
-python3 tools/ci/test-ios-entitlements.py
-python3 tools/ci/test-unpack-signing-input.py
-python3 tools/ci/test-nsh-tool-key.py
-python3 tools/ci/test-nsh-release.py
-python3 tools/ci/test-restore-macos-tool.py
-python3 tools/ci/test-ci-cache.py
-python3 tools/ci/test-bootstrap.py
-python3 tools/ci/test-pins.py
-python3 tools/ci/test-android-changes.py
-python3 tools/ci/test-adb-timeout.py
-python3 tools/ci/test-smoke-waits.py
-python3 tools/ci/test-android-lifecycle.py
-python3 tools/ci/test-android-artifacts.py
-python3 tools/ci/test-sync-host.py
-python3 tools/ci/test-publish-release.py
-python3 tools/ci/test-rehearsal.py
-python3 tools/ci/test-release-workflow.py
-python3 tools/ci/test-sign-update-manifest.py
-python3 tools/ci/test-sparkle-appcast.py
-python3 tools/ci/test-sign-android.py
-python3 tools/ci/test-sbom.py
-python3 tools/ci/test-coverage-floors.py
-python3 tools/ci/test-native-sources.py
-python3 tools/ci/test-native-candidates.py
-python3 tools/mpv-runtime-ios/test_build.py
-python3 tools/ci/test-check-parity.py
-python3 tools/ci/test-check-plan.py
-python3 tools/ci/test-mixed-settings-smoke.py
-python3 tools/ci/test-coupling-report.py
-python3 tools/ci/test-coupling-study.py
-python3 tools/ci/test-interface-catalog.py
-python3 tools/ci/test-layers.py
-python3 tools/ci/test-shipped-features.py
-python3 tools/ci/test-script-stability.py
-python3 tools/ci/test-stability-contracts.py
-python3 tools/ci/test-admission.py
-python3 tools/ci/test-repeat-changed-tests.py
-python3 tools/ci/test-mutate-stability-contracts.py
-python3 tools/ci/test-audit-negative-assertions.py
-python3 tools/ci/test-validation-plan.py
-python3 tools/ci/test-validation-timeline.py
-python3 tools/ci/test-fuzz-targets.py
-python3 tools/performance/test_journeys.py
-python3 tools/ci/test-disposable-avd.py
-python3 tools/ci/test-isolated-credentials.py
-python3 tools/ci/test-release-contract.py
-python3 tools/ci/test-changelog-sources.py
-python3 tools/ci/test-update-manifests.py
-python3 tools/ci/test-repeat-hls-fixtures.py
-python3 tools/ci/test-mock-server.py
-python3 tools/ci/test-frame-counter.py
-python3 tools/ci/test-ui-shot.py
-python3 tools/ci/test-android-cadence.py
-python3 tools/ci/test-validation-workflow.py
-python3 tools/ci/test-window-contracts.py
-python3 tools/ci/test-ownership-contracts.py
-python3 tools/ci/test-nightly-alert.py
-python3 tools/ci/test-flaky-ledger.py
-python3 tools/ci/test-stability-report.py
-python3 tools/ci/test-boundary-delay-sweep.py
-python3 tools/ci/test-flake-stress.py
-python3 tools/ci/test-settle-exit-report.py
-python3 tools/ci/test-dependency-candidate.py
+  export IPTV_REAL_CARGO
+  IPTV_REAL_CARGO=$(command -v cargo)
+  for script in tools/ci/test-*.py; do python3 "$script"; done
+  python3 tools/ci/check-package-lock.py
+  python3 tools/mpv-runtime-ios/test_build.py
+  python3 tools/performance/test_journeys.py
 fi
 echo "all checks passed"
