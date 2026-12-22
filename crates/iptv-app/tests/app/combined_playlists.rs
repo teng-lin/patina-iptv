@@ -524,7 +524,7 @@ fn all_playlists_row_identity_follows_playlist_deletion() {
 #[test]
 fn multiview_picker_expansion_preserves_the_guides_category_and_saved_expansion() {
     let Some(home) = isolated!() else { return };
-    let (_path, mut store) = open_data_store(&home);
+    let (path, mut store) = open_data_store(&home);
     seed(&mut store, home.path(), "Alpha");
     let beta = seed(&mut store, home.path(), "Beta");
     store.set_collapsed_playlists(&[beta.0]).unwrap();

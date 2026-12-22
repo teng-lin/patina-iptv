@@ -1294,7 +1294,7 @@ fn send_timeline(
 
 fn seed_discovery(home: &crate::isolated::Home) -> (Server, Vec<iptv_core::vod::Key>) {
     let server = Server::start(&[("/player_api.php", "{}".into())]);
-    let (_path, mut store) = open_quiet_store(home, &[]);
+    let (path, mut store) = open_quiet_store(home, &[]);
     let parsed = generated_live_m3u();
     let movies = iptv_providers::xtream::parse_vod_streams(&HttpResponse::ok(
         r#"[
