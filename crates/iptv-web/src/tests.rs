@@ -628,3 +628,42 @@ fn dropped_storage_get_and_sleep_ignore_late_and_stale_deliveries() {
     assert_eq!(*live_value.borrow(), Some(Some(b"fresh".to_vec())));
     assert_eq!(crate::exec::pending_tasks(), 0);
 }
+
+#[test]
+fn missing_browser_host_never_reports_random_bytes_or_a_successful_save() {
+    use crate::adapters::{chunks, fill_random, utc_offset_minutes};
+    use std::task::{Context, Poll};
+
+    let mut bytes = [42; 8];
+    assert_eq!(
+        fill_random(&mut bytes).unwrap_err().kind(),
+        std::io::ErrorKind::Unsupported
+    );
+    assert_eq!(utc_offset_minutes(1_800_000_000), 0);
+    assert_eq!(chunks::stored_size(), Ok(None));
+    assert!(!chunks::read_stored(0, &mut bytes));
+    assert_eq!(bytes, [42; 8]);
+    chunks::release_stored();
+
+    let save = chunks::save([(0, bytes.as_slice())].into_iter(), 8);
+    let mut cx = Context::from_waker(Waker::noop());
+    assert_eq!(std::pin::pin!(save).poll(&mut cx), Poll::Ready(false));
+}
+
+#[test]
+fn a_save_requires_its_own_positive_commit_reply() {
+    use crate::exec::Saving;
+    use std::task::{Context, Poll};
+
+    install(Rc::new(Fake::default()));
+    let mut cx = Context::from_waker(Waker::noop());
+    for (reply, committed) in [(1, true), (0, false), (2, false)] {
+        let save = Saving::new();
+        let id = save.id();
+        let mut answer = std::pin::pin!(save.answer());
+        crate::on_chunks_saved(id.wrapping_sub(1), 1);
+        assert_eq!(answer.as_mut().poll(&mut cx), Poll::Pending);
+        crate::on_chunks_saved(id, reply);
+        assert_eq!(answer.poll(&mut cx), Poll::Ready(committed));
+    }
+}
