@@ -28,6 +28,7 @@ done
 "$cli" build "$mobile_source/android/Screens.tsx" -o target/mixed/android
 settings=(
     vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot
+    desktop_workflows::mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions
     desktop_workflows::number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx
     keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings
     desktop_workflows::settings_secondary_click_opens_playlist_actions_without_toggling_visibility
@@ -133,6 +134,7 @@ lab=(
     personalization_order::restoring_provider_order_cannot_reorder_a_replacement_playlist
     desktop_workflows::a_secondary_chooser_reopens_its_child_and_applies_the_focused_choice
     personalization_overlay::a_host_that_asks_before_leaving_confirms_back_on_the_welcome_screen
+    combined_playlists::an_empty_favorites_view_of_missing_favorites_offers_their_removal
     desktop_workflows::mixed_guide_header_and_choosers_cover_all_four_desktop_surfaces
     desktop_workflows::mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions
     vod_library::desktop_retries_a_failed_import_and_refreshes_an_empty_one
@@ -140,6 +142,7 @@ lab=(
     parental::number_key_entry_protects_settings_and_changes_an_existing_pin
     parental::parental_setting_without_pin_requires_setup_under_default_policy
     sports_watch::mixed_game_check_routes_typed_answers_and_replaces_candidate_safely
+    desktop_workflows::mixed_peer_remote_editor_and_custom_groups_isolate_and_reopen
     rate_match::mixed_rate_match_trial_countdown_accepts_keep_across_ticks
     play_bar_controls::mixed_play_bar_routes_transport_more_and_overlay_close
     play_bar_customization::tv_customizes_the_bar_and_opens_search_from_more
@@ -173,6 +176,7 @@ lab=(
     desktop_workflows::recordings_controls_follow_the_reused_surface_and_close_only_their_own_window_panel
     desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows
     desktop_workflows::native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_identity
+    sports_watch::mixed_sports_keeps_peer_navigation_local_and_survives_surface_reuse
     sports_watch::mixed_sports_renders_events_and_routes_score_visibility
     sports_watch::mixed_sports_renders_header_status_and_routes_hub_controls
     sports_playback::a_hub_opened_over_a_search_covers_it_and_the_search_returns_when_it_closes
@@ -195,8 +199,9 @@ mobile_parity=(
     personalization_groups::guide_group_controls_and_channel_visibility_work_without_a_pin
     device_sync::a_pasted_text_that_is_no_code_says_so_and_closing_returns_to_the_welcome_page
 )
+mobile_sports=sports_watch::mixed_sports_renders_events_and_routes_score_visibility
 fallback=app_updates::mounted_updates_uses_native_fallback_when_peer_slot_is_absent
-check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "${mobile_shared[@]}" "${mobile_parity[@]}" "${peer_library[@]}" "$navigation" "${content[@]}" "$fallback"
+check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "${mobile_shared[@]}" "${mobile_parity[@]}" "${peer_library[@]}" "$navigation" "${content[@]}" "$mobile_sports" "$fallback"
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}" "${peer_library[@]}"
 PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
@@ -235,7 +240,7 @@ for platform in ipad android; do
     IPTV_TEST_PLATFORM="$platform" PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" \
         "$bin" --test-threads=1 --exact "${recovery[@]}"
     IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
-        PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_editors[@]}" "${mobile_parity[@]}" "$navigation" "$playlist_navigation" "$inspect" "${content[@]}"
+        PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_editors[@]}" "${mobile_parity[@]}" "$navigation" "$playlist_navigation" "$inspect" "${content[@]}" "$mobile_sports"
     IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
         env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${content[@]}"
 done

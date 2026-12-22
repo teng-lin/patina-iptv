@@ -3249,46 +3249,64 @@ fn mixed_sports_renders_events_and_routes_score_visibility() {
         false,
         two_live_games(crate::support::now(), true),
         |_, _| {},
-        |_| {},
+        crate::headless::configure_mobile_editor,
     );
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
 
-    // Native timeline grid, preview card, and TSX header all mount together.
+    // The native timeline and preview are shared by both header implementations.
     step(app.wait_for("id:sports-preview"));
     step(app.wait_for("id:sports-game >> text:/Northport/"));
-    step(app.wait_for("id:tsx-sports >> id:sports-header"));
 
-    let toggle = "id:tsx-sports >> id:sports-scores-toggle";
-    step(app.wait_for(toggle));
-    let before = app
-        .screen()
-        .accessibility_state(toggle)
-        .unwrap()
-        .checked
-        .unwrap();
-    step(app.press(toggle));
-    step(
-        app.wait_until("TSX Sports score preference flips", WAIT, |screen| {
-            screen
-                .accessibility_state(toggle)
-                .is_ok_and(|state| state.checked.is_some_and(|c| c != before))
-        }),
-    );
-    step(app.press(toggle));
-    step(
-        app.wait_until("TSX Sports score preference restored", WAIT, |screen| {
-            screen
-                .accessibility_state(toggle)
-                .is_ok_and(|state| state.checked == Some(before))
-        }),
-    );
+    let (toggle, find) = if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        step(app.wait_for("id:tsx-sports >> id:sports-header"));
+        let toggle = "id:tsx-sports >> id:sports-scores-toggle";
+        step(app.wait_for(toggle));
+        let before = app
+            .screen()
+            .accessibility_state(toggle)
+            .unwrap()
+            .checked
+            .unwrap();
+        step(app.press(toggle));
+        step(
+            app.wait_until("TSX Sports score preference flips", WAIT, |screen| {
+                screen
+                    .accessibility_state(toggle)
+                    .is_ok_and(|state| state.checked.is_some_and(|c| c != before))
+            }),
+        );
+        step(app.press(toggle));
+        step(
+            app.wait_until("TSX Sports score preference restored", WAIT, |screen| {
+                screen
+                    .accessibility_state(toggle)
+                    .is_ok_and(|state| state.checked == Some(before))
+            }),
+        );
+        (
+            toggle,
+            "id:tsx-sports >> id:sports-controls >> role:button[Find a team or league]",
+        )
+    } else {
+        let show = "id:sports-screen >> role:button[Show scores]";
+        let hide = "id:sports-screen >> role:button[Hide scores]";
+        step(app.wait_for(show));
+        assert!(!app.screen().matches("id:tsx-sports").unwrap());
+        step(app.press(show));
+        step(app.wait_for(hide));
+        step(app.press(hide));
+        step(app.wait_for(show));
+        (
+            show,
+            "id:sports-screen >> role:button[Find a team or league]",
+        )
+    };
 
-    // Empty Following (Favorites) group enforces native store.controls() policy:
-    // Scores toggle disappears and only Find a team or league is offered.
+    // Empty Following (Favorites) offers Find with score controls removed.
     step(app.press("id:sports-screen >> text:Favorites"));
+    step(app.wait_for(find));
     step(app.wait_for_gone(toggle, WAIT));
-    step(app.wait_for("id:tsx-sports >> id:sports-controls >> role:button[Find a team or league]"));
 }
 
 #[cfg(feature = "mixed-pilot")]
@@ -3456,4 +3474,97 @@ fn mixed_game_check_routes_typed_answers_and_replaces_candidate_safely() {
     step(app.wait_for(undo));
     step(app.press(undo));
     step(app.wait_for_gone(undo, WAIT));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_sports_keeps_peer_navigation_local_and_survives_surface_reuse() {
+    use nsh_core::platform::{Idiom, Os};
+
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        return;
+    }
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        false,
+        two_live_games(crate::support::now(), true),
+        |_, _| {},
+        |config| {
+            config.environment.os = Os::Linux;
+            config.environment.idiom = Idiom::Desktop;
+        },
+    );
+    let app = &mut fixture.app;
+    let projected = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    const MAIN: &str = "id:app-ui";
+    const PEER: &str = "id:auxiliary-player-1";
+    const REPLACEMENT: &str = "id:auxiliary-player-2";
+
+    let open = |app: &mut Headless, window| {
+        let item = format!("{window} >> id:navigation-rail >> label:Sports hub");
+        let groups = format!("{window} >> id:guide-corner-back >> label:Groups");
+        if !app.screen().matches(&item).unwrap() && app.screen().matches(&groups).unwrap() {
+            step(app.press(&groups));
+        }
+        step(app.press(&item));
+    };
+    let control = |window, label| {
+        let section = if projected { " >> id:tsx-sports" } else { "" };
+        format!("{window} >> id:sports-screen{section} >> text:{label}")
+    };
+    let sports_ready = |app: &mut Headless, window| {
+        step(app.wait_for(&format!("{window} >> id:sports-game >> text:/Northport/")));
+    };
+
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:guide-ui"));
+    open(app, PEER);
+    sports_ready(app, PEER);
+    let peer_show = control(PEER, "Show scores");
+    step(app.wait_for(&peer_show));
+    if !projected {
+        assert!(
+            !app.screen()
+                .matches("id:auxiliary-player-1 >> id:tsx-sports")
+                .unwrap()
+        );
+    }
+    open(app, MAIN);
+    sports_ready(app, MAIN);
+    let main_show = control(MAIN, "Show scores");
+    step(app.wait_for(&main_show));
+
+    // Score visibility is shared. Opening Search is local to its Sports window.
+    step(app.press(&peer_show));
+    step(app.wait_for(&control(PEER, "Hide scores")));
+    step(app.wait_for(&control(MAIN, "Hide scores")));
+    step(app.press(&control(PEER, "Search")));
+    let peer_search = "id:auxiliary-player-1 >> id:search-screen";
+    step(app.wait_for(peer_search));
+    if projected {
+        step(app.wait_for_gone(&control(PEER, "Hide scores"), WAIT));
+    }
+    step(app.wait_for(&control(MAIN, "Hide scores")));
+    assert!(
+        !app.screen()
+            .matches("id:app-ui >> id:search-screen")
+            .unwrap()
+    );
+    step(app.press("id:auxiliary-player-1 >> id:search-screen >> id:tsx-search-close"));
+    step(app.wait_for_gone(peer_search, WAIT));
+    step(app.wait_for(&control(PEER, "Hide scores")));
+
+    step(app.press_window_close("player-window-1"));
+    step(app.wait_for_gone(PEER, WAIT));
+    step(app.wait_for(&control(MAIN, "Hide scores")));
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-2 >> id:guide-ui"));
+    open(app, REPLACEMENT);
+    sports_ready(app, REPLACEMENT);
+    step(app.press(&control(REPLACEMENT, "Hide scores")));
+    step(app.wait_for(&control(REPLACEMENT, "Show scores")));
+    step(app.wait_for(&main_show));
 }

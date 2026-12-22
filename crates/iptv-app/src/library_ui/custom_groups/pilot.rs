@@ -20,6 +20,7 @@ pub struct CustomGroupsAction {
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct CustomGroupsFrame {
+    pub surface: u32,
     pub mount: u32,
     pub version: u32,
     pub title: String,

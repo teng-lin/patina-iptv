@@ -3100,54 +3100,75 @@ fn native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_ide
 #[cfg(feature = "mixed-pilot")]
 #[test]
 fn mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions() {
-    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
-        return;
-    }
     let Some(home) = isolated!() else { return };
+    let projected = std::env::var_os("PATINA_LAB_SLOTS").is_some();
     let mut fixture = start_without_recordings(home);
     let app = &mut fixture.app;
+    let detail = if projected {
+        "id:guide-header >> id:tsx-guide-header-details"
+    } else {
+        "id:guide-header >> id:guide-header-details"
+    };
+    let title = format!("{detail} >> id:guide-header-program");
+    let now = if projected {
+        "id:tsx-guide-ruler-label >> id:guide-ruler-now"
+    } else {
+        "id:guide-ui >> role:button[Now]"
+    };
+    let empty = if projected {
+        "id:tsx-guide-empty-state >> id:guide-empty-message"
+    } else {
+        "id:guide-ui >> text:/No favorite channels yet/"
+    };
+    let gone = Duration::from_secs(5);
 
-    // 1. TSX Guide header details, native preview, and native time pointer all mount together.
     step(app.wait_for("id:guide-header >> id:guide-preview"));
-    step(app.wait_for("id:guide-header >> id:tsx-guide-header-details >> id:guide-header-channel"));
-    let title = "id:tsx-guide-header-details >> id:guide-header-program";
-    step(app.wait_for(title));
-    let title_id = app.screen().id(title).unwrap();
-    step(app.wait_for("id:guide-header >> id:tsx-guide-header-details >> id:guide-header-times"));
-    step(app.wait_for("id:tsx-guide-ruler-label >> id:guide-ruler-datetime"));
+    step(app.wait_for(&format!("{detail} >> id:guide-header-channel")));
+    step(app.wait_for(&title));
+    let title_id = app.screen().id(&title).unwrap();
     step(app.wait_for("id:guide-now-marker"));
+    if projected {
+        step(app.wait_for(&format!("{detail} >> id:guide-header-times")));
+        step(app.wait_for("id:tsx-guide-ruler-label >> id:guide-ruler-datetime"));
+        step(app.wait_for("id:native-guide-host >> id:guide-row"));
+    }
 
-    // 2. Title context action opens the native program menu and closes cleanly.
-    step(app.right_click(title));
+    step(app.right_click(&title));
     step(app.wait_for("id:menu-panel >> text:Add to favorites"));
     step(app.back());
     menu_closed(app);
 
-    // 3. Browsing forward in time reveals the TSX Now button; pressing it returns to now.
     step(app.press_key("right"));
     step(app.press_key("shift+right"));
     step(app.press_key("shift+right"));
-    step(app.wait_for("id:tsx-guide-ruler-label >> id:guide-ruler-now"));
-    step(app.press("id:tsx-guide-ruler-label >> id:guide-ruler-now"));
-    step(app.wait_for_gone(
-        "id:tsx-guide-ruler-label >> id:guide-ruler-now",
-        Duration::from_secs(5),
-    ));
+    step(app.wait_for(now));
+    step(app.press(now));
+    step(app.wait_for_gone(now, gone));
 
-    // The same press target stays mounted while focus and ruler data repaint.
-    assert_eq!(app.screen().id(title).unwrap(), title_id);
+    // The program press target survives cover and ruler frame updates.
+    assert_eq!(app.screen().id(&title).unwrap(), title_id);
 
-    // 4. Switching to an empty group (Favorites) renders the TSX empty state.
     step(app.press_key("tab"));
     step(app.press("text:Favorites"));
-    step(app.wait_for("id:tsx-guide-empty-state >> id:guide-empty-state"));
-    step(app.wait_for("id:tsx-guide-empty-state >> text:/No favorite channels yet/"));
+    step(app.wait_for(empty));
+    if projected {
+        step(app.wait_for("id:tsx-guide-empty-state >> text:/No favorite channels yet/"));
+    } else {
+        for region in [
+            "tsx-guide-header-details",
+            "tsx-guide-ruler-label",
+            "tsx-guide-empty-state",
+        ] {
+            step(app.wait_for_gone(&format!("id:{region}"), gone));
+        }
+    }
 
-    // 5. Narrow width preserves stacked preview, header details, and ruler label.
     step(app.set_viewport(Size::new(px(480.0), px(800.0))));
     step(app.wait_for("id:guide-header >> id:guide-preview"));
-    step(app.wait_for("id:tsx-guide-header-details >> id:guide-header-details"));
-    step(app.wait_for("id:tsx-guide-ruler-label >> id:guide-ruler-datetime"));
+    step(app.wait_for(detail));
+    if projected {
+        step(app.wait_for("id:tsx-guide-ruler-label >> id:guide-ruler-datetime"));
+    }
 }
 
 #[cfg(feature = "mixed-pilot")]
@@ -3181,8 +3202,48 @@ fn mixed_guide_header_and_choosers_cover_all_four_desktop_surfaces() {
         )));
     }
 
-    // Close peer 2 (surface 2), verify peer 3 stays mounted, then reopen and verify
-    // surface 2 reuses its Guide Header slot cleanly.
+    // The latest window owns these keyboard actions. Removing its Now action
+    // and selecting an empty group leave the other windows on their own Guide.
+    let peer = "id:auxiliary-player-3";
+    let peer_now = format!("{peer} >> id:tsx-guide-ruler-label >> role:button[Now]");
+    step(app.press_key("right"));
+    step(app.press_key("shift+right"));
+    step(app.press_key("shift+right"));
+    step(app.wait_for(&peer_now));
+    for window in [
+        "id:app-ui",
+        "id:auxiliary-player-1",
+        "id:auxiliary-player-2",
+    ] {
+        step(app.wait_for_gone(
+            &format!("{window} >> id:tsx-guide-ruler-label >> role:button[Now]"),
+            Duration::from_secs(5),
+        ));
+    }
+    step(app.press(&peer_now));
+    step(app.wait_for_gone(&peer_now, Duration::from_secs(5)));
+    step(app.press_key("tab"));
+    step(app.press(&format!("{peer} >> text:Favorites")));
+    step(app.wait_for(&format!(
+        "{peer} >> id:tsx-guide-empty-state >> id:guide-empty-message"
+    )));
+    for window in [
+        "id:app-ui",
+        "id:auxiliary-player-1",
+        "id:auxiliary-player-2",
+    ] {
+        step(app.wait_for(&format!("{window} >> id:guide-row")));
+        step(app.wait_for_gone(
+            &format!("{window} >> id:tsx-guide-empty-state >> id:guide-empty-message"),
+            Duration::from_secs(5),
+        ));
+    }
+
+    // Close peer 2, then reopen a Guide on its freed surface.
+    let retired = app
+        .screen()
+        .id("id:auxiliary-player-2 >> id:tsx-guide-header-details >> id:guide-header-program")
+        .unwrap();
     step(app.press_window_close("player-window-2"));
     step(app.wait_for_gone("id:auxiliary-player-2", Duration::from_secs(5)));
     step(app.wait_for(
@@ -3197,6 +3258,14 @@ fn mixed_guide_header_and_choosers_cover_all_four_desktop_surfaces() {
             "id:auxiliary-player-4 >> id:tsx-guide-ruler-label >> id:guide-ruler-datetime",
         ),
     );
+
+    let replacement =
+        "id:auxiliary-player-4 >> id:tsx-guide-header-details >> id:guide-header-program";
+    step(app.wait_until(
+        "the reused Guide has a fresh press target",
+        Duration::from_secs(5),
+        |screen| screen.id(replacement).is_ok_and(|node| node != retired),
+    ));
 
     // Tune on the reused surface 2 (`auxiliary-player-4`), open the Picture size chooser
     // and verify the TSX chooser mounts and cancels cleanly on the reused slot.
@@ -4462,14 +4531,227 @@ fn mixed_menus_playlist_menu_and_description_route_across_windows_and_preserve_g
     step(app.wait_for("id:auxiliary-player-1 >> id:menu-panel >> text:Add to favorites"));
     if lab {
         step(app.wait_for(
-            "id:auxiliary-player-1 >> id:menu-panel >> id:tsx-peer-menu >> id:menu-scroll-viewport",
+            "id:auxiliary-player-1 >> id:menu-panel >> id:tsx-menu >> id:menu-scroll-viewport",
         ));
     } else {
-        assert!(!app.screen().matches("id:tsx-peer-menu").unwrap());
+        assert!(!app.screen().matches("id:tsx-menu").unwrap());
     }
     step(app.press("id:auxiliary-player-1 >> id:menu-panel >> text:Add to favorites"));
     step(app.wait_for_gone(
         "id:auxiliary-player-1 >> id:menu-panel >> text:Add to favorites",
+        Duration::from_secs(5),
+    ));
+}
+
+/// Per-window typed renderers for Remote Editor and Custom Groups mount
+/// simultaneously on main (`surface 0`) and peer (`surface 1`), stay isolated
+/// across actions and closes, and reopen cleanly.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_peer_remote_editor_and_custom_groups_isolate_and_reopen() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none()
+        || std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
+    {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+
+    // Open a secondary desktop window (surface 1).
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:guide-ui"));
+
+    // 1. Remote Editor: open simultaneously in main and peer windows.
+    open_window_rail_item(app, "id:app-ui", "Settings");
+    step(app.wait_for("id:tsx-settings >> id:page-remote"));
+    step(app.press("id:tsx-settings >> id:page-remote"));
+    step(app.wait_for("id:tsx-settings >> id:row-remote.customize"));
+    step(app.press("id:tsx-settings >> id:row-remote.customize"));
+    step(app.wait_for("id:app-ui >> id:tsx-remote-editor"));
+
+    open_window_rail_item(app, "id:auxiliary-player-1", "Settings");
+    step(app.wait_for("id:tsx-peer >> id:page-remote"));
+    step(app.press("id:tsx-peer >> id:page-remote"));
+    step(app.wait_for("id:tsx-peer >> id:row-remote.customize"));
+    step(app.press("id:tsx-peer >> id:row-remote.customize"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:tsx-remote-editor"));
+
+    // Both surfaces are mounted simultaneously.
+    assert!(
+        app.screen()
+            .matches("id:app-ui >> id:tsx-remote-editor")
+            .unwrap()
+    );
+    assert!(
+        app.screen()
+            .matches("id:auxiliary-player-1 >> id:tsx-remote-editor")
+            .unwrap()
+    );
+
+    // Same-action modal isolation: opening Reset confirmation in peer Remote Editor
+    // keeps main Remote Editor uncovered and interactive.
+    step(app.press(
+        "id:auxiliary-player-1 >> id:tsx-remote-editor >> text:Restore all default bindings",
+    ));
+    step(app.wait_for("id:auxiliary-player-1 >> id:tsx-remote-editor-confirm"));
+    assert!(
+        !app.screen()
+            .matches("id:app-ui >> id:tsx-remote-editor-confirm")
+            .unwrap()
+    );
+    assert!(
+        app.screen()
+            .matches("id:app-ui >> id:tsx-remote-editor >> text:Restore all default bindings")
+            .unwrap()
+    );
+    step(app.press("id:auxiliary-player-1 >> id:tsx-remote-editor-confirm-cancel"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-1 >> id:tsx-remote-editor-confirm",
+        Duration::from_secs(5),
+    ));
+
+    // Closing peer Remote Editor leaves main Remote Editor open; reopening peer works cleanly.
+    step(app.press("id:auxiliary-player-1 >> id:tsx-remote-editor-close"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-1 >> id:tsx-remote-editor",
+        Duration::from_secs(5),
+    ));
+    assert!(
+        app.screen()
+            .matches("id:app-ui >> id:tsx-remote-editor")
+            .unwrap()
+    );
+
+    step(app.press("id:tsx-peer >> id:row-remote.customize"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:tsx-remote-editor"));
+    step(app.press("id:auxiliary-player-1 >> id:tsx-remote-editor-close"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-1 >> id:tsx-remote-editor",
+        Duration::from_secs(5),
+    ));
+    step(app.press("id:app-ui >> id:tsx-remote-editor-close"));
+    step(app.wait_for_gone("id:app-ui >> id:tsx-remote-editor", Duration::from_secs(5)));
+
+    // 2. Custom Groups: open simultaneously in main and peer windows via Settings -> Playlists -> Manage playlists.
+    step(app.press("id:tsx-settings >> id:page-playlists"));
+    step(app.wait_for("id:tsx-settings >> text:Manage playlists"));
+    step(app.press("id:tsx-settings >> text:Manage playlists"));
+    step(app.wait_for("id:app-ui >> id:playlists-list >> id:playlist-row"));
+    step(app.press("id:app-ui >> id:playlists-list >> id:playlist-row"));
+    step(app.wait_for("id:app-ui >> id:playlist-actions-list >> role:button[Custom groups]"));
+    step(app.press("id:app-ui >> id:playlist-actions-list >> role:button[Custom groups]"));
+    step(app.wait_for("id:app-ui >> id:tsx-custom-groups"));
+
+    step(app.press("id:tsx-peer >> id:page-playlists"));
+    step(app.wait_for("id:tsx-peer >> text:Manage playlists"));
+    step(app.press("id:tsx-peer >> text:Manage playlists"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:playlists-list >> id:playlist-row"));
+    step(app.press("id:auxiliary-player-1 >> id:playlists-list >> id:playlist-row"));
+    step(app.wait_for(
+        "id:auxiliary-player-1 >> id:playlist-actions-list >> role:button[Custom groups]",
+    ));
+    step(
+        app.press(
+            "id:auxiliary-player-1 >> id:playlist-actions-list >> role:button[Custom groups]",
+        ),
+    );
+    step(app.wait_for("id:auxiliary-player-1 >> id:tsx-custom-groups"));
+
+    // Both surfaces are mounted simultaneously.
+    assert!(
+        app.screen()
+            .matches("id:app-ui >> id:tsx-custom-groups")
+            .unwrap()
+    );
+    assert!(
+        app.screen()
+            .matches("id:auxiliary-player-1 >> id:tsx-custom-groups")
+            .unwrap()
+    );
+
+    // Same-action modal isolation: opening New group entry sheet in peer Custom Groups
+    // leaves main Custom Groups uncovered and interactive.
+    step(app.press("id:auxiliary-player-1 >> id:tsx-custom-groups >> role:button[New group]"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:custom-groups-editor >> text:Group name"));
+    assert!(
+        !app.screen()
+            .matches("id:app-ui >> id:custom-groups-editor")
+            .unwrap()
+    );
+    assert!(
+        app.screen()
+            .matches("id:app-ui >> id:tsx-custom-groups >> role:button[New group]")
+            .unwrap()
+    );
+    step(app.press("id:auxiliary-player-1 >> id:custom-groups-editor >> text:Cancel"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-1 >> id:custom-groups-editor",
+        Duration::from_secs(5),
+    ));
+
+    // Closing peer Custom Groups leaves main Custom Groups open; reopening peer works cleanly.
+    step(app.press("id:auxiliary-player-1 >> id:custom-groups-close"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-1 >> id:tsx-custom-groups",
+        Duration::from_secs(5),
+    ));
+    assert!(
+        app.screen()
+            .matches("id:app-ui >> id:tsx-custom-groups")
+            .unwrap()
+    );
+
+    step(
+        app.press(
+            "id:auxiliary-player-1 >> id:playlist-actions-list >> role:button[Custom groups]",
+        ),
+    );
+    step(app.wait_for("id:auxiliary-player-1 >> id:tsx-custom-groups"));
+    step(app.press("id:auxiliary-player-1 >> id:custom-groups-close"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-1 >> id:tsx-custom-groups",
+        Duration::from_secs(5),
+    ));
+    step(app.press("id:app-ui >> id:custom-groups-close"));
+    step(app.wait_for_gone("id:app-ui >> id:tsx-custom-groups", Duration::from_secs(5)));
+
+    // Surface reuse: close auxiliary-player-1, open auxiliary-player-2 on reused surface 1,
+    // and confirm both Remote Editor and Custom Groups mount cleanly.
+    step(app.press_window_close("player-window-1"));
+    step(app.wait_for_gone("id:auxiliary-player-1", Duration::from_secs(5)));
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-2 >> id:guide-ui"));
+
+    open_window_rail_item(app, "id:auxiliary-player-2", "Settings");
+    step(app.wait_for("id:tsx-peer >> id:page-remote"));
+    step(app.press("id:tsx-peer >> id:page-remote"));
+    step(app.wait_for("id:tsx-peer >> id:row-remote.customize"));
+    step(app.press("id:tsx-peer >> id:row-remote.customize"));
+    step(app.wait_for("id:auxiliary-player-2 >> id:tsx-remote-editor"));
+    step(app.press("id:auxiliary-player-2 >> id:tsx-remote-editor-close"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-2 >> id:tsx-remote-editor",
+        Duration::from_secs(5),
+    ));
+
+    step(app.press("id:tsx-peer >> id:page-playlists"));
+    step(app.wait_for("id:tsx-peer >> text:Manage playlists"));
+    step(app.press("id:tsx-peer >> text:Manage playlists"));
+    step(app.wait_for("id:auxiliary-player-2 >> id:playlists-list >> id:playlist-row"));
+    step(app.press("id:auxiliary-player-2 >> id:playlists-list >> id:playlist-row"));
+    step(app.wait_for(
+        "id:auxiliary-player-2 >> id:playlist-actions-list >> role:button[Custom groups]",
+    ));
+    step(
+        app.press(
+            "id:auxiliary-player-2 >> id:playlist-actions-list >> role:button[Custom groups]",
+        ),
+    );
+    step(app.wait_for("id:auxiliary-player-2 >> id:tsx-custom-groups"));
+    step(app.press("id:auxiliary-player-2 >> id:custom-groups-close"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-2 >> id:tsx-custom-groups",
         Duration::from_secs(5),
     ));
 }

@@ -24,6 +24,9 @@ pub struct DeviceSyncCommand {
 impl Panel for Model {
     type Projection = Projection;
     type Frame = Frame;
+    fn paint(self, frame: &mut Self::Frame) {
+        Model::paint_focus(self, frame);
+    }
     fn visible(self) -> bool {
         Model::visible(self)
     }
@@ -325,6 +328,92 @@ mod tests {
             action: close_act,
         });
         assert!(!store.is_open());
+
+        owner.dispose();
+    }
+
+    #[test]
+    fn pointer_focus_paint_keeps_device_sync_command_stamp_and_preserves_cover_fencing() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let port = Rc::new(SyntheticPort::default());
+        let port_for_root = Rc::clone(&port);
+        let (owner, (store, input, covered)) = create_root(move || {
+            let store = DeviceSyncStore::new(None, port_for_root as Rc<dyn DeviceSyncPort>);
+            let input = signal(crate::Input::Keys);
+            let covered = signal(false);
+            let kit = Kit::new(
+                ThemeFacts::new(signal(crate::theme::Theme::default())),
+                InputFacts::new(input),
+            );
+            let model = Model::mount(store)
+                .with_kit(kit)
+                .with_cover(move || covered.get());
+            bind(0, model, TouchHook::new(|| {}));
+            (store, input, covered)
+        });
+
+        store.open_share();
+        let frame0 = Sessions::<Model>::frame(0);
+        let before = frame0.get();
+        assert!(before.open);
+        assert!(before.actions.iter().any(|a| a.focused));
+        let close_act = before
+            .actions
+            .iter()
+            .find(|a| a.id == "sync-close")
+            .expect("Close action")
+            .action;
+
+        // keys_shown -> pointer clears focus highlight without bumping version.
+        input.set(crate::Input::Pointer);
+        let painted = frame0.get();
+        assert!(
+            painted.actions.iter().all(|a| !a.focused),
+            "pointer paint must hide keyboard focus highlight"
+        );
+        assert_eq!(
+            painted.version, before.version,
+            "keys_shown -> pointer paint must not invalidate the DeviceSync command stamp"
+        );
+
+        // Cover must still bump version and fence pre-cover stamps.
+        covered.set(true);
+        let while_covered = frame0.get();
+        assert!(while_covered.version > before.version);
+        dispatch(DeviceSyncCommand {
+            surface: before.surface,
+            mount: before.mount,
+            version: before.version,
+            action: close_act,
+        });
+        assert!(store.is_open(), "cover must still fence stale Close");
+
+        // Uncover, re-arm keys_shown -> pointer, and verify pre-pointer-down Close executes.
+        covered.set(false);
+        input.set(crate::Input::Keys);
+        let ready = frame0.get();
+        assert!(ready.version > while_covered.version);
+        assert!(ready.actions.iter().any(|a| a.focused));
+        let ready_close = ready
+            .actions
+            .iter()
+            .find(|a| a.id == "sync-close")
+            .expect("Close action after uncover")
+            .action;
+        input.set(crate::Input::Pointer);
+        assert_eq!(frame0.get().version, ready.version);
+        dispatch(DeviceSyncCommand {
+            surface: ready.surface,
+            mount: ready.mount,
+            version: ready.version,
+            action: ready_close,
+        });
+        assert!(
+            !store.is_open(),
+            "pre-pointer-down Close must execute after focus paint"
+        );
+        assert_eq!(port.left.get(), 1);
 
         owner.dispose();
     }
