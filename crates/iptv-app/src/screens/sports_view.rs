@@ -367,7 +367,8 @@ fn schedule_body(
     #[cfg(feature = "mixed-screens")]
     if let Some((render, model, frame)) = chrome {
         return when(
-            move || render.get().is_some() && model.host_eligible(),
+            // Keep the native schedule in place while an overlay retires the action frame.
+            move || render.get().is_some() && model.host_eligible() && model.visible(),
             move || {
                 view().flex_shrink_0().child(dynamic(move || {
                     let render = render.get()?;

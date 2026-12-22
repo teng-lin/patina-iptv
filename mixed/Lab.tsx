@@ -256,6 +256,7 @@ mount(() => {
         renderSearchResults={search.results}
         renderVodBrowse={vodBrowseText}
         renderVodDetail={renderVodDetail}
+        supportsSportsSchedule={true}
         renderSports={sportsChrome}
         renderSportsPreview={sportsPreviewChrome}
         renderSportsRail={sportsRailChrome}
@@ -273,6 +274,7 @@ mount(() => {
         peerGuideSourcesModal2={<View testID="tsx-peer-guide-sources-modal-2" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(peerGuideSources2())}</View>}
         peerGuideSources3={<View testID="tsx-peer-guide-sources-3">{() => GuideSourcesHeader(peerGuideSources3())}</View>}
         peerGuideSourcesModal3={<View testID="tsx-peer-guide-sources-modal-3" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(peerGuideSources3())}</View>}
+        supportsRecordingSections={true}
         renderRecordings={recordingsChrome}
         renderMultiviewControls={MultiviewControls}
         multiviewMenu={<View testID="tsx-multiview-menu">{() => MultiviewMenu(multiview())}</View>}

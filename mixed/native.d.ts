@@ -1553,6 +1553,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerRail?: JSX.Element;
   peerRail2?: JSX.Element;
   peerRail3?: JSX.Element;
+  supportsSportsSchedule?: boolean | null;
   renderSports?: (value: SportsFrame) => JSX.Element;
   renderSportsPreview?: (value: SportsFrame) => JSX.Element;
   renderSportsRail?: (value: SportsFrame) => JSX.Element;
@@ -1573,6 +1574,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerGuideSourcesModal3?: JSX.Element;
   multiviewMenu?: JSX.Element;
   renderMultiviewControls?: (value: MultiviewControlsFrame) => JSX.Element;
+  supportsRecordingSections?: boolean | null;
   renderRecordings?: (value: RecordingsFrame) => JSX.Element;
   renderGuideAssignTitle?: (value: PickerChromeFrame) => JSX.Element;
   renderGuideAssignActions?: (value: PickerChromeFrame) => JSX.Element;

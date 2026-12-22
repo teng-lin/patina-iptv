@@ -94,6 +94,21 @@ if env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js"
 fi
 grep -Fq "swipe preview renderer admission" "$dir/false-native-channel-preview.log"
 
+# Legacy header callbacks did not render the schedule or the recording notice.
+# Leave the callbacks mounted but fail if either is asked to render new sections.
+sed -e '/supportsSportsSchedule=/d' -e '/supportsRecordingSections=/d' \
+    -e 's/renderSports={sportsChrome}/renderSports={() => null}/' \
+    -e 's/renderRecordings={recordingsChrome}/renderRecordings={() => null}/' \
+    mixed/Lab.tsx >"$dir/legacy-sections.tsx"
+"$cli" build "$dir/legacy-sections.tsx" -o "$dir/legacy-sections"
+legacy_sections=(
+    sports_pl_clubs::a_certified_empty_week_jumps_to_the_next_fixture_day
+    recorder_startup::the_first_launch_after_upgrading_runs_nothing_scheduled_and_tells_the_viewer_once
+)
+check_workflows "$bin" "${legacy_sections[@]}"
+env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$dir/legacy-sections/bundle.js" \
+    "$bin" --test-threads=1 --exact "${legacy_sections[@]}"
+
 # Replay a captured TSX menu press after its tile's player slot has been reused.
 # Use the native Sports hub to reach its context menu's Add to multiview.
 python3 mixed/multiview_probe.py "$dir/Multiview.tsx"
