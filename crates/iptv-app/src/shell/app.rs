@@ -1417,13 +1417,27 @@ fn ui_layers(
             touch,
             move || Overlay::GuideRepair.accessibility_covered(ui),
         ))
-        .child(wizard_view::layer(
-            wizard,
-            kit,
-            touch,
-            move || Overlay::Wizard.accessibility_covered(ui),
-            move || crate::root::sports::exploring(ui),
-        ))
+        .child({
+            let covered = move || Overlay::Wizard.accessibility_covered(ui);
+            let away_in_sports = move || crate::root::sports::exploring(ui);
+            #[cfg(feature = "mixed-screens")]
+            {
+                let surface = stores.player.surface();
+                wizard_view::mixed_layer(
+                    crate::mixed::wizard_slot(surface),
+                    move |model| crate::mixed::bind_wizard(surface, model, touch),
+                    wizard,
+                    kit,
+                    touch,
+                    covered,
+                    away_in_sports,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                wizard_view::layer(wizard, kit, touch, covered, away_in_sports)
+            }
+        })
         .child({
             let covered = move || Overlay::RestoreReview.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]

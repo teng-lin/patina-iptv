@@ -4,6 +4,7 @@ import { Backup } from "./Backup";
 import { Recordings } from "./Recordings";
 import { Sports, sportsFrame } from "./Sports";
 import { Updates } from "./Updates";
+import { Wizard } from "./Wizard";
 import { searchChrome } from "./Search";
 import type { SearchCommand } from "./native";
 import { mount, View } from "nsh";
@@ -11,10 +12,11 @@ import { Window } from "nsh/desktop";
 import { editorFor } from "./TextEditor";
 import { MixedRoot, SettingsBridge, Settings, Pages } from "./Settings";
 
-const { BackupPilot, RecordingsPilot, SearchPilot, UpdatesPilot, NativeGuideGrid, NativeChannelList } =
+const { BackupPilot, RecordingsPilot, SearchPilot, UpdatesPilot, WizardPilot, NativeGuideGrid, NativeChannelList } =
   nativeModule<typeof import("./native")>("patina/desktop");
 const [
   backupMain,
+  wizardMain,
   searchMain,
   searchPeer,
   searchPeer2,
@@ -31,6 +33,7 @@ const [
   peer3,
 ] = await Promise.all([
   BackupPilot.frame(0),
+  WizardPilot.frame(0),
   SearchPilot.frame(0),
   SearchPilot.frame(1),
   SearchPilot.frame(2),
@@ -57,6 +60,7 @@ mount(() => {
       <Window id="tsx-root-mixed-screens-v1" open={false}>{null}</Window>
       <MixedRoot
         backup={<View testID="tsx-backup" style={{ flex: 1 }}>{() => Backup(backupMain())}</View>}
+        wizard={<View testID="tsx-wizard" style={{ flex: 1 }}>{() => Wizard(wizardMain())}</View>}
         searchTitle={search.title}
         searchControls={search.controls}
         searchHint={search.hint}

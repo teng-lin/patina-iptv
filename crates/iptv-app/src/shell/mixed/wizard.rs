@@ -1,0 +1,217 @@
+//! NSH transport for the Wizard ordinary layout screens (`Empty` welcome and
+//! `ChooseType` Add Playlist picker).
+//!
+//! Reuses [`super::session::Sessions`] for per-surface mount leases,
+//! monotonic frame versions, and stale-command rejection.
+
+use crate::kit::facts::TouchHook;
+use crate::library_ui::wizard_view::model::{Model, WizardFrame, WizardProjection};
+use nsh_core::prelude::*;
+
+use super::session::{Panel, Sessions, Stamp};
+
+#[derive(JsObject)]
+pub struct WizardCommand {
+    pub surface: u32,
+    pub mount: u32,
+    pub version: u32,
+    pub action: u32,
+}
+
+impl Panel for Model {
+    type Projection = WizardProjection;
+    type Frame = WizardFrame;
+
+    fn visible(self) -> bool {
+        Model::visible(self)
+    }
+
+    fn project(self) -> Self::Projection {
+        Model::project(self)
+    }
+
+    fn frame(p: &Self::Projection, stamp: Stamp) -> Self::Frame {
+        WizardFrame {
+            surface: stamp.surface,
+            mount: stamp.mount,
+            version: stamp.version,
+            ..p.frame.clone()
+        }
+    }
+}
+
+pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) {
+    Sessions::bind(surface, model, Some(touch));
+}
+
+fn dispatch(command: WizardCommand) -> bool {
+    let WizardCommand {
+        surface,
+        mount,
+        version,
+        action,
+    } = command;
+    Sessions::<Model>::send(
+        Stamp {
+            surface,
+            mount,
+            version,
+        },
+        |p| p.resolve(action),
+    )
+}
+
+#[module]
+pub struct WizardPilot;
+
+#[module]
+impl WizardPilot {
+    pub fn frame(surface: u32, _cx: &mut ModuleCx) -> Memo<WizardFrame> {
+        Sessions::<Model>::frame(surface)
+    }
+
+    pub fn send(command: WizardCommand, _cx: &mut ModuleCx) {
+        dispatch(command);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nsh_core::element::Runtime;
+
+    use super::{Model, Sessions, WizardCommand, WizardFrame, bind, dispatch};
+    use crate::library_ui::wizard_view::model::test_support::WizardHarness;
+
+    fn current_frame(surface: u32) -> WizardFrame {
+        Sessions::<Model>::frame(surface).get_untracked()
+    }
+
+    #[test]
+    fn wizard_welcome_to_add_back_and_native_form_fallback() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let harness = WizardHarness::open_first_run();
+        let (touch, touches) = WizardHarness::touch_hook();
+        harness.owner.run(|| bind(0, harness.model, touch));
+
+        // 1. Welcome screen projects Add Playlist + Sync + Restore.
+        let welcome = current_frame(0);
+        assert!(welcome.open);
+        assert_eq!(welcome.screen_id, "wizard-welcome");
+        let add_row = welcome
+            .rows
+            .iter()
+            .find(|r| r.id == "wizard-welcome-add")
+            .expect("welcome exposes Add a playlist");
+
+        // 2. Tap Add a playlist -> transitions to native Form (URL/credentials/IME
+        //    stay host-owned, so TSX projection closes cleanly).
+        assert!(dispatch(WizardCommand {
+            surface: welcome.surface,
+            mount: welcome.mount,
+            version: welcome.version,
+            action: add_row.action,
+        }));
+        assert!(harness.is_form());
+        assert!(harness.form_kind().is_some());
+        assert!(
+            !current_frame(0).open,
+            "unsupported Form screen must close TSX projection for native fallback"
+        );
+        // Stale Welcome command must be rejected while native Form is active.
+        assert!(!dispatch(WizardCommand {
+            surface: welcome.surface,
+            mount: welcome.mount,
+            version: welcome.version,
+            action: add_row.action,
+        }));
+
+        // 3. Open Source type picker from Form -> TSX ChooseType projection activates.
+        harness.open_source_type();
+        let picker = current_frame(0);
+        assert!(picker.open);
+        assert_eq!(picker.screen_id, "wizard-source-picker");
+        assert!(picker.version > welcome.version);
+        assert!(!picker.rows.is_empty());
+        let back_action = picker
+            .actions
+            .iter()
+            .find(|a| a.id == "wizard-source-back")
+            .expect("source picker exposes Back")
+            .action;
+
+        // 4. Tap Back on source picker -> returns to native Form, then Back to Welcome.
+        assert!(dispatch(WizardCommand {
+            surface: picker.surface,
+            mount: picker.mount,
+            version: picker.version,
+            action: back_action,
+        }));
+        assert!(harness.is_form());
+        assert!(!current_frame(0).open);
+        assert!(harness.back());
+        let back_to_welcome = current_frame(0);
+        assert!(back_to_welcome.open);
+        assert_eq!(back_to_welcome.screen_id, "wizard-welcome");
+        assert_eq!(touches.get(), 2);
+
+        harness.dispose();
+    }
+
+    #[test]
+    fn wizard_add_cancellation_and_stale_mount_isolation() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let first = WizardHarness::open_add_picker();
+        let (touch_first, touches_first) = WizardHarness::touch_hook();
+        first.owner.run(|| bind(0, first.model, touch_first));
+        let old_frame = current_frame(0);
+        assert_eq!(old_frame.screen_id, "wizard-source-picker");
+
+        // Replace with a fresh Add Playlist picker session and dispose the old owner.
+        let replacement = WizardHarness::open_add_picker();
+        let (touch_second, touches_second) = WizardHarness::touch_hook();
+        replacement
+            .owner
+            .run(|| bind(0, replacement.model, touch_second));
+        first.dispose();
+
+        let new_frame = current_frame(0);
+        assert_ne!(new_frame.mount, old_frame.mount);
+
+        // Stale mount and wrong surface commands cannot affect the replacement.
+        assert!(!dispatch(WizardCommand {
+            surface: 0,
+            mount: old_frame.mount,
+            version: old_frame.version,
+            action: old_frame.actions[0].action,
+        }));
+        assert!(!dispatch(WizardCommand {
+            surface: 1,
+            mount: new_frame.mount,
+            version: new_frame.version,
+            action: new_frame.actions[0].action,
+        }));
+        assert!(replacement.is_open());
+        assert_eq!(current_frame(0).screen_id, "wizard-source-picker");
+        assert_eq!(touches_first.get(), 0);
+        assert_eq!(touches_second.get(), 0);
+
+        // Replacement's own Back returns to Form, and Back again cancels Add Playlist.
+        assert!(dispatch(WizardCommand {
+            surface: 0,
+            mount: new_frame.mount,
+            version: new_frame.version,
+            action: new_frame.actions[0].action,
+        }));
+        assert!(replacement.is_form());
+        assert!(replacement.back());
+        assert!(!replacement.is_open());
+        assert!(replacement.screen().is_none());
+        assert_eq!(touches_second.get(), 1);
+
+        replacement.dispose();
+    }
+}

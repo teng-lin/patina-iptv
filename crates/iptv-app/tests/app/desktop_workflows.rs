@@ -3279,3 +3279,47 @@ fn number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx() {
         Setting::Int(75),
     );
 }
+
+#[test]
+fn wizard_entry_add_back_and_cancellation() {
+    let Some(_home) = isolated!() else { return };
+    let mut config = EngineConfig {
+        viewport: Size::new(px(1280.), px(720.)),
+        ..EngineConfig::new(Root::of::<iptv_app::App>())
+    };
+    #[cfg(feature = "mixed-pilot")]
+    let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some()
+        && crate::headless::mount_mixed_bundle(&mut config);
+    #[cfg(not(feature = "mixed-pilot"))]
+    let mixed = false;
+
+    let mut app = Headless::start_controlled(config).unwrap();
+
+    // 1. First-run Wizard Welcome mounts (TSX via LibraryPanel when Lab bundle active).
+    step(app.wait_for("id:wizard-welcome"));
+    if mixed {
+        step(app.wait_for("id:tsx-wizard >> id:wizard-welcome"));
+    }
+
+    // 2. Entry -> Add a playlist -> native Form fallback (URL/credentials/IME
+    //    stay host-owned) -> Source type picker (TSX LibraryPanel) -> Back -> Form -> Back -> Welcome.
+    step(app.press("id:wizard-welcome-add"));
+    step(app.wait_for_gone("id:wizard-welcome", Duration::from_secs(3)));
+    step(app.wait_for("id:wizard-source-type"));
+    if mixed {
+        step(app.wait_for_gone("id:tsx-wizard", Duration::from_secs(3)));
+    }
+    step(app.press("id:wizard-source-type"));
+    step(app.wait_for("id:wizard-source-picker"));
+    if mixed {
+        step(app.wait_for("id:tsx-wizard >> id:wizard-source-picker"));
+    }
+    step(app.press("id:wizard-source-back"));
+    step(app.wait_for_gone("id:wizard-source-picker", Duration::from_secs(3)));
+    step(app.wait_for("id:wizard-source-type"));
+    step(app.back());
+    step(app.wait_for("id:wizard-welcome"));
+    if mixed {
+        step(app.wait_for("id:tsx-wizard >> id:wizard-welcome"));
+    }
+}

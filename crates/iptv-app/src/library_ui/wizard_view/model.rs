@@ -1,0 +1,401 @@
+//! Feature-local model and display-only projection for the Wizard's ordinary
+//! layout screens (`Empty` welcome and `ChooseType` Add Playlist source picker).
+//!
+//! All text/credential/URL entry forms (`Form`), IME, camera/file pickers,
+//! validation, async loading (`Processing`), and import decisions stay
+//! host-owned in Rust and fall back to the native renderer.
+
+use iptv_presentation::wizard::{Target, WizardEvent};
+use nsh_core::prelude::*;
+
+use crate::kit::facts::Kit;
+use crate::kit::i18n::tr;
+use crate::kit::wizard_words as words;
+use crate::stores::wizard::{WizardScreen, WizardStore};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Action {
+    Tap(Target),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Model {
+    store: WizardStore,
+    kit: Option<Kit>,
+}
+
+impl Model {
+    pub(crate) fn mount(store: WizardStore) -> Self {
+        Self { store, kit: None }
+    }
+
+    pub(crate) fn with_kit(mut self, kit: Kit) -> Self {
+        self.kit = Some(kit);
+        self
+    }
+
+    /// Only the ordinary choice screens (`Empty` welcome and `ChooseType` source
+    /// picker) cross to TSX; forms, IME sheets, loading, and outcomes stay native.
+    pub(crate) fn supports(store: WizardStore) -> bool {
+        !store.is_editing()
+            && matches!(
+                store.screen(),
+                Some(WizardScreen::Empty | WizardScreen::ChooseType)
+            )
+    }
+
+    pub(crate) fn visible(self) -> bool {
+        Self::supports(self.store)
+    }
+
+    pub(crate) fn apply(self, action: Action) -> bool {
+        if !self.visible() {
+            return false;
+        }
+        match action {
+            Action::Tap(target) => {
+                self.store.send(WizardEvent::Tap(target));
+                true
+            }
+        }
+    }
+
+    pub(crate) fn project(self) -> WizardProjection {
+        if !self.visible() {
+            return WizardProjection::default();
+        }
+        let Some(screen) = self.store.screen() else {
+            return WizardProjection::default();
+        };
+        let keys_shown = self.kit.is_none_or(|kit| kit.keys_shown());
+        let focus = self.store.focus();
+        let is_focused = |target: Target| keys_shown && focus == Some(target);
+
+        let mut actions = Vec::new();
+        let mut register = |target: Target| {
+            actions.push(Action::Tap(target));
+            u32::try_from(actions.len()).expect("wizard action count fits in u32")
+        };
+
+        let mut frame = WizardFrame {
+            open: true,
+            kicker: tr("Library setup").to_owned(),
+            text_factor: 1.0,
+            ..WizardFrame::default()
+        };
+
+        match screen {
+            WizardScreen::Empty => {
+                let can_restore = self.store.can_restore();
+                let can_sync = self.store.can_sync();
+                frame.screen_id = "wizard-welcome".to_owned();
+                frame.title = tr("Set up your library").to_owned();
+                frame.subtitle = if can_restore || can_sync {
+                    tr("Add a playlist from your TV provider, or bring your library over from another Patina installation.")
+                        .to_owned()
+                } else {
+                    tr("Add a playlist from your TV provider.").to_owned()
+                };
+
+                frame.rows.push(WizardRow {
+                    id: "wizard-welcome-add".to_owned(),
+                    title: tr("Add a playlist").to_owned(),
+                    subtitle: tr("Use a link, a file, or a provider login").to_owned(),
+                    value: "›".to_owned(),
+                    note: String::new(),
+                    focused: is_focused(Target::AddPlaylist),
+                    disabled: false,
+                    action: register(Target::AddPlaylist),
+                });
+                if can_sync {
+                    frame.rows.push(WizardRow {
+                        id: "wizard-welcome-sync".to_owned(),
+                        title: tr("Import from another device").to_owned(),
+                        subtitle: tr(
+                            "Copy playlists, favorites and history over. No account needed.",
+                        )
+                        .to_owned(),
+                        value: "›".to_owned(),
+                        note: String::new(),
+                        focused: is_focused(Target::SyncDevice),
+                        disabled: false,
+                        action: register(Target::SyncDevice),
+                    });
+                }
+                if can_restore {
+                    frame.rows.push(WizardRow {
+                        id: "wizard-welcome-restore".to_owned(),
+                        title: tr("Restore a backup").to_owned(),
+                        subtitle: tr("Open a Patina or TiviMate backup").to_owned(),
+                        value: "›".to_owned(),
+                        note: String::new(),
+                        focused: is_focused(Target::RestoreBackup),
+                        disabled: false,
+                        action: register(Target::RestoreBackup),
+                    });
+                }
+                if self.store.can_explore_sports() {
+                    frame.rows.push(WizardRow {
+                        id: "wizard-welcome-sports".to_owned(),
+                        title: tr("Explore Sports").to_owned(),
+                        subtitle: tr("Browse fixtures before adding a playlist").to_owned(),
+                        value: "›".to_owned(),
+                        note: String::new(),
+                        focused: is_focused(Target::ExploreSports),
+                        disabled: false,
+                        action: register(Target::ExploreSports),
+                    });
+                }
+            }
+            WizardScreen::ChooseType => {
+                frame.screen_id = "wizard-source-picker".to_owned();
+                frame.title = tr("Source type").to_owned();
+                frame.subtitle = tr("What did your provider give you?").to_owned();
+
+                for (idx, kind) in self.store.kinds().into_iter().enumerate() {
+                    let target = Target::Kind(kind);
+                    frame.rows.push(WizardRow {
+                        id: format!("wizard-kind-{idx}"),
+                        title: words::kind_title(kind).to_owned(),
+                        subtitle: words::kind_detail(kind).to_owned(),
+                        value: "›".to_owned(),
+                        note: String::new(),
+                        focused: is_focused(target),
+                        disabled: false,
+                        action: register(target),
+                    });
+                }
+                frame.actions.push(WizardAction {
+                    id: "wizard-source-back".to_owned(),
+                    title: tr("Back").to_owned(),
+                    primary: false,
+                    focused: is_focused(Target::Back),
+                    disabled: false,
+                    action: register(Target::Back),
+                });
+            }
+            _ => return WizardProjection::default(),
+        }
+
+        if let Some(kit) = self.kit {
+            kit.with_theme(|theme| {
+                frame.panel_bg = format!("#{:06X}", theme.background.window);
+                frame.alt_bg = format!("#{:06X}", theme.background.alt);
+                frame.accent_light = format!("#{:06X}", theme.accent.light);
+            });
+        }
+
+        WizardProjection { frame, actions }
+    }
+}
+
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct WizardProjection {
+    pub(crate) frame: WizardFrame,
+    actions: Vec<Action>,
+}
+
+impl WizardProjection {
+    pub(crate) fn resolve(&self, index: u32) -> Option<impl FnOnce(Model) -> bool + use<>> {
+        let action = *self.actions.get(index.checked_sub(1)? as usize)?;
+        Some(move |model: Model| model.apply(action))
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct WizardRow {
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub value: String,
+    pub note: String,
+    pub focused: bool,
+    pub disabled: bool,
+    pub action: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct WizardAction {
+    pub id: String,
+    pub title: String,
+    pub primary: bool,
+    pub focused: bool,
+    pub disabled: bool,
+    pub action: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct WizardFrame {
+    pub surface: u32,
+    pub mount: u32,
+    pub version: u32,
+    pub open: bool,
+    pub screen_id: String,
+    pub kicker: String,
+    pub title: String,
+    pub subtitle: String,
+    pub panel_bg: String,
+    pub alt_bg: String,
+    pub accent_light: String,
+    pub text_factor: f32,
+    pub rows: Vec<WizardRow>,
+    pub actions: Vec<WizardAction>,
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use iptv_presentation::wizard::{ImportId, PlaylistDraft, PlaylistKind};
+    use nsh_core::element::create_root;
+    use nsh_core::prelude::Owner;
+
+    use super::Model;
+    use crate::kit::facts::TouchHook;
+    use crate::stores::ports::{
+        BoxFuture, ClipboardPort, KeyboardPort, NoticePort, StoreNotice, TaskPort,
+    };
+    use crate::stores::wizard::{
+        ChosenPlaylistFile, WizardHooks, WizardImportUpdate, WizardPort, WizardScreen, WizardStore,
+    };
+
+    struct TestWizardPort;
+    impl WizardPort for TestWizardPort {
+        fn imports_available(&self) -> bool {
+            true
+        }
+        fn dev_playlist_url(&self) -> Option<&'static str> {
+            None
+        }
+        fn parental_settings_blocked(&self) -> bool {
+            false
+        }
+        fn parental_content_closed(&self) {}
+        fn fallback_playlist_name(&self) -> String {
+            "Playlist".to_owned()
+        }
+        fn choose_playlist_file(&self) -> BoxFuture<Option<ChosenPlaylistFile>> {
+            Box::pin(async { None })
+        }
+        fn start_import(
+            &self,
+            _draft: PlaylistDraft,
+            _fallback_name: &str,
+            _on_admitted: Box<dyn FnOnce(ImportId)>,
+            _on_update: Box<dyn Fn(ImportId, WizardImportUpdate)>,
+        ) -> ImportId {
+            ImportId(1)
+        }
+        fn cancel_import(&self, _id: ImportId, _wait_for_commit: bool) {}
+    }
+
+    struct NoTasks;
+    impl TaskPort for NoTasks {
+        fn spawn(&self, _task: BoxFuture<()>) {}
+    }
+
+    struct QuietUi;
+    impl NoticePort for QuietUi {
+        fn notify(&self, _notice: StoreNotice) {}
+    }
+    impl KeyboardPort for QuietUi {
+        fn dismiss_keyboard(&self) {}
+    }
+    impl ClipboardPort for QuietUi {
+        fn read_text(&self) -> BoxFuture<String> {
+            Box::pin(async { String::new() })
+        }
+    }
+
+    pub(crate) struct WizardHarness {
+        pub(crate) owner: Owner,
+        pub(crate) model: Model,
+    }
+
+    impl WizardHarness {
+        fn create_store() -> (Owner, WizardStore) {
+            create_root(|| {
+                WizardStore::new(
+                    TestWizardPort,
+                    NoTasks,
+                    QuietUi,
+                    QuietUi,
+                    QuietUi,
+                    WizardHooks {
+                        request_settings_access: Rc::new(|done| done()),
+                        restore_availability: Rc::new(|| (true, true)),
+                        request_restore: Rc::new(|| {}),
+                        request_sync: Rc::new(|| {}),
+                        sports_available: Rc::new(|| false),
+                        explore_sports: Rc::new(|| {}),
+                        on_playlist_added: Rc::new(|_| {}),
+                        ask_before_leaving: Rc::new(|| false),
+                    },
+                )
+            })
+        }
+
+        pub(crate) fn open_first_run() -> Self {
+            let (owner, store) = Self::create_store();
+            store.open_first_run();
+            Self {
+                owner,
+                model: Model::mount(store),
+            }
+        }
+
+        pub(crate) fn open_add_picker() -> Self {
+            let (owner, store) = Self::create_store();
+            store.open_add();
+            store.send(iptv_presentation::wizard::WizardEvent::Tap(
+                iptv_presentation::wizard::Target::SourceType,
+            ));
+            Self {
+                owner,
+                model: Model::mount(store),
+            }
+        }
+
+        pub(crate) fn open_source_type(&self) {
+            self.model
+                .store
+                .send(iptv_presentation::wizard::WizardEvent::Tap(
+                    iptv_presentation::wizard::Target::SourceType,
+                ));
+        }
+
+        pub(crate) fn screen(&self) -> Option<WizardScreen> {
+            self.model.store.screen()
+        }
+
+        pub(crate) fn is_open(&self) -> bool {
+            self.model.store.is_open()
+        }
+
+        pub(crate) fn is_form(&self) -> bool {
+            matches!(self.model.store.screen(), Some(WizardScreen::Form(_)))
+        }
+
+        pub(crate) fn form_kind(&self) -> Option<PlaylistKind> {
+            match self.model.store.screen() {
+                Some(WizardScreen::Form(kind)) => Some(kind),
+                _ => None,
+            }
+        }
+
+        pub(crate) fn back(&self) -> bool {
+            self.model.store.back()
+        }
+
+        pub(crate) fn touch_hook() -> (TouchHook, Rc<Cell<usize>>) {
+            let count = Rc::new(Cell::new(0usize));
+            let c = Rc::clone(&count);
+            (TouchHook::new(move || c.set(c.get() + 1)), count)
+        }
+
+        pub(crate) fn dispose(self) {
+            self.owner.dispose();
+        }
+    }
+}

@@ -13,6 +13,8 @@ mod settings;
 mod sports;
 #[cfg(feature = "mixed-screens")]
 mod updates;
+#[cfg(feature = "mixed-screens")]
+mod wizard;
 
 use settings::SettingsBridge;
 
@@ -87,6 +89,8 @@ pub struct MixedRootProps {
     pub peer_search_results_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub updates_notes: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub wizard: Prop<Option<Slot>>,
 }
 
 #[component]
@@ -188,7 +192,8 @@ pub fn registry() -> Registry {
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
         .module::<recordings::RecordingsPilot>()
-        .module::<updates::UpdatesPilot>();
+        .module::<updates::UpdatesPilot>()
+        .module::<wizard::WizardPilot>();
     r
 }
 
@@ -275,6 +280,15 @@ pub(crate) fn backup_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
         .and_then(|props| (surface == 0).then_some(props.backup))
 }
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) use wizard::bind as bind_wizard;
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn wizard_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+    global::<Option<MixedRootProps>>()
+        .get_untracked()
+        .and_then(|props| (surface == 0).then_some(props.wizard))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,6 +333,7 @@ mod tests {
                     "SettingsBridge",
                     "SportsPilot",
                     "UpdatesPilot",
+                    "WizardPilot",
                 ]
             );
         }

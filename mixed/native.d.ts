@@ -179,6 +179,50 @@ export interface UpdatesNotesFrame {
   color: string;
 }
 
+export interface WizardAction {
+  id: string;
+  title: string;
+  primary: boolean;
+  focused: boolean;
+  disabled: boolean;
+  action: number;
+}
+
+export interface WizardCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface WizardFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  open: boolean;
+  screenId: string;
+  kicker: string;
+  title: string;
+  subtitle: string;
+  panelBg: string;
+  altBg: string;
+  accentLight: string;
+  textFactor: number;
+  rows: (WizardRow)[];
+  actions: (WizardAction)[];
+}
+
+export interface WizardRow {
+  id: string;
+  title: string;
+  subtitle: string;
+  value: string;
+  note: string;
+  focused: boolean;
+  disabled: boolean;
+  action: number;
+}
+
 export interface MixedRootProps extends ComponentHostProps {
   guide?: JSX.Element;
   channels?: JSX.Element;
@@ -212,6 +256,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerSearchHistory3?: JSX.Element;
   peerSearchResults3?: JSX.Element;
   updatesNotes?: JSX.Element;
+  wizard?: JSX.Element;
 }
 
 export declare const MixedRoot: ((props: MixedRootProps) => JSX.Element);
@@ -260,3 +305,10 @@ export interface UpdatesPilotModule {
 }
 
 export declare const UpdatesPilot: UpdatesPilotModule;
+
+export interface WizardPilotModule {
+  frame(surface: number): Promise<Accessor<WizardFrame>>;
+  send(command: WizardCommand): void;
+}
+
+export declare const WizardPilot: WizardPilotModule;

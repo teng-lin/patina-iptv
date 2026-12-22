@@ -4,6 +4,8 @@
 //! references, no `WindowSet`, and no sibling feature imports.
 
 mod entry;
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod model;
 
 use iptv_presentation::wizard::{Field, Notice, PlaylistKind, Shown, Target, WizardEvent};
 use nsh_core::prelude::*;
@@ -68,6 +70,72 @@ pub(crate) fn layer(
                 ))
         },
     )
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn mixed_layer(
+    slot: Option<Prop<Option<Slot>>>,
+    bind: impl Fn(model::Model) + Copy + 'static,
+    store: WizardStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + Copy + 'static,
+    away_in_sports: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    let Some(slot) = slot else {
+        return layer(store, kit, touch, covered, away_in_sports).into_element();
+    };
+    let screen = computed(move || store.screen());
+    let editing = computed(move || store.is_editing());
+    when(
+        move || screen.get().is_some() && !away_in_sports(),
+        move || {
+            view()
+                .absolute()
+                .inset_0()
+                .test_id("wizard-layer")
+                .bg(move || rgb(kit.with_theme(|t| t.background.window)))
+                .accessibility_elements_hidden(covered)
+                .child(dynamic(move || {
+                    let shown = screen.get();
+                    let use_tsx = slot.get().is_some()
+                        && !editing.get()
+                        && matches!(shown, Some(WizardScreen::Empty | WizardScreen::ChooseType));
+                    untracked(move || {
+                        if use_tsx {
+                            bind(model::Model::mount(store).with_kit(kit));
+                            slot.place(|s| s.absolute().inset_0()).into_element()
+                        } else {
+                            match shown {
+                                Some(WizardScreen::Empty) => {
+                                    empty(store, kit, touch).into_element()
+                                }
+                                Some(WizardScreen::ChooseType) => {
+                                    choose_type(store, kit, touch).into_element()
+                                }
+                                Some(WizardScreen::Form(kind)) => {
+                                    form(store, kit, touch, kind).into_element()
+                                }
+                                Some(WizardScreen::Processing) => {
+                                    processing(store, kit, touch).into_element()
+                                }
+                                Some(WizardScreen::Succeeded) => {
+                                    succeeded(store, kit, touch).into_element()
+                                }
+                                Some(WizardScreen::Failed) | None => {
+                                    failed(store, kit, touch).into_element()
+                                }
+                            }
+                        }
+                    })
+                }))
+                .child(when(
+                    move || editing.get(),
+                    move || entry::sheet(store, kit, touch),
+                ))
+        },
+    )
+    .into_element()
 }
 
 fn focused(store: WizardStore, kit: Kit, target: Target) -> bool {
