@@ -4232,6 +4232,28 @@ fn mixed_peer_remote_editor_and_custom_groups_isolate_and_reopen() {
             .unwrap()
     );
 
+    // Same-action modal isolation: opening Reset confirmation in peer Remote Editor
+    // keeps main Remote Editor uncovered and interactive.
+    step(app.press(
+        "id:auxiliary-player-1 >> id:tsx-remote-editor >> text:Restore all default bindings",
+    ));
+    step(app.wait_for("id:auxiliary-player-1 >> id:tsx-remote-editor-confirm"));
+    assert!(
+        !app.screen()
+            .matches("id:app-ui >> id:tsx-remote-editor-confirm")
+            .unwrap()
+    );
+    assert!(
+        app.screen()
+            .matches("id:app-ui >> id:tsx-remote-editor >> text:Restore all default bindings")
+            .unwrap()
+    );
+    step(app.press("id:auxiliary-player-1 >> id:tsx-remote-editor-confirm-cancel"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-1 >> id:tsx-remote-editor-confirm",
+        Duration::from_secs(5),
+    ));
+
     // Closing peer Remote Editor leaves main Remote Editor open; reopening peer works cleanly.
     step(app.press("id:auxiliary-player-1 >> id:tsx-remote-editor-close"));
     step(app.wait_for_gone(
@@ -4291,6 +4313,26 @@ fn mixed_peer_remote_editor_and_custom_groups_isolate_and_reopen() {
             .unwrap()
     );
 
+    // Same-action modal isolation: opening New group entry sheet in peer Custom Groups
+    // leaves main Custom Groups uncovered and interactive.
+    step(app.press("id:auxiliary-player-1 >> id:tsx-custom-groups >> role:button[New group]"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:custom-groups-editor >> text:Group name"));
+    assert!(
+        !app.screen()
+            .matches("id:app-ui >> id:custom-groups-editor")
+            .unwrap()
+    );
+    assert!(
+        app.screen()
+            .matches("id:app-ui >> id:tsx-custom-groups >> role:button[New group]")
+            .unwrap()
+    );
+    step(app.press("id:auxiliary-player-1 >> id:custom-groups-editor >> text:Cancel"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-1 >> id:custom-groups-editor",
+        Duration::from_secs(5),
+    ));
+
     // Closing peer Custom Groups leaves main Custom Groups open; reopening peer works cleanly.
     step(app.press("id:auxiliary-player-1 >> id:custom-groups-close"));
     step(app.wait_for_gone(
@@ -4316,4 +4358,43 @@ fn mixed_peer_remote_editor_and_custom_groups_isolate_and_reopen() {
     ));
     step(app.press("id:app-ui >> id:custom-groups-close"));
     step(app.wait_for_gone("id:app-ui >> id:tsx-custom-groups", Duration::from_secs(5)));
+
+    // Surface reuse: close auxiliary-player-1, open auxiliary-player-2 on reused surface 1,
+    // and confirm both Remote Editor and Custom Groups mount cleanly.
+    step(app.press_window_close("player-window-1"));
+    step(app.wait_for_gone("id:auxiliary-player-1", Duration::from_secs(5)));
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-2 >> id:guide-ui"));
+
+    open_window_rail_item(app, "id:auxiliary-player-2", "Settings");
+    step(app.wait_for("id:tsx-peer >> id:page-remote"));
+    step(app.press("id:tsx-peer >> id:page-remote"));
+    step(app.wait_for("id:tsx-peer >> id:row-remote.customize"));
+    step(app.press("id:tsx-peer >> id:row-remote.customize"));
+    step(app.wait_for("id:auxiliary-player-2 >> id:tsx-remote-editor"));
+    step(app.press("id:auxiliary-player-2 >> id:tsx-remote-editor-close"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-2 >> id:tsx-remote-editor",
+        Duration::from_secs(5),
+    ));
+
+    step(app.press("id:tsx-peer >> id:page-playlists"));
+    step(app.wait_for("id:tsx-peer >> text:Manage playlists"));
+    step(app.press("id:tsx-peer >> text:Manage playlists"));
+    step(app.wait_for("id:auxiliary-player-2 >> id:playlists-list >> id:playlist-row"));
+    step(app.press("id:auxiliary-player-2 >> id:playlists-list >> id:playlist-row"));
+    step(app.wait_for(
+        "id:auxiliary-player-2 >> id:playlist-actions-list >> role:button[Custom groups]",
+    ));
+    step(
+        app.press(
+            "id:auxiliary-player-2 >> id:playlist-actions-list >> role:button[Custom groups]",
+        ),
+    );
+    step(app.wait_for("id:auxiliary-player-2 >> id:tsx-custom-groups"));
+    step(app.press("id:auxiliary-player-2 >> id:custom-groups-close"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-2 >> id:tsx-custom-groups",
+        Duration::from_secs(5),
+    ));
 }

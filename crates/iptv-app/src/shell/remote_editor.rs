@@ -349,7 +349,7 @@ pub(crate) fn mixed_layer(
                             let frame = frame.get();
                             (frame.open && frame.mount > 0).then(|| {
                                 let key = format!("{}:{}", frame.surface, frame.mount);
-                                render.render(key, frame)
+                                render.render(key, frame).flex_1()
                             })
                         })
                     },

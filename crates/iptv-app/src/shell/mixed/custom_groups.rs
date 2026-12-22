@@ -17,7 +17,7 @@ pub struct CustomGroupsCommand {
 
 impl Panel for Model {
     type Projection = CustomGroupsFrame;
-    type Frame = CustomGroupsFrame;
+    type Frame = (u32, CustomGroupsFrame);
 
     fn visible(self) -> bool {
         true
@@ -28,10 +28,13 @@ impl Panel for Model {
     }
 
     fn frame(projection: &Self::Projection, stamp: Stamp) -> Self::Frame {
-        CustomGroupsFrame {
-            surface: stamp.surface,
-            ..projection.clone()
-        }
+        (
+            stamp.mount,
+            CustomGroupsFrame {
+                surface: stamp.surface,
+                ..projection.clone()
+            },
+        )
     }
 }
 
@@ -56,20 +59,24 @@ impl Panel for Actions {
     }
 }
 
-pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) -> Memo<CustomGroupsFrame> {
+pub(crate) fn bind(
+    surface: usize,
+    model: Model,
+    touch: TouchHook,
+) -> Memo<(u32, CustomGroupsFrame)> {
     Sessions::bind(surface, model, None);
     Sessions::bind(surface, Actions(model), Some(touch));
     let visual = Sessions::<Model>::frame(surface as u32);
     let stamp = Sessions::<Actions>::frame(surface as u32);
     computed(move || {
-        let mut frame = visual.get();
+        let (visual_mount, mut frame) = visual.get();
         frame.surface = surface as u32;
         if let Some(stamp) = stamp.get() {
             frame.surface = stamp.surface;
             frame.mount = stamp.mount;
             frame.version = stamp.version;
         }
-        frame
+        (visual_mount, frame)
     })
 }
 
@@ -186,10 +193,13 @@ mod tests {
                     )
                 });
 
-                let f0 = untracked(|| frame_0.get());
-                let f2 = untracked(|| frame_2.get());
+                let (v0, f0) = untracked(|| frame_0.get());
+                let (v2, f2) = untracked(|| frame_2.get());
                 assert_eq!(f0.surface, 0);
                 assert_eq!(f2.surface, 2);
+                assert_ne!(v0, 0);
+                assert_ne!(v2, 0);
+                assert_ne!(v0, v2);
                 assert_ne!(f0.mount, 0);
                 assert_ne!(f2.mount, 0);
                 assert_ne!(f0.mount, f2.mount);
@@ -233,8 +243,9 @@ mod tests {
                         TouchHook::new(move || t.set(t.get() + 1)),
                     )
                 });
-                let f2_reopened = untracked(|| frame_2_new.get());
+                let (v2_reopened, f2_reopened) = untracked(|| frame_2_new.get());
                 assert_eq!(f2_reopened.surface, 2);
+                assert_ne!(v2_reopened, v2);
                 assert_ne!(f2_reopened.mount, f2.mount);
 
                 // Delayed cleanup of previous peer 2 mount must not clear the new peer 2 mount or main.
@@ -265,11 +276,16 @@ mod tests {
                 assert!(store_0.is_open());
                 assert_eq!(touches_0.get(), 0);
 
-                // Covering surface 0 retains the visual frame without blanking, retires the
-                // action stamp, fences commands, and mints a fresh version on uncover.
+                // Covering surface 0 retains the visual frame and stable visual mount key
+                // without blanking or remount-flapping, retires the action stamp, fences
+                // commands, and mints a fresh version on uncover.
                 covered_0.set(true);
-                let f0_covered = untracked(|| frame_0.get());
+                let (v0_covered, f0_covered) = untracked(|| frame_0.get());
                 assert!(!f0_covered.title.is_empty());
+                assert_eq!(
+                    v0_covered, v0,
+                    "visual renderer mount key must stay stable while covered"
+                );
                 assert_eq!(f0_covered.mount, 0);
                 assert_eq!(f0_covered.version, 0);
                 assert!(!dispatch(CustomGroupsCommand {
@@ -287,7 +303,8 @@ mod tests {
                 assert!(store_0.is_open());
 
                 covered_0.set(false);
-                let f0_uncovered = untracked(|| frame_0.get());
+                let (v0_uncovered, f0_uncovered) = untracked(|| frame_0.get());
+                assert_eq!(v0_uncovered, v0);
                 assert_eq!(f0_uncovered.surface, 0);
                 assert_eq!(f0_uncovered.mount, f0.mount);
                 assert_ne!(f0_uncovered.version, f0.version);

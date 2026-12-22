@@ -310,7 +310,7 @@ pub(crate) fn layer(
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
     render: Option<CustomGroupsRenderer>,
-    bind: impl Fn(Model) -> Memo<CustomGroupsFrame> + Copy + 'static,
+    bind: impl Fn(Model) -> Memo<(u32, CustomGroupsFrame)> + Copy + 'static,
     store: CustomGroupsStore,
     kit: Kit,
     touch: TouchHook,
@@ -351,9 +351,9 @@ pub(crate) fn mixed_layer(
                 let frame = bind(Model::new(store, facts, kit, size, covered));
                 dynamic(move || {
                     let render = render.get()?;
-                    let frame = frame.get();
+                    let (visual_mount, frame) = frame.get();
                     (!frame.title.is_empty()).then(|| {
-                        let key = format!("{}:{}", frame.surface, frame.mount);
+                        let key = format!("{}:{}", frame.surface, visual_mount);
                         render.render(key, frame)
                     })
                 })

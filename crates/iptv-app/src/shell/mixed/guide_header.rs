@@ -340,4 +340,65 @@ mod tests {
 
         owner.dispose();
     }
+
+    #[test]
+    fn keyboard_to_pointer_input_switch_retains_panel_paint_without_retiring_press() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let empty_settings_calls = Rc::new(Cell::new(0usize));
+        let empty_for_hook = Rc::clone(&empty_settings_calls);
+        let schedule = sample_schedule("synthetic-ch-paint");
+        let schedule_for_hook = Rc::clone(&schedule);
+
+        let (owner, keys_shown) = create_root(move || {
+            let hooks = GuideHooks {
+                catalog: Rc::new(move || Rc::clone(&schedule_for_hook) as Rc<dyn Schedule>),
+                empty_group_settings_available: Rc::new(|| true),
+                open_empty_group_settings: Rc::new(move || {
+                    empty_for_hook.set(empty_for_hook.get() + 1)
+                }),
+                ..GuideHooks::default()
+            };
+            let list = Rc::new(ChannelList::new(0, vec![]));
+            let store = GuideStore::new(list, hooks);
+            let keys_shown = signal(true);
+            let ruler = RulerBinding::new();
+            let model = Model::mount(
+                store,
+                computed(|| None),
+                signal(None),
+                computed(|| false),
+                computed(|| false),
+                computed(move || keys_shown.get()),
+                computed(|| 0x8EC0E4_u32),
+                computed(|| 0xC8DDEB_u32),
+                ruler,
+            );
+            bind(0, model, TouchHook::new(|| {}));
+            keys_shown
+        });
+
+        let keys_frame = current_frame(0);
+        assert!(keys_frame.visible && keys_frame.empty);
+        assert!(keys_frame.empty_action_focused);
+        assert!(keys_frame.empty_action > 0);
+
+        // Switching keyboard -> pointer input repaints focus via Panel::paint
+        // without bumping frame.version or retiring valid presses.
+        keys_shown.set(false);
+        let pointer_frame = current_frame(0);
+        assert!(!pointer_frame.empty_action_focused);
+        assert_eq!(pointer_frame.version, keys_frame.version);
+
+        dispatch(GuideHeaderCommand {
+            surface: keys_frame.surface,
+            mount: keys_frame.mount,
+            version: keys_frame.version,
+            action: keys_frame.empty_action,
+        });
+        assert_eq!(empty_settings_calls.get(), 1);
+
+        owner.dispose();
+    }
 }
