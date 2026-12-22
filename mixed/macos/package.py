@@ -292,6 +292,8 @@ def main():
         parser.error("output must be a non-symlink .app path")
     if args.archive is not None and (args.archive.suffix != ".zip" or args.archive.is_symlink()):
         parser.error("archive must be a non-symlink .zip path")
+    if args.archive is not None and args.archive.resolve().is_relative_to(args.output.resolve()):
+        parser.error("archive must be outside the app")
 
     pin = json.loads(RUNTIME_PIN.read_text(encoding="utf-8"))
     runtime = args.runtime.resolve()

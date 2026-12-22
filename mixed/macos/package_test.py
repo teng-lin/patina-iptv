@@ -425,6 +425,14 @@ class PackageInputs(unittest.TestCase):
         self.assertIn("INSTALL_EXTRACT_VERIFIED=true", output_text)
         self.assertIn("ROLLBACK_ISOLATION_VERIFIED=true", output_text)
 
+    def test_archive_inside_output_is_rejected_before_staging(self):
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            with self.assertRaises(SystemExit):
+                self.release("--output", str(self.output), "--archive", str(self.output / "release.zip"))
+        self.assertIn("archive must be outside the app", stderr.getvalue())
+        self.bundle_macos.assert_not_called()
+        self.assertFalse(self.output.exists())
+
     def test_verify_archive_members_rejects_traversal_and_outside_entries(self):
         for bad_name in ("../escape.txt", "/abs/path.txt", "Patina.app/Contents/Info.plist"):
             with self.subTest(bad_name=bad_name):
