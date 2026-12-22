@@ -31,7 +31,12 @@ const SEEK_KEYS: &str = "text:Seek in replays with";
 
 fn fixture(here: &str, settings: Settings) -> Option<personalization::Fixture> {
     let home = crate::isolated::run_with_env(here, &[("IPTV_TEST_DEVICE_SIGNALS", "1")])?;
-    let mut fixture = personalization::start(home, settings);
+    let mut fixture = personalization::focus_guide(personalization::launch(
+        home,
+        settings,
+        crate::headless::configure_mobile_editor,
+        |_| {},
+    ));
     step(fixture.app.set_viewport(Size::new(px(1280.0), px(720.0))));
     fixture.app.settle();
     Some(fixture)
@@ -100,6 +105,9 @@ fn editor_keys(app: &mut Headless, edit: &str, title: &str) -> Vec<String> {
     }
     let key = || "id:remote-Key";
     step(app.wait_for(key()));
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        assert!(!shows(app, "id:tsx-remote-editor"));
+    }
     // Once round: a remote's every key, its digits and a keyboard's own.
     let mut seen: Vec<String> = Vec::new();
     for _ in 0..50 {
@@ -210,6 +218,7 @@ fn a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once() {
     let Some(mut fixture) = fixture(std::any::type_name_of_val(&here), Settings::new()) else {
         return;
     };
+    let settings_dir = fixture.home.data_dir();
     let app = &mut fixture.app;
     device_signals::report(app, "tablet", false, false);
     open_settings(app);
@@ -233,10 +242,17 @@ fn a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once() {
     for remote_only in ["Key: Red", "Key: Green", "Key: Record", "Key: Stop"] {
         assert!(!keys.contains(&remote_only.to_owned()), "{keys:?}");
     }
-    // Detached while its editor is open over its rows: the editor closes
-    // with the page, and the page in its place is chosen.
+    // Save and clear a binding through the existing shortcuts editor.
     step(app.press("text:Edit keyboard shortcuts"));
     step(app.wait_for_within("id:remote-editor-screen", WAIT));
+    step(app.press("id:remote-Action"));
+    step(app.press("id:remote-Save"));
+    step(app.wait_for("text:/^Currently: .* · custom binding$/"));
+    crate::library_management::saved_bindings(app, &settings_dir, |bindings| bindings.len() == 1);
+    step(app.press("id:remote-Clear"));
+    step(app.wait_for("text:/^Currently: .* · default binding$/"));
+    crate::library_management::saved_bindings(app, &settings_dir, |bindings| bindings.is_empty());
+    // Detaching the keyboard closes the active editor and its settings page.
     device_signals::report(app, "tablet", false, false);
     step(app.wait_for_gone("id:remote-editor-screen", WAIT));
     page_gone(app, KEYBOARD);

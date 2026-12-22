@@ -134,16 +134,13 @@ fn changing_picker_group_or_query_reveals_selection_after_touch_scrolling() {
             ));
         }
     }
-    let config = EngineConfig {
+    let mut config = EngineConfig {
         viewport: Size::new(px(1280.0), px(720.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
+    crate::headless::configure_mobile_editor(&mut config);
     #[cfg(feature = "mixed-pilot")]
-    let config = {
-        let mut config = config;
-        crate::headless::mount_mixed_bundle(&mut config);
-        config
-    };
+    crate::headless::mount_mixed_bundle(&mut config);
     let mut app = Headless::start_controlled(config).unwrap();
     app.on_pick(move |_| {
         vec![PickedFile::new(
@@ -205,6 +202,10 @@ fn changing_picker_group_or_query_reveals_selection_after_touch_scrolling() {
     if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
         step(app.wait_for("id:tsx-channel-picker-actions >> role:button[Clear]"));
         step(app.wait_for("id:tsx-channel-picker-title >> text:Add screen"));
+    } else {
+        let screen = app.screen();
+        assert!(!screen.matches("id:tsx-channel-picker-title").unwrap());
+        assert!(!screen.matches("id:tsx-channel-picker-actions").unwrap());
     }
     step(app.clear("id:multiview-channel-search"));
     step(app.type_text("id:multiview-channel-search", "Shared Beta 000"));

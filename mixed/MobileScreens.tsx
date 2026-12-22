@@ -3,27 +3,31 @@
 // no desktop-only guide or channel host slots.
 import { mount, nativeModule, View } from "nsh";
 import { Backup } from "./Backup";
+import { CustomGroups, customGroupsFrame } from "./CustomGroups";
 import { GuideInspect } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
+import { pickerChrome } from "./PickerChrome";
 import { Playlists } from "./Playlists";
 import { Recordings } from "./Recordings";
+import { RemoteEditor } from "./RemoteEditor";
 import { Sports, sportsFrame } from "./Sports";
 import { Wizard } from "./Wizard";
 import { searchChrome } from "./Search";
-import type { SearchCommand } from "./native";
+import type { RemoteEditorCommand, SearchCommand } from "./native";
 import { editorFor } from "./TextEditor";
 import { SettingsBridge, Settings, Pages } from "./Settings";
 
 const {
   BackupPilot, GuideInspectPilot, GuideRepairPilot, GuideSourcesPilot,
-  MixedRoot, PlaylistsPilot, RecordingsPilot, SearchPilot, WizardPilot,
+  MixedRoot, PickerChrome, PlaylistsPilot, RecordingsPilot, RemoteEditorPilot, SearchPilot, WizardPilot,
 } = nativeModule<typeof import("./native")>("patina/desktop");
 
 export async function mountMobileScreens() {
   const [
     backup, guideInspect, guideRepair, guideSources, playlists, wizard,
     searchMain, sportsMain, mainRecordings, mainSettings,
+    guideAssign, channelPicker, customGroups, remoteEditor,
   ] = await Promise.all([
     BackupPilot.frame(0),
     GuideInspectPilot.frame(0),
@@ -35,11 +39,18 @@ export async function mountMobileScreens() {
     sportsFrame(0),
     RecordingsPilot.frame(0),
     SettingsBridge.frame(0),
+    PickerChrome.guideFrame(0),
+    PickerChrome.channelFrame(0),
+    customGroupsFrame(),
+    RemoteEditorPilot.frame(),
   ]);
 
   const sendSearch = (command: SearchCommand) => SearchPilot.send(command);
+  const sendRemote = (command: RemoteEditorCommand) => RemoteEditorPilot.send(command);
   mount(() => {
     const search = searchChrome(searchMain, sendSearch);
+    const guide = pickerChrome(guideAssign, true);
+    const channel = pickerChrome(channelPicker, false);
     return (
       <MixedRoot
         backup={
@@ -73,6 +84,12 @@ export async function mountMobileScreens() {
             {() => Wizard(wizard())}
           </View>
         }
+        guideAssignTitle={guide.title}
+        guideAssignActions={guide.actions}
+        channelPickerTitle={channel.title}
+        channelPickerActions={channel.actions}
+        customGroups={<View>{() => CustomGroups(customGroups())}</View>}
+        remoteEditor={<View style={{ flex: 1 }}>{() => RemoteEditor(remoteEditor(), sendRemote)}</View>}
         searchTitle={search.title}
         searchControls={search.controls}
         searchHint={search.hint}

@@ -160,3 +160,35 @@ sed -E '/^[[:space:]]*(backup|guideInspect|guideRepair|guideSources|guideSources
 "$cli" build "$library_dir/ios/Screens.tsx" -o "$library_dir/native-library"
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$library_dir/native-library/bundle.js" \
     "$bin" --exact "${library_fallbacks[@]}" --test-threads=1
+
+# Both mobile wrappers use the same ordinary editor slots. A missing action
+# slot must send the picker back to its complete native title and actions.
+editor_dir="$dir/editor-slots"
+mkdir -p "$editor_dir/ios" "$editor_dir/android"
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$editor_dir/"
+cp mixed/ios/Screens.tsx "$editor_dir/ios/"
+cp mixed/android/Screens.tsx "$editor_dir/android/"
+while IFS='|' read -r slot workflow selector; do
+    sed "/^[[:space:]]*$slot={/d" \
+        mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
+    for platform in ipad android; do
+        entry=ios/Screens.tsx
+        if [ "$platform" = android ]; then entry=android/Screens.tsx; fi
+        omitted="$editor_dir/no-$slot-$platform"
+        "$cli" build "$editor_dir/$entry" -o "$omitted"
+        if IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+            PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+            "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
+            echo "Missing $slot escaped $platform mounted workflow verification" >&2
+            exit 1
+        fi
+        grep -Fq "\`$selector\` showing never happened" "$omitted.log"
+        env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+            PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
+    done
+done <<'EDITOR_SLOTS'
+guideAssignActions|cov_sources_assign::choosing_a_channels_guide_data|id:tsx-guide-assign-actions >> role:option[Showing every guide channel]
+channelPickerActions|multiview_menu::changing_picker_group_or_query_reveals_selection_after_touch_scrolling|id:tsx-channel-picker-actions >> role:button[Clear]
+customGroups|personalization_groups::custom_groups_filter_select_copy_move_rename_delete_and_restore_focus|id:custom-groups-screen >> id:tsx-custom-groups >> role:button[New group]
+remoteEditor|keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once|id:tsx-remote-editor
+EDITOR_SLOTS

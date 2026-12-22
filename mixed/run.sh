@@ -18,6 +18,11 @@ check_workflows "$bin" desktop_workflows::mixed_settings_types_follow_registry
 "$cli" check mixed/Lab.tsx
 "$cli" build mixed/Lab.tsx -o target/mixed/lab
 "$cli" build mixed/ios/Screens.tsx -o target/mixed/mobile
+android_source=target/mixed/android-source
+mkdir -p "$android_source/android"
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$android_source/"
+cp mixed/android/Screens.tsx "$android_source/android/"
+"$cli" build "$android_source/android/Screens.tsx" -o target/mixed/android
 settings=(
     desktop_workflows::number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx
     keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings
@@ -75,15 +80,19 @@ library=(
     foundation_repair::inspected_candidate_applies_verifies_and_undoes_during_uninterrupted_viewer_playback
     foundation_repair::protected_repair_apply_and_history_undo_recheck_pin_after_preview
 )
-lab=(
+editors=(
     cov_sources_assign::choosing_a_channels_guide_data
     multiview_menu::changing_picker_group_or_query_reveals_selection_after_touch_scrolling
+    personalization_groups::custom_groups_filter_select_copy_move_rename_delete_and_restore_focus
+    keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once
+)
+lab=(
+    "${editors[@]}"
     keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key
     desktop_workflows::recordings_keyboard_action_cursor_highlights_target_and_isolates_windows
     interface_languages::custom_groups_and_guide_assignment_speak_the_interface_language
     personalization_groups::a_group_edit_finishes_after_its_editor_is_closed_during_write_contention
     personalization_groups::copy_channels_from_the_guide_is_scoped_to_its_group
-    personalization_groups::custom_groups_filter_select_copy_move_rename_delete_and_restore_focus
     personalization_groups::synced_blocked_custom_group_requests_local_pin_setup_and_completes_with_fresh_grant
     personalization_groups::unblocked_custom_group_without_pin_needs_no_prompt
     desktop_workflows::search_chrome_is_independent_across_desktop_windows_and_surface_reuse
@@ -102,5 +111,16 @@ check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}"
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"
 PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
-PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/mobile/bundle.js" "$bin" --test-threads=1 --exact "${library[@]}"
+for platform in ipad android; do
+    mobile_dir=target/mixed/mobile
+    mobile_editors=("${editors[@]}")
+    if [ "$platform" = android ]; then
+        mobile_dir=target/mixed/android
+        mobile_editors+=(keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key)
+    fi
+    mobile_bundle="$PWD/$mobile_dir/bundle.js"
+    PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${library[@]}"
+    IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+        PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_editors[@]}"
+done
 python3 mixed/compare.py "$bin" "$PWD/target/mixed/bundle.js" "${1:-1}"

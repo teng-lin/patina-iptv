@@ -1,4 +1,4 @@
-"""Library slot expectations shared by the opt-in mobile bundle checks."""
+"""Slot expectations shared by the opt-in mobile bundle checks."""
 
 LIBRARY_TSX = (
     "Backup.tsx", "GuideInspect.tsx", "GuideRepair.tsx", "GuideSources.tsx",
@@ -20,15 +20,34 @@ LIBRARY_SLOTS = {
 LIBRARY_MARKERS = (*LIBRARY_PILOTS, *LIBRARY_SLOTS.values())
 LIBRARY_PEER_MARKERS = ("peerGuideInspect", "peerGuideSources")
 
+EDITOR_TSX = ("CustomGroups.tsx", "PickerChrome.tsx", "RemoteEditor.tsx")
+EDITOR_PILOTS = ("CustomGroupsPilot", "PickerChrome", "RemoteEditorPilot")
+EDITOR_SLOTS = {
+    "guideAssignTitle": "tsx-guide-assign-title",
+    "guideAssignActions": "tsx-guide-assign-actions",
+    "channelPickerTitle": "tsx-channel-picker-title",
+    "channelPickerActions": "tsx-channel-picker-actions",
+    "customGroups": "tsx-custom-groups",
+    "remoteEditor": "tsx-remote-editor",
+}
+EDITOR_FRAME_CALLS = (
+    "PickerChrome.guideFrame(0)", "PickerChrome.channelFrame(0)",
+    "customGroupsFrame()", "RemoteEditorPilot.frame()",
+)
+EDITOR_PEER_MARKERS = ("guideAssignPeer", "channelPickerPeer")
+MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS}
+MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS)
+MOBILE_MARKERS = (*LIBRARY_MARKERS, *EDITOR_PILOTS, *EDITOR_SLOTS.values())
 
-def library_bundle_problems(source, *, screens):
+
+def slot_bundle_problems(source, *, screens):
     """Read exact ID literals so the modal cannot satisfy the header check."""
-    present = {pilot for pilot in LIBRARY_PILOTS if pilot in source}
+    present = {pilot for pilot in MOBILE_PILOTS if pilot in source}
     present.update(
-        name for name in LIBRARY_SLOTS.values()
+        name for name in MOBILE_SLOTS.values()
         if any(f"{quote}{name}{quote}" in source for quote in ('"', "'", "`"))
     )
     return [
         (f"missing {name}" if screens else f"unexpected {name}")
-        for name in LIBRARY_MARKERS if (name in present) != screens
+        for name in MOBILE_MARKERS if (name in present) != screens
     ]

@@ -54,19 +54,19 @@ fn choosing_a_channels_guide_data() {
          #EXTINF:-1 group-title=\"News\",Test Channel Three\nhttp://stream.example.test/3.m3u8\n",
         srv.url("/missing.xml")
     );
-    let config = EngineConfig {
+    let mut config = EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
+    crate::headless::configure_mobile_editor(&mut config);
     #[cfg(feature = "mixed-pilot")]
-    let config = {
-        let mut config = config;
-        crate::headless::mount_mixed_bundle(&mut config);
-        config
-    };
+    crate::headless::mount_mixed_bundle(&mut config);
     let mut t = T::new_controlled(config);
     t.app.on_pick(move |_| support::picked(playlist.clone()));
     t.wait("id:wizard-welcome", 5);
+    if std::env::var_os("IPTV_TEST_DEVICE_SIGNALS").is_some() {
+        crate::device_signals::report(&mut t.app, "tablet", true, false);
+    }
     t.press("id:wizard-welcome-add");
     // The wizard's options come on a later frame (slow on a loaded machine).
     t.press("id:wizard-source-type");
@@ -247,6 +247,9 @@ fn lists_and_narrows(t: &mut T) {
                 },
             )
             .unwrap();
+    } else {
+        assert!(!t.shows("id:tsx-guide-assign-title"));
+        assert!(!t.shows("id:tsx-guide-assign-actions"));
     }
     // The filter: only what no channel uses.
     t.press("text:Showing every guide channel");

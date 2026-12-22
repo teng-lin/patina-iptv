@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 import build_android as mod
+from mixed.mobile_library import EDITOR_SLOTS, MOBILE_PILOTS
 
 
 def write_valid_fixture(root: Path):
@@ -196,6 +197,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'const [searchMain, sportsMain, mainRecordings, main] = await Promise.all([\n'
             '  SearchPilot.frame(0), sportsFrame(0), RecordingsPilot.frame(0), SettingsBridge.frame(0),\n'
             + "".join(f"  {pilot}.frame(0),\n" for pilot in mod.LIBRARY_PILOTS)
+            + "".join(f"  {call},\n" for call in mod.EDITOR_FRAME_CALLS)
             + ']);\n'
             'const sendSearch = (c) => SearchPilot.send(c);\n'
             'mount(() => {\n'
@@ -203,7 +205,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             '  return (\n'
             '    <MixedRoot\n'
             + "".join(f'      {slot}={{<View testID="{marker}" />}}\n'
-                      for slot, marker in mod.LIBRARY_SLOTS.items())
+                      for slot, marker in mod.MOBILE_SLOTS.items())
             + '      searchTitle={search.title}\n'
             '      searchControls={search.controls}\n'
             '      searchHint={search.hint}\n'
@@ -220,7 +222,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
         (stage / "bundle.js").write_text(
             'nativeModule("patina/desktop"); SettingsBridge; RecordingsPilot; SearchPilot; SportsPilot; '
             'MixedRoot; "tsx-settings"; "tsx-sports"; "tsx-recordings"; "tsx-search-results"; "tsx-search-status"; '
-            + "; ".join((*mod.LIBRARY_PILOTS, *(json.dumps(id_) for id_ in mod.LIBRARY_SLOTS.values()))),
+            + "; ".join((*MOBILE_PILOTS, *(json.dumps(id_) for id_ in mod.MOBILE_SLOTS.values()))),
             encoding="utf-8",
         )
         dep.write_text(
@@ -235,7 +237,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                     "/screens/search_view/model.rs",
                     "/screens/recordings_view/model.rs",
                     "/screens/sports_view/model.rs",
-                    *mod.LIBRARY_BRIDGE_DEPS,
+                    *mod.MOBILE_SLOT_BRIDGE_DEPS,
                 )
             )
             + "\n",
@@ -256,6 +258,17 @@ class AndroidMixedChecksTest(unittest.TestCase):
         records[0]["features"] = ["mixed-ui", "mixed-screens"]
         jsonl.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
         return screens_tsx, manifest, shipping, stage, runner_lib, dep, jsonl
+
+    def test_settings_bundle_rejects_mounted_editor_markers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, _, _, stage, _, _, _ = write_valid_fixture(Path(tmp))
+            bundle = stage / "bundle.js"
+            settings = bundle.read_text(encoding="utf-8")
+            for marker in EDITOR_SLOTS.values():
+                with self.subTest(marker=marker):
+                    bundle.write_text(settings + "; " + json.dumps(marker), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, f"unexpected {marker}"):
+                        mod.check_bundle_stage(stage)
 
     def test_real_repo_screens_entry_passes_static_checks(self):
         mod.check_app_entry(
@@ -297,6 +310,8 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'peerSearchControls={<View />}',
             'peerGuideInspect={<View />}',
             'peerGuideSourcesModal={<View />}',
+            'guideAssignPeerTitle={<View />}',
+            'channelPickerPeerActions={<View />}',
             'searchStatus={<View />}',
             'SettingsBridge.frame(1)',
         ):
@@ -329,9 +344,11 @@ class AndroidMixedChecksTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SportsPilot"):
                 mod.check_bundle_stage(stage, screens=True)
 
-            bundle.write_text(original.replace("tsx-guide-sources-modal", ""), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "tsx-guide-sources-modal"):
-                mod.check_bundle_stage(stage, screens=True)
+            for marker in mod.MOBILE_SLOTS.values():
+                with self.subTest(marker=marker):
+                    bundle.write_text(original.replace(json.dumps(marker), ""), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, f"missing {marker}"):
+                        mod.check_bundle_stage(stage, screens=True)
 
             bundle.write_text(original + " NativeGuideGrid;", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "NativeGuideGrid"):

@@ -13,7 +13,8 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
-    LIBRARY_MARKERS, LIBRARY_PEER_MARKERS, LIBRARY_PILOTS, LIBRARY_SLOTS, library_bundle_problems,
+    EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, LIBRARY_MARKERS, LIBRARY_PEER_MARKERS, LIBRARY_PILOTS,
+    MOBILE_MARKERS, MOBILE_SLOTS, slot_bundle_problems,
 )
 
 ANDROID_DIR = ROOT / "mixed/android"
@@ -28,13 +29,16 @@ SETTINGS_ENTRY = "mixed/android/App.tsx"
 SCREENS_ENTRY = "mixed/android/Screens.tsx"
 MOBILE_SCREENS_SHARED = "mixed/MobileScreens.tsx"
 SCREENS_NSH_ENTRY = "mixed/android/screens/Screens.tsx"
-LIBRARY_BRIDGE_DEPS = (
+MOBILE_SLOT_BRIDGE_DEPS = (
     "/shell/mixed/backup.rs",
     "/shell/mixed/guide_inspect.rs",
     "/shell/mixed/guide_repair.rs",
     "/shell/mixed/guide_sources.rs",
     "/shell/mixed/playlists.rs",
     "/shell/mixed/wizard.rs",
+    "/shell/mixed/custom_groups.rs",
+    "/shell/mixed/pickers.rs",
+    "/shell/mixed/remote_editor.rs",
 )
 SCREENS_BRIDGE_DEPS = (
     "/shell/mixed/search.rs",
@@ -43,7 +47,7 @@ SCREENS_BRIDGE_DEPS = (
     "/screens/search_view/model.rs",
     "/screens/recordings_view/model.rs",
     "/screens/sports_view/model.rs",
-    *LIBRARY_BRIDGE_DEPS,
+    *MOBILE_SLOT_BRIDGE_DEPS,
 )
 SETTINGS_ONLY_EXCLUDED_DEPS = (
     "/shell/mixed/search.rs",
@@ -54,7 +58,7 @@ SETTINGS_ONLY_EXCLUDED_DEPS = (
     "/screens/recordings_view/model/pilot.rs",
     "/screens/sports_view/model.rs",
     "/screens/sports_view/model/pilot.rs",
-    *LIBRARY_BRIDGE_DEPS,
+    *MOBILE_SLOT_BRIDGE_DEPS,
 )
 
 
@@ -127,7 +131,7 @@ def check_app_entry(
             "frame(3)",
             "searchStatus=",
             "SearchStatus",
-            *LIBRARY_PEER_MARKERS,
+            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
         )
         required_tokens = (
             "./Settings",
@@ -152,7 +156,8 @@ def check_app_entry(
             "searchResults=",
             *LIBRARY_MARKERS,
             *(f"{pilot}.frame(0)" for pilot in LIBRARY_PILOTS),
-            *(f"{slot}=" for slot in LIBRARY_SLOTS),
+            *EDITOR_FRAME_CALLS,
+            *(f"{slot}=" for slot in MOBILE_SLOTS),
         )
         label = "Android screens entry"
         checked_source = combined
@@ -174,9 +179,9 @@ def check_app_entry(
             "searchResults=",
             "searchStatus=",
             "searchClear=",
-            *LIBRARY_MARKERS,
-            *LIBRARY_PEER_MARKERS,
-            *(f"{slot}=" for slot in LIBRARY_SLOTS),
+            *MOBILE_MARKERS,
+            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
+            *(f"{slot}=" for slot in MOBILE_SLOTS),
         )
         required_tokens = (
             "../Settings",
@@ -234,20 +239,20 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "peerSearch",
             "NativeGuideGrid",
             "NativeChannelList",
-            *LIBRARY_PEER_MARKERS,
+            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
         )
     else:
         required_tokens = ("patina/desktop", "SettingsBridge", "MixedRoot", "tsx-settings")
-        forbidden_tokens = ("nsh/desktop", "peerSettings", *LIBRARY_PEER_MARKERS)
+        forbidden_tokens = ("nsh/desktop", "peerSettings", *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS)
     for required in required_tokens:
         if required not in bundle:
             raise ValueError(f"Compiled Android bundle missing {required!r}")
     for forbidden in forbidden_tokens:
         if forbidden in bundle:
             raise ValueError(f"Compiled Android bundle unexpectedly includes {forbidden!r}")
-    problems = library_bundle_problems(bundle, screens=screens)
+    problems = slot_bundle_problems(bundle, screens=screens)
     if problems:
-        raise ValueError("Unexpected Android library slots: " + ", ".join(problems))
+        raise ValueError("Unexpected Android mobile slots: " + ", ".join(problems))
 
 
 def check_generated_android_runner(runner_lib_rs: Path, screens: bool = False):

@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 import build_ios
-from mixed.mobile_library import LIBRARY_MARKERS, LIBRARY_PILOTS, LIBRARY_SLOTS
+from mixed.mobile_library import EDITOR_SLOTS, MOBILE_MARKERS, MOBILE_PILOTS, MOBILE_SLOTS
 
 
 class ArtifactIdentity(unittest.TestCase):
@@ -125,7 +125,7 @@ class ArtifactIdentity(unittest.TestCase):
         screens = (
             settings + " SearchPilot; RecordingsPilot; SportsPilot; "
             '"tsx-search-title"; "tsx-search-results"; "tsx-sports"; "tsx-recordings";'
-            + "; ".join((*LIBRARY_PILOTS, *(f"`{id_}`" for id_ in LIBRARY_SLOTS.values())))
+            + "; ".join((*MOBILE_PILOTS, *(f"`{id_}`" for id_ in MOBILE_SLOTS.values())))
         )
         with tempfile.TemporaryDirectory() as scratch:
             bundle = Path(scratch)
@@ -141,18 +141,23 @@ class ArtifactIdentity(unittest.TestCase):
                 build_ios.check_bundle(bundle)
             for token in (
                 "nsh/desktop", "peerSettings", "NativeGuideGrid", "UpdatesPilot",
-                "peerGuideInspect", "peerGuideSources",
+                "peerGuideInspect", "peerGuideSources", "guideAssignPeer", "channelPickerPeer",
             ):
                 with self.subTest(token=token):
                     js.write_text(f'{screens} "{token}";')
                     with self.assertRaisesRegex(ValueError, token):
                         build_ios.check_bundle(bundle, screens=True)
-            for marker in LIBRARY_MARKERS:
+            for marker in MOBILE_MARKERS:
                 with self.subTest(marker=marker):
-                    literal = f"`{marker}`" if marker in LIBRARY_SLOTS.values() else marker
+                    literal = f"`{marker}`" if marker in MOBILE_SLOTS.values() else marker
                     js.write_text(screens.replace(literal, ""))
                     with self.assertRaisesRegex(ValueError, f"missing {marker}"):
                         build_ios.check_bundle(bundle, screens=True)
+            for marker in EDITOR_SLOTS.values():
+                with self.subTest(marker=marker):
+                    js.write_text(f'{settings} "{marker}";')
+                    with self.assertRaisesRegex(ValueError, f"unexpected {marker}"):
+                        build_ios.check_bundle(bundle)
 
     def test_requires_the_selected_runner_manifest(self):
         with tempfile.TemporaryDirectory() as scratch:
