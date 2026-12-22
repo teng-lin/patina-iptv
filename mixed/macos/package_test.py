@@ -144,12 +144,18 @@ class PackageInputs(unittest.TestCase):
         fields = {"entry": "mixed/Lab.tsx", "features": ["mixed-ui", "mixed-screens"]}
         self.write_manifest(**(fields | changes))
 
+    def valid_screens_bundle(self):
+        parts = [b"synthetic Screens script"]
+        for prop, marker in package.REQUIRED_LIBRARY_RENDERERS:
+            parts.append(f'{prop}; "{marker}";'.encode("utf-8"))
+        return b" ".join(parts)
+
     def test_release_tiers_use_distinct_identities_and_default_outputs(self):
         self.write_screens_manifest()
         self.assert_release_rejected("Settings-only")
         self.write_manifest()
         self.release()
-        screens_bundle = b"synthetic Screens script"
+        screens_bundle = self.valid_screens_bundle()
         screens_binary = b"synthetic executable: " + screens_bundle
         self.bundle.write_bytes(screens_bundle)
         self.binary.write_bytes(screens_binary)
@@ -295,6 +301,43 @@ class PackageInputs(unittest.TestCase):
         self.assertEqual(error.exception.code, 2)
         self.assertIn("cannot be used with --verify-only", stderr.getvalue())
         self.verify.assert_called_once()
+
+    def test_screens_release_rejects_omitted_or_stale_library_slots_before_archiving(self):
+        base = self.valid_screens_bundle()
+        for prop, marker in package.REQUIRED_LIBRARY_RENDERERS:
+            for token in (prop.encode("utf-8"), marker.encode("utf-8")):
+                with self.subTest(omitted=token.decode("utf-8")):
+                    omitted = base.replace(token, b"")
+                    binary = b"synthetic executable: " + omitted
+                    self.bundle.write_bytes(omitted)
+                    self.binary.write_bytes(binary)
+                    self.write_screens_manifest(
+                        bundle_sha256=hashlib.sha256(omitted).hexdigest(),
+                        binary_sha256=hashlib.sha256(binary).hexdigest(),
+                    )
+                    self.assert_release_rejected(prop, "--screens")
+        for stale in package.STALE_LIBRARY_SLOT_PROPS:
+            with self.subTest(stale=stale):
+                mutated = base + f" get {stale}(){{}}".encode("utf-8")
+                binary = b"synthetic executable: " + mutated
+                self.bundle.write_bytes(mutated)
+                self.binary.write_bytes(binary)
+                self.write_screens_manifest(
+                    bundle_sha256=hashlib.sha256(mutated).hexdigest(),
+                    binary_sha256=hashlib.sha256(binary).hexdigest(),
+                )
+                self.assert_release_rejected("stale Library slot prop", "--screens")
+
+    def test_settings_release_rejects_leaked_library_renderer_before_archiving(self):
+        leaked = self.bundle_bytes + b' renderBackup; "tsx-backup";'
+        binary = b"synthetic executable: " + leaked
+        self.bundle.write_bytes(leaked)
+        self.binary.write_bytes(binary)
+        self.write_manifest(
+            bundle_sha256=hashlib.sha256(leaked).hexdigest(),
+            binary_sha256=hashlib.sha256(binary).hexdigest(),
+        )
+        self.assert_release_rejected("must not contain Library renderer")
 
 
 if __name__ == "__main__":

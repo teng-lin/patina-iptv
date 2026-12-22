@@ -111,6 +111,90 @@ fn main() {
                     broken.write_bytes(data)
                     self.assert_rejected(profile, broken)
 
+    def _build_lab_variant(self, name, transform, *, release=False):
+        source_dir = self.stage / f"src-{name}"
+        source_dir.mkdir(parents=True, exist_ok=True)
+        for path in (ROOT / "mixed").iterdir():
+            if path.is_file() and path.suffix in (".ts", ".tsx", ".json"):
+                shutil.copy2(path, source_dir / path.name)
+        lab_path = source_dir / "Lab.tsx"
+        original = lab_path.read_text(encoding="utf-8")
+        updated = transform(original)
+        self.assertNotEqual(updated, original, f"variant {name} must mutate Lab.tsx")
+        lab_path.write_text(updated, encoding="utf-8")
+        out_dir = self.stage / f"out-{name}"
+        command = [str(NSH), "build", str(lab_path), "-o", str(out_dir)]
+        if release:
+            command.append("--release")
+        subprocess.run(command, check=True, cwd=ROOT, timeout=60)
+        return out_dir / "bundle.js"
+
+    def test_omitting_any_required_library_renderer_fails_before_activation(self):
+        required_lines = (
+            ("renderBackup", "        renderBackup={renderBackup}\n"),
+            ("renderGuideInspect", "        renderGuideInspect={guideInspectChrome}\n"),
+            ("renderMissingFavoritesBanner", "        renderMissingFavoritesBanner={missingFavoritesChrome}\n"),
+            ("renderGuideRepair", "        renderGuideRepair={guideRepairChrome}\n"),
+            ("renderPlaylists", "        renderPlaylists={playlistsHeaderChrome}\n"),
+            ("renderPlaylistsModal", "        renderPlaylistsModal={playlistsModalChrome}\n"),
+            ("renderWizard", "        renderWizard={renderWizard}\n"),
+        )
+        for prop, line in required_lines:
+            with self.subTest(omitted=prop):
+                bundle = self._build_lab_variant(
+                    f"omit-{prop}",
+                    lambda text, target=line: text.replace(target, "", 1),
+                    release=True,
+                )
+                self.output.write_bytes(b"previous valid stage")
+                result = self.run_guard("screens", bundle)
+                self.assertNotEqual(result.returncode, 0, result.stderr)
+                self.assertIn(prop, result.stderr)
+                self.assertEqual(self.output.read_bytes(), b"previous valid stage")
+
+    def test_stale_library_slot_props_are_rejected_in_screens_bundle(self):
+        screens = self.bundles["screens", True].read_bytes()
+        stale_bundle = self.stage / "stale-library.js"
+        for stale in (
+            b"get guideInspect(){}",
+            b"get missingFavoritesBanner(){}",
+            b"get guideRepair(){}",
+            b"get playlists(){}",
+            b"get playlistsModal(){}",
+        ):
+            with self.subTest(stale=stale):
+                stale_bundle.write_bytes(screens + b"\n" + stale)
+                self.output.write_bytes(b"previous valid stage")
+                result = self.run_guard("screens", stale_bundle)
+                self.assertNotEqual(result.returncode, 0, result.stderr)
+                self.assertIn("stale Library slot prop", result.stderr)
+                self.assertEqual(self.output.read_bytes(), b"previous valid stage")
+
+    def test_optional_slots_retain_native_fallbacks_when_omitted(self):
+        optional_lines = (
+            "        guide={<NativeGuideGrid />}\n",
+            "        channels={<NativeChannelList />}\n",
+            '        guideSources={<View testID="tsx-guide-sources">{() => GuideSourcesHeader(mainGuideSources())}</View>}\n',
+            '        guideSourcesModal={<View testID="tsx-guide-sources-modal" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(mainGuideSources())}</View>}\n',
+        )
+
+        def drop_optional(text):
+            for line in optional_lines:
+                self.assertIn(line, text)
+                text = text.replace(line, "", 1)
+            return text
+
+        bundle = self._build_lab_variant("omit-optional", drop_optional, release=True)
+        result = self.run_guard("screens", bundle)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.output.read_bytes(), bundle.read_bytes())
+
+    def test_settings_only_bundle_rejects_leaked_library_renderer(self):
+        settings = self.bundles["settings", True].read_bytes()
+        leaked = self.stage / "settings-leaked.js"
+        leaked.write_bytes(settings + b'\nrenderBackup; "tsx-backup";')
+        self.assert_rejected("settings", leaked)
+
 
 if __name__ == "__main__":
     unittest.main()

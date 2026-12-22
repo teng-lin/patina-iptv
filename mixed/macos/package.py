@@ -17,6 +17,18 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from mixed.desktop_artifact import sha256_file, verify_release_inputs
+from mixed.mobile_library import LIBRARY_RENDERER_MARKERS, LIBRARY_SLOTS
+
+REQUIRED_LIBRARY_RENDERERS = tuple(
+    (prop, LIBRARY_SLOTS[prop]) for prop in LIBRARY_RENDERER_MARKERS
+)
+STALE_LIBRARY_SLOT_PROPS = (
+    "guideInspect",
+    "missingFavoritesBanner",
+    "guideRepair",
+    "playlists",
+    "playlistsModal",
+)
 
 APP_SOURCE = ROOT / "crates/iptv-app"
 TITLE = "Patina Settings Pilot"
@@ -44,6 +56,34 @@ def expect_bundle(binary, source):
         with mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as image:
             if image.find(bundle) < 0:
                 raise ValueError("Executable lacks the requested TSX bundle")
+
+
+def verify_library_bundle(bundle_path, *, screens):
+    """Fail before packaging when a macOS release bundle omits required typed
+    Library slots, carries stale pre-renderer Library props, or leaks Library
+    renderers into a Settings-only archive."""
+    text = bundle_path.read_text(encoding="utf-8")
+    if screens:
+        for prop, marker in REQUIRED_LIBRARY_RENDERERS:
+            has_prop = re.search(rf"(?<![-\w]){re.escape(prop)}(?![-\w])", text) is not None
+            has_marker = any(f"{quote}{marker}{quote}" in text for quote in ('"', "'", "`"))
+            if not has_prop or not has_marker:
+                raise ValueError(
+                    f"macOS screens bundle is missing required typed Library renderer {prop!r} ({marker!r})"
+                )
+        for stale in STALE_LIBRARY_SLOT_PROPS:
+            if re.search(rf"(?<![-\w]){re.escape(stale)}(?![-\w])", text):
+                raise ValueError(
+                    f"macOS screens bundle contains stale Library slot prop {stale!r}"
+                )
+    else:
+        for prop, marker in REQUIRED_LIBRARY_RENDERERS:
+            has_prop = re.search(rf"(?<![-\w]){re.escape(prop)}(?![-\w])", text) is not None
+            has_marker = any(f"{quote}{marker}{quote}" in text for quote in ('"', "'", "`"))
+            if has_prop or has_marker:
+                raise ValueError(
+                    f"macOS Settings-only bundle must not contain Library renderer {prop!r} ({marker!r})"
+                )
 
 
 def make_icon(source, destination, scratch):
@@ -221,6 +261,7 @@ def main():
                 staged_bundle = scratch / "bundle.js"
                 shutil.copyfile(bundle, staged_bundle)
                 verify_release_inputs(binary, exe, staged_bundle, screens=args.screens)
+                verify_library_bundle(staged_bundle, screens=args.screens)
                 verify_input(exe, staged_bundle, runtime, library)
                 bundle = staged_bundle
             (contents / "Info.plist").write_bytes(plistlib.dumps(dict(info, LSMinimumSystemVersion=pin["macos_minimum"])))
