@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -12,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ANDROID_DIR = ROOT / "mixed/android"
 SCREENS_DIR = ANDROID_DIR / "screens"
 NSH = ROOT.parent / "nsh-patina"
+SHIPPED_FEATURES = runpy.run_path(ROOT / "tools/ci/shipped-features.py")
 ANDROID_NDK_VERSION = "30.0.16248370"
 ANDROID_MIN_SDK = "26"
 TARGET_TRIPLE = "aarch64-linux-android"
@@ -254,6 +256,7 @@ def check_cargo_artifacts(jsonl_path: Path, expect_embedded_ui: bool = True, scr
     iptv_app = None
     nsh_android = None
     runner = None
+    packages = {}
     with jsonl_path.open(encoding="utf-8") as log:
         for line in log:
             line = line.strip()
@@ -263,7 +266,12 @@ def check_cargo_artifacts(jsonl_path: Path, expect_embedded_ui: bool = True, scr
             if msg.get("reason") != "compiler-artifact":
                 continue
             pkg = msg.get("package_id", "")
-            kinds = msg["target"].get("kind", [])
+            target = msg["target"]
+            kinds = target.get("kind", [])
+            name = target["name"].replace("_", "-")
+            if "custom-build" in kinds and msg.get("manifest_path"):
+                name = Path(msg["manifest_path"]).parent.name
+            packages.setdefault(name, set()).update(msg.get("features", []))
             if "iptv-app#" in pkg and "lib" in kinds:
                 iptv_app = msg
             elif "nsh-platform-android#" in pkg and ("rlib" in kinds or "cdylib" in kinds):
@@ -281,6 +289,12 @@ def check_cargo_artifacts(jsonl_path: Path, expect_embedded_ui: bool = True, scr
         raise ValueError("Missing iptv-app lib artifact with mixed-screens feature")
     if not screens and "mixed-screens" in features:
         raise ValueError("Android Settings-only artifact must not enable mixed-screens")
+    problems = SHIPPED_FEATURES["problems"](packages)
+    problems.extend(
+        f"package {name}" for name in sorted({"nsh-testing", "nsh-dev"} & packages.keys())
+    )
+    if problems:
+        raise ValueError(f"Unexpected Android fixture dependencies: {', '.join(problems)}")
     if not nsh_android or "js" not in nsh_android.get("features", []):
         raise ValueError("Missing nsh-platform-android artifact with js feature")
     if not runner or "js" not in runner.get("features", []):

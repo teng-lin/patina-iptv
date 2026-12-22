@@ -348,6 +348,36 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "screens bridge dependency"):
                     mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True, screens=True)
 
+    def test_rejects_transitive_fixture_artifacts_in_both_tiers(self):
+        for screens in (False, True):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                if screens:
+                    *_, jsonl = self._write_screens_fixture(root)
+                else:
+                    *_, jsonl = write_valid_fixture(root)
+                original = jsonl.read_text(encoding="utf-8")
+                mod.check_cargo_artifacts(jsonl, screens=screens)
+                for package, features, problem in (
+                    ("iptv-runtime", ["native", "test-pin-cost"], "iptv-runtime/test-pin-cost"),
+                    ("iptv-import", ["work-ledger"], "iptv-import/work-ledger"),
+                    ("iptv-store-sqlite", ["test-support"], "iptv-store-sqlite/test-support"),
+                    ("iptv-test-headless", [], "package iptv-test-headless"),
+                    ("nsh-testing", [], "package nsh-testing"),
+                    ("nsh-dev", [], "package nsh-dev"),
+                ):
+                    with self.subTest(screens=screens, package=package):
+                        record = {
+                            "reason": "compiler-artifact",
+                            "package_id": f"path+file:///repo/crates/{package}#0.1.0",
+                            "target": {"name": package.replace("-", "_"), "kind": ["lib"]},
+                            "manifest_path": f"/repo/crates/{package}/Cargo.toml",
+                            "features": features,
+                        }
+                        jsonl.write_text(original + json.dumps(record) + "\n", encoding="utf-8")
+                        with self.assertRaisesRegex(ValueError, problem):
+                            mod.check_cargo_artifacts(jsonl, screens=screens)
+
     def test_screens_build_plan_and_bridge_isolation(self):
         settings_plan = mod.resolve_build_plan(screens=False)
         screens_plan = mod.resolve_build_plan(screens=True)
