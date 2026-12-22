@@ -131,6 +131,7 @@ class ArtifactIdentity(unittest.TestCase):
             "renderSearchTitle; renderSearchControls; renderSearchHint; "
             "renderSearchHistory; renderSearchResults; renderGuideInspect; "
             "renderMissingFavoritesBanner; "
+            '"missing-favorites-review"; "missing-favorites-dismiss"; '
             "renderGuideAssignTitle; renderGuideAssignActions; "
             "renderChannelPickerTitle; renderChannelPickerActions; "
             + "; ".join((
@@ -166,6 +167,11 @@ class ArtifactIdentity(unittest.TestCase):
                     literal = f"`{marker}`" if marker in MOBILE_SLOTS.values() else marker
                     js.write_text(screens.replace(literal, ""))
                     with self.assertRaisesRegex(ValueError, f"missing {marker}"):
+                        build_ios.check_bundle(bundle, screens=True)
+            for control in ("missing-favorites-review", "missing-favorites-dismiss"):
+                with self.subTest(control=control):
+                    js.write_text(screens.replace(f'"{control}"', f'"{control}-placeholder"'))
+                    with self.assertRaisesRegex(ValueError, f"missing {control}"):
                         build_ios.check_bundle(bundle, screens=True)
             for stale in ("get guideInspect(){}", "get searchTitle(){}", "guideInspect:ae"):
                 with self.subTest(stale=stale):

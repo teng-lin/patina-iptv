@@ -147,11 +147,7 @@ cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$library_dir/"
 cp mixed/ios/Screens.tsx "$library_dir/ios/"
 library_fallbacks=()
 while IFS='|' read -r slot workflow selector; do
-    if [ "$slot" = renderGuideInspect ]; then
-        library_fallbacks+=(foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse)
-    else
-        library_fallbacks+=("$workflow")
-    fi
+    library_fallbacks+=("$workflow")
     sed "/^[[:space:]]*$slot={/d" mixed/Lab.tsx >"$library_dir/Lab.tsx"
     sed -E \
         -e "/^[[:space:]]*$slot=\{\$/,/^[[:space:]]*\}\$/d" \
@@ -221,20 +217,26 @@ EDITOR_SLOTS
 # Dropping a typed renderer must select the complete native implementation.
 # Use the same bundle for the failed TSX selector and the native journey.
 while IFS='|' read -r slot workflow selector; do
+    check_workflows "$bin" "$workflow"
     sed "/^[[:space:]]*$slot={/d" mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
-    for entry in ios android; do
-        omitted="$editor_dir/no-$slot-$entry"
-        "$cli" build "$editor_dir/$entry/Screens.tsx" -o "$omitted"
-        if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+    for platform in ipad android; do
+        entry=ios/Screens.tsx
+        if [ "$platform" = android ]; then entry=android/Screens.tsx; fi
+        omitted="$editor_dir/no-$slot-$platform"
+        "$cli" build "$editor_dir/$entry" -o "$omitted"
+        if IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+            PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
             "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
-            echo "Missing $slot escaped $entry mounted workflow verification" >&2
+            echo "Missing $slot escaped $platform mounted workflow verification" >&2
             exit 1
         fi
         grep -Fq "\`$selector\` showing never happened" "$omitted.log"
-        env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
+        env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+            PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
     done
 done <<'RENDERERS'
-renderGuideInspect|foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse|id:app-ui >> id:guide-inspection-screen >> id:guide-inspect-pilot-header >> id:guide-inspect-title
+renderGuideInspect|foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount|id:guide-inspection-screen >> id:tsx-guide-inspect >> id:guide-inspect-title
+renderMissingFavoritesBanner|combined_playlists::mixed_missing_favorites_banner_renders_tsx_and_removes_or_falls_back|id:tsx-missing-favorites-banner >> id:missing-favorites-banner
 renderSearchControls|search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer|id:search-screen >> id:tsx-search-clear
 RENDERERS
 
