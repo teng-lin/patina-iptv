@@ -546,6 +546,12 @@ class Workflows(unittest.TestCase):
         text = (ROOT / '.github/workflows/validation.yml').read_text()
         helpers = text.split('  helpers:\n', 1)[1].split('  host:\n', 1)[0]
         self.assertIn('for script in tools/ci/test-*.py; do python3 "$script"; done', helpers)
+        self.assertIn(
+            "- name: Test tier selection and failure propagation\n"
+            "        if: needs.plan.outputs.helpers_full != 'true'\n"
+            "        run: python3 tools/ci/test-validation-plan.py\n",
+            helpers,
+        )
         self.assertIn('python3 -m unittest discover -s tools -p test_version.py', helpers)
         for test in tests:
             if re.fullmatch(r'tools/ci/test-[^/]+\.py', test):
