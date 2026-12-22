@@ -18,7 +18,7 @@ multiview	stores/multiview.rs	playback/multiview_picker.rs,playback/multiview_pi
 organization	stores/organization.rs	library_ui/organization_view.rs	shell/ports/organization.rs
 panels	stores/panels.rs	playback/player_panels.rs,playback/player_panels/card.rs,playback/player_panels/pilot.rs,playback/player_panels/status.rs,playback/player_panels/words.rs,playback/touch_zap.rs	shell/ports/panels.rs
 parental	stores/parental.rs	screens/parental_view.rs	shell/ports/parental.rs
-pip	stores/pip.rs	playback/pip_window.rs	-
+pip	stores/pip.rs	playback/pip_window.rs,playback/pip_window/native.rs	-
 play_bar	stores/play_bar.rs	playback/play_bar.rs,playback/play_bar/info.rs,playback/play_bar/progress.rs,playback/play_bar/strip.rs	shell/ports/play_bar.rs
 player	stores/player.rs	playback/video.rs	-
 player_windows	stores/player_windows.rs	-	-

@@ -129,20 +129,6 @@ impl Renderers {
     }
 }
 
-// Strict Screens validates both bindings at startup. If either disappears
-// later, show the error only while the affected picker is open.
-#[cfg(all(patina_embedded_ui, not(test)))]
-pub(crate) fn unavailable(open: impl Fn() -> bool + Copy + 'static) -> AnyElement {
-    when(open, || {
-        view()
-            .role(AccessibilityRole::Alert)
-            .child(text(crate::kit::i18n::tr(
-                "Patina’s interface is incomplete. Reinstall Patina or rebuild its Screens bundle.",
-            )))
-    })
-    .into_element()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

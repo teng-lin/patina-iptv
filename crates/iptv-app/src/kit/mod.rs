@@ -40,3 +40,16 @@ pub(crate) mod tune_ticket;
 pub(crate) mod ui_kit;
 pub(crate) mod viewport;
 pub(crate) mod wizard_words;
+
+// Strict Screens validates these bindings at startup. A renderer that
+// disappears later must only affect its own visible surface.
+#[cfg(all(feature = "mixed-screens", patina_embedded_ui, not(test)))]
+pub(crate) fn missing_renderer() -> nsh_core::prelude::AnyElement {
+    use nsh_core::prelude::*;
+    view()
+        .role(AccessibilityRole::Alert)
+        .child(text(i18n::tr(
+            "Patina’s interface is incomplete. Reinstall Patina or rebuild its Screens bundle.",
+        )))
+        .into_element()
+}

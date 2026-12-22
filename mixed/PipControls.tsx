@@ -10,7 +10,7 @@ const ACTION_PREVIOUS = 4;
 const ACTION_PLAY_PAUSE = 5;
 const ACTION_NEXT = 6;
 
-export function PipControls(frame: PipControlsFrame & { controlsVisible?: boolean }) {
+export function PipControls(frame: PipControlsFrame) {
   if (!frame.mount) return null;
   const send = (action: number) =>
     PipControlsPilot.send({
@@ -52,8 +52,7 @@ export function PipControls(frame: PipControlsFrame & { controlsVisible?: boolea
     </View>
   );
 
-  // The first badge pilot exposed hover visibility under a separate field.
-  const controls = (frame.controlsVisible ?? frame.open) ? (
+  const controls = frame.open ? (
     <View
       style={{
         position: "absolute",

@@ -336,6 +336,24 @@ class DesktopArtifact(unittest.TestCase):
         self.assertEqual(manifest["profile"], "release")
         self.assertEqual(manifest["entry"], "mixed/Lab.tsx")
 
+    def test_screens_publish_rejects_native_pip_chrome_dependency(self):
+        self.artifact["features"] = ["mixed-ui", "mixed-screens"]
+        (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
+        full_deps = self._screens_deps()
+        self.dep.write_text(
+            full_deps + r" C:\src\crates\iptv-app\src\playback\pip_window\native.rs"
+        )
+        with self.assertRaisesRegex(ValueError, "native PiP chrome dependency"):
+            publish(self.stage, self.output, screens=True, entry="mixed/Lab.tsx")
+        self.assertEqual(self.output.read_bytes(), b"known good")
+
+    def test_settings_only_publish_allows_native_pip_chrome_dependency(self):
+        self.dep.write_text(
+            self.dep.read_text() + r" C:\src\crates\iptv-app\src\playback\pip_window\native.rs"
+        )
+        self.publish()
+        self.assertEqual(self.output.read_bytes(), self.binary.read_bytes())
+
     def test_screens_publish_rejects_missing_bridge_dependencies(self):
         self.artifact["features"] = ["mixed-ui", "mixed-screens"]
         (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
