@@ -42,7 +42,11 @@ impl Model {
         }
     }
 
-    pub(crate) fn visible(self) -> bool {
+    pub(crate) fn open(self) -> bool {
+        self.store.picker_is_open()
+    }
+
+    pub(crate) fn interactive(self) -> bool {
         self.store.picker_is_open() && !self.covered.get()
     }
 

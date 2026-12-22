@@ -30,6 +30,7 @@ export function PickerTitle(panel: PickerChromeFrame, guide: boolean) {
 
 export function PickerActions(panel: PickerChromeFrame, guide: boolean, send: Send) {
   if (!panel.open) return null;
+  const muted = panel.mount === 0;
   const press = (action: number) => send({
     surface: panel.surface,
     mount: panel.mount,
@@ -39,6 +40,7 @@ export function PickerActions(panel: PickerChromeFrame, guide: boolean, send: Se
   return (
     <View style={{ flexDirection: guide ? "column" : "row", gap: (guide ? 4 : 12) * panel.scale }}>
       {panel.actions.map(action => {
+        const disabled = muted || action.disabled;
         const textColor = action.disabled ? PATINA_THEME.disabledText
           : action.focused ? PATINA_THEME.focusedText : PATINA_THEME.listText;
         const detailColor = action.focused ? PATINA_THEME.focusedSecondary : PATINA_THEME.secondaryText;
@@ -51,9 +53,9 @@ export function PickerActions(panel: PickerChromeFrame, guide: boolean, send: Se
             role={guide ? "option" : "button"}
             accessibilityLabel={action.title}
             accessibilityHint={action.detail || undefined}
-            accessibilityState={{ selected: guide ? action.current : action.focused }}
-            disabled={action.disabled}
-            onPress={() => press(action.action)}
+            accessibilityState={{ selected: guide ? action.current : action.focused, disabled }}
+            disabled={disabled}
+            onPress={disabled ? undefined : () => press(action.action)}
             style={{
               flexDirection: "row", alignItems: "center", justifyContent: "space-between",
               minHeight: (guide ? 50 : 48) * panel.scale,
