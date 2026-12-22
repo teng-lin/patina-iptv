@@ -3229,3 +3229,86 @@ fn mixed_sports_renders_header_status_and_routes_hub_controls() {
     step(app.press(toggle));
     step(app.wait_for("id:tsx-sports >> text:Hide scores"));
 }
+
+#[cfg(feature = "mixed-screens")]
+#[test]
+fn mixed_game_check_routes_typed_answers_and_replaces_candidate_safely() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
+        || std::env::var_os("PATINA_LAB_SLOTS").is_none()
+    {
+        return;
+    }
+    let Some(home) = sports_home!() else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        false,
+        two_candidates(crate::support::now()),
+        |_, _| {},
+        |_| {},
+    );
+    let app = &mut fixture.app;
+    open_candidate_panel(app);
+    let first_row = "id:menu-panel >> role:menuitem[/^Local [AC] ·/] >> nth=0";
+    let first = app
+        .screen()
+        .accessibility(Some(first_row))
+        .unwrap()
+        .unwrap()
+        .name;
+    let other = if first.starts_with("Local A") {
+        "Local C"
+    } else {
+        "Local A"
+    };
+
+    // Open first unverified candidate -> TSX Game Check card mounts with typed No/Yes/Later controls.
+    let opens = iptv_app::player_opens(0);
+    step(app.press(first_row));
+    wait_open(app, opens);
+    step(app.wait_for(&format!(
+        "id:tsx-game-check >> id:game-check-no >> text:Try {other}"
+    )));
+    step(app.wait_for(
+        "id:tsx-game-check >> id:game-check >> text:Yes saves this channel for this game on this TV. You can undo it.",
+    ));
+
+    // The native info panel covers Game Check. No answer may be exposed
+    // until Back reveals the same candidate again.
+    step(app.press_key("i"));
+    step(app.wait_for("id:player-card >> text:Red Valley – Summit"));
+    step(app.wait_for_gone("id:tsx-game-check >> id:game-check", WAIT));
+    step(app.back());
+    step(app.wait_for(&format!(
+        "id:tsx-game-check >> id:game-check-no >> text:Try {other}"
+    )));
+
+    // Pressing TSX No advances to the replacement candidate (new question serial).
+    let opens = iptv_app::player_opens(0);
+    step(app.press("id:tsx-game-check >> id:game-check-no"));
+    wait_open(app, opens);
+    step(app.wait_for("id:tsx-game-check >> id:game-check-no >> text:No, it isn't"));
+    step(app.wait_for(&format!(
+        "id:tsx-game-check >> id:game-check >> text:{other} · Not verified"
+    )));
+
+    // Pressing TSX Yes confirms the replacement channel, closes the card, and posts the undo toast.
+    step(app.press("id:tsx-game-check >> id:game-check-yes"));
+    step(app.wait_for_gone("id:tsx-game-check >> id:game-check", WAIT));
+    step(app.wait_for("id:app-notice >> id:tsx-toast >> text:/^Saved on this TV:/"));
+    let undo = "id:app-notice >> id:tsx-toast >> role:button[Undo]";
+    step(app.wait_for(undo));
+    step(app.press_key("m"));
+    step(app.press("id:play-bar-channels"));
+    step(app.wait_for("id:channel-list"));
+    step(app.wait_for_gone(undo, WAIT));
+    step(app.back());
+    // The channel list is persistent; the restored action proves the cover
+    // was retired and the current toast is actionable again.
+    step(app.wait_for(undo));
+    step(app.press(undo));
+    step(app.wait_for_gone(undo, WAIT));
+}

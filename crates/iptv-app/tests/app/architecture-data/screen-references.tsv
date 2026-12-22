@@ -59,6 +59,7 @@ Overlay::GuideSources	shell/app.rs	1
 Overlay::GuideSources	shell/back.rs	1
 Overlay::GuideSources	shell/input/modal_actions.rs	3
 Overlay::GuideSources	shell/overlays.rs	2
+Overlay::KeepPictureMode	shell/app.rs	1
 Overlay::KeepPictureMode	shell/back.rs	1
 Overlay::KeepPictureMode	shell/input.rs	1
 Overlay::KeepPictureMode	shell/input/modal_actions.rs	3
@@ -76,6 +77,7 @@ Overlay::Organization	shell/app.rs	1
 Overlay::Organization	shell/back.rs	1
 Overlay::Organization	shell/input/modal_actions.rs	3
 Overlay::Organization	shell/overlays.rs	2
+Overlay::Parental	shell/app.rs	1
 Overlay::Parental	shell/back.rs	1
 Overlay::Parental	shell/input.rs	1
 Overlay::Parental	shell/input/modal_actions.rs	3
@@ -158,8 +160,12 @@ library_ui::wizard_view	shell/app.rs	1
 library_ui::wizard_view	shell/mixed/wizard.rs	1
 screens::airplay	root/cast.rs	1
 screens::cast_pairing	shell/app.rs	1
+screens::cast_pairing	shell/mixed.rs	1
+screens::cast_pairing	shell/mixed/cast_pairing.rs	1
 screens::channels_view	shell/app.rs	1
 screens::parental_view	shell/app.rs	1
+screens::parental_view	shell/mixed.rs	1
+screens::parental_view	shell/mixed/parental.rs	1
 screens::recordings_view	shell/app.rs	1
 screens::recordings_view	shell/mixed/recordings.rs	1
 screens::search_view	shell/app.rs	1
@@ -170,4 +176,6 @@ screens::sports_view	shell/app.rs	1
 screens::sports_view	shell/mixed/sports.rs	1
 screens::updates_view	shell/app.rs	1
 screens::updates_view	shell/mixed.rs	1
+screens::updates_view	shell/mixed/updates.rs	1
 screens::vod_view	shell/app.rs	1
+screens::vod_view	shell/mixed/vod.rs	1

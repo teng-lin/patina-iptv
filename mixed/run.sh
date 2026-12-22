@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 test "$(cat nsh.rev)" = "$(git -C ../nsh-patina rev-parse HEAD)"
 source mixed/env.sh
-unset PATINA_LAB_SLOTS
+unset PATINA_LAB_SLOTS PATINA_PLAYER_PANELS_PROBE
 python3 mixed/retirement.py
 python3 mixed/retirement_test.py
 python3 mixed/parity.py
@@ -27,6 +27,7 @@ done
 "$cli" build "$mobile_source/ios/Screens.tsx" -o target/mixed/mobile
 "$cli" build "$mobile_source/android/Screens.tsx" -o target/mixed/android
 settings=(
+    vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot
     desktop_workflows::number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx
     keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings
     desktop_workflows::settings_secondary_click_opens_playlist_actions_without_toggling_visibility
@@ -118,6 +119,19 @@ lab=(
     personalization_overlay::a_host_that_asks_before_leaving_confirms_back_on_the_welcome_screen
     desktop_workflows::mixed_guide_header_and_choosers_cover_all_four_desktop_surfaces
     desktop_workflows::mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions
+    sports_watch::mixed_game_check_routes_typed_answers_and_replaces_candidate_safely
+    rate_match::mixed_rate_match_trial_countdown_accepts_keep_across_ticks
+    play_bar_controls::mixed_play_bar_routes_transport_more_and_overlay_close
+    play_bar_customization::tv_customizes_the_bar_and_opens_search_from_more
+    desktop_workflows::a_secondary_window_touch_zap_keeps_its_banner_after_switch_delay
+    desktop_workflows::mixed_player_info_actions_follow_focus_and_reject_retired_sessions
+    multiview_heard::mixed_multiview_menu_routes_focus_sound_and_rejects_a_reused_tile_command
+    guide_player_windows::a_player_windows_star_offers_undo_in_that_window
+    guide_player_windows::a_replacement_toast_keeps_its_own_expiry
+    guide_player_windows::toast_placement_clears_safe_areas_and_play_bar_without_moving_it
+    rate_match::a_switch_after_the_dwell_and_its_trial
+    rate_match::back_during_the_notice_cancels_and_an_unanswered_trial_reverts
+    rate_match::a_screen_reader_follows_the_prompts_focus
     desktop_workflows::search_chrome_is_independent_across_desktop_windows_and_surface_reuse
     search_history::search_tabs_switch_between_native_channel_and_program_rows
     search_history::keyboard_search_keeps_the_editor_and_reaches_named_results_at_narrow_width
@@ -126,6 +140,17 @@ lab=(
     corrupt_library_recovery::corrupt_library_start_fresh_requires_confirmation_defaults_to_cancel_and_opens_wizard
     desktop_workflows::navigation_rail_matches_rust_clicks_keys_and_selection_in_each_window
     app_updates::a_held_release_check_disables_cached_downloads_and_keeps_remote_focus_on_enabled_actions
+    app_updates::mounted_updates_route_four_windows_and_accept_discovery_after_initiator_closes
+    app_updates::actual_about_check_shows_notes_retains_result_and_recovers_from_failed_check
+    app_updates::compact_large_text_update_panel_keeps_actions_reachable_and_notes_scrollable
+    app_updates::closing_a_joined_manual_check_keeps_the_unseen_result_and_notice_remote_focus
+    app_updates::a_signed_manifest_supplies_the_release_summary_and_a_forged_one_is_an_error
+    app_updates::copying_a_verified_linux_install_command_leaves_the_download_action_open
+    app_updates::default_launch_notice_physical_right_selects_no_without_opening_or_downloading
+    app_updates::default_launch_notice_yes_triggers_update_and_about_hides_frequency_picker
+    app_updates::update_notice_accept_requires_the_settings_pin_and_cancellation_keeps_the_notice
+    personalization_appearance::the_about_update_action_keeps_manual_downloads_viewer_initiated
+    vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot
     desktop_workflows::recordings_controls_follow_the_reused_surface_and_close_only_their_own_window_panel
     desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows
     desktop_workflows::native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_identity
@@ -139,7 +164,8 @@ lab=(
 )
 mobile_shared=("${library[@]}" search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer)
 navigation=tablet_journey::tablet_welcome_rail_and_menu_route_through_the_primary_surface
-check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "${mobile_shared[@]}" "$navigation"
+fallback=app_updates::mounted_updates_uses_native_fallback_when_peer_slot_is_absent
+check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "${mobile_shared[@]}" "$navigation" "$fallback"
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"
 PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
@@ -156,4 +182,21 @@ for platform in ipad android; do
         PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_editors[@]}" "$navigation" "$playlist_navigation" "$inspect"
 done
 cargo test --locked -p iptv-app --features mixed-pilot --lib shell::mixed::
+probe_dir=$(mktemp -d "$PWD/target/mixed/player-panels-probe.XXXXXX")
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$probe_dir/"
+python3 mixed/player-panels-probe.py "$probe_dir/PlayerPanels.tsx"
+"$cli" build "$probe_dir/Lab.tsx" -o "$probe_dir/bundle"
+PATINA_LAB_SLOTS=1 PATINA_PLAYER_PANELS_PROBE=1 PATINA_MIXED_BUNDLE="$probe_dir/bundle/bundle.js" \
+    "$bin" --exact desktop_workflows::mixed_player_info_actions_follow_focus_and_reject_retired_sessions
+# The main Lab slot remains present, while this peer must use native Updates.
+fallback_tmp=$(mktemp mixed/.Lab-without-updates-peer-XXXXXX)
+fallback_entry="$fallback_tmp.tsx"
+mv "$fallback_tmp" "$fallback_entry"
+trap 'unlink "$fallback_entry"' EXIT
+sed '/^[[:space:]]*peerUpdates={/d' mixed/Lab.tsx >"$fallback_entry"
+"$cli" build "$fallback_entry" -o target/mixed/lab-without-updates-peer
+PATINA_LAB_SLOTS=1 PATINA_UPDATES_MISSING_PEER=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab-without-updates-peer/bundle.js" \
+    "$bin" --exact "$fallback"
+unlink "$fallback_entry"
+trap - EXIT
 python3 mixed/compare.py "$bin" "$PWD/target/mixed/bundle.js" "${1:-1}"

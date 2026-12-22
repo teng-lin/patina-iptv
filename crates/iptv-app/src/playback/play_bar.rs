@@ -6,6 +6,8 @@
 //! same bar with OK or Menu and traverses its controls with the D-pad.
 
 mod info;
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod mixed;
 mod progress;
 mod strip;
 
@@ -209,6 +211,62 @@ pub fn layer(
     touch: TouchHook,
     back_action: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
+    layer_with_actions(
+        store,
+        kit,
+        touch,
+        back_action,
+        |store, kit, touch, layout| native_actions(store, kit, touch, layout).into_element(),
+    )
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn mixed_layer(
+    slot: Option<Prop<Option<Slot>>>,
+    bind: impl Fn(mixed::Model, std::rc::Rc<dyn Fn() -> AnyElement>) + Copy + 'static,
+    ui_visible: impl Fn() -> bool + Copy + 'static,
+    store: PlayBarStore,
+    kit: Kit,
+    touch: TouchHook,
+    back_action: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    let Some(slot) = slot else {
+        return layer(store, kit, touch, back_action).into_element();
+    };
+    layer_with_actions(
+        store,
+        kit,
+        touch,
+        back_action,
+        move |store, kit, touch, layout| {
+            let apple_picker = store.hooks().apple_airplay_picker;
+            when(
+                move || {
+                    slot.get().is_some()
+                        && !(layout.with(|l| l.row.contains(&Control::AirPlay)) && apple_picker())
+                },
+                move || {
+                    bind(
+                        mixed::Model::mount(store, kit, touch, layout, computed(ui_visible)),
+                        std::rc::Rc::new(move || volume(store).into_element()),
+                    );
+                    slot.place(|slot| slot.w_full().h(px(target())))
+                },
+            )
+            .otherwise(move || native_actions(store, kit, touch, layout))
+            .into_element()
+        },
+    )
+    .into_element()
+}
+
+fn layer_with_actions(
+    store: PlayBarStore,
+    kit: Kit,
+    touch: TouchHook,
+    back_action: impl Fn() -> bool + Copy + 'static,
+    actions: impl Fn(PlayBarStore, Kit, TouchHook, Memo<Layout>) -> AnyElement + Copy + 'static,
+) -> impl IntoElement {
     let hooks = store.hooks();
     let shows_hook = hooks.shows.clone();
     // Back belongs to the pointer chrome: keys and auto-hide hide both.
@@ -230,7 +288,7 @@ pub fn layer(
                     move || back_controls(),
                     move || back(store, kit, touch, back_action),
                 ))
-                .child(bar(store, kit, touch))
+                .child(bar(store, kit, touch, actions))
         },
     )
 }
@@ -283,18 +341,30 @@ fn back(
 /// The bar, made again when the screen turns from a phone's into a
 /// tablet's or back (a foldable phone, unfolded): its buttons' side and
 /// margins are read as it is made.
-fn bar(store: PlayBarStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
+fn bar(
+    store: PlayBarStore,
+    kit: Kit,
+    touch: TouchHook,
+    actions: impl Fn(PlayBarStore, Kit, TouchHook, Memo<Layout>) -> AnyElement + Copy + 'static,
+) -> impl IntoElement {
     when(
         move || store.strip_open(),
         move || strip::strip(store, kit, touch),
     )
     .otherwise(move || {
-        when(crate::kit::scale::phone, move || bar_now(store, kit, touch))
-            .otherwise(move || bar_now(store, kit, touch))
+        when(crate::kit::scale::phone, move || {
+            bar_now(store, kit, touch, actions)
+        })
+        .otherwise(move || bar_now(store, kit, touch, actions))
     })
 }
 
-fn bar_now(store: PlayBarStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
+fn bar_now(
+    store: PlayBarStore,
+    kit: Kit,
+    touch: TouchHook,
+    actions: impl Fn(PlayBarStore, Kit, TouchHook, Memo<Layout>) -> AnyElement + Copy + 'static,
+) -> impl IntoElement {
     let hooks = store.hooks();
     // Hidden, the bar is unmounted: forget its height, which a resize or a
     // text change meanwhile makes stale, until it lays out again.
@@ -353,39 +423,95 @@ fn bar_now(store: PlayBarStore, kit: Kit, touch: TouchHook) -> impl IntoElement 
                 .on_mouse_enter(move |_: &MouseEvent| store.command(PlayBarCommand::Hover(true)))
                 .on_mouse_leave(move |_: &MouseEvent| store.command(PlayBarCommand::Hover(false)))
                 .child(info::header(store))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(move || px(group_gap()))
-                        .child(side(
-                            controls,
-                            Edge::Leading,
-                            (
-                                order::ADJUST,
-                                group(store, kit, touch, controls, order::ADJUST),
-                            ),
-                            (
-                                order::BROWSE,
-                                group(store, kit, touch, controls, order::BROWSE),
-                            ),
-                        ))
-                        .child(group(store, kit, touch, controls, order::TRANSPORT))
-                        .child(side(
-                            controls,
-                            Edge::Trailing,
-                            (
-                                order::PROGRAM,
-                                group(store, kit, touch, controls, order::PROGRAM),
-                            ),
-                            (order::VIEW, group(store, kit, touch, controls, order::VIEW)),
-                        )),
-                )
+                .child(actions(store, kit, touch, controls))
                 .child(when(
                     move || show_timeline(),
                     move || progress::line(store, kit),
                 )),
         )
+}
+
+fn native_actions(store: PlayBarStore, kit: Kit, touch: TouchHook, controls: Memo<Layout>) -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(move || px(group_gap()))
+        .child(side(
+            controls,
+            Edge::Leading,
+            (
+                order::ADJUST,
+                group(store, kit, touch, controls, order::ADJUST),
+            ),
+            (
+                order::BROWSE,
+                group(store, kit, touch, controls, order::BROWSE),
+            ),
+        ))
+        .child(group(store, kit, touch, controls, order::TRANSPORT))
+        .child(side(
+            controls,
+            Edge::Trailing,
+            (
+                order::PROGRAM,
+                group(store, kit, touch, controls, order::PROGRAM),
+            ),
+            (order::VIEW, group(store, kit, touch, controls, order::VIEW)),
+        ))
+}
+
+/// The native pointer policy also applies to a TSX press.
+fn press_control(
+    store: PlayBarStore,
+    touch: TouchHook,
+    control: Control,
+    window: Option<nsh_core::element::desktop::WindowRef>,
+) {
+    let hooks = store.hooks();
+    // Keep pending_zap intact across rapid channel-button taps (and
+    // opening More when the pair overflows there).
+    if matches!(
+        control,
+        Control::PreviousChannel | Control::NextChannel | Control::More
+    ) {
+        (hooks.touch_zap_touched)();
+    } else {
+        touch.notify();
+    }
+    (hooks.activate)(control, window);
+}
+
+fn button_accessibility(
+    store: PlayBarStore,
+    hooks: &crate::stores::play_bar::PlayBarHooks,
+    control: Control,
+) -> AccessibilityState {
+    AccessibilityState {
+        busy: match control {
+            Control::Cast | Control::AirPlay => (hooks.cast_is_busy)(),
+            // A press waiting for the handoff or the receiver.
+            Control::PlayPause => (hooks.cast_paused_intent)(),
+            _ => false,
+        },
+        selected: focused(store, control),
+        has_popup: control == Control::More,
+        expanded: (control == Control::More).then(|| (hooks.chooser_is_more)()),
+        pressed: match control {
+            // Pressed goes with the Pause icon.
+            Control::PlayPause => Some(if icon(store, control, None) == Icon::Play {
+                Checked::False
+            } else {
+                Checked::True
+            }),
+            Control::Record => Some(if (hooks.recording_active)() {
+                Checked::True
+            } else {
+                Checked::False
+            }),
+            _ => None,
+        },
+        ..Default::default()
+    }
 }
 
 /// An icon button shared by touch, pointer and D-pad. Admission and actions
@@ -407,16 +533,11 @@ fn button(
     let target_window = matches!(control, Control::More | Control::Fullscreen)
         .then(nsh_core::element::desktop::current_window);
     let icon_window = target_window.clone();
+    let accessibility_hooks = hooks.clone();
     let control_shown = hooks.control_shown.clone();
-    let cast_is_busy = hooks.cast_is_busy.clone();
-    let cast_paused_intent = hooks.cast_paused_intent.clone();
-    let chooser_is_more = hooks.chooser_is_more.clone();
-    let recording_active_state = hooks.recording_active.clone();
     let recording_active_color = hooks.recording_active.clone();
     let control_label_hook = hooks.control_label.clone();
     let multiview_disabled_reason = hooks.multiview_disabled_reason.clone();
-    let touch_zap_touched = hooks.touch_zap_touched.clone();
-    let activate_hook = hooks.activate.clone();
     let control_enabled = hooks.control_enabled.clone();
     let airplay_overlay = hooks.airplay_overlay.clone();
     let button = view()
@@ -430,32 +551,7 @@ fn button(
         .accessible(!apple_picker)
         .test_id(control_id(control))
         .disabled(move || !control_shown(control))
-        .accessibility_state(move || AccessibilityState {
-            busy: match control {
-                Control::Cast | Control::AirPlay => cast_is_busy(),
-                // A press waiting for the handoff or the receiver.
-                Control::PlayPause => cast_paused_intent(),
-                _ => false,
-            },
-            selected: focused(store, control),
-            has_popup: control == Control::More,
-            expanded: (control == Control::More).then(|| chooser_is_more()),
-            pressed: match control {
-                // Pressed goes with the Pause icon.
-                Control::PlayPause => Some(if icon(store, control, None) == Icon::Play {
-                    Checked::False
-                } else {
-                    Checked::True
-                }),
-                Control::Record => Some(if recording_active_state() {
-                    Checked::True
-                } else {
-                    Checked::False
-                }),
-                _ => None,
-            },
-            ..Default::default()
-        })
+        .accessibility_state(move || button_accessibility(store, &accessibility_hooks, control))
         .flex_shrink_0()
         .w(move || px(measures(label_live_games()).control(control)))
         .h(px(size))
@@ -484,19 +580,7 @@ fn button(
                 .map(SharedString::from)
         })
         .hover(|s| s.bg(tint(WHITE, RESTING_ALPHA * 3)))
-        .on_press(move || {
-            // Keep pending_zap intact across rapid channel-button taps (and
-            // opening More when the pair overflows there).
-            if matches!(
-                control,
-                Control::PreviousChannel | Control::NextChannel | Control::More
-            ) {
-                touch_zap_touched();
-            } else {
-                touch.notify();
-            }
-            activate_hook(control, target_window.clone());
-        })
+        .on_press(move || press_control(store, touch, control, target_window.clone()))
         .child(when(label_live_games, move || {
             text(move || control_label_tr(Control::LiveGames))
                 .test_id("play-bar-live-games-label")

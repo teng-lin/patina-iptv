@@ -94,6 +94,27 @@ fn tv_customizes_the_bar_and_opens_search_from_more() {
         );
     }
     assert!(selected(app, "play-bar-play-pause"));
+    if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        let pause = "id:tsx-play-bar >> id:play-bar-play-pause";
+        step(app.wait_for(pause));
+        let before = app.screen().accessibility_state(pause).unwrap().pressed;
+        step(app.press_key("enter"));
+        step(
+            app.wait_until("remote Select changes the transport", WAIT, |screen| {
+                screen
+                    .accessibility_state(pause)
+                    .is_ok_and(|state| state.pressed != before)
+            }),
+        );
+        step(app.press_key("enter"));
+        step(
+            app.wait_until("remote Select restores the transport", WAIT, |screen| {
+                screen
+                    .accessibility_state(pause)
+                    .is_ok_and(|state| state.pressed == before)
+            }),
+        );
+    }
     step(app.press_key("left"));
     assert!(selected(app, "play-bar-guide"));
     step(app.press_key("left"));

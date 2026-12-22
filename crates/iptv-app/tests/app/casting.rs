@@ -398,6 +398,9 @@ fn pick_generated_tv(app: &mut Headless, airplay: bool) {
 #[test]
 fn pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes() {
     let Some(home) = isolated!() else { return };
+    let mixed = cfg!(feature = "mixed-screens")
+        && std::env::var_os("PATINA_LAB_SLOTS").is_some()
+        && std::env::var_os("PATINA_MIXED_BUNDLE").is_some();
     let fake = FakeCast {
         requires_pairing: true,
         controls: Some(Controls::NONE),
@@ -406,14 +409,28 @@ fn pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes() {
     };
     let mut fixture = select_generated_tv(home, &fake);
     let app = &mut fixture.app;
-    let pin = "id:cast-pairing-pin";
+    let pin = if mixed {
+        "id:native-cast-pin-host >> id:cast-pairing-pin"
+    } else {
+        "id:cast-pairing-pin"
+    };
+    let cancel = if mixed {
+        "id:tsx-cast-pairing-cancel"
+    } else {
+        "text:Cancel"
+    };
+    if mixed {
+        step(app.wait_for("id:tsx-cast-pairing-card"));
+        step(app.wait_for("id:tsx-cast-pairing-submit"));
+    }
     step(app.wait_for(pin));
     assert!(iptv_app::player_has_source(0));
     assert_eq!(*fake.events.lock().unwrap(), ["pairing"]);
-    step(app.press("text:Cancel"));
+    step(app.press(cancel));
     step(
         app.wait_until("pairing was dismissed", Duration::from_secs(10), |screen| {
             !screen.matches(pin).unwrap()
+                && (!mixed || !screen.matches("id:tsx-cast-pairing-card").unwrap())
         }),
     );
     assert!(iptv_app::player_has_source(0));
@@ -421,12 +438,23 @@ fn pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes() {
 
     open_cast(app);
     pick_generated_tv(app, true);
+    if mixed {
+        step(app.wait_for("id:tsx-cast-pairing-card"));
+    }
     step(app.wait_for(pin));
     step(app.type_text(pin, "012"));
-    step(app.submit(pin));
+    if mixed {
+        step(app.press("id:tsx-cast-pairing-submit"));
+    } else {
+        step(app.submit(pin));
+    }
     assert!(app.screen().matches(pin).unwrap());
     step(app.type_text(pin, "3"));
-    step(app.submit(pin));
+    if mixed {
+        step(app.press("id:tsx-cast-pairing-submit"));
+    } else {
+        step(app.submit(pin));
+    }
     step(
         app.wait_outside("paired handoff", Duration::from_secs(10), || {
             fake.events.lock().unwrap().contains(&"allow") && !iptv_app::player_has_source(0)

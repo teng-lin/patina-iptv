@@ -59,6 +59,20 @@ sed '/guide={<NativeGuideGrid/d; /channels={<NativeChannelList/d' mixed/Lab.tsx 
 "$cli" build "$dir/no-native-slots.tsx" -o "$dir/no-native-slots"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/no-native-slots/bundle.js" "$bin" --exact "$settings" desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows --test-threads=1
 
+# Replay a captured TSX menu press after its tile's player slot has been reused.
+# Use the native Sports hub to reach its context menu's Add to multiview.
+python3 mixed/multiview_probe.py "$dir/Multiview.tsx"
+sed '/sports={<View/d' mixed/Lab.tsx >"$dir/multiview-probe.tsx"
+"$cli" build "$dir/multiview-probe.tsx" -o "$dir/multiview-probe"
+multiview=(
+    multiview_heard::mixed_multiview_menu_routes_focus_sound_and_rejects_a_reused_tile_command
+    sports_watch::admission_pins::mixed_multiview_menu_hands_sound_to_a_sports_tile
+)
+check_workflows "$bin" "${multiview[@]}"
+PATINA_LAB_SLOTS=1 PATINA_MULTIVIEW_PROBE=1 PATINA_MIXED_BUNDLE="$dir/multiview-probe/bundle.js" \
+    "$bin" --exact "${multiview[@]}" --test-threads=1
+cp mixed/Multiview.tsx "$dir/"
+
 # A mounted choice outside the scroll viewport is unusable by keyboard.
 sed 's/node.reveal({ vertical, animated: false });/\/\/ Deliberately omit scrolling./' \
     mixed/SettingsPageView.tsx >"$dir/SettingsPageView.tsx"

@@ -29,6 +29,8 @@ use crate::theme::{FOCUS_ALPHA, RADIUS, RADIUS_LARGE, RESTING_ALPHA, TEXT_SECOND
 use crate::{ViewMode, tint};
 
 mod card;
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod pilot;
 mod status;
 mod words;
 
@@ -126,7 +128,12 @@ fn events(hidden: bool, open: PointerEvents) -> PointerEvents {
     if hidden { PointerEvents::None } else { open }
 }
 
-pub fn layer(store: PanelsStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
+pub fn layer(
+    store: PanelsStore,
+    kit: Kit,
+    touch: TouchHook,
+    actions: impl Fn() -> AnyElement + 'static,
+) -> impl IntoElement {
     let hooks = store.hooks();
     let shown = computed(move || shown(store));
     let panel = move || kit.with_theme(|t| tint(t.background.panel, PANEL_ALPHA));
@@ -199,7 +206,7 @@ pub fn layer(store: PanelsStore, kit: Kit, touch: TouchHook) -> impl IntoElement
                             .child(card::time_line(store, kit))
                     },
                 ))
-                .child(when(cards, move || quick_row(store, kit, touch, panel)))
+                .child(when(cards, actions))
                 .child(
                     // Mounted while hidden: the strip keeps its scroll.
                     view()
@@ -396,12 +403,17 @@ fn pill(
 
 /// The action cards under the info card (a pointer has the play bar,
 /// `play_bar.rs`): none focused until Left or Right.
-fn quick_row(
-    store: PanelsStore,
-    kit: Kit,
-    touch: TouchHook,
-    panel: impl Fn() -> Rgba + Copy + 'static,
-) -> impl IntoElement {
+pub(crate) fn quick_row(store: PanelsStore, kit: Kit, touch: TouchHook) -> AnyElement {
+    quick_row_frame(kit)
+        .children(QUICK_ACTIONS.iter().enumerate().map(move |(i, action)| {
+            let action = *action;
+            let offered = move || store.panels_snapshot().offers_quick(action);
+            when(offered, move || quick_card(store, kit, touch, i, action))
+        }))
+        .into_element()
+}
+
+fn quick_row_frame(kit: Kit) -> View {
     view()
         .test_id("player-actions")
         .flex_row()
@@ -411,14 +423,31 @@ fn quick_row(
         .px(px(8.0))
         .py(px(6.0))
         .rounded(px(RADIUS_LARGE))
-        .bg(panel)
-        .children(QUICK_ACTIONS.iter().enumerate().map(move |(i, action)| {
-            let action = *action;
-            // Multiview only where the strip offers it (`offered`).
-            let offered = move || store.panels_snapshot().offers_quick(action);
-            when(offered, move || quick_card(store, kit, touch, i, action))
-        }))
+        .bg(move || kit.with_theme(|t| tint(t.background.panel, PANEL_ALPHA)))
         .self_start()
+}
+
+fn quick_label(store: PanelsStore, action: QuickAction) -> &'static str {
+    let hooks = store.hooks();
+    words::quick_label(action, (hooks.is_favorite)(), (hooks.multiview_detour)())
+}
+
+fn quick_reason(store: PanelsStore, action: QuickAction) -> Option<&'static str> {
+    if action == QuickAction::Multiview
+        && let MultiviewOffer::Disabled(reason) = (store.hooks().multiview_offer)()
+    {
+        return Some(playback_words::reason(reason));
+    }
+    None
+}
+
+fn quick_disabled(store: PanelsStore, action: QuickAction) -> bool {
+    action == QuickAction::Multiview && !(store.hooks().multiview_available)()
+}
+
+fn press_card(store: PanelsStore, index: usize, action: QuickAction) {
+    store.command(PanelCommand::FocusQuick(index));
+    (store.hooks().press_quick)(action);
 }
 
 /// Action card `i` of [`QUICK_ACTIONS`].
@@ -429,35 +458,18 @@ fn quick_card(
     i: usize,
     action: QuickAction,
 ) -> impl IntoElement {
-    let hooks = store.hooks();
-    let keys_shown = hooks.keys_shown.clone();
+    let keys_shown = store.hooks().keys_shown;
     let focused = move || keys_shown() && store.is_quick_focused(i);
-    let multiview_detour = hooks.multiview_detour.clone();
-    let is_favorite = hooks.is_favorite.clone();
-    let multiview_available = hooks.multiview_available.clone();
-    let press_quick = hooks.press_quick.clone();
-    let multiview_offer = hooks.multiview_offer.clone();
     pill(
         kit,
         touch,
-        move || words::quick_label(action, is_favorite(), multiview_detour()).to_owned(),
+        move || quick_label(store, action).to_owned(),
         focused,
-        move || action == QuickAction::Multiview && !multiview_available(),
-        move || {
-            store.command(PanelCommand::FocusQuick(i));
-            press_quick(action);
-        },
+        move || quick_disabled(store, action),
+        move || press_card(store, i, action),
     )
     // Why a dimmed Multiview cannot open, said on focus (#279).
-    .optional_accessibility_description(move || {
-        (action == QuickAction::Multiview)
-            .then(|| match multiview_offer() {
-                MultiviewOffer::Disabled(why) => Some(playback_words::reason(why)),
-                _ => None,
-            })
-            .flatten()
-            .map(SharedString::from)
-    })
+    .optional_accessibility_description(move || quick_reason(store, action).map(SharedString::from))
 }
 
 /// What the keys do now, under the panels (keys only).
