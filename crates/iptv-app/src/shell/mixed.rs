@@ -144,6 +144,10 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub multiview_menu: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
+    pub render_multiview_controls: Prop<
+        Option<Renderer<crate::playback::multiview_view::mixed_controls::MultiviewControlsFrame>>,
+    >,
+    #[cfg(feature = "mixed-screens")]
     pub render_recordings: Prop<Option<Renderer<recordings::Frame>>>,
     #[cfg(feature = "mixed-screens")]
     pub render_guide_assign_title:
@@ -744,6 +748,19 @@ pub(crate) fn rail_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
 use crate::screens::settings_view::SettingsSurface;
 #[cfg(feature = "mixed-screens")]
 pub(crate) use multiview::rows as multiview_rows;
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn multiview_controls(primary: bool) -> crate::playback::multiview_view::Controls {
+    use crate::playback::multiview_view::Controls;
+    if !primary {
+        return Controls::default();
+    }
+    global::<Option<MixedRootProps>>().with_untracked(|props| {
+        props.as_ref().map_or_else(Controls::default, |props| {
+            Controls::mixed(props.render_multiview_controls, multiview::bind_controls)
+        })
+    })
+}
 #[cfg(feature = "mixed-screens")]
 pub(crate) use play_bar::bind as bind_play_bar;
 

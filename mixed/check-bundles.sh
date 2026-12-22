@@ -108,6 +108,19 @@ PATINA_LAB_SLOTS=1 PATINA_MULTIVIEW_PROBE=1 PATINA_MIXED_BUNDLE="$dir/multiview-
     "$bin" --exact "${multiview[@]}" --test-threads=1
 cp mixed/Multiview.tsx "$dir/"
 
+# The toolbar's rapid presses and captured tile commands use the real TSX transport.
+mkdir -p "$dir/test-fixtures"
+cp mixed/test-fixtures/MultiviewControlsProbe.tsx "$dir/test-fixtures/"
+sed -e '1i\
+import { multiviewControlsProbe } from "./test-fixtures/MultiviewControlsProbe";
+' -e 's/renderMultiviewControls={MultiviewControls}/renderMultiviewControls={multiviewControlsProbe}/' \
+    mixed/Lab.tsx >"$dir/multiview-controls-probe.tsx"
+"$cli" build "$dir/multiview-controls-probe.tsx" -o "$dir/multiview-controls-probe"
+controls_workflow=multiview_heard::mixed_multiview_controls_reject_rapid_and_retired_actions
+check_workflows "$bin" "$controls_workflow"
+PATINA_LAB_SLOTS=1 PATINA_MULTIVIEW_CONTROLS_PROBE=1 PATINA_SCREENS_GATE_TEST=present \
+    PATINA_MIXED_BUNDLE="$dir/multiview-controls-probe/bundle.js" "$bin" --exact "$controls_workflow"
+
 # A mounted choice outside the scroll viewport is unusable by keyboard.
 sed 's/node.reveal({ vertical, animated: false });/\/\/ Deliberately omit scrolling./' \
     mixed/SettingsPageView.tsx >"$dir/SettingsPageView.tsx"

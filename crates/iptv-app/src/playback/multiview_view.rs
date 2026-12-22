@@ -14,6 +14,9 @@
 use crate::kit::i18n::{tr, trf};
 
 mod chrome;
+pub(crate) use chrome::Controls;
+#[cfg(feature = "mixed-screens")]
+pub(crate) use chrome::mixed as mixed_controls;
 mod menu;
 #[cfg(feature = "mixed-screens")]
 pub(crate) use menu::mixed as mixed_menu;
@@ -106,6 +109,7 @@ pub fn layer(
     store: MultiviewStore,
     kit: Kit,
     touch: TouchHook,
+    controls: Controls,
     menu_rows: impl Fn(Scale) -> Vec<AnyElement> + Clone + 'static,
 ) -> impl IntoElement {
     let open = move || store.is_open();
@@ -134,6 +138,7 @@ pub fn layer(
             }
         })
         .child(when(open, move || {
+            let controls = controls.bind(store);
             view()
                 .absolute()
                 .inset_0()
@@ -141,10 +146,10 @@ pub fn layer(
                 .child(each(
                     tiles,
                     |key| *key,
-                    move |key, _| tile(store, kit, touch, key.get().0),
+                    move |key, _| tile(store, kit, touch, key.get().0, controls),
                 ))
-                .child(chrome::toolbar(store, kit))
-                .child(chrome::hint(store, kit))
+                .child(chrome::toolbar(store, kit, controls))
+                .child(chrome::hint(store, kit, controls))
                 .child(when(
                     move || dialog_is(store, |d| matches!(d, Dialog::Options { .. })),
                     {
@@ -161,7 +166,13 @@ pub fn layer(
 
 /// Tile `index`: its frame, status, channel and pause mark, and its
 /// pointer buttons.
-fn tile(store: MultiviewStore, kit: Kit, touch: TouchHook, index: usize) -> impl IntoElement {
+fn tile(
+    store: MultiviewStore,
+    kit: Kit,
+    touch: TouchHook,
+    index: usize,
+    controls: chrome::Mounted,
+) -> impl IntoElement {
     let rect = move || (store.hooks().tile_rect)(index).unwrap_or((0.0, 0.0, 0.0, 0.0));
     let surface = move || with_state(store, |m| m.tiles().get(index).map(|t| t.surface)).flatten();
     let channel = move || with_state(store, |m| m.tiles().get(index).map(|t| t.channel)).flatten();
@@ -355,7 +366,7 @@ fn tile(store: MultiviewStore, kit: Kit, touch: TouchHook, index: usize) -> impl
                     },
                 )),
         )
-        .child(chrome::tile_buttons(store, kit, index))
+        .child(chrome::tile_buttons(store, kit, index, controls))
 }
 
 /// The warning's title, message, choices and which is focused.

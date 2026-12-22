@@ -363,6 +363,139 @@ fn mixed_multiview_menu_routes_focus_sound_and_rejects_a_reused_tile_command() {
     step(app.wait_for(&tile(7)));
 }
 
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_multiview_controls_reject_rapid_and_retired_actions() {
+    if std::env::var_os("PATINA_MULTIVIEW_CONTROLS_PROBE").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start(home, |_| {});
+    let app = &mut fixture.app;
+    let seen = fixture.seen.clone();
+    const TOOLBAR: &str = "id:tsx-multiview-toolbar";
+    const EXIT: &str = "id:tsx-multiview-toolbar >> role:button[Exit multiview]";
+    const HINT: &str = "id:tsx-multiview-hint";
+    const WAIT: Duration = Duration::from_secs(5);
+    let show_toolbar = |app: &mut Headless| {
+        if !app.screen().matches(EXIT).unwrap() {
+            // The video center can be a tile. Use the gap outside all tiles.
+            step(app.press_at(
+                "label:Video",
+                nsh_core::geometry::Point::new(px(1.0), px(1.0)),
+            ));
+        }
+        step(app.wait_for(EXIT));
+    };
+
+    crate::desktop_workflows::play_then_guide(app, &seen, 3);
+    step(app.press("id:guide-ui >> text:Desk 03"));
+    show_controls(app, "id:app-ui >> label:Multiview");
+    step(app.press("id:app-ui >> label:Multiview"));
+    step(app.wait_for(&format!("{PICKER} >> text:/Desk 05/")));
+    step(app.press_key("down"));
+    step(app.back());
+    step(app.wait_for_gone(PICKER, WAIT));
+    step(app.wait_for(HINT));
+    assert!(!app.screen().matches(TOOLBAR).unwrap());
+    step(app.fast_forward(Duration::from_millis(5_001)));
+    step(app.wait_for_gone(HINT, WAIT));
+
+    show_toolbar(app);
+    assert_eq!(app.screen().count(TOOLBAR).unwrap(), 1);
+    step(app.press_now("id:multiview-add-then-exit"));
+    step(app.wait_for(&format!("{PICKER} >> text:/Desk 05/")));
+    step(app.wait_for_gone(TOOLBAR, WAIT));
+    pick(app, 5);
+    show_toolbar(app);
+    step(app.wait_for("id:add-exit-true-false"));
+    assert_eq!(app.screen().count(TOOLBAR).unwrap(), 1);
+    step(app.press("id:tsx-multiview-toolbar >> role:button[Add screen]"));
+    pick(app, 7);
+    step(app.wait_outside("three tile sources published", WAIT, || {
+        (0..3).all(iptv_app::player_has_source)
+    }));
+    let baseline = opens(3);
+
+    step(app.press(&tile(3)));
+    step(app.wait_until("Desk 03 is selected", WAIT, |screen| {
+        screen
+            .accessibility_state(&tile(3))
+            .is_ok_and(|state| state.selected)
+    }));
+    step(app.press_key("right"));
+    let selected = tile(5);
+    step(
+        app.wait_until("Desk 05 is selected by keys", WAIT, |screen| {
+            screen
+                .accessibility_state(&selected)
+                .is_ok_and(|state| state.selected)
+        }),
+    );
+    step(app.wait_for_gone(TOOLBAR, WAIT));
+    only_heard(
+        app,
+        &seen,
+        3,
+        0,
+        "keyboard tile selection keeps the current audio",
+    );
+    show_toolbar(app);
+    step(app.press_now(&format!("{} >> id:double-multiview-size", tile(5))));
+    step(app.wait_for("id:size-true-false"));
+    step(app.wait_for("id:tsx-multiview-tile-actions >> role:button[Reduce screen: Desk 05]"));
+    assert_eq!(opens(3), baseline);
+    step(app.press("id:tsx-multiview-tile-actions >> role:button[Reduce screen: Desk 05]"));
+    step(app.wait_for("id:tsx-multiview-tile-actions >> role:button[Enlarge screen: Desk 05]"));
+
+    step(app.press("id:tsx-multiview-tile-actions >> role:button[Listen to this: Desk 05]"));
+    only_heard(app, &seen, 3, 1, "typed Listen changes only audio");
+    assert_eq!(opens(3), baseline);
+    step(app.press(&format!("{} >> id:capture-multiview-remove", tile(5))));
+    step(app.wait_for("id:captured-remove"));
+    step(app.press("id:tsx-multiview-tile-actions >> role:button[Remove screen: Desk 05]"));
+    step(app.wait_for_gone(&tile(5), WAIT));
+    show_toolbar(app);
+    step(app.press("id:tsx-multiview-toolbar >> role:button[Add screen]"));
+    pick(app, 9);
+    step(
+        app.wait_outside("Desk 09 opened on reused surface 1", WAIT, || {
+            iptv_app::player_has_source(1) && iptv_app::player_opens(1) == baseline[1] + 1
+        }),
+    );
+    show_toolbar(app);
+    let after_reuse = opens(3);
+    step(app.press("id:replay-multiview-remove"));
+    step(app.wait_for("id:remove-replay-false"));
+    step(app.wait_for(&tile(9)));
+    assert_eq!(opens(3), after_reuse);
+    only_heard(
+        app,
+        &seen,
+        3,
+        0,
+        "a retired Remove leaves audio with Desk 03",
+    );
+    step(app.press(&format!("{} >> id:capture-multiview-remove", tile(9))));
+    step(app.wait_for("id:captured-remove"));
+    menu(app, 9, "Change channel");
+    pick(app, 11);
+    step(
+        app.wait_outside("Desk 11 replaces Desk 09 on surface 1", WAIT, || {
+            iptv_app::player_has_source(1) && iptv_app::player_opens(1) == after_reuse[1] + 1
+        }),
+    );
+    show_toolbar(app);
+    let after_replace = opens(3);
+    step(app.press("id:replay-multiview-remove"));
+    step(app.wait_for("id:remove-replay-false"));
+    step(app.wait_for(&tile(11)));
+    assert_eq!(opens(3), after_replace);
+    step(app.press("id:tsx-multiview-tile-actions >> role:button[Remove screen: Desk 11]"));
+    step(app.wait_for_gone(&tile(11), WAIT));
+    step(app.wait_for(&tile(7)));
+}
+
 #[test]
 fn returning_to_multiview_cancels_the_digit_from_the_full_screen_tile() {
     let Some(home) = isolated!() else { return };

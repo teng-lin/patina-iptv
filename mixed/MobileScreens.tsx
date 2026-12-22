@@ -14,7 +14,7 @@ import { GameCheck, gameCheckFrame } from "./GameCheck";
 import { guideHeaderRenderers } from "./GuideHeader";
 import { menuChromeRenderers } from "./Menu";
 import { missingFavoritesChrome } from "./MissingFavorites";
-import { MultiviewMenu } from "./Multiview";
+import { MultiviewControls, MultiviewMenu } from "./Multiview";
 import { Toast, pictureMode } from "./Notifications";
 import { ParentalChrome } from "./Parental";
 import { PlayBar, playBarHeader } from "./PlayBar";
@@ -147,6 +147,7 @@ export async function mountMobileScreens({
         renderPlayerStatus={playerStatusChrome}
         renderChannelPreview={channelPreviewChrome}
         renderPlayerInfo={playerInfoChrome}
+        renderMultiviewControls={MultiviewControls}
         multiviewMenu={<View testID="tsx-multiview-menu">{() => MultiviewMenu(multiview())}</View>}
         gameCheck={<View testID="tsx-game-check" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, pointerEvents: "box-none" }}>{() => GameCheck(gameCheck())}</View>}
         toast={<View testID="tsx-toast-host" style={{ maxWidth: "100%", pointerEvents: "box-none" }}>{() => Toast(toast(), activateToast)}</View>}

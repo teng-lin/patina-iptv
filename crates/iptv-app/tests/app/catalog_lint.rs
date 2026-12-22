@@ -123,7 +123,7 @@ const MESSAGE_TYPES: &[&str] = &["Notify"];
 /// (`wizard_view::button(…)`, `super::button(…)`).
 const TRANSLATING_HELPERS: &[(&str, &str, usize)] = &[
     ("iptv-app/src/screens/parental_view.rs", "notify_message", 0),
-    // `.label(move || tr(name))`, and the tile buttons' `tr(what)`.
+    // The native toolbar translates the pill label.
     ("iptv-app/src/playback/multiview_view/chrome.rs", "pill", 0),
     ("iptv-app/src/playback/multiview_view/chrome.rs", "label", 0),
     ("iptv-app/src/screens/search_view.rs", "button", 2),
@@ -211,7 +211,6 @@ const CARRIED_MESSAGES: &[(&str, &str)] = &[
     ("iptv-app/src/wiring/runtime_events.rs", "message"),
     // The labels of TRANSLATING_HELPERS.
     ("iptv-app/src/playback/multiview_view/chrome.rs", "name"),
-    ("iptv-app/src/playback/multiview_view/chrome.rs", "what"),
     // Each typed control label arm is a checked key(…) message.
     ("iptv-app/src/playback/play_bar.rs", "control_label"),
     ("iptv-app/src/screens/settings_view/editors.rs", "label"),

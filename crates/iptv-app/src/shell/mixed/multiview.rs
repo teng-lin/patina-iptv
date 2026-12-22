@@ -3,6 +3,7 @@
 use nsh_core::prelude::*;
 
 use super::session::{Panel, Sessions, Stamp};
+use crate::playback::multiview_view::mixed_controls::{self, Snapshot};
 use crate::playback::multiview_view::mixed_menu::{Model, MultiviewMenuFrame, Projection};
 
 #[derive(JsObject)]
@@ -54,6 +55,35 @@ pub(crate) fn rows(
     ]
 }
 
+impl Panel for mixed_controls::Model {
+    type Projection = mixed_controls::Projection;
+    type Frame = Snapshot;
+
+    fn visible(self) -> bool {
+        mixed_controls::Model::visible(self)
+    }
+
+    fn project(self) -> Self::Projection {
+        mixed_controls::Model::project(self)
+    }
+
+    fn frame(projection: &Self::Projection, stamp: Stamp) -> Snapshot {
+        Snapshot {
+            mount: stamp.mount,
+            version: stamp.version,
+            projection: projection.clone(),
+        }
+    }
+}
+
+pub(crate) fn bind_controls(model: mixed_controls::Model) -> Memo<Snapshot> {
+    Sessions::bind(0, model, None);
+    let frame = Sessions::<mixed_controls::Model>::frame(0);
+    // Observe a cover even after it removes all of the projected controls.
+    effect(move || frame.with(|_| ()));
+    frame
+}
+
 #[module]
 pub struct MultiviewPilot;
 
@@ -76,6 +106,17 @@ impl MultiviewPilot {
                 version,
             },
             |p| p.resolve(action as usize),
+        )
+    }
+
+    pub fn send_control(command: MultiviewCommand, _cx: &mut ModuleCx) -> bool {
+        Sessions::<mixed_controls::Model>::send(
+            Stamp {
+                surface: 0,
+                mount: command.mount,
+                version: command.version,
+            },
+            |projection| projection.resolve(command.action as usize),
         )
     }
 }

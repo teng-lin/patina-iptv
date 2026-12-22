@@ -22,6 +22,71 @@ use crate::stores::multiview::MultiviewStore;
 use crate::theme::{RADIUS_LARGE, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
 use crate::tint;
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod mixed;
+
+#[cfg(feature = "mixed-screens")]
+type BindControls = fn(mixed::Model) -> Memo<mixed::Snapshot>;
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Controls {
+    #[cfg(feature = "mixed-screens")]
+    renderer: Option<(mixed::ControlRenderer, BindControls)>,
+}
+
+impl Controls {
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn mixed(renderer: mixed::ControlRenderer, bind: BindControls) -> Self {
+        Self {
+            renderer: Some((renderer, bind)),
+        }
+    }
+
+    pub(super) fn bind(self, _store: MultiviewStore) -> Mounted {
+        Mounted {
+            #[cfg(feature = "mixed-screens")]
+            parts: self.renderer.map(|(renderer, bind)| {
+                let frame = bind(mixed::Model {
+                    store: _store,
+                    renderer,
+                });
+                mixed::Mounted { renderer, frame }
+            }),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Mounted {
+    #[cfg(feature = "mixed-screens")]
+    parts: Option<mixed::Mounted>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Part {
+    Toolbar,
+    Hint,
+    Tile(#[cfg_attr(not(feature = "mixed-screens"), allow(dead_code))] usize),
+}
+
+impl Mounted {
+    fn exposed(self, _store: MultiviewStore) -> bool {
+        #[cfg(feature = "mixed-screens")]
+        if let Some(parts) = self.parts {
+            return parts.renderer.get().is_none() || !(_store.hooks().any_overlay_open)();
+        }
+        true
+    }
+
+    fn body(self, _part: Part, _kit: Kit, native: impl Fn() -> AnyElement + 'static) -> AnyElement {
+        #[cfg(feature = "mixed-screens")]
+        if let Some(parts) = self.parts {
+            return parts.body(_part, _kit, native);
+        }
+        native()
+    }
+}
+
 /// The toolbar's band at the top center (px): a tile's buttons keep out
 /// of it.
 const TOOLBAR_HALF_W: f32 = 200.0;
@@ -45,15 +110,14 @@ fn panel(kit: Kit) -> Rgba {
 
 /// Add screen (or the device's limit) and Exit multiview, at the top
 /// center.
-pub fn toolbar(store: MultiviewStore, kit: Kit) -> impl IntoElement {
+pub fn toolbar(store: MultiviewStore, kit: Kit, mixed: Mounted) -> impl IntoElement {
     let hooks = store.hooks();
     let chrome_shows = hooks.chrome_shows.clone();
-    let shown = computed(move || chrome_shows());
+    let shown = computed(move || chrome_shows() && mixed.exposed(store));
     let limit = move || with_state(store, device_limit).flatten();
     let add_hook = hooks.add.clone();
     let exit_hook = hooks.exit.clone();
-    let hover_enter = hooks.play_bar_hover.clone();
-    let hover_leave = hooks.play_bar_hover.clone();
+    let hover = hooks.play_bar_hover.clone();
     let pill = move |name: &'static str, act: std::rc::Rc<dyn Fn()>, add: bool| {
         view()
             .role(AccessibilityRole::Button)
@@ -85,8 +149,17 @@ pub fn toolbar(store: MultiviewStore, kit: Kit) -> impl IntoElement {
         move || {
             let add_hook = add_hook.clone();
             let exit_hook = exit_hook.clone();
-            let hover_enter = hover_enter.clone();
-            let hover_leave = hover_leave.clone();
+            let hover_enter = hover.clone();
+            let hover_leave = hover.clone();
+            let hover_cleanup = hover.clone();
+            let hovered = std::rc::Rc::new(std::cell::Cell::new(false));
+            let hovered_enter = hovered.clone();
+            let hovered_leave = hovered.clone();
+            cleanup(move || {
+                if hovered.get() {
+                    hover_cleanup(false);
+                }
+            });
             view()
                 .accessibility_elements_hidden(move || {
                     with_state(store, |state| state.dialog().is_some()).unwrap_or(false)
@@ -107,22 +180,37 @@ pub fn toolbar(store: MultiviewStore, kit: Kit) -> impl IntoElement {
                         .py(px(6.0))
                         .rounded(px(RADIUS_LARGE))
                         .bg(move || panel(kit))
-                        .on_mouse_enter(move |_: &MouseEvent| hover_enter(true))
-                        .on_mouse_leave(move |_: &MouseEvent| hover_leave(false))
-                        .child(when(
-                            move || limit().is_none(),
-                            move || pill("Add screen", add_hook.clone(), true),
-                        ))
-                        .child(when(
-                            move || limit().is_some(),
-                            move || {
-                                text(move || limit().unwrap_or_default())
-                                    .px(px(10.0))
-                                    .text_size(px(OSD_DETAIL))
-                                    .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA))
-                            },
-                        ))
-                        .child(pill("Exit multiview", exit_hook.clone(), false)),
+                        .on_mouse_enter(move |_: &MouseEvent| {
+                            hovered_enter.set(true);
+                            hover_enter(true);
+                        })
+                        .on_mouse_leave(move |_: &MouseEvent| {
+                            hovered_leave.set(false);
+                            hover_leave(false);
+                        })
+                        .child(mixed.body(Part::Toolbar, kit, move || {
+                            let add_hook = add_hook.clone();
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.0))
+                                .pointer_events(PointerEvents::BoxNone)
+                                .child(when(
+                                    move || limit().is_none(),
+                                    move || pill("Add screen", add_hook.clone(), true),
+                                ))
+                                .child(when(
+                                    move || limit().is_some(),
+                                    move || {
+                                        text(move || limit().unwrap_or_default())
+                                            .px(px(10.0))
+                                            .text_size(px(OSD_DETAIL))
+                                            .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA))
+                                    },
+                                ))
+                                .child(pill("Exit multiview", exit_hook.clone(), false))
+                                .into_element()
+                        })),
                 )
         },
     )
@@ -137,23 +225,44 @@ fn under_toolbar(tile: (f32, f32, f32, f32), buttons_w: f32, width: f32) -> bool
     tile.1 + INSET < TOOLBAR_H && left < center + TOOLBAR_HALF_W && right > center - TOOLBAR_HALF_W
 }
 
+fn tile_name(store: MultiviewStore, channel: usize) -> String {
+    let hooks = store.hooks();
+    (hooks.data_version)();
+    crate::kit::listing_labels::channel_label(
+        &(hooks.channel_name)(channel),
+        None,
+        (hooks.score_privacy)(),
+    )
+}
+
+fn heard_alone(store: MultiviewStore, id: u32) -> bool {
+    (store.hooks().heard_alone)(Player::Tile(id))
+}
+
+fn size_action(enlarged: bool) -> (&'static str, Icon) {
+    if enlarged {
+        (tr("Reduce screen"), Icon::ExitFullScreen)
+    } else {
+        (tr("Enlarge screen"), Icon::FullScreen)
+    }
+}
+
 /// Tile `index`'s Listen to this (when it is not the only player heard), enlarge
 /// (or reduce) and remove buttons, with two or more tiles while the
 /// pointer chrome shows.
-pub fn tile_buttons(store: MultiviewStore, kit: Kit, index: usize) -> impl IntoElement {
+pub fn tile_buttons(
+    store: MultiviewStore,
+    kit: Kit,
+    index: usize,
+    mixed: Mounted,
+) -> impl IntoElement {
     let hooks = store.hooks();
     let chrome_shows = hooks.chrome_shows.clone();
     let several = move || with_state(store, |m| m.tiles().len() > 1).unwrap_or(false);
-    let shown = computed(move || chrome_shows() && several());
-    let data_version = hooks.data_version.clone();
-    let channel_name = hooks.channel_name.clone();
+    let shown = computed(move || chrome_shows() && several() && mixed.exposed(store));
     let name = move || {
-        data_version();
         with_state(store, |m| {
-            m.tiles().get(index).map(|t| {
-                let privacy = (store.hooks().score_privacy)();
-                crate::kit::listing_labels::channel_label(&channel_name(t.channel), None, privacy)
-            })
+            m.tiles().get(index).map(|t| tile_name(store, t.channel))
         })
         .flatten()
         .unwrap_or_default()
@@ -162,11 +271,10 @@ pub fn tile_buttons(store: MultiviewStore, kit: Kit, index: usize) -> impl IntoE
     // Heard alone: the only player with its sound on, as the one owner of
     // the sound says (a player window beside multiview with the sound on
     // too, #459, makes every tile offer Listen to this).
-    let sound_alone = hooks.heard_alone.clone();
     let heard = move || {
         with_state(store, |m| m.tiles().get(index).map(|t| t.id()))
             .flatten()
-            .is_none_or(|id| sound_alone(Player::Tile(id)))
+            .is_none_or(|id| heard_alone(store, id))
     };
     let size = target();
     let buttons_w = {
@@ -221,73 +329,81 @@ pub fn tile_buttons(store: MultiviewStore, kit: Kit, index: usize) -> impl IntoE
                 .absolute()
                 .top(px(INSET))
                 .left(move || px(left()))
-                .flex_row()
-                .gap(px(6.0))
-                .child(when(
-                    move || !heard(),
-                    move || {
-                        let name_listen = name_listen.clone();
-                        button(Box::new(|| Icon::Volume), listen_hook.clone())
-                            .label(move || format!("{}: {}", tr("Listen to this"), name_listen()))
-                    },
-                ))
-                .child(
-                    button(
-                        Box::new(move || {
-                            if enlarged() {
-                                Icon::ExitFullScreen
-                            } else {
-                                Icon::FullScreen
-                            }
-                        }),
-                        toggle_enlarge_hook.clone(),
-                    )
-                    .label(move || {
-                        let what = if enlarged() {
-                            "Reduce screen"
-                        } else {
-                            "Enlarge screen"
-                        };
-                        format!("{}: {}", tr(what), name_enlarge())
-                    }),
-                )
-                .child(
-                    button(Box::new(|| Icon::Close), remove_hook.clone())
-                        .label(move || format!("{}: {}", tr("Remove screen"), name_remove())),
-                )
+                .pointer_events(PointerEvents::BoxNone)
+                .child(mixed.body(Part::Tile(index), kit, move || {
+                    let name_listen = name_listen.clone();
+                    let name_enlarge = name_enlarge.clone();
+                    let name_remove = name_remove.clone();
+                    let listen_hook = listen_hook.clone();
+                    view()
+                        .flex_row()
+                        .gap(px(6.0))
+                        .pointer_events(PointerEvents::BoxNone)
+                        .child(when(
+                            move || !heard(),
+                            move || {
+                                let name_listen = name_listen.clone();
+                                button(Box::new(|| Icon::Volume), listen_hook.clone()).label(
+                                    move || format!("{}: {}", tr("Listen to this"), name_listen()),
+                                )
+                            },
+                        ))
+                        .child(
+                            button(
+                                Box::new(move || size_action(enlarged()).1),
+                                toggle_enlarge_hook.clone(),
+                            )
+                            .label(move || {
+                                format!("{}: {}", size_action(enlarged()).0, name_enlarge())
+                            }),
+                        )
+                        .child(
+                            button(Box::new(|| Icon::Close), remove_hook.clone()).label(
+                                move || format!("{}: {}", tr("Remove screen"), name_remove()),
+                            ),
+                        )
+                        .into_element()
+                }))
         },
     )
 }
 
-/// The keys' hint at the top center: OK opens the tile's menu, Back
-/// watches it full screen. It goes with the first key or after a while.
-pub fn hint(store: MultiviewStore, kit: Kit) -> impl IntoElement {
-    let keys_shown = store.hooks().keys_shown.clone();
-    let shown = move || {
-        keys_shown()
-            && with_state(store, |m| {
-                m.hint() && m.dialog().is_none() && m.pick().is_none()
-            })
-            .unwrap_or(false)
-    };
-    when(shown, move || {
-        view()
-            .absolute()
-            .top(px(12.0))
-            .left(px(0.0))
-            .right(px(0.0))
-            .items_center()
-            .pointer_events(PointerEvents::None)
-            .child(
-                text(move || tr("OK: menu · Back: full screen"))
-                    .px(px(14.0))
-                    .py(px(5.0))
-                    .rounded(px(RADIUS_LARGE))
-                    .bg(move || panel(kit))
-                    .text_size(px(OSD_BADGE))
-                    .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA)),
-            )
-    })
+fn hint_label() -> &'static str {
+    tr("OK: menu · Back: full screen")
+}
+
+fn hint_shown(store: MultiviewStore) -> bool {
+    (store.hooks().keys_shown)()
+        && with_state(store, |m| {
+            m.hint() && m.dialog().is_none() && m.pick().is_none()
+        })
+        .unwrap_or(false)
+}
+
+/// The keys' hint at the top center, until the first key or the deadline.
+pub fn hint(store: MultiviewStore, kit: Kit, mixed: Mounted) -> impl IntoElement {
+    when(
+        move || hint_shown(store) && mixed.exposed(store),
+        move || {
+            view()
+                .absolute()
+                .top(px(12.0))
+                .left(px(0.0))
+                .right(px(0.0))
+                .items_center()
+                .pointer_events(PointerEvents::None)
+                .child(mixed.body(Part::Hint, kit, move || {
+                    text(hint_label)
+                        .px(px(14.0))
+                        .py(px(5.0))
+                        .rounded(px(RADIUS_LARGE))
+                        .bg(move || panel(kit))
+                        .text_size(px(OSD_BADGE))
+                        .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA))
+                        .into_element()
+                }))
+        },
+    )
 }
 
 #[cfg(test)]
