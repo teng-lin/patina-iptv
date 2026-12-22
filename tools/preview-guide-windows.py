@@ -14,6 +14,25 @@ import tempfile
 import threading
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from tools import preview_bundle  # noqa: E402
+
+UI_BUNDLE_ENV = preview_bundle.UI_BUNDLE_ENV
+RENDERERS = preview_bundle.RENDERERS
+RENDERER_CONFIG = preview_bundle.RENDERER_CONFIG
+
+
+def prepare_ui_bundle(renderer, ui_bundle, no_build, platform_name, temporary):
+    return preview_bundle.prepare_ui_bundle(
+        renderer,
+        ui_bundle,
+        no_build,
+        target=Path(temporary) / "ui-bundles" / renderer / "bundle.js",
+        tool_name="preview-guide-windows",
+        platform_name=platform_name,
+        root=ROOT,
+    )
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
@@ -32,9 +51,13 @@ def main():
     parser.add_argument('--no-build', action='store_true')
     parser.add_argument('--walkthrough', action='store_true')
     parser.add_argument('--pip', action='store_true', help='Use compact PiP for each walkthrough player')
+    parser.add_argument('--renderer', choices=RENDERERS, default='tsx', help='UI renderer for the preview (default: tsx)')
+    parser.add_argument('--ui-bundle', default=None, help='Pre-built .js UI bundle for --renderer tsx or mixed-screens')
     args = parser.parse_args()
     if args.pip and not args.walkthrough:
         parser.error('--pip requires --walkthrough')
+    if args.renderer == 'rust' and args.ui_bundle is not None:
+        parser.error('--ui-bundle cannot be combined with --renderer rust')
     platforms = {'linux': 'linux', 'darwin': 'macos', 'win32': 'windows'}
     if sys.platform not in platforms:
         raise SystemExit('This prototype runs on Linux, macOS and Windows.')
@@ -62,8 +85,14 @@ def main():
     else:
         env['IPTV_RS_AUDIO'] = 'null'
         env['DYLD_LIBRARY_PATH' if platform == 'macos' else 'LD_LIBRARY_PATH'] = str(runtime)
+    ui_bundle = prepare_ui_bundle(args.renderer, args.ui_bundle, args.no_build, platform, temporary)
+    if ui_bundle is not None:
+        env[UI_BUNDLE_ENV] = str(ui_bundle)
+    else:
+        env.pop(UI_BUNDLE_ENV, None)
     if not args.no_build:
-        subprocess.run(['cargo','build','-p','iptv-app','--features','test-support','--example','guide_window_preview'], cwd=ROOT,env=env,check=True)
+        features = RENDERER_CONFIG[args.renderer]['features']
+        subprocess.run(['cargo', 'build', '--locked', '-p', 'iptv-app', '--features', features, '--example', 'guide_window_preview'], cwd=ROOT, env=env, check=True)
     target = cargo_target_directory(env)
     executable = 'guide_window_preview.exe' if platform == 'windows' else 'guide_window_preview'
     binary = (target / 'debug/examples' / executable).resolve()
