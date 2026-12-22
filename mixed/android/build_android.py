@@ -131,6 +131,12 @@ def check_app_entry(
             "frame(3)",
             "searchStatus=",
             "SearchStatus",
+            "SearchPilot.frame(",
+            "searchTitle=",
+            "searchControls=",
+            "searchHint=",
+            "searchHistory=",
+            "searchResults=",
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
         )
         required_tokens = (
@@ -142,18 +148,17 @@ def check_app_entry(
             "SettingsBridge.frame(0)",
             "RecordingsPilot.frame(0)",
             "sportsFrame(0)",
-            "SearchPilot.frame(0)",
             "SearchPilot.send",
-            "searchChrome",
+            "searchChromeRenderers",
             "MixedRoot",
             "tsx-settings",
             "tsx-sports",
             "tsx-recordings",
-            "searchTitle=",
-            "searchControls=",
-            "searchHint=",
-            "searchHistory=",
-            "searchResults=",
+            "renderSearchTitle=",
+            "renderSearchControls=",
+            "renderSearchHint=",
+            "renderSearchHistory=",
+            "renderSearchResults=",
             *LIBRARY_MARKERS,
             *(f"{pilot}.frame(0)" for pilot in LIBRARY_PILOTS),
             *EDITOR_FRAME_CALLS,
@@ -177,6 +182,12 @@ def check_app_entry(
             "searchHint=",
             "searchHistory=",
             "searchResults=",
+            "renderSearchTitle=",
+            "renderSearchControls=",
+            "renderSearchHint=",
+            "renderSearchHistory=",
+            "renderSearchResults=",
+            "searchChromeRenderers",
             "searchStatus=",
             "searchClear=",
             *MOBILE_MARKERS,
@@ -229,8 +240,14 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "tsx-settings",
             "tsx-sports",
             "tsx-recordings",
+            "tsx-search-title",
             "tsx-search-results",
             "tsx-search-status",
+            "renderSearchTitle",
+            "renderSearchControls",
+            "renderSearchHint",
+            "renderSearchHistory",
+            "renderSearchResults",
         )
         forbidden_tokens = (
             "nsh/desktop",
@@ -243,7 +260,14 @@ def check_bundle_stage(stage: Path, screens: bool = False):
         )
     else:
         required_tokens = ("patina/desktop", "SettingsBridge", "MixedRoot", "tsx-settings")
-        forbidden_tokens = ("nsh/desktop", "peerSettings", *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS)
+        forbidden_tokens = (
+            "nsh/desktop",
+            "peerSettings",
+            "peerSearch",
+            "SearchPilot",
+            "renderSearchTitle",
+            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
+        )
     for required in required_tokens:
         if required not in bundle:
             raise ValueError(f"Compiled Android bundle missing {required!r}")

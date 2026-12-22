@@ -13,7 +13,7 @@ import { Recordings } from "./Recordings";
 import { RemoteEditor } from "./RemoteEditor";
 import { Sports, sportsFrame } from "./Sports";
 import { Wizard } from "./Wizard";
-import { searchChrome } from "./Search";
+import { searchChromeRenderers } from "./Search";
 import type { RemoteEditorCommand, SearchCommand } from "./native";
 import { editorFor } from "./TextEditor";
 import { SettingsBridge, Settings, Pages } from "./Settings";
@@ -26,7 +26,7 @@ const {
 export async function mountMobileScreens() {
   const [
     backup, guideInspect, guideRepair, guideSources, playlists, wizard,
-    searchMain, sportsMain, mainRecordings, mainSettings,
+    sportsMain, mainRecordings, mainSettings,
     guideAssign, channelPicker, customGroups, remoteEditor,
   ] = await Promise.all([
     BackupPilot.frame(0),
@@ -35,7 +35,6 @@ export async function mountMobileScreens() {
     GuideSourcesPilot.frame(0),
     PlaylistsPilot.frame(0),
     WizardPilot.frame(0),
-    SearchPilot.frame(0),
     sportsFrame(0),
     RecordingsPilot.frame(0),
     SettingsBridge.frame(0),
@@ -48,7 +47,7 @@ export async function mountMobileScreens() {
   const sendSearch = (command: SearchCommand) => SearchPilot.send(command);
   const sendRemote = (command: RemoteEditorCommand) => RemoteEditorPilot.send(command);
   mount(() => {
-    const search = searchChrome(searchMain, sendSearch);
+    const search = searchChromeRenderers(sendSearch);
     const guide = pickerChrome(guideAssign, true);
     const channel = pickerChrome(channelPicker, false);
     return (
@@ -90,11 +89,11 @@ export async function mountMobileScreens() {
         channelPickerActions={channel.actions}
         customGroups={<View>{() => CustomGroups(customGroups())}</View>}
         remoteEditor={<View style={{ flex: 1 }}>{() => RemoteEditor(remoteEditor(), sendRemote)}</View>}
-        searchTitle={search.title}
-        searchControls={search.controls}
-        searchHint={search.hint}
-        searchHistory={search.history}
-        searchResults={search.results}
+        renderSearchTitle={search.title}
+        renderSearchControls={search.controls}
+        renderSearchHint={search.hint}
+        renderSearchHistory={search.history}
+        renderSearchResults={search.results}
         sports={
           <View testID="tsx-sports" style={{ flex: 1 }}>
             {() => Sports(sportsMain())}

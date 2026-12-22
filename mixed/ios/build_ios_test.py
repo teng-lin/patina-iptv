@@ -124,7 +124,9 @@ class ArtifactIdentity(unittest.TestCase):
         settings = 'nativeModule("patina/desktop").SettingsBridge; "tsx-settings";'
         screens = (
             settings + " SearchPilot; RecordingsPilot; SportsPilot; "
-            '"tsx-search-title"; "tsx-search-results"; "tsx-sports"; "tsx-recordings";'
+            '"tsx-search-title"; "tsx-search-results"; "tsx-sports"; "tsx-recordings"; '
+            "renderSearchTitle; renderSearchControls; renderSearchHint; "
+            "renderSearchHistory; renderSearchResults; "
             + "; ".join((*MOBILE_PILOTS, *(f"`{id_}`" for id_ in MOBILE_SLOTS.values())))
         )
         with tempfile.TemporaryDirectory() as scratch:
