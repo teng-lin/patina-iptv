@@ -3305,4 +3305,15 @@ fn mixed_game_check_routes_typed_answers_and_replaces_candidate_safely() {
     step(app.press("id:tsx-game-check >> id:game-check-yes"));
     step(app.wait_for_gone("id:tsx-game-check >> id:game-check", WAIT));
     step(app.wait_for("id:app-notice >> id:tsx-toast >> text:/^Saved on this TV:/"));
+    let undo = "id:app-notice >> id:tsx-toast >> role:button[Undo]";
+    step(app.wait_for(undo));
+    step(app.press_key("m"));
+    step(app.press("id:play-bar-channels"));
+    step(app.wait_for("id:channel-list"));
+    step(app.wait_for_gone(undo, WAIT));
+    step(app.back());
+    step(app.wait_for_gone("id:channel-list", WAIT));
+    step(app.wait_for(undo));
+    step(app.press(undo));
+    step(app.wait_for_gone(undo, WAIT));
 }
