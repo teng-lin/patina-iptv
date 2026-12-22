@@ -11,8 +11,9 @@ from unittest import mock
 
 import build_ios
 from mixed.mobile_library import (
-    MOBILE_CONTENT_MARKERS,
-    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_MARKERS, MOBILE_PILOTS, MOBILE_SLOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS,
+    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS,
+    MOBILE_CONTENT_MARKERS, MOBILE_MARKERS, MOBILE_PILOTS, MOBILE_SLOTS,
+    NAVIGATION_SLOTS, PLAYBACK_SLOTS, SPORTS_STALE_MARKERS,
 )
 
 
@@ -128,12 +129,15 @@ class ArtifactIdentity(unittest.TestCase):
         screens = (
             settings + " SearchPilot; RecordingsPilot; SportsPilot; renderRecordings; renderGuideInspect; "
             '"tsx-search-title"; "tsx-search-results"; "tsx-search-status"; "tsx-sports"; "tsx-recordings"; '
-            "renderSearchTitle; renderSearchControls; renderSearchHint; "
+            "renderSports; renderSearchTitle; renderSearchControls; renderSearchHint; "
             "renderSearchHistory; renderSearchResults; renderGuideInspect; "
             "renderMissingFavoritesBanner; "
             '"missing-favorites-review"; "missing-favorites-dismiss"; '
             "renderGuideAssignTitle; renderGuideAssignActions; "
             "renderChannelPickerTitle; renderChannelPickerActions; "
+            "renderMenu; renderPlaylistMenu; renderDescription; "
+            "renderGuideHeader; renderGuideRuler; renderGuideEmpty; "
+            "renderCustomGroups; renderRemoteEditor; "
             + "; ".join((
                 *MOBILE_PILOTS,
                 *(f"`{id_}`" for id_ in MOBILE_SLOTS.values()),
@@ -156,13 +160,13 @@ class ArtifactIdentity(unittest.TestCase):
                 ANDROID_EXIT_MARKER, "nsh/desktop", "peerSettings", "NativeGuideGrid", "UpdatesPilot",
                 "peerGuideInspect", "peerGuideSources", "guideAssignPeer", "channelPickerPeer",
                 "peerPlayBar", "peerPlayerPanel", "peerToast",
-                *DESKTOP_NAVIGATION_MARKERS,
+                *DESKTOP_NAVIGATION_MARKERS, *SPORTS_STALE_MARKERS,
             ):
                 with self.subTest(token=token):
                     js.write_text(f'{screens} "{token}";')
                     with self.assertRaisesRegex(ValueError, token):
                         build_ios.check_bundle(bundle, screens=True)
-            for marker in (*MOBILE_MARKERS, *MOBILE_CONTENT_MARKERS):
+            for marker in (*MOBILE_MARKERS, *MOBILE_CONTENT_MARKERS, "renderSports"):
                 with self.subTest(marker=marker):
                     literal = f"`{marker}`" if marker in MOBILE_SLOTS.values() else marker
                     js.write_text(screens.replace(literal, ""))
@@ -173,12 +177,28 @@ class ArtifactIdentity(unittest.TestCase):
                     js.write_text(screens.replace(f'"{control}"', f'"{control}-placeholder"'))
                     with self.assertRaisesRegex(ValueError, f"missing {control}"):
                         build_ios.check_bundle(bundle, screens=True)
-            for stale in ("get guideInspect(){}", "get guideAssignTitle(){}", "get channelPickerActions(){}", "get searchTitle(){}", "guideInspect:ae"):
+            for stale in (
+                "get guideInspect(){}",
+                "get guideAssignTitle(){}",
+                "get channelPickerActions(){}",
+                "get customGroups(){}",
+                "get remoteEditor(){}",
+                "get searchTitle(){}",
+                "guideInspect:ae",
+            ):
                 with self.subTest(stale=stale):
                     js.write_text(f"{screens} {stale}")
                     with self.assertRaisesRegex(ValueError, "stale renderer prop"):
                         build_ios.check_bundle(bundle, screens=True)
-            for marker in (*EDITOR_SLOTS.values(), *PLAYBACK_SLOTS.values(), *NAVIGATION_SLOTS.values(), ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP):
+            for marker in (
+                *EDITOR_SLOTS.values(),
+                *PLAYBACK_SLOTS.values(),
+                *NAVIGATION_SLOTS.values(),
+                ANDROID_EXIT_MARKER,
+                ANDROID_EXIT_PROP,
+                "renderSports",
+                "SportsPilot",
+            ):
                 with self.subTest(marker=marker):
                     js.write_text(f'{settings} "{marker}";')
                     with self.assertRaisesRegex(ValueError, f"unexpected {marker}"):

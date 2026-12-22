@@ -112,12 +112,14 @@ export interface CustomGroupsAction {
 }
 
 export interface CustomGroupsCommand {
+  surface: number;
   mount: number;
   version: number;
   action: number;
 }
 
 export interface CustomGroupsFrame {
+  surface: number;
   mount: number;
   version: number;
   title: string;
@@ -483,6 +485,12 @@ export interface GuideSourcesFrame {
   modalBody: string;
   dismiss: number;
   actions: (GuideSourcesActionItem)[];
+}
+
+/** The lease passed to the renderer stays equal while the Guide frame repaints. The mounted TSX view reads the frame for this surface separately. */
+export interface GuideSurface {
+  surface: number;
+  mount: number;
 }
 
 export interface Item {
@@ -935,12 +943,14 @@ export interface RecordingsFrame {
 }
 
 export interface RemoteEditorCommand {
+  surface: number;
   mount: number;
   version: number;
   action: number;
 }
 
 export interface RemoteEditorFrame {
+  surface: number;
   mount: number;
   version: number;
   open: boolean;
@@ -1193,26 +1203,17 @@ export interface WizardRow {
 }
 
 export interface MixedRootProps extends ComponentHostProps {
-  customGroups?: JSX.Element;
+  renderCustomGroups?: (value: CustomGroupsFrame) => JSX.Element;
   guide?: JSX.Element;
-  guideHeaderDetails?: JSX.Element;
-  guideRulerLabel?: JSX.Element;
-  guideEmptyState?: JSX.Element;
-  peerGuideHeaderDetails?: JSX.Element;
-  peerGuideRulerLabel?: JSX.Element;
-  peerGuideEmptyState?: JSX.Element;
-  peerGuideHeaderDetails2?: JSX.Element;
-  peerGuideRulerLabel2?: JSX.Element;
-  peerGuideEmptyState2?: JSX.Element;
-  peerGuideHeaderDetails3?: JSX.Element;
-  peerGuideRulerLabel3?: JSX.Element;
-  peerGuideEmptyState3?: JSX.Element;
+  renderGuideHeader?: (value: GuideSurface) => JSX.Element;
+  renderGuideRuler?: (value: GuideSurface) => JSX.Element;
+  renderGuideEmpty?: (value: GuideSurface) => JSX.Element;
   channels?: JSX.Element;
   rail?: JSX.Element;
   peerRail?: JSX.Element;
   peerRail2?: JSX.Element;
   peerRail3?: JSX.Element;
-  sports?: JSX.Element;
+  renderSports?: (value: SportsFrame) => JSX.Element;
   renderGuideInspect?: (value: GuideInspectFrame) => JSX.Element;
   renderMissingFavoritesBanner?: (value: MissingFavoritesBannerFrame) => JSX.Element;
   renderExitConfirmation?: (value: PassiveToastFrame) => JSX.Element;
@@ -1269,7 +1270,7 @@ export interface MixedRootProps extends ComponentHostProps {
   guideRepair?: JSX.Element;
   playlists?: JSX.Element;
   playlistsModal?: JSX.Element;
-  remoteEditor?: JSX.Element;
+  renderRemoteEditor?: (value: RemoteEditorFrame) => JSX.Element;
   wizard?: JSX.Element;
   quitDialog?: JSX.Element;
   recoveryDialog?: JSX.Element;
@@ -1285,18 +1286,9 @@ export interface MixedRootProps extends ComponentHostProps {
   peerOrganizationHeader3?: JSX.Element;
   peerOrganizationControls3?: JSX.Element;
   peerOrganizationModal3?: JSX.Element;
-  menu?: JSX.Element;
-  playlistMenu?: JSX.Element;
-  description?: JSX.Element;
-  peerMenu?: JSX.Element;
-  peerPlaylistMenu?: JSX.Element;
-  peerDescription?: JSX.Element;
-  peerMenu2?: JSX.Element;
-  peerPlaylistMenu2?: JSX.Element;
-  peerDescription2?: JSX.Element;
-  peerMenu3?: JSX.Element;
-  peerPlaylistMenu3?: JSX.Element;
-  peerDescription3?: JSX.Element;
+  renderMenu?: (value: MenuFrame) => JSX.Element;
+  renderPlaylistMenu?: (value: MenuFrame) => JSX.Element;
+  renderDescription?: (value: DescriptionFrame) => JSX.Element;
   castPairing?: JSX.Element;
   parental?: JSX.Element;
   playerPanel?: JSX.Element;
@@ -1371,7 +1363,6 @@ export interface ChooserPilotModule {
 export declare const ChooserPilot: ChooserPilotModule;
 
 export interface CustomGroupsPilotModule {
-  frame(): Promise<Accessor<CustomGroupsFrame>>;
   send(command: CustomGroupsCommand): void;
 }
 
@@ -1435,9 +1426,6 @@ export interface GuideSourcesPilotModule {
 export declare const GuideSourcesPilot: GuideSourcesPilotModule;
 
 export interface MenuPilotModule {
-  menuFrame(surface: number): Promise<Accessor<MenuFrame>>;
-  playlistMenuFrame(surface: number): Promise<Accessor<MenuFrame>>;
-  descriptionFrame(surface: number): Promise<Accessor<DescriptionFrame>>;
   sendMenu(command: MenuCommand): void;
   sendPlaylistMenu(command: MenuCommand): void;
   recordDescription(command: DescriptionCommand): void;
@@ -1526,7 +1514,6 @@ export interface RecordingsPilotModule {
 export declare const RecordingsPilot: RecordingsPilotModule;
 
 export interface RemoteEditorPilotModule {
-  frame(): Promise<Accessor<RemoteEditorFrame>>;
   send(command: RemoteEditorCommand): void;
 }
 
@@ -1547,7 +1534,6 @@ export interface SettingsBridgeModule {
 export declare const SettingsBridge: SettingsBridgeModule;
 
 export interface SportsPilotModule {
-  frame(surface: number): Promise<Accessor<SportsFrame>>;
   send(command: SportsCommand): void;
 }
 

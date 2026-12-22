@@ -73,7 +73,7 @@ pub(super) fn content(
         impl Fn() -> String + Copy + 'static,
     >,
     covered: impl Fn() -> bool + Copy + 'static,
-    #[cfg(feature = "mixed-screens")] chrome: Option<super::ChromeSlot>,
+    #[cfg(feature = "mixed-screens")] chrome: Option<super::HeaderRenderer>,
 ) -> View {
     let layout = preview.layout;
     let entries = computed(move || agenda_entries(store));
@@ -202,7 +202,7 @@ fn chrome_body(
     store: SportsStore,
     touch: TouchHook,
     size: Scale,
-    #[cfg(feature = "mixed-screens")] chrome: Option<super::ChromeSlot>,
+    #[cfg(feature = "mixed-screens")] chrome: Option<super::HeaderRenderer>,
 ) -> AnyElement {
     let native = move || {
         view()
@@ -217,10 +217,18 @@ fn chrome_body(
             )
     };
     #[cfg(feature = "mixed-screens")]
-    if let Some((slot, model)) = chrome {
+    if let Some((render, model, frame)) = chrome {
         return when(
             move || model.host_eligible(),
-            move || slot.place(|s| s.flex_shrink_0().w_full()),
+            move || {
+                view().flex_shrink_0().w_full().child(dynamic(move || {
+                    let render = render.get()?;
+                    let f = frame.get();
+                    (f.mount != 0 && f.visible).then(|| {
+                        render.render(format!("sports-agenda:{}:{}", f.surface, f.mount), f)
+                    })
+                }))
+            },
         )
         .otherwise(native)
         .into_element();

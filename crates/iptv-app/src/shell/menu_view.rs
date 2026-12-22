@@ -23,10 +23,10 @@ use iptv_presentation::sports::PanelTag;
 
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Copy)]
-pub(crate) struct MenuSlots {
-    pub(crate) menu: Prop<Option<Slot>>,
-    pub(crate) playlist_menu: Prop<Option<Slot>>,
-    pub(crate) description: Prop<Option<Slot>>,
+pub(crate) struct MenuRenderers {
+    pub(crate) menu: Prop<Option<Renderer<MenuFrame>>>,
+    pub(crate) playlist_menu: Prop<Option<Renderer<MenuFrame>>>,
+    pub(crate) description: Prop<Option<Renderer<DescriptionFrame>>>,
 }
 
 #[cfg(feature = "mixed-screens")]
@@ -307,17 +307,17 @@ impl DescriptionModel {
 #[cfg(feature = "mixed-screens")]
 type MixedDescriptionHooks = (
     usize,
-    Prop<Option<Slot>>,
-    fn(usize, DescriptionModel, TouchHook),
+    Prop<Option<Renderer<DescriptionFrame>>>,
+    fn(usize, DescriptionModel, TouchHook) -> Memo<DescriptionFrame>,
 );
 
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Copy)]
 struct MixedMenuHooks<const PLAYLIST: bool> {
-    menu_slot: Prop<Option<Slot>>,
-    description_slot: Prop<Option<Slot>>,
-    bind_menu: fn(usize, MenuPanelModel<PLAYLIST>, TouchHook),
-    bind_description: fn(usize, DescriptionModel, TouchHook),
+    menu_renderer: Prop<Option<Renderer<MenuFrame>>>,
+    description_renderer: Prop<Option<Renderer<DescriptionFrame>>>,
+    bind_menu: fn(usize, MenuPanelModel<PLAYLIST>, TouchHook) -> Memo<MenuFrame>,
+    bind_description: fn(usize, DescriptionModel, TouchHook) -> Memo<DescriptionFrame>,
     surface: usize,
 }
 
@@ -354,9 +354,9 @@ pub(crate) fn layer(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn mixed_layer(
     surface: usize,
-    slots: Option<MenuSlots>,
-    bind_menu: fn(usize, MenuPanelModel<false>, TouchHook),
-    bind_description: fn(usize, DescriptionModel, TouchHook),
+    renderers: Option<MenuRenderers>,
+    bind_menu: fn(usize, MenuPanelModel<false>, TouchHook) -> Memo<MenuFrame>,
+    bind_description: fn(usize, DescriptionModel, TouchHook) -> Memo<DescriptionFrame>,
     store: MenuStore,
     kit: Kit,
     touch: TouchHook,
@@ -365,7 +365,7 @@ pub(crate) fn mixed_layer(
     description_hidden: impl Fn() -> bool + Copy + 'static,
     description_bottom: impl Fn() -> f32 + Copy + 'static,
 ) -> impl IntoElement {
-    let Some(slots) = slots else {
+    let Some(renderers) = renderers else {
         return layer(
             store,
             kit,
@@ -378,8 +378,8 @@ pub(crate) fn mixed_layer(
         .into_element();
     };
     let hooks = Some(MixedMenuHooks {
-        menu_slot: slots.menu,
-        description_slot: slots.description,
+        menu_renderer: renderers.menu,
+        description_renderer: renderers.description,
         bind_menu,
         bind_description,
         surface,
@@ -434,9 +434,9 @@ pub(crate) fn playlist_layer(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn mixed_playlist_layer(
     surface: usize,
-    slots: Option<MenuSlots>,
-    bind_menu: fn(usize, MenuPanelModel<true>, TouchHook),
-    bind_description: fn(usize, DescriptionModel, TouchHook),
+    renderers: Option<MenuRenderers>,
+    bind_menu: fn(usize, MenuPanelModel<true>, TouchHook) -> Memo<MenuFrame>,
+    bind_description: fn(usize, DescriptionModel, TouchHook) -> Memo<DescriptionFrame>,
     store: MenuStore,
     kit: Kit,
     touch: TouchHook,
@@ -445,7 +445,7 @@ pub(crate) fn mixed_playlist_layer(
     description_hidden: impl Fn() -> bool + Copy + 'static,
     description_bottom: impl Fn() -> f32 + Copy + 'static,
 ) -> impl IntoElement {
-    let Some(slots) = slots else {
+    let Some(renderers) = renderers else {
         return playlist_layer(
             store,
             kit,
@@ -458,8 +458,8 @@ pub(crate) fn mixed_playlist_layer(
         .into_element();
     };
     let hooks = Some(MixedMenuHooks {
-        menu_slot: slots.playlist_menu,
-        description_slot: slots.description,
+        menu_renderer: renderers.playlist_menu,
+        description_renderer: renderers.description,
         bind_menu,
         bind_description,
         surface,
@@ -606,11 +606,11 @@ fn menu_layer<const PLAYLIST: bool>(
     let panel_body: AnyElement = {
         #[cfg(feature = "mixed-screens")]
         if let Some(hooks) = mixed {
-            let slot = hooks.menu_slot;
+            let render = hooks.menu_renderer;
             when(
-                move || open() && !panel.with(|p| p.sports_panel) && slot.get().is_some(),
+                move || open() && !panel.with(|p| p.sports_panel) && render.get().is_some(),
                 move || {
-                    (hooks.bind_menu)(
+                    let frame = (hooks.bind_menu)(
                         hooks.surface,
                         MenuPanelModel::<PLAYLIST>::new(
                             store,
@@ -620,7 +620,17 @@ fn menu_layer<const PLAYLIST: bool>(
                         ),
                         touch,
                     );
-                    slot.place(|host| host.flex_1().min_h(px(0.0)))
+                    view().flex_1().min_h(px(0.0)).child(dynamic(move || {
+                        let render = render.get()?;
+                        let frame = frame.get();
+                        (frame.open && frame.mount != 0).then(|| {
+                            let kind = if PLAYLIST { "playlist-menu" } else { "menu" };
+                            render
+                                .render(format!("{kind}:{}:{}", frame.surface, frame.mount), frame)
+                                .flex_1()
+                                .min_h(px(0.0))
+                        })
+                    }))
                 },
             )
             .otherwise(native_body)
@@ -686,7 +696,7 @@ fn menu_layer<const PLAYLIST: bool>(
             description_hidden,
             description_bottom,
             #[cfg(feature = "mixed-screens")]
-            mixed.map(|h| (h.surface, h.description_slot, h.bind_description)),
+            mixed.map(|h| (h.surface, h.description_renderer, h.bind_description)),
         ))
 }
 
@@ -1071,11 +1081,11 @@ fn description(
     };
     let card_body: AnyElement = {
         #[cfg(feature = "mixed-screens")]
-        if let Some((surface, slot, bind_description)) = mixed {
+        if let Some((surface, render, bind_description)) = mixed {
             when(
-                move || shown() && slot.get().is_some(),
+                move || shown() && render.get().is_some(),
                 move || {
-                    bind_description(
+                    let frame = bind_description(
                         surface,
                         DescriptionModel::new(
                             store,
@@ -1084,7 +1094,18 @@ fn description(
                         ),
                         touch,
                     );
-                    slot.place(|host| host.w_full())
+                    view().w_full().child(dynamic(move || {
+                        let render = render.get()?;
+                        let frame = frame.get();
+                        (frame.open && frame.mount != 0).then(|| {
+                            render
+                                .render(
+                                    format!("description:{}:{}", frame.surface, frame.mount),
+                                    frame,
+                                )
+                                .w_full()
+                        })
+                    }))
                 },
             )
             .otherwise(native_card)

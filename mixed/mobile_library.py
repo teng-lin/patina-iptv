@@ -1,6 +1,8 @@
 """Slot and bridge expectations shared by the opt-in mixed-screens checks."""
 import re
 
+SPORTS_STALE_MARKERS = ("sportsFrame", "SportsPilot.frame", "peerSports", "tsx-peer-sports")
+
 LIBRARY_TSX = (
     "Backup.tsx", "GuideInspect.tsx", "GuideRepair.tsx", "GuideSources.tsx",
     "LibraryPanel.tsx", "MissingFavorites.tsx", "Playlists.tsx", "Wizard.tsx",
@@ -31,18 +33,18 @@ EDITOR_SLOTS = {
     "renderGuideAssignActions": "tsx-guide-assign-actions",
     "renderChannelPickerTitle": "tsx-channel-picker-title",
     "renderChannelPickerActions": "tsx-channel-picker-actions",
-    "customGroups": "tsx-custom-groups",
-    "remoteEditor": "tsx-remote-editor",
+    "renderCustomGroups": "tsx-custom-groups",
+    "renderRemoteEditor": "tsx-remote-editor",
 }
 EDITOR_RENDERER_PROPS = (
     "renderGuideAssignTitle",
     "renderGuideAssignActions",
     "renderChannelPickerTitle",
     "renderChannelPickerActions",
+    "renderCustomGroups",
+    "renderRemoteEditor",
 )
-EDITOR_FRAME_CALLS = (
-    "customGroupsFrame()", "RemoteEditorPilot.frame()",
-)
+EDITOR_FRAME_CALLS = ()
 EDITOR_PEER_MARKERS = ("guideAssignPeer", "channelPickerPeer")
 PLAYBACK_TSX = (
     "PlayBar.tsx", "PlayerPanels.tsx", "Multiview.tsx", "Notifications.tsx", "ToastBubble.tsx",
@@ -80,13 +82,13 @@ NAVIGATION_PILOTS = (
     "OrganizationPilot", "ChooserPilot", "DeviceSyncPilot",
 )
 NAVIGATION_SLOTS = {
-    "menu": "tsx-menu",
-    "playlistMenu": "tsx-playlist-menu",
+    "renderMenu": "tsx-menu",
+    "renderPlaylistMenu": "tsx-playlist-menu",
+    "renderDescription": "tsx-description-card",
+    "renderGuideHeader": "tsx-guide-header-details",
+    "renderGuideRuler": "tsx-guide-ruler-label",
+    "renderGuideEmpty": "tsx-guide-empty-state",
     "rail": "tsx-navigation-rail",
-    "description": "tsx-description-card",
-    "guideHeaderDetails": "tsx-guide-header-details",
-    "guideRulerLabel": "tsx-guide-ruler-label",
-    "guideEmptyState": "tsx-guide-empty-state",
     "favoritesHeader": "tsx-favorites-header",
     "favoritesMenu": "tsx-favorites-menu",
     "organizationHeader": "tsx-organization-header",
@@ -95,9 +97,16 @@ NAVIGATION_SLOTS = {
     "chooserItems": "tsx-chooser-items",
     "deviceSync": "tsx-device-sync",
 }
+NAVIGATION_RENDERER_PROPS = (
+    "renderMenu",
+    "renderPlaylistMenu",
+    "renderDescription",
+    "renderGuideHeader",
+    "renderGuideRuler",
+    "renderGuideEmpty",
+)
 NAVIGATION_FRAME_CALLS = (
-    "railFrame(0)", "MenuPilot.menuFrame(0)", "MenuPilot.playlistMenuFrame(0)",
-    "MenuPilot.descriptionFrame(0)", "GuideHeaderPilot.frame(0)",
+    "railFrame(0)", "GuideHeaderPilot.frame(0)",
     "FavoritesPilot.frame(0)", "OrganizationPilot.frame(0)", "ChooserPilot.frame(0, false)",
     "DeviceSyncPilot.frame(0)",
 )
@@ -110,16 +119,22 @@ DESKTOP_NAVIGATION_MARKERS = (
 )
 MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS, **PLAYBACK_SLOTS, **NAVIGATION_SLOTS}
 LIBRARY_VIEW_SLOTS = {slot: marker for slot, marker in LIBRARY_SLOTS.items() if slot not in LIBRARY_RENDERER_MARKERS}
-MOBILE_VIEW_SLOTS = {slot: marker for slot, marker in MOBILE_SLOTS.items() if slot not in LIBRARY_RENDERER_MARKERS and slot not in EDITOR_RENDERER_PROPS}
+MOBILE_VIEW_SLOTS = {
+    slot: marker for slot, marker in MOBILE_SLOTS.items()
+    if slot not in LIBRARY_RENDERER_MARKERS
+    and slot not in EDITOR_RENDERER_PROPS
+    and slot not in NAVIGATION_RENDERER_PROPS
+}
 LIBRARY_RENDERER_PROPS = (
     "renderGuideInspect={guideInspectChrome}",
     "renderMissingFavoritesBanner={missingFavoritesChrome}",
 )
+MOBILE_RENDERER_MARKERS = (*LIBRARY_RENDERER_MARKERS, *EDITOR_RENDERER_PROPS, *NAVIGATION_RENDERER_PROPS)
 LIBRARY_FRAME_PILOTS = tuple(
     pilot for pilot in LIBRARY_PILOTS if pilot not in ("GuideInspectPilot", "MissingFavoritesPilot")
 )
 MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS, *PLAYBACK_PILOTS, *NAVIGATION_PILOTS)
-MOBILE_MARKERS = (*MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS, *MOBILE_SLOTS.values())
+MOBILE_MARKERS = (*MOBILE_PILOTS, *MOBILE_RENDERER_MARKERS, *MOBILE_SLOTS.values())
 MISSING_FAVORITES_CONTROL_IDS = ("missing-favorites-review", "missing-favorites-dismiss")
 # JSX prop keys that survive minification; deleted slot props must never reappear.
 # Call-site expressions like GuideInspectPilot.frame(0) are mangled to alias.frame(0)
@@ -130,6 +145,8 @@ STALE_RENDERER_PROPS = (
     "guideAssignActions",
     "channelPickerTitle",
     "channelPickerActions",
+    "customGroups",
+    "remoteEditor",
     "searchTitle",
     "searchControls",
     "searchHint",
@@ -176,12 +193,13 @@ SCREENS_BUNDLE_MARKERS = (
     "tsx-search-results", "tsx-search-status", "tsx-sports", "tsx-recordings",
     "renderSearchTitle", "renderSearchControls", "renderSearchHint",
     "renderSearchHistory", "renderSearchResults", "renderGuideInspect",
-    "renderRecordings", *EDITOR_RENDERER_PROPS, *MOBILE_CONTENT_MARKERS,
+    "renderRecordings", "renderSports", *EDITOR_RENDERER_PROPS,
+    *NAVIGATION_RENDERER_PROPS, *MOBILE_CONTENT_MARKERS,
 )
 DESKTOP_BUNDLE_MARKERS = (
     "nsh/desktop", "peerSettings", "peerRecordings", "peerSearch", "NativeGuideGrid",
     "NativeChannelList", *PLAYBACK_PEER_MARKERS, *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
-    *DESKTOP_NAVIGATION_MARKERS,
+    *DESKTOP_NAVIGATION_MARKERS, *SPORTS_STALE_MARKERS,
 )
 
 
@@ -195,7 +213,7 @@ def slot_bundle_problems(source, *, screens, android=False):
     """Read exact ID literals so the modal cannot satisfy the header check."""
     present = {pilot for pilot in MOBILE_PILOTS if pilot in source}
     present.update(
-        marker for marker in LIBRARY_RENDERER_MARKERS
+        marker for marker in MOBILE_RENDERER_MARKERS
         if re.search(rf"\b{re.escape(marker)}\b", source)
     )
     present.update(

@@ -166,7 +166,6 @@ impl Model {
         let role = store.role();
         let focus = store.focus();
         let covered = self.covered.is_some_and(|c| c.get());
-        let keys_shown = self.kit.is_none_or(|kit| kit.keys_shown());
 
         let (panel_bg, alt_bg, accent_light, text_factor) = match self.kit {
             Some(kit) => kit.with_theme(|t| {
@@ -221,7 +220,7 @@ impl Model {
                     id: "sync-close".to_owned(),
                     title: tr("Close").to_owned(),
                     primary: false,
-                    focused: keys_shown && focus == SyncFocus::Close,
+                    focused: focus == SyncFocus::Close,
                     disabled: covered,
                     action: register(Action::Close),
                 });
@@ -236,7 +235,7 @@ impl Model {
                     id: "sync-close".to_owned(),
                     title: tr("Close").to_owned(),
                     primary: false,
-                    focused: keys_shown && focus == SyncFocus::Close,
+                    focused: focus == SyncFocus::Close,
                     disabled: covered,
                     action: register(Action::Close),
                 });
@@ -251,7 +250,7 @@ impl Model {
                     id: "sync-cancel".to_owned(),
                     title: tr("Cancel").to_owned(),
                     primary: false,
-                    focused: keys_shown && focus == SyncFocus::Cancel,
+                    focused: focus == SyncFocus::Cancel,
                     disabled: covered,
                     action: register(Action::Cancel),
                 });
@@ -292,7 +291,7 @@ impl Model {
                     id: "sync-again".to_owned(),
                     title: tr("Share with one more device").to_owned(),
                     primary: false,
-                    focused: keys_shown && focus == SyncFocus::Again,
+                    focused: focus == SyncFocus::Again,
                     disabled: covered,
                     action: register(Action::Again),
                 });
@@ -300,7 +299,7 @@ impl Model {
                     id: "sync-done-close".to_owned(),
                     title: tr("Done").to_owned(),
                     primary: true,
-                    focused: keys_shown && focus == SyncFocus::Close,
+                    focused: focus == SyncFocus::Close,
                     disabled: covered,
                     action: register(Action::Close),
                 });
@@ -348,7 +347,7 @@ impl Model {
                     id: "sync-done-close".to_owned(),
                     title: tr("Done").to_owned(),
                     primary: true,
-                    focused: keys_shown && focus == SyncFocus::Close,
+                    focused: focus == SyncFocus::Close,
                     disabled: covered,
                     action: register(Action::Close),
                 });
@@ -364,7 +363,7 @@ impl Model {
                     }
                     .to_owned(),
                     primary: true,
-                    focused: keys_shown && focus == SyncFocus::Again,
+                    focused: focus == SyncFocus::Again,
                     disabled: covered,
                     action: register(Action::Again),
                 });
@@ -372,7 +371,7 @@ impl Model {
                     id: "sync-close".to_owned(),
                     title: tr("Close").to_owned(),
                     primary: false,
-                    focused: keys_shown && focus == SyncFocus::Close,
+                    focused: focus == SyncFocus::Close,
                     disabled: covered,
                     action: register(Action::Close),
                 });
@@ -402,6 +401,14 @@ impl Model {
             actions,
             interactive: !covered,
             stage: Some(stage),
+        }
+    }
+
+    pub(crate) fn paint_focus(self, frame: &mut DeviceSyncFrame) {
+        if !self.kit.is_none_or(|kit| kit.keys_shown()) {
+            for action in &mut frame.actions {
+                action.focused = false;
+            }
         }
     }
 }

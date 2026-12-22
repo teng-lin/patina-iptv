@@ -246,7 +246,6 @@ impl Model {
             let Some(focus) = blocked else {
                 return Projection::default();
             };
-            let keys_shown = self.kit.is_none_or(|kit| kit.keys_shown());
             f.form = "vpn-blocked".into();
             f.subject = tr("✕ Playback paused — VPN disconnected").into();
             f.message = tr("Traffic is paused to prevent leaks.").into();
@@ -274,7 +273,7 @@ impl Model {
                 f.options.push(Item {
                     action: register(Action::Editor(Edit::VpnBlocked(act))),
                     label: label.into(),
-                    focused: keys_shown && focus as usize == idx,
+                    focused: focus as usize == idx,
                     ..Item::new(id, label, focus as usize == idx)
                 });
             }
@@ -286,7 +285,6 @@ impl Model {
             };
         }
         if let Some(vpn) = vpn_editor {
-            let keys_shown = self.kit.is_none_or(|kit| kit.keys_shown());
             match vpn {
                 VpnEditorView::Link {
                     title,
@@ -344,7 +342,7 @@ impl Model {
                             Item {
                                 action: register(Action::Editor(Edit::VpnPickServer(i))),
                                 label: spoken,
-                                focused: keys_shown && footer_focus.is_none() && focus == i,
+                                focused: footer_focus.is_none() && focus == i,
                                 ..Item::new(format!("vpn-server-{i}"), label, i == selected)
                             }
                         })
@@ -352,7 +350,7 @@ impl Model {
                     f.rows.push(Item {
                         action: f.dismiss,
                         label: f.cancel.clone(),
-                        focused: keys_shown && footer_focus == Some(0),
+                        focused: footer_focus == Some(0),
                         ..Item::new("vpn-picker-cancel", &f.cancel, false)
                     });
                     if is_import {
@@ -361,13 +359,13 @@ impl Model {
                                 turn_on: false,
                             })),
                             label: tr("Save").into(),
-                            focused: keys_shown && footer_focus == Some(1),
+                            focused: footer_focus == Some(1),
                             ..Item::new("vpn-save", tr("Save"), false)
                         });
                         f.rows.push(Item {
                             action: register(Action::Editor(Edit::VpnSaveImport { turn_on: true })),
                             label: tr("Save and turn on").into(),
-                            focused: keys_shown && footer_focus == Some(2),
+                            focused: footer_focus == Some(2),
                             ..Item::new("vpn-save-on", tr("Save and turn on"), false)
                         });
                     }
@@ -402,9 +400,6 @@ impl Model {
         } else if let Some(e) = store.number_editor() {
             editor_conflict_revision = e.conflict_revision;
             f.form = "number".into();
-            f.message = store
-                .hint(self.kit.is_none_or(|kit| kit.keys_shown()))
-                .into();
             f.save = tr("Keep").into();
             f.commit = register(Action::Editor(Edit::Commit));
             f.plus = register(Action::Editor(Edit::Step(1)));
@@ -415,9 +410,6 @@ impl Model {
         } else if let Some(e) = store.choice_editor() {
             editor_conflict_revision = e.conflict_revision;
             f.form = "choice".into();
-            f.message = store
-                .hint(self.kit.is_none_or(|kit| kit.keys_shown()))
-                .into();
             f.subject = e.subject.into();
             f.options = e
                 .options
@@ -433,9 +425,6 @@ impl Model {
         } else {
             f.form = "pages".into();
             f.close = register(Action::Close);
-            f.hint = store
-                .hint(self.kit.is_none_or(|kit| kit.keys_shown()))
-                .into();
             let (pages, selected, pane_focused) = self.pages.get();
             for (i, p) in pages.iter().enumerate() {
                 let page_title = words::page(p.key);
@@ -518,6 +507,36 @@ impl Model {
             actions,
             editor_conflict_revision,
             interactive,
+        }
+    }
+
+    pub(crate) fn paint_focus(self, frame: &mut Frame) {
+        let keys_shown = self.kit.is_none_or(|kit| kit.keys_shown());
+        match frame.form.as_str() {
+            "vpn-blocked" => {
+                if !keys_shown {
+                    for item in &mut frame.options {
+                        item.focused = false;
+                    }
+                }
+            }
+            "vpn-server-picker" => {
+                if !keys_shown {
+                    for item in &mut frame.options {
+                        item.focused = false;
+                    }
+                    for item in &mut frame.rows {
+                        item.focused = false;
+                    }
+                }
+            }
+            "number" | "choice" => {
+                frame.message = self.store.hint(keys_shown).into();
+            }
+            "pages" => {
+                frame.hint = self.store.hint(keys_shown).into();
+            }
+            _ => {}
         }
     }
 }
