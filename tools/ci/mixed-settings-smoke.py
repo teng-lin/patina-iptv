@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Run the Linux TSX Settings headless smoke and isolated native controls.
+"""Run the Linux Screens TSX Settings headless smoke and isolated native controls.
 
 Reuses the compiled `app` test binary from `IPTV_CI_HARNESSES` (built once by
-`check-plan.py` with `iptv-app/mixed-pilot`) and a single compiled `mixed/App.tsx`
-bundle, proving exact test execution counts and fail-closed native fallback
-controls with zero duplicate Cargo builds.
+`check-plan.py` with `iptv-app/mixed-pilot`) and a single compiled `mixed/Lab.tsx`
+Screens bundle, proving exact test execution counts and fail-closed native
+fallback controls with zero duplicate Cargo builds.
 """
 from __future__ import annotations
 
@@ -34,8 +34,9 @@ NATIVE_REJECT_CONTROL = (
 FALLBACK_CONTROL_TEST = (
     "device_settings::frame_rate_matching_is_an_android_tv_advanced_row_that_says_when_the_tv_forbids_it"
 )
+SCREENS_ENTRY = "mixed/Lab.tsx"
 FALLBACK_ERROR_MARKER = "expected production mixed TSX Settings renderer"
-RENDER_SETTINGS_PROP = "renderSettings={settingsRenderer(frames)}"
+RENDER_SETTINGS_PROP = "renderSettings={settingsRenderer([main, peer, peer2, peer3])}"
 
 PASSED_LINE = re.compile(r"^test (\S+) \.\.\. ok$")
 SUMMARY_LINE = re.compile(
@@ -132,8 +133,8 @@ def _prepare_bundle(
         raise FileNotFoundError(f"nsh CLI not found: {nsh}")
     bundle_dir.mkdir(parents=True, exist_ok=True)
     for argv in (
-        [str(nsh), "check", "mixed/App.tsx"],
-        [str(nsh), "build", "mixed/App.tsx", "-o", str(bundle_dir)],
+        [str(nsh), "check", SCREENS_ENTRY],
+        [str(nsh), "build", SCREENS_ENTRY, "-o", str(bundle_dir)],
     ):
         res = _run_captured(argv, cwd=root, env=env, runner=runner)
         if res.returncode != 0:
@@ -154,22 +155,23 @@ def _build_stripped_fallback_bundle(
 ) -> Path:
     if not nsh.is_file():
         raise FileNotFoundError(f"nsh CLI not found: {nsh}")
-    app_tsx = (root / "mixed/App.tsx").read_text(encoding="utf-8")
-    if RENDER_SETTINGS_PROP not in app_tsx:
-        raise ValueError(f"expected {RENDER_SETTINGS_PROP!r} in mixed/App.tsx")
+    lab_tsx = (root / SCREENS_ENTRY).read_text(encoding="utf-8")
+    if RENDER_SETTINGS_PROP not in lab_tsx:
+        raise ValueError(f"expected {RENDER_SETTINGS_PROP!r} in {SCREENS_ENTRY}")
     fallback_dir = bundle_dir / "fallback-src"
     fallback_dir.mkdir(parents=True, exist_ok=True)
     # Build inside a temp copy next to mixed/ sources so relative imports resolve.
+    entry_name = Path(SCREENS_ENTRY).name
     for path in (root / "mixed").iterdir():
         if path.is_file() and path.suffix in (".ts", ".tsx", ".json"):
             target = fallback_dir / path.name
-            if path.name == "App.tsx":
-                target.write_text(app_tsx.replace(RENDER_SETTINGS_PROP, ""), encoding="utf-8")
+            if path.name == entry_name:
+                target.write_text(lab_tsx.replace(RENDER_SETTINGS_PROP, ""), encoding="utf-8")
             else:
                 target.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
     out_dir = bundle_dir / "fallback-out"
     out_dir.mkdir(parents=True, exist_ok=True)
-    argv = [str(nsh), "build", str(fallback_dir / "App.tsx"), "-o", str(out_dir)]
+    argv = [str(nsh), "build", str(fallback_dir / entry_name), "-o", str(out_dir)]
     res = _run_captured(argv, cwd=root, env=env, runner=runner)
     if res.returncode != 0:
         raise RuntimeError(f"failed to build stripped fallback bundle ({res.returncode})")
@@ -193,8 +195,8 @@ def run_smoke(
     env = dict(os.environ if base_env is None else base_env)
     bundle = _prepare_bundle(nsh, bundle_dir, reuse_bundle, root=root, env=env, runner=runner)
 
-    # 1. Normal TSX Settings positive smoke (exact count + names).
-    print("==> TSX Settings positive smoke", flush=True)
+    # 1. Normal Screens TSX Settings positive smoke (exact count + names).
+    print("==> Screens TSX Settings positive smoke", flush=True)
     tsx_argv = [
         str(app_bin),
         f"--test-threads={test_threads}",
@@ -204,7 +206,7 @@ def run_smoke(
     tsx_res = _run_captured(
         tsx_argv,
         cwd=root,
-        env=_clean_env(env, PATINA_MIXED_BUNDLE=str(bundle)),
+        env=_clean_env(env, PATINA_MIXED_BUNDLE=str(bundle), PATINA_LAB_SLOTS="1"),
         runner=runner,
     )
     if tsx_res.returncode != 0:
@@ -236,7 +238,7 @@ def run_smoke(
     neg_res = _run_captured(
         control_argv,
         cwd=root,
-        env=_clean_env(env, PATINA_MIXED_BUNDLE=str(fallback_bundle)),
+        env=_clean_env(env, PATINA_MIXED_BUNDLE=str(fallback_bundle), PATINA_LAB_SLOTS="1"),
         runner=runner,
     )
     combined_neg = f"{neg_res.stdout}\n{neg_res.stderr}"
@@ -259,6 +261,7 @@ def run_smoke(
         env=_clean_env(
             env,
             PATINA_MIXED_BUNDLE=str(fallback_bundle),
+            PATINA_LAB_SLOTS="1",
             PATINA_NATIVE_SETTINGS="1",
         ),
         runner=runner,
@@ -291,13 +294,18 @@ def main(argv: list[str] | None = None) -> int:
         "--bundle-dir",
         type=Path,
         required=True,
-        help="Directory for compiled TSX Settings bundle and fallback control artifacts",
+        help="Directory for compiled Screens TSX bundle and fallback control artifacts",
     )
     parser.add_argument(
         "--bundle",
         type=Path,
         default=None,
-        help="Reuse an already compiled mixed/App.tsx bundle.js instead of building it",
+        help="Reuse an already compiled mixed/Lab.tsx bundle.js instead of building it",
+    )
+    parser.add_argument(
+        "--screens",
+        action="store_true",
+        help="Accepted for Screens CLI compatibility (production Screens Lab is always used)",
     )
     parser.add_argument("--nsh", type=Path, default=DEFAULT_NSH, help="Pinned nsh CLI executable")
     parser.add_argument("--test-threads", type=int, default=1)
