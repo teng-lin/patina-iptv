@@ -79,11 +79,11 @@ def check_bridge_manifest(bridge_cargo: Path, screens: bool = True):
     if not isinstance(dep, dict):
         raise ValueError(f"Bridge manifest {bridge_cargo} missing iptv-app table dependency")
     features = set(dep.get("features", []))
-    for forbidden in ("mixed-pilot", "test-support"):
-        if forbidden in features:
-            raise ValueError(f"Android bridge manifest must not enable {forbidden}")
     if "mixed-screens" not in features:
         raise ValueError("Android screens bridge manifest must enable mixed-screens")
+    for forbidden in ("mixed-pilot", "test-support", "mixed-ui"):
+        if forbidden in features:
+            raise ValueError(f"Android bridge manifest must not enable {forbidden}")
 
 
 def check_app_entry(
