@@ -32,6 +32,13 @@ struct Durable {
     pending_version: Option<String>,
 }
 
+/// The latest published write and whether its file and directory were synced.
+#[derive(Default)]
+struct WrittenRevision {
+    visible: u64,
+    durable: bool,
+}
+
 #[derive(Default)]
 pub struct Controller {
     durable: Durable,
@@ -46,7 +53,7 @@ pub struct Controller {
     startup_pending: bool,
     manual_requested: bool,
     revision: u64,
-    writes: Arc<Mutex<u64>>,
+    writes: Arc<Mutex<WrittenRevision>>,
 }
 
 impl Controller {
@@ -371,13 +378,13 @@ fn persist_document(
     file: &Path,
     document: &serde_json::Value,
     revision: u64,
-    writes: &Mutex<u64>,
+    writes: &Mutex<WrittenRevision>,
     sync_directory: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut written = writes
         .lock()
         .map_err(|_| io::Error::other("update schedule lock poisoned"))?;
-    if revision < *written {
+    if revision < written.visible || (revision == written.visible && written.durable) {
         return Ok(());
     }
     let directory = file
@@ -390,8 +397,13 @@ fn persist_document(
     persist_temp_file(temp, file)?;
     // The replacement is already visible even if syncing its directory fails.
     // Block older saves now; equal revisions may retry the durability step.
-    *written = revision;
-    sync_directory(directory)
+    *written = WrittenRevision {
+        visible: revision,
+        durable: false,
+    };
+    sync_directory(directory)?;
+    written.durable = true;
+    Ok(())
 }
 
 impl crate::Runtime {
