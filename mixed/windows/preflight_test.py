@@ -912,6 +912,18 @@ class WindowsPreflightTests(unittest.TestCase):
                 artifact_conflict,
             )
 
+            # Test-support fixture marker fails closed even without --release-artifact
+            # (e.g. fresh signed release verification).
+            for mode, base_bytes in (("mixed-screens", screens_bytes), ("rust", b"MZ\x90\x00native")):
+                with self.subTest(fixture_mode=mode):
+                    fixture_exe = root / f"Patina-fixture-{mode}.exe"
+                    fixture_exe.write_bytes(base_bytes + b"\x00PATINA_TEST_FIXTURE\x00")
+                    fixture_errors = preflight.inspect_installed_binary(fixture_exe, mode)
+                    self.assertTrue(
+                        any("PATINA_TEST_FIXTURE" in e for e in fixture_errors),
+                        fixture_errors,
+                    )
+
     def test_negative_control_rollback_stage_without_bundle_rejects_embedded_marker(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             stage, pin, _, _ = self._build_synthetic_stage(
@@ -930,19 +942,37 @@ class WindowsPreflightTests(unittest.TestCase):
             "if ($renderer -cnotin @('mixed-screens', 'rust'))",
             "if (Test-Path Env:PATINA_COMPILED_UI)",
             "if ($qualification -and $renderer -ceq 'rust')",
+            "Stale Windows installer for another version exists in dist:",
+            "Remove-Item -LiteralPath $targetInstaller -Force",
             "Mixed-screens Windows packaging cannot use -SkipBuild",
             "fetch-cli $env:NSH_CLI --platform Windows-X64",
+            "NSH CLI does not match nsh.rev",
             '& python "$root/mixed/build_desktop.py" --release --screens',
+            "$exe = Join-Path $targetDir 'release/iptv-app.exe'",
             "if ($screens) { $noticeArgs += '--screens' }",
+            "$PSNativeCommandUseErrorActionPreference = $previousNativeErrorPreference",
             "inspect-installed (Join-Path $stage 'Patina.exe') --renderer rust",
         ):
             self.assertIn(needle, pkg)
+        # Early setup: Perl PATH, pinned mpv runtime, and NSH CLI pin check must precede build_desktop.py.
+        build_idx = pkg.index('& python "$root/mixed/build_desktop.py" --release --screens')
+        self.assertLess(pkg.index("C:/Strawberry/perl/bin/perl.exe"), build_idx)
+        self.assertLess(pkg.index('& "$PSScriptRoot/fetch-mpv-windows.ps1"'), build_idx)
+        self.assertLess(pkg.index("NSH CLI does not match nsh.rev"), build_idx)
+        # No wildcard deletions in dist/.
+        self.assertNotIn("Remove-Item -Path \"$root/dist", pkg)
+        self.assertNotIn("Remove-Item -LiteralPath $distDir", pkg)
 
         chk = (REPO_ROOT / "tools/ci/check-windows-package.ps1").read_text(encoding="utf-8")
         for needle in (
+            "[switch]$SignedInstaller",
             "$renderer = if (Test-Path Env:PATINA_WINDOWS_RENDERER) { $env:PATINA_WINDOWS_RENDERER } else { 'mixed-screens' }",
             "if ($renderer -cnotin @('mixed-screens', 'rust'))",
             "if ($ScreensArtifact -and $renderer -ceq 'rust')",
+            "if ($SignedInstaller -and $ScreensArtifact)",
+            "if ($renderer -ceq 'mixed-screens' -and !$SignedInstaller)",
+            "Missing screens release manifest:",
+            "Screens release manifest must be a regular file.",
             "'inspect-installed', (Join-Path $installed 'Patina.exe'), '--renderer', $renderer",
             "if ($renderer -ceq 'mixed-screens')",
         ):

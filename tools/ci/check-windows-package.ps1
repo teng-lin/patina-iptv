@@ -1,6 +1,6 @@
 # Synthetic first launch only. Never reuse an installed app or the user's profile.
 [CmdletBinding()]
-param([string]$InstallerPath, [string]$ScreensArtifact)
+param([string]$InstallerPath, [string]$ScreensArtifact, [switch]$SignedInstaller)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $renderer = if (Test-Path Env:PATINA_WINDOWS_RENDERER) { $env:PATINA_WINDOWS_RENDERER } else { 'mixed-screens' }
@@ -10,6 +10,9 @@ if ($renderer -cnotin @('mixed-screens', 'rust')) {
 if ([bool]$InstallerPath -ne [bool]$ScreensArtifact) { throw 'Screens smoke requires both installer and artifact paths.' }
 if ($ScreensArtifact -and $renderer -ceq 'rust') {
     throw 'Cannot combine PATINA_WINDOWS_RENDERER=rust with -InstallerPath/-ScreensArtifact.'
+}
+if ($SignedInstaller -and $ScreensArtifact) {
+    throw 'Cannot combine -SignedInstaller with -InstallerPath/-ScreensArtifact.'
 }
 $manifest = $null
 $manifestPath = $null
@@ -40,17 +43,22 @@ if ($ScreensArtifact) {
     $installers = @($candidate)
 } else {
     $installers = @(Get-ChildItem -Path "$root/dist/Patina-*-windows-x86_64-setup.exe")
-    if ($renderer -ceq 'mixed-screens') {
+    if ($renderer -ceq 'mixed-screens' -and !$SignedInstaller) {
         $defaultArtifact = [IO.Path]::GetFullPath((Join-Path $root 'target/mixed-desktop-screens-release/artifact.json'))
-        if (Test-Path -LiteralPath $defaultArtifact -PathType Leaf) {
-            $manifest = Get-Content -LiteralPath $defaultArtifact -Raw | ConvertFrom-Json
-            if ($manifest.profile -ne 'release' -or $manifest.entry -ne 'mixed/Lab.tsx' -or
-                $manifest.binary -ne 'patina.exe' -or $manifest.binary_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
-                $manifest.debug_assertions -ne $false -or $manifest.opt_level -notin @('1', '2', '3', 's', 'z') -or
-                @($manifest.features).Count -ne 2 -or $manifest.features -cnotcontains 'mixed-ui' -or
-                $manifest.features -cnotcontains 'mixed-screens') { throw 'Invalid screens release manifest.' }
-            $manifestPath = $defaultArtifact
+        if (!(Test-Path -LiteralPath $defaultArtifact -PathType Leaf)) {
+            throw "Missing screens release manifest: $defaultArtifact (pass -SignedInstaller only for fresh signed release verification)."
         }
+        $artifactItem = Get-Item -LiteralPath $defaultArtifact
+        if ($artifactItem -isnot [IO.FileInfo] -or ($artifactItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Screens release manifest must be a regular file.'
+        }
+        $manifest = Get-Content -LiteralPath $defaultArtifact -Raw | ConvertFrom-Json
+        if ($manifest.profile -ne 'release' -or $manifest.entry -ne 'mixed/Lab.tsx' -or
+            $manifest.binary -ne 'patina.exe' -or $manifest.binary_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+            $manifest.debug_assertions -ne $false -or $manifest.opt_level -notin @('1', '2', '3', 's', 'z') -or
+            @($manifest.features).Count -ne 2 -or $manifest.features -cnotcontains 'mixed-ui' -or
+            $manifest.features -cnotcontains 'mixed-screens') { throw 'Invalid screens release manifest.' }
+        $manifestPath = $defaultArtifact
     }
 }
 if ($installers.Count -ne 1) { throw 'Expected exactly one Windows release installer.' }
