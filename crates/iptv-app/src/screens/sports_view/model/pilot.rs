@@ -234,20 +234,11 @@ impl Model {
         };
         if let Some(prompt) = super::super::dialog::Prompt::read(store) {
             let watch = prompt.watch();
-            let (size, button_height) = self
-                .wide
-                .expect("a Sports dialog uses the window renderer")
-                .with(|wide| (wide.size, wide.dialog_height.get().unwrap_or_default()));
             let buttons = (0..if watch { 3 } else { 2 })
                 .map(|index| {
                     register(Action::Dialog(prompt.question.clone(), index));
-                    let focused = prompt.focused == index;
-                    let mark = Mark::of(focused, true);
                     DialogButton {
                         label: prompt.label(store, index),
-                        background: css(mark.bg()),
-                        color: css(mark.text()),
-                        focused,
                         ..Default::default()
                     }
                 })
@@ -258,18 +249,6 @@ impl Model {
                     dialog: Some(DialogFrame {
                         body: prompt.message().to_owned(),
                         title: prompt.title,
-                        font_family: SANS.to_owned(),
-                        title_size: size.text_px(HEADER_TITLE).0,
-                        title_color: css(rgb(BRIGHT_TEXT)),
-                        title_medium: true,
-                        body_size: size.text_px(HEADER_TIMES).0,
-                        body_color: css(tint(super::super::WHITE, TEXT_SECONDARY_ALPHA)),
-                        button_size: size.text_px(LIST_ITEM).0,
-                        button_height,
-                        button_padding: size.of(12.0),
-                        button_radius: RADIUS,
-                        gap: size.of(if watch { 8.0 } else { 10.0 }),
-                        action_gap: size.of(8.0),
                         buttons,
                         ..Default::default()
                     }),
@@ -560,7 +539,38 @@ impl Model {
         }
     }
 
-    pub(crate) fn paint_focus(self, frame: &mut SportsFrame) {
+    pub(crate) fn paint_frame(self, frame: &mut SportsFrame) {
+        if let Some(dialog) = &mut frame.dialog {
+            let focused = match self.store.pane() {
+                Pane::StartOver(_, index, ..) | Pane::FixtureConsent(_, index) => index,
+                _ => return,
+            };
+            let (size, button_height) = self
+                .wide
+                .expect("a Sports dialog uses the window renderer")
+                .with(|wide| (wide.size, wide.dialog_height.get().unwrap_or_default()));
+            // Focus and sizing change the display, not the question or its answers.
+            dialog.font_family = SANS.to_owned();
+            dialog.title_size = size.text_px(HEADER_TITLE).0;
+            dialog.title_color = css(rgb(BRIGHT_TEXT));
+            dialog.title_medium = true;
+            dialog.body_size = size.text_px(HEADER_TIMES).0;
+            dialog.body_color = css(tint(super::super::WHITE, TEXT_SECONDARY_ALPHA));
+            dialog.button_size = size.text_px(LIST_ITEM).0;
+            dialog.button_height = button_height;
+            dialog.button_padding = size.of(12.0);
+            dialog.button_radius = RADIUS;
+            dialog.gap = size.of(if frame.dialog_watch { 8.0 } else { 10.0 });
+            dialog.action_gap = size.of(8.0);
+            for (index, button) in dialog.buttons.iter_mut().enumerate() {
+                button.focused = focused == index;
+                let mark = Mark::of(button.focused, true);
+                button.background = css(mark.bg());
+                button.color = css(mark.text());
+            }
+            return;
+        }
+
         if let Some(line) = frame.next_schedule.as_mut()
             && let Some((_, event)) = self.store.hub_header().next_schedule
         {

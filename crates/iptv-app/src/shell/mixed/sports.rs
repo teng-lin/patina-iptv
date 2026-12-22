@@ -19,7 +19,7 @@ impl Panel for Model {
     type Projection = SportsProjection;
     type Frame = SportsFrame;
     fn paint(self, frame: &mut Self::Frame) {
-        self.paint_focus(frame);
+        self.paint_frame(frame);
     }
     fn visible(self) -> bool {
         Model::visible(self)
@@ -142,7 +142,7 @@ mod tests {
 
         #[component]
         fn Probe() -> impl IntoElement {
-            crate::kit::viewport::provide(Size::new(px(1280.0), px(800.0)));
+            let viewport = crate::kit::viewport::provide(Size::new(px(1280.0), px(800.0)));
             let plays = Rc::new(Cell::new(None));
             let played = Rc::clone(&plays);
             let saves = Rc::new(Cell::new(0));
@@ -207,7 +207,7 @@ mod tests {
                     target: Rc::new(|| None),
                     label: Rc::new(String::new),
                     has_fixture: false,
-                    dialog_height: computed(|| Some(44.0)),
+                    dialog_height: computed(move || Some(size.of(40.0))),
                 },
             );
             let frame = bind(
@@ -238,6 +238,7 @@ mod tests {
                 watch.events.is_empty(),
                 "a dialog publishes no background events"
             );
+            let retired_watch = model.project();
             batch(|| {
                 store.back();
                 ask_watch();
@@ -248,6 +249,7 @@ mod tests {
             assert_ne!(replacement.version, watch.version);
             for action in 1..=3 {
                 assert!(!send(&watch, action));
+                assert!(!retired_watch.resolve(action).unwrap()(model));
             }
             assert_eq!(plays.get(), None);
             assert_eq!(touches.get(), 0);
@@ -255,7 +257,26 @@ mod tests {
             store.key(Key::MoveLeft);
             let focused = frame.get_untracked();
             assert!(focused.dialog.as_ref().unwrap().buttons[0].focused);
-            assert!(send(&focused, 1));
+            assert!(!focused.dialog.as_ref().unwrap().buttons[1].focused);
+            assert_ne!(
+                focused.dialog.as_ref().unwrap().buttons[0].background,
+                replacement.dialog.as_ref().unwrap().buttons[0].background
+            );
+            viewport.set(Size::new(px(1920.0), px(1080.0)));
+            let resized = frame.get_untracked();
+            let before_size = focused.dialog.as_ref().unwrap();
+            let after_size = resized.dialog.as_ref().unwrap();
+            assert!(after_size.title_size > before_size.title_size);
+            assert!(after_size.button_size > before_size.button_size);
+            assert!(after_size.button_height > before_size.button_height);
+            assert!(after_size.buttons[0].focused);
+            assert_eq!(resized.mount, replacement.mount);
+            assert_eq!(
+                (focused.version, resized.version),
+                (replacement.version, replacement.version),
+                "focus and resize must repaint without retiring the same watch question"
+            );
+            assert!(send(&replacement, 1));
             assert_eq!(plays.get(), Some(PlaybackIntent::StartOver));
 
             store.explore();
@@ -280,8 +301,29 @@ mod tests {
             assert_eq!(saves.get(), 0);
             assert_eq!(touches.get(), 1);
             assert_eq!(frame.get_untracked().version, replacement.version);
+            store.key(Key::MoveRight);
+            let focused = frame.get_untracked();
+            assert!(focused.dialog.as_ref().unwrap().buttons[1].focused);
+            assert_ne!(
+                focused.dialog.as_ref().unwrap().buttons[1].background,
+                replacement.dialog.as_ref().unwrap().buttons[1].background
+            );
+            viewport.set(Size::new(px(1280.0), px(800.0)));
+            let resized = frame.get_untracked();
+            assert!(
+                resized.dialog.as_ref().unwrap().button_height
+                    < focused.dialog.as_ref().unwrap().button_height
+            );
+            assert!(resized.dialog.as_ref().unwrap().buttons[1].focused);
+            assert_eq!(resized.mount, replacement.mount);
+            assert_eq!(
+                (focused.version, resized.version),
+                (replacement.version, replacement.version),
+                "focus and resize must repaint without retiring the same consent question"
+            );
             assert!(send(&replacement, 1));
             assert!(!store.is_open());
+            assert_eq!(saves.get(), 0);
 
             store.explore();
             let current = frame.get_untracked();
@@ -292,10 +334,9 @@ mod tests {
             view().child(text("checked Sports dialog replies"))
         }
 
-        let mut app = crate::test_support::headless::Headless::start_controlled(
-            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<Probe>()),
-        )
-        .unwrap();
+        let mut config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<Probe>());
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
         app.wait_for("text:checked Sports dialog replies").unwrap();
     }
 
