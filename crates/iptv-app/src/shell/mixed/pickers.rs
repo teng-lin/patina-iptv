@@ -30,27 +30,55 @@ impl Panel for GuideModel {
     type Projection = Projection;
     type Frame = PickerChromeFrame;
     fn visible(self) -> bool {
-        self.visible()
+        self.open()
     }
     fn project(self) -> Projection {
         self.project()
     }
-    fn frame(p: &Projection, stamp: Stamp) -> Self::Frame {
-        PickerChromeFrame {
-            surface: stamp.surface,
-            mount: stamp.mount,
-            version: stamp.version,
-            ..p.frame.clone()
-        }
+    fn frame(p: &Projection, _: Stamp) -> Self::Frame {
+        p.frame.clone()
     }
 }
+
+// Visual chrome stays mounted while covered; commands bind a separate interactive stamp.
+#[derive(Clone, Copy)]
+struct GuideActions(GuideModel);
+
+impl Panel for GuideActions {
+    type Projection = Projection;
+    type Frame = Option<Stamp>;
+    fn visible(self) -> bool {
+        self.0.interactive()
+    }
+    fn project(self) -> Projection {
+        self.0.project()
+    }
+    fn frame(_: &Projection, stamp: Stamp) -> Self::Frame {
+        Some(stamp)
+    }
+}
+
 pub(crate) fn bind_guide(surface: usize, model: GuideModel, touch: TouchHook) {
-    Sessions::bind(surface, model, Some(touch));
+    Sessions::bind(surface, model, None);
+    Sessions::bind(surface, GuideActions(model), Some(touch));
+}
+fn guide_frame(surface: u32) -> Memo<PickerChromeFrame> {
+    let visual = Sessions::<GuideModel>::frame(surface);
+    let stamp = Sessions::<GuideActions>::frame(surface);
+    computed(move || {
+        let mut frame = visual.get();
+        if let Some(stamp) = stamp.get() {
+            frame.surface = stamp.surface;
+            frame.mount = stamp.mount;
+            frame.version = stamp.version;
+        }
+        frame
+    })
 }
 fn guide_send(command: PickerChromeCommand) {
-    Sessions::<GuideModel>::send(command.stamp(), |p| {
+    Sessions::<GuideActions>::send(command.stamp(), |p| {
         let action = p.action(command.action)?;
-        Some(move |model: GuideModel| model.apply(action))
+        Some(move |actions: GuideActions| actions.0.apply(action))
     });
 }
 
@@ -58,27 +86,54 @@ impl Panel for ChannelModel {
     type Projection = Projection;
     type Frame = PickerChromeFrame;
     fn visible(self) -> bool {
-        self.visible()
+        self.open()
     }
     fn project(self) -> Projection {
         self.project()
     }
-    fn frame(p: &Projection, stamp: Stamp) -> Self::Frame {
-        PickerChromeFrame {
-            surface: stamp.surface,
-            mount: stamp.mount,
-            version: stamp.version,
-            ..p.frame.clone()
-        }
+    fn frame(p: &Projection, _: Stamp) -> Self::Frame {
+        p.frame.clone()
     }
 }
+
+#[derive(Clone, Copy)]
+struct ChannelActions(ChannelModel);
+
+impl Panel for ChannelActions {
+    type Projection = Projection;
+    type Frame = Option<Stamp>;
+    fn visible(self) -> bool {
+        self.0.interactive()
+    }
+    fn project(self) -> Projection {
+        self.0.project()
+    }
+    fn frame(_: &Projection, stamp: Stamp) -> Self::Frame {
+        Some(stamp)
+    }
+}
+
 pub(crate) fn bind_channel(surface: usize, model: ChannelModel, touch: TouchHook) {
-    Sessions::bind(surface, model, Some(touch));
+    Sessions::bind(surface, model, None);
+    Sessions::bind(surface, ChannelActions(model), Some(touch));
+}
+fn channel_frame(surface: u32) -> Memo<PickerChromeFrame> {
+    let visual = Sessions::<ChannelModel>::frame(surface);
+    let stamp = Sessions::<ChannelActions>::frame(surface);
+    computed(move || {
+        let mut frame = visual.get();
+        if let Some(stamp) = stamp.get() {
+            frame.surface = stamp.surface;
+            frame.mount = stamp.mount;
+            frame.version = stamp.version;
+        }
+        frame
+    })
 }
 fn channel_send(command: PickerChromeCommand) {
-    Sessions::<ChannelModel>::send(command.stamp(), |p| {
+    Sessions::<ChannelActions>::send(command.stamp(), |p| {
         let action = p.action(command.action)?;
-        Some(move |model: ChannelModel| model.apply(action))
+        Some(move |actions: ChannelActions| actions.0.apply(action))
     });
 }
 
@@ -87,10 +142,10 @@ pub struct PickerChrome;
 #[module]
 impl PickerChrome {
     pub fn guide_frame(surface: u32, _cx: &mut ModuleCx) -> Memo<PickerChromeFrame> {
-        Sessions::<GuideModel>::frame(surface)
+        guide_frame(surface)
     }
     pub fn channel_frame(surface: u32, _cx: &mut ModuleCx) -> Memo<PickerChromeFrame> {
-        Sessions::<ChannelModel>::frame(surface)
+        channel_frame(surface)
     }
     pub fn guide_send(command: PickerChromeCommand, _cx: &mut ModuleCx) {
         guide_send(command);
@@ -147,12 +202,25 @@ mod tests {
             port.push_channel(SourceId(1), "first", "Same name");
             let _first_load = port.push_load();
             store.open(0);
-            Sessions::bind(0, model, None);
-            let frame = Sessions::<GuideModel>::frame(0);
+            bind_guide(0, model, TouchHook::new(|| {}));
+            let frame = guide_frame(0);
             let initial = frame.get();
             assert!(initial.open);
+            assert_ne!(initial.mount, 0);
             covered.set(true);
+            let covered_frame = frame.get();
+            assert!(
+                covered_frame.open
+                    && !covered_frame.title.is_empty()
+                    && !covered_frame.actions.is_empty(),
+                "covered Guide Assign must keep visual chrome mounted for layout continuity"
+            );
+            assert_eq!(
+                covered_frame.mount, 0,
+                "covered Guide Assign must mute commands (mount == 0)"
+            );
             guide_send(command(&initial, 3));
+            guide_send(command(&covered_frame, 3));
             assert!(port.chosen.borrow().is_empty());
             covered.set(false);
             let uncovered = frame.get();
@@ -198,11 +266,24 @@ mod tests {
                 })
             };
             open();
-            Sessions::bind(1, model, None);
-            let frame = Sessions::<ChannelModel>::frame(1);
+            bind_channel(1, model, TouchHook::new(|| {}));
+            let frame = channel_frame(1);
             let first = frame.get();
+            assert_ne!(first.mount, 0);
             covered.set(true);
+            let covered_frame = frame.get();
+            assert!(
+                covered_frame.open
+                    && !covered_frame.title.is_empty()
+                    && !covered_frame.actions.is_empty(),
+                "covered Channel Picker must keep visual chrome mounted for layout continuity"
+            );
+            assert_eq!(
+                covered_frame.mount, 0,
+                "covered Channel Picker must mute commands (mount == 0)"
+            );
             channel_send(command(&first, 1));
+            channel_send(command(&covered_frame, 1));
             assert!(store.picker_is_open());
             covered.set(false);
             let uncovered = frame.get();
