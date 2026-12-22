@@ -124,6 +124,7 @@ pub(crate) struct RecordingsHooks {
     pub(crate) checkpoint_before_playback: Rc<dyn Fn() -> bool>,
     pub(crate) play_recording: Rc<dyn Fn(Job, PlaySource, u64)>,
     pub(crate) stop_playback: Rc<dyn Fn()>,
+    pub(crate) stop_recording_for_delete: Rc<dyn Fn(JobId, Option<iptv_core::parental::Target>)>,
     pub(crate) return_to_player: Rc<dyn Fn()>,
     pub(crate) now_minute: Rc<dyn Fn() -> i32>,
     pub(crate) close_description: Rc<dyn Fn()>,
@@ -760,11 +761,15 @@ impl RecordingsStore {
                         if !store.owner.is_live() {
                             return false;
                         }
-                        if untracked(|| (hooks.playing_recorded)())
-                            .is_some_and(|(playing_id, _)| playing_id == id)
-                        {
-                            (hooks.stop_playback)();
-                        }
+                        let replacement = store.screen.with_untracked(|screen| {
+                            let pending = screen.pending_play?;
+                            screen
+                                .jobs
+                                .iter()
+                                .find(|job| job.id == pending)
+                                .map(|job| iptv_core::parental::Target::recording(&job.request))
+                        });
+                        (hooks.stop_recording_for_delete)(id, replacement);
                         true
                     }),
                 )
@@ -1327,6 +1332,7 @@ mod tests {
                         .stopped_playback
                         .set(stopping.stopped_playback.get() + 1);
                 }),
+                stop_recording_for_delete: Rc::new(|_, _| {}),
                 return_to_player: Rc::new(|| {}),
                 now_minute: Rc::new(|| 0),
                 close_description: Rc::new(|| {}),

@@ -1271,6 +1271,50 @@ pub fn play_vod(
     }
 }
 
+/// Deleting a recording may close its active relay, even while this window
+/// has already started preparing another recording.
+pub(crate) fn stop_recording_for_delete(
+    ui: Owner,
+    id: iptv_core::recording::JobId,
+    replacement: Option<&iptv_core::parental::Target>,
+) {
+    let Some(player) = crate::root::player::try_player(ui) else {
+        return;
+    };
+    let Some((source, target)) = player.recorded.with_untracked(|playing| {
+        playing
+            .as_ref()
+            .filter(|(job, _)| job.id == id)
+            .map(|(job, source)| {
+                (
+                    source.clone(),
+                    iptv_core::parental::Target::recording(&job.request),
+                )
+            })
+    }) else {
+        return;
+    };
+
+    let surface = window_surface(ui);
+    crate::playback::seek::cancel(ui);
+    crate::playback::on_demand::flush(ui, player, crate::playback::on_demand::Flush::Close);
+    let runtime = runtime();
+    runtime.close_recording_playback_source(surface, &source);
+    if surface == 0 && Some(&target) != replacement {
+        runtime.parental_content_left(&target);
+    }
+    player.clear_on_demand();
+    clear_stopped_stream(player, surface);
+    if surface == 0 {
+        crate::root::chrome::apply(
+            ui,
+            crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse),
+        );
+    } else {
+        finish_stopped_window(ui, surface);
+    }
+}
+
 /// Surface `surface` plays nothing (surface 0 keeps its channel's key;
 /// [`stop`] is its own).
 pub fn stop_surface(ui: nsh_core::prelude::Owner, surface: usize) {
@@ -1301,6 +1345,10 @@ pub fn stop_surface(ui: nsh_core::prelude::Owner, surface: usize) {
     stream.key.set(None);
     stream.channel_target.set(None);
     close(owner, player, surface);
+    finish_stopped_window(owner, surface);
+}
+
+fn finish_stopped_window(owner: Owner, surface: usize) {
     // A player window's stream ended (Stop, a refused or locked channel):
     // the window stays, playing nothing.
     if let Some(id) = crate::playback::player_windows::session_on(owner, surface) {
@@ -1326,6 +1374,10 @@ fn close(owner: Owner, player: Player, surface: usize) {
     }
     release_viewing(surface);
     cancel_resolve(surface);
+    clear_stopped_stream(player, surface);
+}
+
+fn clear_stopped_stream(player: Player, surface: usize) {
     let stream = player.stream(surface);
     stream.publication.update(|publication| publication.clear());
     stream.health.update(Health::stop);
