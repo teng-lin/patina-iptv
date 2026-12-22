@@ -36,12 +36,15 @@ impl PendingPrompt {
 struct MountedPrompt {
     owner: Owner,
     prompt: Signal<Option<Rc<PendingPrompt>>>,
+    panel_epoch: Signal<u64>,
 }
 
 impl Drop for MountedPrompt {
     fn drop(&mut self) {
         if update_owner_live(self.owner) {
             self.prompt.try_set(None);
+            self.panel_epoch
+                .update(|epoch| *epoch = epoch.wrapping_add(1));
         }
     }
 }
@@ -65,6 +68,115 @@ pub(crate) struct PanelFact {
     pub(crate) show_skip: bool,
     pub(crate) can_cancel: bool,
     pub(crate) show_cancel_download: bool,
+    #[cfg(feature = "mixed-screens")]
+    target: PanelTargets,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PrimaryOffer {
+    Ready,
+    Releases,
+    Automatic,
+    Instructions,
+    Package,
+}
+
+impl PrimaryOffer {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Ready => tr("Install update"),
+            Self::Releases => tr("Release notes and downloads"),
+            Self::Automatic => tr("Download and update"),
+            Self::Instructions => tr("Installation instructions"),
+            Self::Package => tr("Download package"),
+        }
+    }
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PanelTargets {
+    opening: u64,
+    discovery: u64,
+    installation: u64,
+    channel: Channel,
+    release: Option<Rc<ReleaseCheck>>,
+    pending: bool,
+    primary: PrimaryOffer,
+    cancel_requested: bool,
+}
+
+/// The data each command acts on. Paint, progress and focus do not authorize
+/// operations. The release and installer identity remain private to Rust.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy)]
+pub(crate) enum PanelTargetKind {
+    Opening,
+    Check,
+    Primary,
+    Release,
+    Cancel,
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PanelActionIdentity {
+    opening: u64,
+    target: ActionTarget,
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ActionTarget {
+    Opening,
+    Check {
+        channel: Channel,
+        discovery: u64,
+        installation: u64,
+    },
+    Release {
+        channel: Channel,
+        release: Option<Rc<ReleaseCheck>>,
+        pending: bool,
+        discovery: u64,
+        installation: u64,
+        primary: Option<PrimaryOffer>,
+    },
+    Cancel {
+        installation: u64,
+        requested: bool,
+    },
+}
+
+#[cfg(feature = "mixed-screens")]
+impl PanelFact {
+    pub(crate) fn action_identity(&self, kind: PanelTargetKind) -> PanelActionIdentity {
+        let t = &self.target;
+        let target = match kind {
+            PanelTargetKind::Opening => ActionTarget::Opening,
+            PanelTargetKind::Check => ActionTarget::Check {
+                channel: t.channel,
+                discovery: t.discovery,
+                installation: t.installation,
+            },
+            PanelTargetKind::Primary | PanelTargetKind::Release => ActionTarget::Release {
+                channel: t.channel,
+                release: t.release.clone(),
+                pending: t.pending,
+                discovery: t.discovery,
+                installation: t.installation,
+                primary: matches!(kind, PanelTargetKind::Primary).then_some(t.primary),
+            },
+            PanelTargetKind::Cancel => ActionTarget::Cancel {
+                installation: t.installation,
+                requested: t.cancel_requested,
+            },
+        };
+        PanelActionIdentity {
+            opening: t.opening,
+            target,
+        }
+    }
 }
 
 /// Narrow runtime and host port for [`UpdatesStore`].
@@ -134,6 +246,13 @@ pub(crate) struct UpdatesStore {
     dialog_open: Signal<bool>,
     revision: Signal<u64>,
     ready: Signal<bool>,
+    panel_epoch: Signal<u64>,
+    #[cfg(feature = "mixed-screens")]
+    discovery_epoch: Signal<u64>,
+    #[cfg(feature = "mixed-screens")]
+    install_epoch: Signal<u64>,
+    install_owner: Signal<Option<Owner>>,
+    shutdown_hooks: Stored<UpdatesHooks>,
     install_busy: Signal<bool>,
     stage: Signal<Option<&'static str>>,
     feedback: Signal<Option<&'static str>>,
@@ -191,7 +310,7 @@ impl UpdatePrompts for StorePrompts {
     }
 
     fn cancelled(&self) -> bool {
-        self.0.cancel_requested.get_untracked()
+        !self.0.owner.is_live() || self.0.cancel_requested.get_untracked()
     }
 
     fn wait_cancelled(&self) -> Pin<Box<dyn Future<Output = ()> + '_>> {
@@ -224,8 +343,12 @@ impl UpdatePrompts for StorePrompts {
             let _mounted = MountedPrompt {
                 owner: store.owner,
                 prompt: store.prompt,
+                panel_epoch: store.panel_epoch,
             };
             batch(move || {
+                store
+                    .panel_epoch
+                    .update(|epoch| *epoch = epoch.wrapping_add(1));
                 store.prompt_focus.set(0);
                 store.prompt_scroll.reset();
                 store.prompt.set(Some(Rc::new(PendingPrompt {
@@ -238,6 +361,9 @@ impl UpdatePrompts for StorePrompts {
     }
 
     fn open_url<'a>(&'a self, url: &'a str) -> Pin<Box<dyn Future<Output = ()> + 'a>> {
+        if !self.0.owner.is_live() {
+            return Box::pin(async {});
+        }
         let port = self.0.port();
         let prompts: Rc<dyn UpdatePrompts> = Rc::new(StorePrompts(self.0));
         let url = url.to_owned();
@@ -245,17 +371,30 @@ impl UpdatePrompts for StorePrompts {
     }
 
     fn close_after_shutdown(&self) {
-        (self.0.hooks().close_after_shutdown)();
+        if let Some(close) = self
+            .0
+            .shutdown_hooks
+            .try_with(|hooks| Rc::clone(&hooks.close_after_shutdown))
+        {
+            close();
+        }
     }
 
     fn flush_bookmarks(&self) {
-        (self.0.hooks().flush_bookmarks)();
+        if let Some(flush) = self
+            .0
+            .shutdown_hooks
+            .try_with(|hooks| Rc::clone(&hooks.flush_bookmarks))
+        {
+            flush();
+        }
     }
 }
 
 struct InstallOperation {
     owner: Owner,
     busy: Signal<bool>,
+    install_owner: Signal<Option<Owner>>,
     panel_open: Signal<bool>,
     focus: Signal<usize>,
     pending_dismissed: Signal<bool>,
@@ -270,8 +409,16 @@ impl Drop for InstallOperation {
                 self.focus.set(0);
             }
             self.pending_dismissed.set(false);
-            self.revision
-                .update(|revision| *revision = revision.wrapping_add(1));
+        }
+        // A peer can disappear while its accepted worker still finishes.
+        // The shared installation lease belongs to the operation, not the view.
+        if try_global::<()>().is_some() {
+            if self.install_owner.try_get() == Some(Some(self.owner)) {
+                self.install_owner.try_set(None);
+            }
+            if let Some(revision) = self.revision.try_get() {
+                self.revision.try_set(revision.wrapping_add(1));
+            }
         }
     }
 }
@@ -383,7 +530,7 @@ fn panel_controls(
             controls.push(5);
         }
     }
-    if newer && (!install_busy || cancelable) {
+    if newer && cancelable {
         controls.push(2);
     }
     controls.push(3);
@@ -406,6 +553,13 @@ impl UpdatesStore {
             dialog_open: signal(false),
             revision: signal(0),
             ready: signal(false),
+            panel_epoch: signal(0),
+            #[cfg(feature = "mixed-screens")]
+            discovery_epoch: signal(0),
+            #[cfg(feature = "mixed-screens")]
+            install_epoch: signal(0),
+            install_owner: signal(None),
+            shutdown_hooks: stored(hooks.clone()),
             install_busy: signal(false),
             stage: signal(None),
             feedback: signal(None),
@@ -427,6 +581,21 @@ impl UpdatesStore {
         }
     }
 
+    /// A lab peer uses the main window's discovery/installation owner state,
+    /// while keeping its own panel, focus, prompt and cancellation state.
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn share_discovery_from(mut self, main: Self) -> Self {
+        self.ready = main.ready;
+        self.revision = main.revision;
+        self.discovery_epoch = main.discovery_epoch;
+        self.install_epoch = main.install_epoch;
+        self.install_owner = main.install_owner;
+        self.shutdown_hooks = main.shutdown_hooks;
+        self.last_channel = main.last_channel;
+        self.channel_dirty = main.channel_dirty;
+        self
+    }
+
     pub(crate) fn on_settings_changed(&self) {
         let port = self.port();
         let current = port.channel();
@@ -434,6 +603,9 @@ impl UpdatesStore {
             .last_channel
             .with(|slot| slot.replace(current) != current);
         if changed {
+            #[cfg(feature = "mixed-screens")]
+            self.discovery_epoch
+                .update(|epoch| *epoch = epoch.wrapping_add(1));
             let ready = self.ready.get_untracked();
             if !ready {
                 self.channel_dirty.with(|dirty| dirty.set(true));
@@ -485,8 +657,14 @@ impl UpdatesStore {
         !self.initialized() || self.snapshot().checking
     }
 
+    fn other_install_busy(&self) -> bool {
+        self.install_owner
+            .get()
+            .is_some_and(|owner| owner != self.owner)
+    }
+
     fn download_blocked(&self) -> bool {
-        self.install_busy.get() || self.checking()
+        self.install_busy.get() || self.other_install_busy() || self.checking()
     }
 
     fn releases_fallback(&self) -> bool {
@@ -526,7 +704,7 @@ impl UpdatesStore {
 
     fn cancellation_allowed(&self) -> bool {
         self.revision.get();
-        !self.install_busy.get() || self.port().can_cancel_install()
+        !self.other_install_busy() && (!self.install_busy.get() || self.port().can_cancel_install())
     }
 
     fn current_controls(&self) -> Vec<usize> {
@@ -534,7 +712,7 @@ impl UpdatesStore {
             self.newer(),
             self.manual_download_visible(),
             self.install_busy.get_untracked(),
-            self.checking(),
+            self.checking() || self.other_install_busy(),
             self.cancellation_allowed(),
             self.releases_fallback(),
         )
@@ -564,6 +742,7 @@ impl UpdatesStore {
         if self.dialog_open.get()
             || state.checking
             || self.install_busy.get()
+            || self.other_install_busy()
             || (state.notice.is_none() && (!self.pending_ready() || self.pending_dismissed.get()))
         {
             return false;
@@ -598,7 +777,7 @@ impl UpdatesStore {
     pub(crate) fn sync_panel_focus(&self) {
         let focus = self.focus.get();
         let busy = self.install_busy.get();
-        let checking = self.checking();
+        let checking = self.checking() || self.other_install_busy();
         let cancelable = self.cancellation_allowed();
         let controls = panel_controls(
             self.newer(),
@@ -629,8 +808,9 @@ impl UpdatesStore {
         let port = self.port();
         let state = self.snapshot();
         let busy = self.install_busy.get();
+        let operation_busy = busy || self.other_install_busy();
         let progress = port.progress();
-        let installing = busy && !port.can_cancel_install();
+        let installing = operation_busy && !port.can_cancel_install();
         let pending = self.pending_ready();
         let status = if busy
             && !installing
@@ -638,7 +818,7 @@ impl UpdatesStore {
             && let Some(stage) = self.stage.get()
         {
             tr(stage).to_owned()
-        } else if !busy
+        } else if !operation_busy
             && !state.checking
             && let Some(feedback) = self.feedback.get()
         {
@@ -647,7 +827,7 @@ impl UpdatesStore {
             status_for(
                 &state,
                 self.initialized(),
-                busy,
+                operation_busy,
                 progress,
                 pending,
                 installing,
@@ -697,20 +877,20 @@ impl UpdatesStore {
                 check.release.notes.clone()
             }
         });
-        let primary_label = if pending {
-            tr("Install update")
+        let primary = if pending {
+            PrimaryOffer::Ready
         } else if state
             .cached
             .as_ref()
             .is_none_or(|check| check.release.download.is_none())
         {
-            tr("Release notes and downloads")
+            PrimaryOffer::Releases
         } else if port.automatic_install_supported(port.metadata()) {
-            tr("Download and update")
+            PrimaryOffer::Automatic
         } else if port.verified_instructions_supported() {
-            tr("Installation instructions")
+            PrimaryOffer::Instructions
         } else {
-            tr("Download package")
+            PrimaryOffer::Package
         };
         let newer = self.newer();
         let can_cancel = self.cancellation_allowed();
@@ -721,11 +901,22 @@ impl UpdatesStore {
             focus: self.focus.get(),
             download_blocked: self.download_blocked(),
             show_primary: newer || self.releases_fallback(),
-            primary_label,
+            primary_label: primary.label(),
             show_manual_download: self.manual_download_visible(),
             show_skip: newer,
             can_cancel,
             show_cancel_download: busy && can_cancel,
+            #[cfg(feature = "mixed-screens")]
+            target: PanelTargets {
+                opening: self.panel_epoch.get(),
+                discovery: self.discovery_epoch.get(),
+                installation: self.install_epoch.get(),
+                channel: port.channel(),
+                release: state.cached.map(Rc::new),
+                pending,
+                primary,
+                cancel_requested: self.cancel_requested.get(),
+            },
         }
     }
 
@@ -813,6 +1004,8 @@ impl UpdatesStore {
         if !port.available() || !port.supported() {
             return;
         }
+        self.panel_epoch
+            .update(|epoch| *epoch = epoch.wrapping_add(1));
         self.focus.set(0);
         self.notes_scroll.reset();
         self.dialog_open.set(true);
@@ -896,6 +1089,8 @@ impl UpdatesStore {
         self.pending_dismissed.set(true);
         self.acknowledge();
         if use_panel {
+            self.panel_epoch
+                .update(|epoch| *epoch = epoch.wrapping_add(1));
             self.focus.set(0);
             self.notes_scroll.reset();
             self.dialog_open.set(true);
@@ -995,6 +1190,7 @@ impl UpdatesStore {
     fn check(&self, trigger: Trigger) {
         let port = self.port();
         if self.install_busy.get_untracked()
+            || self.other_install_busy()
             || !self.ready.get_untracked()
             || !port.metadata().ready()
         {
@@ -1004,6 +1200,9 @@ impl UpdatesStore {
         let Some(check) = port.begin_check(trigger, frequency, port.metadata()) else {
             return;
         };
+        #[cfg(feature = "mixed-screens")]
+        self.discovery_epoch
+            .update(|epoch| *epoch = epoch.wrapping_add(1));
         self.feedback.set(None);
         self.changed();
         let store = *self;
@@ -1011,11 +1210,13 @@ impl UpdatesStore {
         self.tasks().spawn(Box::pin(async move {
             check.await;
             let live = store.owner.is_live();
-            if live {
-                if !store.dialog_open.get_untracked() {
-                    store.focus.set(0);
-                }
-                store.changed();
+            if live && !store.dialog_open.get_untracked() {
+                store.focus.set(0);
+            }
+            // A joined peer still needs the completion even if the window
+            // which admitted this discovery has since closed.
+            if let Some(revision) = store.revision.try_get() {
+                store.revision.try_set(revision.wrapping_add(1));
             }
             if let Err(error) = port.persist().await {
                 log::warn!("iptv update schedule save failed: {error}");
@@ -1059,7 +1260,7 @@ impl UpdatesStore {
 
     fn cancel_download(&self) -> bool {
         let port = self.port();
-        if !port.try_cancel_current() {
+        if self.other_install_busy() || !port.try_cancel_current() {
             self.changed();
             return false;
         }
@@ -1116,13 +1317,18 @@ impl UpdatesStore {
         if !self.newer() {
             return;
         }
+        #[cfg(feature = "mixed-screens")]
+        self.install_epoch
+            .update(|epoch| *epoch = epoch.wrapping_add(1));
         self.stage.set(None);
         self.feedback.set(None);
         self.install_busy.set(true);
+        self.install_owner.set(Some(self.owner));
         self.cancel_requested.set(false);
         let operation = InstallOperation {
             owner: self.owner,
             busy: self.install_busy,
+            install_owner: self.install_owner,
             panel_open: self.dialog_open,
             focus: self.focus,
             pending_dismissed: self.pending_dismissed,

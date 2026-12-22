@@ -11,19 +11,21 @@ use nsh_core::prelude::*;
 use crate::host::updates::PromptAction;
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{LIST_ITEM, LIST_SECONDARY};
+
+pub(crate) mod model;
 use crate::kit::i18n::tr;
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 use crate::stores::updates::{PendingPrompt, UpdatesStore};
+use model::{PanelAction, PanelModel};
 
-/// Optional lab renderer installed by the composition root. Its lease is
-/// created only when the notes slot is placed in the primary window.
+/// Optional lab renderer supplied by the window composition root.
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Copy)]
-pub(crate) struct UpdatesNotesSlot {
+pub(crate) struct UpdatesSlot {
+    pub(crate) surface: usize,
     pub(crate) slot: Prop<Option<Slot>>,
-    pub(crate) is_primary: fn() -> bool,
-    pub(crate) bind: fn(Memo<(String, f32)>),
+    pub(crate) bind: fn(usize, PanelModel),
 }
 
 pub(crate) fn layer(
@@ -31,6 +33,7 @@ pub(crate) fn layer(
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
+    #[cfg(feature = "mixed-screens")] pilot: Option<UpdatesSlot>,
 ) -> View {
     if !store.available() {
         return view();
@@ -41,7 +44,16 @@ pub(crate) fn layer(
         .inset_0()
         .child(when(
             move || store.is_open(),
-            move || panel(store, kit, touch, covered),
+            move || {
+                panel(
+                    store,
+                    kit,
+                    touch,
+                    covered,
+                    #[cfg(feature = "mixed-screens")]
+                    pilot,
+                )
+            },
         ))
         .child(when(
             move || store.notice_open(),
@@ -183,201 +195,37 @@ fn panel(
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
+    #[cfg(feature = "mixed-screens")] pilot: Option<UpdatesSlot>,
 ) -> View {
     let size = Scale::new();
-    let title_ref = element_ref();
-    let prompt_was_open = Cell::new(false);
-    effect(move || {
-        let prompt = store.prompt_open();
-        if prompt_was_open.replace(prompt) && !prompt && screen_reader() && !covered() {
-            drop(request_animation_frame(move |_| {
-                title_ref.set_accessibility_focus()
-            }));
-        }
-    });
-    effect(move || {
-        store.sync_panel_focus();
-    });
-    let fact = computed(move || store.panel_fact());
-    let compact = move || crate::kit::viewport::size().height.0 < size.of(560.0);
-    let card = ui_kit::card_kit(kit, size, 1040.0)
-        .max_w(percentage(1.0))
-        .h(move || {
-            let viewport = crate::kit::viewport::size();
-            if viewport.width.0 < size.of(620.0) {
-                viewport.height
-            } else {
-                px((viewport.height.0 * 0.7).max(size.of(540.0)))
-            }
-        })
-        .max_h(percentage(1.0))
-        .py(move || size.px(if compact() { 12.0 } else { 24.0 }))
-        .gap(move || size.px(if compact() { 6.0 } else { 8.0 }))
-        .test_id("app-update-panel")
-        .items_stretch()
-        .accessibility_elements_hidden(move || store.prompt_open() || covered())
-        .child(
-            ui_kit::question(size, move || tr("App updates"))
-                .element_ref(&title_ref)
-                .role(AccessibilityRole::Header)
-                .flex_shrink_0()
-                .w_full()
-                .text_left(),
+    effect(move || store.sync_panel_focus());
+    let model = PanelModel::mount(store, kit, touch, size, computed(covered));
+    let projection = model.projection();
+    let native = move || native_panel(store, kit, touch, size, model, covered);
+    #[cfg(feature = "mixed-screens")]
+    let card = if let Some(pilot) = pilot {
+        when(
+            move || pilot.slot.get().is_some(),
+            move || {
+                (pilot.bind)(pilot.surface, model);
+                pilot.slot.place(move |s| {
+                    s.w(move || px(projection.with(|p| p.layout.width)))
+                        .h(move || px(projection.with(|p| p.layout.height)))
+                        .max_w(percentage(1.0))
+                        .max_h(percentage(1.0))
+                })
+            },
         )
-        .child(
-            ui_kit::heading(size, move || fact.with(|f| f.status.clone()))
-                .flex_shrink_0()
-                .text_left()
-                .test_id("app-update-status"),
-        )
-        .child(
-            ui_kit::body(size, move || fact.with(|f| f.details.clone()))
-                .flex_shrink_0()
-                .text_left(),
-        )
-        .child(
-            ui_kit::heading(size, move || tr("Release notes"))
-                .role(AccessibilityRole::Header)
-                .flex_shrink_0()
-                .mt(move || px(size.text_scaled(LIST_SECONDARY)))
-                .text_size(move || size.text_px(LIST_ITEM))
-                .text_left(),
-        )
-        .child(
-            store
-                .notes_scroll()
-                .view()
-                .w_full()
-                .flex_1()
-                .min_h(px(0.0))
-                .test_id("app-update-notes")
-                .child(release_notes(size, move || fact.with(|f| f.notes.clone()))),
-        )
-        .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .justify_start()
-                .w_full()
-                .gap(move || size.px(12.0))
-                .child(
-                    ui_kit::button_kit(
-                        kit,
-                        touch,
-                        size,
-                        move || tr("Check for updates"),
-                        move || fact.with(|f| f.focus == 0),
-                        move || store.activate_panel(0),
-                    )
-                    .disabled(move || fact.with(|f| f.download_blocked))
-                    .opacity(move || {
-                        if fact.with(|f| f.download_blocked) {
-                            0.4_f32
-                        } else {
-                            1.0_f32
-                        }
-                    }),
-                )
-                .child(when(
-                    move || fact.with(|f| f.show_primary),
-                    move || {
-                        ui_kit::button_kit(
-                            kit,
-                            touch,
-                            size,
-                            move || fact.with(|f| f.primary_label),
-                            move || fact.with(|f| f.focus == 1),
-                            move || store.activate_panel(1),
-                        )
-                        .disabled(move || fact.with(|f| f.download_blocked))
-                        .opacity(move || {
-                            if fact.with(|f| f.download_blocked) {
-                                0.4_f32
-                            } else {
-                                1.0_f32
-                            }
-                        })
-                    },
-                ))
-                .child(when(
-                    move || fact.with(|f| f.show_manual_download),
-                    move || {
-                        ui_kit::button_kit(
-                            kit,
-                            touch,
-                            size,
-                            move || tr("Download package"),
-                            move || fact.with(|f| f.focus == 5),
-                            move || store.activate_panel(5),
-                        )
-                        .disabled(move || fact.with(|f| f.download_blocked))
-                        .opacity(move || {
-                            if fact.with(|f| f.download_blocked) {
-                                0.4_f32
-                            } else {
-                                1.0_f32
-                            }
-                        })
-                    },
-                ))
-                .child(when(
-                    move || fact.with(|f| f.show_skip),
-                    move || {
-                        ui_kit::button_kit(
-                            kit,
-                            touch,
-                            size,
-                            move || tr("Skip this version"),
-                            move || fact.with(|f| f.focus == 2),
-                            move || store.activate_panel(2),
-                        )
-                        .disabled(move || !fact.with(|f| f.can_cancel))
-                        .opacity(move || {
-                            if fact.with(|f| f.can_cancel) {
-                                1.0_f32
-                            } else {
-                                0.4_f32
-                            }
-                        })
-                    },
-                ))
-                .child(ui_kit::button_kit(
-                    kit,
-                    touch,
-                    size,
-                    move || tr("Later"),
-                    move || fact.with(|f| f.focus == 3),
-                    move || store.activate_panel(3),
-                ))
-                .child(when(
-                    move || fact.with(|f| f.show_cancel_download),
-                    move || {
-                        ui_kit::button_kit(
-                            kit,
-                            touch,
-                            size,
-                            move || tr("Cancel download"),
-                            move || fact.with(|f| f.focus == 4),
-                            move || store.activate_panel(4),
-                        )
-                    },
-                ))
-                .child(when(
-                    move || kit.back_controls(),
-                    move || {
-                        ui_kit::button_kit(
-                            kit,
-                            touch,
-                            size,
-                            move || tr("Close"),
-                            || false,
-                            move || store.close(),
-                        )
-                    },
-                )),
-        );
-    // Keep release notes mounted at their scroll position while a prompt is open.
+        .otherwise(native)
+        .into_element()
+    } else {
+        native().into_element()
+    };
+    #[cfg(not(feature = "mixed-screens"))]
+    let card = native().into_element();
+    // Keep the card and its notes scroll mounted while a native prompt is open.
     modal(size, card)
+        .accessibility_elements_hidden(move || projection.with(|p| p.prompt_open || p.covered))
         .opacity(move || {
             if store.prompt_open() {
                 0.0_f32
@@ -394,25 +242,102 @@ fn panel(
         })
 }
 
-fn release_notes(size: Scale, notes: impl Fn() -> String + Copy + 'static) -> AnyElement {
-    let native = move || ui_kit::body(size, notes).w_full().text_left();
-    #[cfg(feature = "mixed-screens")]
-    if let Some(pilot) = use_context::<UpdatesNotesSlot>()
-        && (pilot.is_primary)()
-    {
-        let slot = pilot.slot;
-        return when(
-            move || slot.get().is_some(),
+fn native_panel(
+    store: UpdatesStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    model: PanelModel,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> View {
+    let title_ref = element_ref();
+    let prompt_was_open = Cell::new(false);
+    effect(move || {
+        let prompt = store.prompt_open();
+        if prompt_was_open.replace(prompt) && !prompt && screen_reader() && !covered() {
+            drop(request_animation_frame(move |_| {
+                title_ref.set_accessibility_focus()
+            }));
+        }
+    });
+    let projection = model.projection();
+    let actions = PanelAction::ORDER.into_iter().map(move |action| {
+        let control = move || projection.with(|p| p.control(action));
+        when(
+            move || control().is_some(),
             move || {
-                let projection = computed(move || (notes(), size.text_px(LIST_SECONDARY).0));
-                (pilot.bind)(projection);
-                slot.place(|slot| slot.w_full())
+                let enabled = move || control().is_some_and(|c| c.enabled);
+                ui_kit::button_kit(
+                    kit,
+                    touch,
+                    size,
+                    move || control().map_or("", |c| c.label),
+                    move || control().is_some_and(|c| c.focused),
+                    move || model.activate(action),
+                )
+                .disabled(move || !enabled())
+                .opacity(move || if enabled() { 1.0_f32 } else { 0.4_f32 })
             },
         )
-        .otherwise(native)
-        .into_element();
-    }
-    native().into_element()
+    });
+    ui_kit::card_kit(kit, size, 1040.0)
+        .max_w(percentage(1.0))
+        .h(move || px(projection.with(|p| p.layout.height)))
+        .max_h(percentage(1.0))
+        .py(move || px(projection.with(|p| p.layout.padding_y)))
+        .gap(move || px(projection.with(|p| p.layout.gap)))
+        .test_id("app-update-panel")
+        .items_stretch()
+        .child(
+            ui_kit::question(size, move || projection.with(|p| p.title))
+                .element_ref(&title_ref)
+                .role(AccessibilityRole::Header)
+                .flex_shrink_0()
+                .w_full()
+                .text_left(),
+        )
+        .child(
+            ui_kit::heading(size, move || projection.with(|p| p.fact.status.clone()))
+                .flex_shrink_0()
+                .text_left()
+                .test_id("app-update-status"),
+        )
+        .child(
+            ui_kit::body(size, move || projection.with(|p| p.fact.details.clone()))
+                .flex_shrink_0()
+                .text_left(),
+        )
+        .child(
+            ui_kit::heading(size, move || projection.with(|p| p.notes_title))
+                .role(AccessibilityRole::Header)
+                .flex_shrink_0()
+                .mt(move || px(size.text_scaled(LIST_SECONDARY)))
+                .text_size(move || size.text_px(LIST_ITEM))
+                .text_left(),
+        )
+        .child(
+            store
+                .notes_scroll()
+                .view()
+                .w_full()
+                .flex_1()
+                .min_h(px(0.0))
+                .test_id("app-update-notes")
+                .child(
+                    ui_kit::body(size, move || projection.with(|p| p.fact.notes.clone()))
+                        .w_full()
+                        .text_left(),
+                ),
+        )
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .justify_start()
+                .w_full()
+                .gap(move || size.px(12.0))
+                .children(actions),
+        )
 }
 
 fn notice(store: UpdatesStore, kit: Kit, touch: TouchHook) -> View {

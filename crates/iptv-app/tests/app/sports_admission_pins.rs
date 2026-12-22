@@ -118,13 +118,7 @@ fn a_sports_start_on_the_main_surface_locks_a_protected_channel_again() {
     assert_summit_hidden(app);
 }
 
-#[test]
-fn a_sports_start_on_a_tile_locks_a_protected_channel_again() {
-    let Some(home) = sports_home!() else { return };
-    let (_server, mut fixture) = unlocked_c(home);
-    let app = &mut fixture.app;
-    assert_summit_offered(app); // control: unlocked, so offered
-
+fn add_local_b_to_multiview(app: &mut Headless) {
     open_hub(app);
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     step(app.long_press("id:sports-timeline >> role:cell[/^Northport – Lake City/] >> nth=0"));
@@ -148,11 +142,51 @@ fn a_sports_start_on_a_tile_locks_a_protected_channel_again() {
             .count()
             == 2
     }));
+}
+
+#[test]
+fn a_sports_start_on_a_tile_locks_a_protected_channel_again() {
+    let Some(home) = sports_home!() else { return };
+    let (_server, mut fixture) = unlocked_c(home);
+    let app = &mut fixture.app;
+    assert_summit_offered(app); // control: unlocked, so offered
+    add_local_b_to_multiview(app);
     crate::sports_ui::leave_the_hub(app);
 
     // A Sports tile applies "an unblocked channel played" like a Live TV tile
     // and the main surface (owner decision 20, 3a).
     assert_summit_hidden(app);
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_multiview_menu_hands_sound_to_a_sports_tile() {
+    if std::env::var_os("PATINA_MULTIVIEW_PROBE").is_none() {
+        return;
+    }
+    let Some(home) = sports_home!() else { return };
+    let (_server, mut fixture) = unlocked_c(home);
+    let app: &mut Headless = &mut fixture.app;
+    add_local_b_to_multiview(app);
+
+    let local_b = "id:multiview-ui >> role:button[/^Local B · muted$/]";
+    let listen = "id:tsx-multiview-menu >> role:menuitem[Listen to this]";
+    step(app.wait_for(local_b));
+    let opens = iptv_app::player_opens(1);
+    step(app.press(local_b));
+    step(
+        app.wait_until("the Sports tile is focused and muted", WAIT, |screen| {
+            screen
+                .accessibility_state(local_b)
+                .is_ok_and(|state| state.selected)
+        }),
+    );
+    step(app.press_key("enter"));
+    step(app.wait_for(listen));
+    step(app.press(listen));
+    step(app.wait_for("role:button[Local B] >> id:multiview-heard"));
+    step(app.wait_for("role:button[Local C · muted] >> id:multiview-muted"));
+    assert_eq!(iptv_app::player_opens(1), opens);
 }
 
 /// Local C is protected and, with `window`, stays unlocked after it is

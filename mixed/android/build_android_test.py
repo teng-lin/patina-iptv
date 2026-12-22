@@ -5,7 +5,9 @@ import tempfile
 import unittest
 
 import build_android as mod
-from mixed.mobile_library import DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_PILOTS, NAVIGATION_SLOTS
+from mixed.mobile_library import (
+    DESKTOP_NAVIGATION_MARKERS, DESKTOP_PLAYBACK_MARKERS, EDITOR_SLOTS, MOBILE_PILOTS, NAVIGATION_SLOTS,
+)
 
 
 def write_valid_fixture(root: Path):
@@ -398,7 +400,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "stale renderer prop"):
                         mod.check_bundle_stage(stage, screens=True)
 
-            for marker in ("NativeGuideGrid", "NativeChannelList", "UpdatesPilot", *DESKTOP_NAVIGATION_MARKERS):
+            for marker in ("NativeGuideGrid", "NativeChannelList", "UpdatesPilot", *DESKTOP_NAVIGATION_MARKERS, *DESKTOP_PLAYBACK_MARKERS):
                 with self.subTest(desktop_marker=marker):
                     bundle.write_text(original + "; " + json.dumps(marker), encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, marker):

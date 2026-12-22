@@ -54,6 +54,8 @@ pub(crate) fn hooks() -> PlayBarHooks {
         shows: Rc::new(|| true),
         back_controls: Rc::new(|| false),
         keys_shown: Rc::new(|| false),
+        #[cfg(feature = "mixed-screens")]
+        action_target: Rc::new(|| Some(crate::stores::play_bar::ActionTarget::default())),
         layer_accessibility_hidden: Rc::new(|| false),
         back_destination: Rc::new(|| BackDestination::Guide),
         hide_panels: Rc::new(|| {}),

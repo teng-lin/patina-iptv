@@ -83,8 +83,41 @@ pub(crate) struct Notice {
 }
 
 impl Notice {
-    fn message(self) -> Option<String> {
+    pub(crate) fn message(self) -> Option<String> {
         self.text.get().map(|message| message())
+    }
+
+    fn has_action(self, allowed: impl Fn(bool) -> bool) -> bool {
+        self.shown.get();
+        self.action
+            .with(|action| action.as_ref().is_some_and(|a| allowed(a.sports_watch)))
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn action_chrome(self, allowed: impl Fn(bool) -> bool) -> Option<(String, bool)> {
+        self.shown.get();
+        self.action.with(|action| {
+            let action = action.as_ref().filter(|a| allowed(a.sports_watch))?;
+            Some((action.label.clone(), action.sports_watch))
+        })
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn action_focused(self) -> bool {
+        self.focused.get()
+    }
+
+    pub(crate) fn generation(self) -> u64 {
+        self.shown.get()
+    }
+
+    pub(crate) fn invoke(self, shown: u64, allowed: impl Fn(bool) -> bool) {
+        if self.owner.is_live()
+            && self.shown.get_untracked() == shown
+            && untracked(|| self.has_action(allowed))
+        {
+            perform(self);
+        }
     }
 
     /// Made with the layer, under its owner.
@@ -133,7 +166,8 @@ pub(crate) enum Placement {
     Top,
 }
 
-fn mount_notice(surface: usize) -> Notice {
+/// Registers the notice owner for this window before mounting its renderer.
+pub(crate) fn mount(surface: usize) -> Notice {
     let state = Notice::new();
     register(surface, Some(state));
     if surface == 0 {
@@ -160,13 +194,21 @@ fn mount_notice(surface: usize) -> Notice {
     state
 }
 
-/// The main window's notice line.
+#[cfg(feature = "test-support")]
 pub(crate) fn layer(
     surface: usize,
     placement: impl Fn() -> Placement + Copy + 'static,
     action_allowed: impl Fn(bool) -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    let state = mount_notice(surface);
+    render(mount(surface), surface, placement, action_allowed)
+}
+
+pub(crate) fn render(
+    state: Notice,
+    surface: usize,
+    placement: impl Fn() -> Placement + Copy + 'static,
+    action_allowed: impl Fn(bool) -> bool + Copy + 'static,
+) -> impl IntoElement {
     line_at(
         if surface == 0 {
             "app-notice"
@@ -196,78 +238,79 @@ fn line_at<A: Fn(bool) -> bool + Copy + 'static>(
     when(
         move || text().is_some(),
         move || {
-            let placement = computed(placement);
-            let has_action = move || {
-                notice.is_some_and(|(n, allowed)| {
-                    n.shown.get();
-                    n.action
-                        .with(|action| action.as_ref().is_some_and(|a| allowed(a.sports_watch)))
-                })
-            };
-            view()
-                .test_id(id)
-                .role(AccessibilityRole::Alert)
-                .absolute()
-                .w_full()
-                .left(px(0.0))
-                .px_safe_area()
-                .top(move || match placement.get() {
-                    Placement::Top => Length::from(px(safe_area().top.0 + size.of(28.0))),
-                    _ => Length::Auto,
-                })
-                .bottom(move || match placement.get() {
-                    Placement::Top => Length::Auto,
-                    Placement::Bottom | Placement::BottomBeside(_) => {
-                        Length::from(px(safe_area().bottom.0 + size.of(28.0)))
-                    }
-                    Placement::BottomAbove(height) => Length::from(px(height + size.of(12.0))),
-                })
-                .items_center()
-                .pointer_events(move || {
-                    if has_action() {
-                        PointerEvents::BoxNone
-                    } else {
-                        PointerEvents::None
-                    }
-                })
-                .child(
-                    view()
-                        .w_full()
-                        .ps(move || size.px(16.0))
-                        .pe(move || {
-                            let panel = match placement.get() {
-                                Placement::BottomBeside(width) => width,
-                                _ => 0.0,
-                            };
-                            px(size.of(16.0) + panel)
-                        })
-                        .items_center()
-                        .pointer_events(move || {
-                            if has_action() {
-                                PointerEvents::BoxNone
-                            } else {
-                                PointerEvents::None
-                            }
-                        })
-                        .child(when(
-                            move || !has_action(),
-                            move || {
-                                ui_kit::body(size, move || text().unwrap_or_default())
-                                    .test_id("toast-bubble")
-                                    .max_w(percentage(1.0))
-                                    .px(move || size.px(18.0))
-                                    .py(move || size.px(12.0))
-                                    .rounded(px(RADIUS))
-                                    .text_color(rgb(LIST_TEXT))
-                                    .bg(tint(0x000000, 0xC0))
-                            },
-                        ))
-                        .child(notice.map(|(notice, allowed)| {
-                            when(has_action, move || action_bubble(notice, size, allowed))
-                        })),
-                )
+            let has_action = move || notice.is_some_and(|(n, allowed)| n.has_action(allowed));
+            line_chrome(id, placement, has_action, move || {
+                view()
+                    .child(when(
+                        move || !has_action(),
+                        move || {
+                            ui_kit::body(size, move || text().unwrap_or_default())
+                                .test_id("toast-bubble")
+                                .max_w(percentage(1.0))
+                                .px(move || size.px(18.0))
+                                .py(move || size.px(12.0))
+                                .rounded(px(RADIUS))
+                                .text_color(rgb(LIST_TEXT))
+                                .bg(tint(0x000000, 0xC0))
+                        },
+                    ))
+                    .child(notice.map(|(notice, allowed)| {
+                        when(has_action, move || action_bubble(notice, size, allowed))
+                    }))
+            })
         },
     )
+}
+
+pub(crate) fn line_chrome(
+    id: &'static str,
+    placement: impl Fn() -> Placement + Copy + 'static,
+    has_action: impl Fn() -> bool + Copy + 'static,
+    bubble: impl FnOnce() -> View,
+) -> View {
+    let size = Scale::new();
+    let placement = computed(placement);
+    let events = move || {
+        if has_action() {
+            PointerEvents::BoxNone
+        } else {
+            PointerEvents::None
+        }
+    };
+    view()
+        .test_id(id)
+        .role(AccessibilityRole::Alert)
+        .absolute()
+        .w_full()
+        .left(px(0.0))
+        .px_safe_area()
+        .top(move || match placement.get() {
+            Placement::Top => Length::from(px(safe_area().top.0 + size.of(28.0))),
+            _ => Length::Auto,
+        })
+        .bottom(move || match placement.get() {
+            Placement::Top => Length::Auto,
+            Placement::Bottom | Placement::BottomBeside(_) => {
+                Length::from(px(safe_area().bottom.0 + size.of(28.0)))
+            }
+            Placement::BottomAbove(height) => Length::from(px(height + size.of(12.0))),
+        })
+        .items_center()
+        .pointer_events(events)
+        .child(
+            bubble()
+                .w_full()
+                .ps(move || size.px(16.0))
+                .pe(move || {
+                    let panel = match placement.get() {
+                        Placement::BottomBeside(width) => width,
+                        _ => 0.0,
+                    };
+                    px(size.of(16.0) + panel)
+                })
+                .items_center()
+                .pointer_events(events),
+        )
 }
 
 fn action_bubble(
@@ -277,7 +320,7 @@ fn action_bubble(
 ) -> impl IntoElement {
     each(
         move || {
-            let shown = notice.shown.get();
+            let shown = notice.generation();
             notice.action.with(|action| {
                 action
                     .as_ref()
@@ -342,9 +385,7 @@ fn action_bubble(
                         .cursor(Cursor::Pointer)
                         .hover(|s| s.bg(tint(0xFFFFFF, crate::theme::RESTING_ALPHA * 2)))
                         .on_press(move || {
-                            if notice.shown.get_untracked() == shown && allowed(sports_watch) {
-                                perform(notice);
-                            }
+                            notice.invoke(shown, allowed);
                         })
                         .child(
                             ui_kit::body(size, label)
@@ -524,12 +565,12 @@ mod tests {
 
         // Separate owners: late cleanup of owner_a preserves owner_b.
         let (owner_a, _) = nsh_core::element::create_root(|| {
-            let notice = mount_notice(1);
+            let notice = mount(1);
             set_active(1);
             notice
         });
         let (owner_b, notice_b) = nsh_core::element::create_root(|| {
-            let notice = mount_notice(1);
+            let notice = mount(1);
             set_active(1);
             notice
         });

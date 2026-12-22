@@ -11,7 +11,7 @@ from unittest import mock
 
 import build_ios
 from mixed.mobile_library import (
-    DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_MARKERS, MOBILE_PILOTS, MOBILE_SLOTS, NAVIGATION_SLOTS,
+    DESKTOP_NAVIGATION_MARKERS, DESKTOP_PLAYBACK_MARKERS, EDITOR_SLOTS, MOBILE_MARKERS, MOBILE_PILOTS, MOBILE_SLOTS, NAVIGATION_SLOTS,
 )
 
 
@@ -148,7 +148,7 @@ class ArtifactIdentity(unittest.TestCase):
             for token in (
                 "nsh/desktop", "peerSettings", "NativeGuideGrid", "UpdatesPilot",
                 "peerGuideInspect", "peerGuideSources", "guideAssignPeer", "channelPickerPeer",
-                *DESKTOP_NAVIGATION_MARKERS,
+                *DESKTOP_NAVIGATION_MARKERS, *DESKTOP_PLAYBACK_MARKERS,
             ):
                 with self.subTest(token=token):
                     js.write_text(f'{screens} "{token}";')

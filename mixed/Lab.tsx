@@ -1,13 +1,19 @@
 // Experimental screens are exercised separately from the desktop Settings build.
 import { nativeModule } from "nsh";
 import { Backup } from "./Backup";
+import { CastPairing } from "./CastPairing";
 import { CustomGroups, customGroupsFrame } from "./CustomGroups";
 import { DeviceSync } from "./DeviceSync";
+import { GameCheck, gameCheckFrame } from "./GameCheck";
 import { guideInspectChrome } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { DescriptionBody, MenuBody } from "./Menu";
 import { pickerChromeRenderers } from "./PickerChrome";
+import { MultiviewMenu } from "./Multiview";
+import { ParentalChrome } from "./Parental";
+import { PlayBar } from "./PlayBar";
+import { PlayerPanels } from "./PlayerPanels";
 import { PlaylistsHeader, PlaylistsModal } from "./Playlists";
 import { guideHeaderChrome } from "./GuideHeader";
 import { recordingsChrome } from "./Recordings";
@@ -16,18 +22,21 @@ import { RemoteEditor } from "./RemoteEditor";
 import { Confirmation } from "./Confirmation";
 import { chooserSlot } from "./Chooser";
 import { Sports, sportsFrame } from "./Sports";
-import { Updates } from "./Updates";
+import { updatesFor } from "./Updates";
 import { Wizard } from "./Wizard";
 import { organizationChrome } from "./Organization";
 import { favoritesChrome } from "./Favorites";
+import { Toast, pictureMode } from "./Notifications";
 import { searchChromeRenderers } from "./Search";
 import type { DescriptionCommand, GuideHeaderCommand, MenuCommand, SearchCommand } from "./native";
+import { VodDetailInfo, vodFrame } from "./Vod";
 import { mount, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { MixedRoot, SettingsBridge, settingsRenderer } from "./Settings";
 
 const {
   BackupPilot,
+  CastPairingPilot,
   ChooserPilot,
   DeviceSyncPilot,
   DialogPilot,
@@ -36,7 +45,14 @@ const {
   GuideRepairPilot,
   GuideSourcesPilot,
   MenuPilot,
+  MultiviewPilot,
+  NativeCastPinInput,
+  NativeParentalBody,
+  NotificationsPilot,
   OrganizationPilot,
+  ParentalPilot,
+  PlayBarPilot,
+  PlayerPanelsPilot,
   PlaylistsPilot,
   RemoteEditorPilot,
   SearchPilot,
@@ -48,9 +64,11 @@ const {
 const customGroups = await customGroupsFrame();
 const [
   backupMain,
+  castPairing,
   deviceSyncMain,
   mainGuideRepair,
   mainPlaylists,
+  parental,
   remoteEditor,
   wizardMain,
   favoritesMain, favoritesPeer, favoritesPeer2, favoritesPeer3,
@@ -73,14 +91,34 @@ const [
   descriptionPeer,
   descriptionPeer2,
   descriptionPeer3,
-  updatesNotes,
+  updates,
+  peerUpdates,
+  peerUpdates2,
+  peerUpdates3,
   quitDialog,
   recoveryDialog,
+  gameCheckMain,
+  toast,
+  peerToast,
+  peerToast2,
+  peerToast3,
+  rateMatchWarning,
+  pictureModeTrial,
   sportsMain,
+  vodMain,
   mainGuideSources,
   peerGuideSources,
   peerGuideSources2,
   peerGuideSources3,
+  multiview,
+  playBarMain,
+  playBarPeer,
+  playBarPeer2,
+  playBarPeer3,
+  mainPlayerPanel,
+  peerPlayerPanel,
+  peerPlayerPanel2,
+  peerPlayerPanel3,
   main,
   peer,
   peer2,
@@ -91,9 +129,11 @@ const [
   peerRail3,
 ] = await Promise.all([
   BackupPilot.frame(0),
+  CastPairingPilot.frame(),
   DeviceSyncPilot.frame(0),
   GuideRepairPilot.frame(0),
   PlaylistsPilot.frame(0),
+  ParentalPilot.frame(),
   RemoteEditorPilot.frame(),
   WizardPilot.frame(0),
   FavoritesPilot.frame(0), FavoritesPilot.frame(1),
@@ -119,14 +159,34 @@ const [
   MenuPilot.descriptionFrame(1),
   MenuPilot.descriptionFrame(2),
   MenuPilot.descriptionFrame(3),
-  UpdatesPilot.frame(),
+  UpdatesPilot.frame(0),
+  UpdatesPilot.frame(1),
+  UpdatesPilot.frame(2),
+  UpdatesPilot.frame(3),
   DialogPilot.quitFrame(),
   DialogPilot.recoveryFrame(),
+  gameCheckFrame(),
+  NotificationsPilot.toast(0),
+  NotificationsPilot.toast(1),
+  NotificationsPilot.toast(2),
+  NotificationsPilot.toast(3),
+  NotificationsPilot.warning(),
+  NotificationsPilot.trial(),
   sportsFrame(0),
+  vodFrame(0),
   GuideSourcesPilot.frame(0),
   GuideSourcesPilot.frame(1),
   GuideSourcesPilot.frame(2),
   GuideSourcesPilot.frame(3),
+  MultiviewPilot.frame(),
+  PlayBarPilot.frame(0),
+  PlayBarPilot.frame(1),
+  PlayBarPilot.frame(2),
+  PlayBarPilot.frame(3),
+  PlayerPanelsPilot.frame(0),
+  PlayerPanelsPilot.frame(1),
+  PlayerPanelsPilot.frame(2),
+  PlayerPanelsPilot.frame(3),
   SettingsBridge.frame(0),
   SettingsBridge.frame(1),
   SettingsBridge.frame(2),
@@ -145,6 +205,9 @@ mount(() => {
     [guideHeaderMain, guideHeaderPeer, guideHeaderPeer2, guideHeaderPeer3].map((frame) =>
       guideHeaderChrome(frame, sendGuideHeader),
     );
+  const activate = (frame: ReturnType<typeof toast>) =>
+    NotificationsPilot.activateToast(frame.surface, frame.mount, frame.revision);
+  const trial = pictureMode(pictureModeTrial, NotificationsPilot);
   const sendSearch = (command: SearchCommand) => SearchPilot.send(command);
   const sendMenu = (command: MenuCommand) => MenuPilot.sendMenu(command);
   const sendPlaylistMenu = (command: MenuCommand) => MenuPilot.sendPlaylistMenu(command);
@@ -161,7 +224,30 @@ mount(() => {
         backup={<View testID="tsx-backup" style={{ flex: 1 }}>{() => Backup(backupMain())}</View>}
         customGroups={<View>{() => CustomGroups(customGroups())}</View>}
         deviceSync={<View testID="tsx-device-sync" style={{ flex: 1 }}>{() => DeviceSync(deviceSyncMain())}</View>}
+        castPairing={
+          <View testID="tsx-cast-pairing">
+            {() =>
+              CastPairing(
+                castPairing(),
+                <NativeCastPinInput />,
+                (mount, revision) => CastPairingPilot.cancel(mount, revision),
+                (mount, revision) => CastPairingPilot.submit(mount, revision),
+              )
+            }
+          </View>
+        }
         guideRepair={<View testID="tsx-guide-repair" style={{ width: "100%" }}>{() => GuideRepair(mainGuideRepair())}</View>}
+        parental={
+          <View testID="tsx-parental" style={{ flex: 1 }}>
+            {() =>
+              ParentalChrome(
+                parental(),
+                <NativeParentalBody />,
+                (mount, revision) => ParentalPilot.cancel(mount, revision),
+              )
+            }
+          </View>
+        }
         playlists={<View testID="tsx-playlists" style={{ width: "100%" }}>{() => PlaylistsHeader(mainPlaylists())}</View>}
         playlistsModal={<View testID="tsx-playlists-modal" style={{ flex: 1, pointerEvents: "box-none" }}>{() => PlaylistsModal(mainPlaylists())}</View>}
         wizard={<View testID="tsx-wizard" style={{ flex: 1 }}>{() => Wizard(wizardMain())}</View>}
@@ -226,6 +312,7 @@ mount(() => {
         renderSearchHint={search.hint}
         renderSearchHistory={search.history}
         renderSearchResults={search.results}
+        vodDetail={<View testID="tsx-vod-detail">{() => VodDetailInfo(vodMain())}</View>}
         sports={<View testID="tsx-sports" style={{flex:1}}>{() => Sports(sportsMain())}</View>}
         renderGuideInspect={guideInspectChrome}
         guideSources={<View testID="tsx-guide-sources">{() => GuideSourcesHeader(mainGuideSources())}</View>}
@@ -237,12 +324,31 @@ mount(() => {
         peerGuideSources3={<View testID="tsx-peer-guide-sources-3">{() => GuideSourcesHeader(peerGuideSources3())}</View>}
         peerGuideSourcesModal3={<View testID="tsx-peer-guide-sources-modal-3" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(peerGuideSources3())}</View>}
         renderRecordings={recordingsChrome}
-        updatesNotes={<View testID="tsx-update-notes" style={{width:"100%"}}>{() => Updates(updatesNotes())}</View>}
+        multiviewMenu={<View testID="tsx-multiview-menu">{() => MultiviewMenu(multiview())}</View>}
+        playBar={<View style={{width:"100%"}}>{() => PlayBar(playBarMain())}</View>}
+        peerPlayBar={<View style={{width:"100%"}}>{() => PlayBar(playBarPeer())}</View>}
+        peerPlayBar2={<View style={{width:"100%"}}>{() => PlayBar(playBarPeer2())}</View>}
+        peerPlayBar3={<View style={{width:"100%"}}>{() => PlayBar(playBarPeer3())}</View>}
+        playerPanel={<View>{() => PlayerPanels(mainPlayerPanel())}</View>}
+        peerPlayerPanel={<View>{() => PlayerPanels(peerPlayerPanel())}</View>}
+        peerPlayerPanel2={<View>{() => PlayerPanels(peerPlayerPanel2())}</View>}
+        peerPlayerPanel3={<View>{() => PlayerPanels(peerPlayerPanel3())}</View>}
+        updates={<View testID="tsx-update-panel" style={{flex:1,width:"100%"}}>{updatesFor(updates)}</View>}
+        peerUpdates={<View testID="tsx-update-panel-1" style={{flex:1,width:"100%"}}>{updatesFor(peerUpdates)}</View>}
+        peerUpdates2={<View testID="tsx-update-panel-2" style={{flex:1,width:"100%"}}>{updatesFor(peerUpdates2)}</View>}
+        peerUpdates3={<View testID="tsx-update-panel-3" style={{flex:1,width:"100%"}}>{updatesFor(peerUpdates3)}</View>}
         remoteEditor={
           <View testID="tsx-remote-editor-host" style={{ flex: 1 }}>
             {() => RemoteEditor(remoteEditor(), (cmd) => RemoteEditorPilot.send(cmd))}
           </View>
         }
+        gameCheck={<View testID="tsx-game-check" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, pointerEvents: "box-none" }}>{() => GameCheck(gameCheckMain())}</View>}
+        toast={<View style={{maxWidth: "100%", pointerEvents: "box-none"}}>{() => Toast(toast(), activate)}</View>}
+        peerToast={<View style={{maxWidth: "100%", pointerEvents: "box-none"}}>{() => Toast(peerToast(), activate)}</View>}
+        peerToast2={<View style={{maxWidth: "100%", pointerEvents: "box-none"}}>{() => Toast(peerToast2(), activate)}</View>}
+        peerToast3={<View style={{maxWidth: "100%", pointerEvents: "box-none"}}>{() => Toast(peerToast3(), activate)}</View>}
+        rateMatchWarning={<View style={{maxWidth: "100%", pointerEvents: "none"}}>{() => Toast(rateMatchWarning())}</View>}
+        pictureModeTrial={<View testID="tsx-rate-match" style={{width: "100%", alignItems: "center", pointerEvents: "box-none"}}>{trial}</View>}
         guide={<NativeGuideGrid />}
         channels={<NativeChannelList />}
         quitDialog={<View>{() => Confirmation(quitDialog(), DialogPilot.sendQuit)}</View>}

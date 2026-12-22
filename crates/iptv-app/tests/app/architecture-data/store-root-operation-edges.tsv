@@ -362,8 +362,11 @@ playback/pip.rs	root::shared::settings_version
 playback/pip_window.rs	stores::pip::PipStore
 playback/play_bar.rs	stores::play_bar::BackDestination
 playback/play_bar.rs	stores::play_bar::PlayBarCommand
+playback/play_bar.rs	stores::play_bar::PlayBarHooks
 playback/play_bar.rs	stores::play_bar::PlayBarStore
 playback/play_bar/info.rs	stores::play_bar::PlayBarStore
+playback/play_bar/mixed.rs	stores::play_bar::ActionTarget
+playback/play_bar/mixed.rs	stores::play_bar::PlayBarStore
 playback/play_bar/progress.rs	stores::play_bar::PlayBarCommand
 playback/play_bar/progress.rs	stores::play_bar::PlayBarStore
 playback/play_bar/strip.rs	stores::play_bar::PlayBarCommand
@@ -947,6 +950,7 @@ root/play_bar.rs	root::player::paused
 root/play_bar.rs	root::player::playback
 root/play_bar.rs	root::player::playing
 root/play_bar.rs	root::player::playing_untracked
+root/play_bar.rs	root::player::surface
 root/play_bar.rs	root::player::try_player
 root/play_bar.rs	root::recordings::recording_active
 root/play_bar.rs	root::recordings::toggle_current
@@ -967,6 +971,7 @@ root/play_bar.rs	root::sports_watch::replay_labels
 root/play_bar.rs	root::sports_watch::replay_playing_here
 root/play_bar.rs	root::sports_watch::score_privacy
 root/play_bar.rs	root::vod::returns_to
+root/play_bar.rs	stores::play_bar::ActionTarget
 root/play_bar.rs	stores::play_bar::PlayBarCommand
 root/play_bar.rs	stores::play_bar::PlayBarHooks
 root/play_bar.rs	stores::play_bar::PlayBarStore
@@ -1308,6 +1313,7 @@ screens/channels_view.rs	stores::channels_list::ChannelsListStore
 screens/channels_view.rs	stores::channels_list::EntryTarget
 screens/parental_view.rs	stores::parental::ManageRowFact
 screens/parental_view.rs	stores::parental::ParentalStore
+screens/parental_view.rs	stores::parental::Prompt
 screens/parental_view.rs	stores::parental::PromptHeading
 screens/parental_view.rs	stores::parental::StatusFact
 screens/recordings_view.rs	stores::recordings::RecordingAction
@@ -1369,11 +1375,17 @@ screens/sports_view/timeline.rs	stores::sports::SportsControl
 screens/sports_view/timeline.rs	stores::sports::SportsStore
 screens/updates_view.rs	stores::updates::PendingPrompt
 screens/updates_view.rs	stores::updates::UpdatesStore
+screens/updates_view/model.rs	stores::updates::PanelActionIdentity
+screens/updates_view/model.rs	stores::updates::PanelFact
+screens/updates_view/model.rs	stores::updates::PanelTargetKind
+screens/updates_view/model.rs	stores::updates::UpdatesStore
 screens/vod_view.rs	stores::vod::VodMessage
 screens/vod_view.rs	stores::vod::VodStatusFact
 screens/vod_view.rs	stores::vod::VodStore
 screens/vod_view/browser.rs	stores::vod::VodStore
 screens/vod_view/empty.rs	stores::vod::VodStore
+screens/vod_view/model.rs	stores::vod::VodDetailsView
+screens/vod_view/model.rs	stores::vod::VodStore
 shell/app.rs	root::cast::airplay_picker
 shell/app.rs	root::cast::hooks
 shell/app.rs	root::channels_list::build_channels_list_store

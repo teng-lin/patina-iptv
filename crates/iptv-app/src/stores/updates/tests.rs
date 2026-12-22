@@ -7,6 +7,7 @@ fn operation() -> InstallOperation {
     InstallOperation {
         owner: Owner::current(),
         busy: signal(true),
+        install_owner: signal(Some(Owner::current())),
         panel_open: signal(true),
         focus: signal(0),
         pending_dismissed: signal(true),
@@ -141,6 +142,25 @@ fn abandoned_operation_does_not_write_disposed_panel_signals() {
     // A root teardown can drop accepted tasks after its reactive state.
     // Guard cleanup must tolerate those already-disposed signals.
     drop(operation);
+}
+
+#[test]
+fn finishing_after_peer_disposal_releases_the_shared_installation_lease() {
+    let runtime = nsh_core::element::Runtime::default();
+    let _entered = runtime.enter();
+    let (main, ()) = create_root(|| {
+        let shared_owner = signal(None);
+        let shared_revision = signal(7_u64);
+        let (peer, mut installation) = create_root(operation);
+        installation.install_owner = shared_owner;
+        installation.revision = shared_revision;
+        shared_owner.set(Some(peer));
+        peer.dispose();
+        drop(installation);
+        assert_eq!(shared_owner.get_untracked(), None);
+        assert_eq!(shared_revision.get_untracked(), 8);
+    });
+    main.dispose();
 }
 
 #[test]
@@ -291,9 +311,11 @@ host::native_update_tests! {
             // An accepted installation holds its displayed release stable across
             // manual, startup and timer checks until its guard completes.
             store.install_busy.set(true);
+            store.install_owner.set(Some(store.owner));
             let installation = InstallOperation {
                 owner: store.owner,
                 busy: store.install_busy,
+                install_owner: store.install_owner,
                 panel_open: store.dialog_open,
                 focus: store.focus,
                 pending_dismissed: store.pending_dismissed,

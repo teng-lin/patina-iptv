@@ -68,11 +68,25 @@ pub(crate) enum StripPick {
 
 pub(crate) use iptv_presentation::play_bar::BackDestination;
 
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ActionTarget {
+    pub(crate) token: u64,
+    pub(crate) channel: Option<iptv_core::live::ChannelTarget>,
+    pub(crate) vod: Option<iptv_core::vod::Key>,
+    pub(crate) recording: Option<iptv_core::recording::JobId>,
+    pub(crate) program: Option<(usize, i32, i32)>,
+    // The last admitted Cast ticket and whether it still owns transport.
+    pub(crate) cast_transport: Option<(u64, bool)>,
+}
+
 /// Cross-owner hooks for [`PlayBarStore`].
 #[derive(Clone)]
 #[allow(clippy::type_complexity)]
 pub(crate) struct PlayBarHooks {
     pub(crate) shows: Rc<dyn Fn() -> bool>,
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) action_target: Rc<dyn Fn() -> Option<ActionTarget>>,
     pub(crate) back_controls: Rc<dyn Fn() -> bool>,
     pub(crate) keys_shown: Rc<dyn Fn() -> bool>,
     pub(crate) layer_accessibility_hidden: Rc<dyn Fn() -> bool>,
@@ -523,6 +537,8 @@ mod tests {
             shows: Rc::new(|| false),
             back_controls: Rc::new(|| false),
             keys_shown: Rc::new(|| false),
+            #[cfg(feature = "mixed-screens")]
+            action_target: Rc::new(|| Some(ActionTarget::default())),
             layer_accessibility_hidden: Rc::new(|| false),
             back_destination: Rc::new(|| BackDestination::Guide),
             hide_panels: Rc::new(|| {}),

@@ -24,6 +24,7 @@ pub(crate) struct FakeVodState {
     pub(crate) fail_next_catalog: bool,
     pub(crate) fail_trailer_open: bool,
     pub(crate) block_parental: bool,
+    pub(crate) explicitly_blocked: bool,
     pub(crate) trailer: Option<String>,
     pub(crate) opened_trailers: Vec<String>,
     pub(crate) progress_reply: Option<futures_channel::oneshot::Receiver<()>>,
@@ -70,7 +71,7 @@ impl VodPort for FakeVodPort {
         !self.0.borrow().block_parental
     }
     fn parental_explicitly_blocked(&self, _key: &Key) -> bool {
-        false
+        self.0.borrow().explicitly_blocked
     }
     fn parental_check(&self, _key: Key) -> BoxFuture<bool> {
         let reply = self.0.borrow_mut().parental_reply.take();

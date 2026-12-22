@@ -59,6 +59,20 @@ sed '/guide={<NativeGuideGrid/d; /channels={<NativeChannelList/d' mixed/Lab.tsx 
 "$cli" build "$dir/no-native-slots.tsx" -o "$dir/no-native-slots"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/no-native-slots/bundle.js" "$bin" --exact "$settings" desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows --test-threads=1
 
+# Replay a captured TSX menu press after its tile's player slot has been reused.
+# Use the native Sports hub to reach its context menu's Add to multiview.
+python3 mixed/multiview_probe.py "$dir/Multiview.tsx"
+sed '/sports={<View/d' mixed/Lab.tsx >"$dir/multiview-probe.tsx"
+"$cli" build "$dir/multiview-probe.tsx" -o "$dir/multiview-probe"
+multiview=(
+    multiview_heard::mixed_multiview_menu_routes_focus_sound_and_rejects_a_reused_tile_command
+    sports_watch::admission_pins::mixed_multiview_menu_hands_sound_to_a_sports_tile
+)
+check_workflows "$bin" "${multiview[@]}"
+PATINA_LAB_SLOTS=1 PATINA_MULTIVIEW_PROBE=1 PATINA_MIXED_BUNDLE="$dir/multiview-probe/bundle.js" \
+    "$bin" --exact "${multiview[@]}" --test-threads=1
+cp mixed/Multiview.tsx "$dir/"
+
 # A mounted choice outside the scroll viewport is unusable by keyboard.
 sed 's/node.reveal({ vertical, animated: false });/\/\/ Deliberately omit scrolling./' \
     mixed/SettingsPageView.tsx >"$dir/SettingsPageView.tsx"
@@ -253,3 +267,25 @@ for platform in ipad android; do
     env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" \
         PATINA_MIXED_BUNDLE="$fallback/bundle.js" "$bin" --exact --test-threads=1 "$navigation" "$playlist_navigation"
 done
+
+# Omitting Cast Pairing or Parental chrome from Lab.tsx must fail the mounted TSX
+# assertions and fall back cleanly to the native sensitive PIN/pairing flows.
+pinpair_dir="$dir/pinpair-slots"
+mkdir -p "$pinpair_dir"
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$pinpair_dir/"
+while IFS='|' read -r slot workflow selector; do
+    sed -E "/^        $slot=\{\$/,/^[ ]{8}\}\$/d" mixed/Lab.tsx >"$pinpair_dir/Lab.tsx"
+    omitted="$pinpair_dir/no-$slot"
+    "$cli" build "$pinpair_dir/Lab.tsx" -o "$omitted"
+    if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+        "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
+        echo "Missing $slot escaped mounted Lab workflow verification" >&2
+        exit 1
+    fi
+    grep -Fq "\`$selector\` showing never happened" "$omitted.log"
+    env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+        "$bin" --exact "$workflow"
+done <<'PINPAIR_SLOTS'
+castPairing|casting::pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes|id:tsx-cast-pairing-card
+parental|parental::parental_setting_without_pin_requires_setup_under_default_policy|id:tsx-parental-chrome
+PINPAIR_SLOTS

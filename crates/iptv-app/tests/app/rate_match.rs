@@ -27,6 +27,10 @@ pub(super) type Props = Recorded<State>;
 const NOTICE: &str = "id:rate-match-notice";
 const PROMPT: &str = "id:keep-picture-mode";
 
+fn lab_slots() -> bool {
+    cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some()
+}
+
 pub(super) fn node(app: &Headless, test_id: &str) -> NodeId {
     app.screen()
         .layout_nodes()
@@ -427,6 +431,9 @@ fn a_switch_after_the_dwell_and_its_trial() {
     assert!(!app.screen().matches(NOTICE).unwrap());
     step(app.run_for(Duration::from_millis(400)));
     assert!(app.screen().matches(NOTICE).unwrap(), "the notice");
+    if lab_slots() {
+        step(app.wait_for("id:rate-match-notice >> id:tsx-toast >> text:/Back cancels/"));
+    }
     no_request(app, &props, "unexpected display mode request");
     step(app.run_for(Duration::from_millis(2_000)));
     assert!(!app.screen().matches(NOTICE).unwrap());
@@ -440,9 +447,12 @@ fn a_switch_after_the_dwell_and_its_trial() {
             .matches(&format!("{PROMPT} >> text:/50 Hz/"))
             .unwrap()
     );
-    // Keep takes a move and OK.
-    step(app.press_key("right"));
-    step(app.press_key("enter"));
+    if lab_slots() {
+        step(app.press("id:tsx-picture-mode-trial >> role:button[Keep mode]"));
+    } else {
+        step(app.press_key("right"));
+        step(app.press_key("enter"));
+    }
     step(app.wait_for_gone(PROMPT, Duration::from_secs(1)));
     assert_eq!(requested(app, &props, Some(2)), Some(2), "kept");
     // Remembered for this TV, in a file of its own.
@@ -574,17 +584,30 @@ fn a_screen_reader_follows_the_prompts_focus() {
     let Some(mut rig) = start(std::any::type_name_of_val(&here)) else {
         return;
     };
+    let props = rig.props.clone();
     let app = &mut rig.fixture.app;
     step(app.run_for(Duration::from_secs(8)));
     send(app, "device-signals", "display", display(2));
-    step(app.wait_for(PROMPT));
-    let revert = format!("{PROMPT} >> role:button[Revert]");
-    let keep = format!("{PROMPT} >> role:button[Keep mode]");
+    let prompt = if lab_slots() {
+        "id:tsx-picture-mode-trial >> id:keep-picture-mode"
+    } else {
+        PROMPT
+    };
+    let revert = format!("{prompt} >> role:button[Revert]");
+    let keep = format!("{prompt} >> role:button[Keep mode]");
+    step(app.wait_for(&revert));
     step(app.run_for(Duration::from_millis(100)));
     assert!(reader_focus(app, &revert), "on Revert when it opens");
     step(app.press_key("right"));
     step(app.run_for(Duration::from_millis(100)));
     assert!(reader_focus(app, &keep), "on Keep after a move");
+    step(app.press(&revert));
+    step(app.wait_for_gone(PROMPT, Duration::from_secs(1)));
+    assert_eq!(
+        requested(app, &props, Some(1)),
+        Some(1),
+        "Revert requests the original mode"
+    );
 }
 
 #[test]
@@ -604,4 +627,37 @@ fn multiview_starts_no_switch() {
     step(app.run_for(Duration::from_secs(30)));
     assert!(!app.screen().matches(NOTICE).unwrap(), "no notice");
     no_request(app, &props, "nothing asked for in multiview");
+}
+
+#[cfg(feature = "mixed-screens")]
+#[test]
+fn mixed_rate_match_trial_countdown_accepts_keep_across_ticks() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
+        || std::env::var_os("PATINA_LAB_SLOTS").is_none()
+    {
+        return;
+    }
+    fn here() {}
+    let Some(mut rig) = start(std::any::type_name_of_val(&here)) else {
+        return;
+    };
+    let props = rig.props.clone();
+    let app = &mut rig.fixture.app;
+
+    // Trigger display mode trial -> TSX Keep Picture Mode prompt mounts with 15 s countdown.
+    step(app.run_for(Duration::from_secs(8)));
+    send(app, "device-signals", "display", display(2));
+    let prompt = "id:tsx-rate-match >> id:keep-picture-mode";
+    step(app.wait_for(prompt));
+    step(app.wait_for(&format!("{prompt} >> text:/Going back in 15 s\\./")));
+
+    // Advance 2 countdown ticks (15 s -> 13 s); valid Keep click must still succeed.
+    step(app.run_for(Duration::from_secs(2)));
+    step(app.wait_for(&format!("{prompt} >> text:/Going back in 13 s\\./")));
+    step(app.press(&format!("{prompt} >> role:button[Keep mode]")));
+    step(app.wait_for_gone(prompt, Duration::from_secs(2)));
+
+    // Mode 2 remains kept (not reverted to mode 1) even after the original 15 s window passes.
+    step(app.run_for(Duration::from_secs(20)));
+    assert_eq!(requested(app, &props, Some(2)), Some(2));
 }

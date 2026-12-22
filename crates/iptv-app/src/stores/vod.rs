@@ -157,6 +157,38 @@ pub(crate) struct VodDetailsView {
     pub(crate) has_next_episode: bool,
     pub(crate) is_blocked: bool,
     pub(crate) has_trailer: bool,
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) target: Option<DetailTargetFacts>,
+}
+
+/// Private command facts for the detail presenter. Provider keys and links
+/// stay in Rust, alongside the playlist incarnation.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DetailTargetFacts {
+    pub(crate) item: Key,
+    pub(crate) incarnation: String,
+    pub(crate) play: Option<Key>,
+    pub(crate) next: Option<Key>,
+    pub(crate) trailer: Option<String>,
+    pub(crate) retry: Option<(u64, Operation)>,
+}
+
+fn play_target(screen: &Screen) -> Option<Key> {
+    let details = screen.details.as_ref()?;
+    if details.item.key.kind == Kind::Movie {
+        Some(details.item.key.clone())
+    } else {
+        screen.episode.clone()
+    }
+}
+
+fn next_target(screen: &Screen) -> Option<Key> {
+    let details = screen.details.as_ref()?;
+    let selected = screen.episode.as_ref()?;
+    details
+        .next_episode(selected)
+        .map(|episode| episode.key.clone())
 }
 
 /// A Details failure and its safe recovery action.
@@ -542,6 +574,21 @@ impl VodStore {
                 has_next_episode,
                 is_blocked,
                 has_trailer: s.trailer_url().is_some(),
+                #[cfg(feature = "mixed-screens")]
+                target: s
+                    .details
+                    .as_ref()
+                    .filter(|_| s.open)
+                    .map(|details| DetailTargetFacts {
+                        item: details.item.key.clone(),
+                        incarnation: details.incarnation.clone(),
+                        play: play_target(s),
+                        next: next_target(s),
+                        trailer: s.trailer_url(),
+                        retry: s
+                            .retry_operation()
+                            .map(|operation| (s.generation, operation)),
+                    }),
             }
         })
     }
@@ -1474,14 +1521,7 @@ impl VodStore {
     }
 
     pub(crate) fn play(self, restart: bool) {
-        let target = self.screen.with_untracked(|s| {
-            let d = s.details.as_ref()?;
-            if d.item.key.kind == Kind::Movie {
-                Some(d.item.key.clone())
-            } else {
-                s.episode.clone()
-            }
-        });
+        let target = self.screen.with_untracked(play_target);
         if let Some(key) = target {
             self.play_key(key, restart);
         }
@@ -1731,14 +1771,7 @@ impl VodStore {
     }
 
     pub(crate) fn next_episode(self) {
-        let target = self.screen.with_untracked(|s| {
-            s.details.as_ref().and_then(|d| {
-                s.episode
-                    .as_ref()
-                    .and_then(|key| d.next_episode(key))
-                    .map(|e| e.key.clone())
-            })
-        });
+        let target = self.screen.with_untracked(next_target);
         if let Some(key) = target {
             self.play_key(key, false);
         }

@@ -2879,3 +2879,125 @@ fn an_import_switched_off_opens_that_playlists_import_switch() {
     open_movies(&mut app);
     step(app.wait_for_import("text:Generated Aurora"));
 }
+
+/// Real production headless workflow for the VOD detail header/info slice:
+/// verifies native default fallback when no lab slot is mounted, and verifies
+/// live TSX mounted rendering + updates with no second renderer when
+/// `PATINA_LAB_SLOTS=1` and `PATINA_MIXED_BUNDLE` point to the lab bundle.
+#[test]
+fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot() {
+    let Some(home) = isolated!() else { return };
+    let base = provider_server(provider(false, true));
+    let (path, source) = provider_playlist(&home, &base, true);
+    let mut store = crate::isolated::open_database(&path).unwrap();
+    let live = iptv_providers::m3u::parse_m3u(
+        "#EXTM3U\n#EXTINF:-1 group-title=\"Generated group\",Generated live\nhttps://example.test/live.ts\n",
+    );
+    let movies = iptv_providers::xtream::parse_vod_streams(&HttpResponse::ok(
+        r#"[
+            {"stream_id":10,"name":"Generated Aurora","added":"1700000200","rating":"8.4","container_extension":"mp4"},
+            {"stream_id":11,"name":"Generated Beacon","added":"1700000100","rating":"7.6","container_extension":"mp4"}
+        ]"#,
+    ))
+    .unwrap();
+    store
+        .replace_catalog(
+            source,
+            &live.groups,
+            &live.channels.items,
+            &movies.items,
+            &[],
+        )
+        .unwrap();
+    drop(store);
+
+    let config = engine(nsh_core::platform::Idiom::Desktop);
+    #[cfg(feature = "mixed-pilot")]
+    let (config, mounted_tsx) = {
+        let mut config = config;
+        let mounted = crate::headless::mount_mixed_bundle(&mut config)
+            && std::env::var_os("PATINA_LAB_SLOTS").is_some();
+        (config, mounted)
+    };
+    #[cfg(not(feature = "mixed-pilot"))]
+    let mounted_tsx = false;
+
+    let mut app = Headless::start_controlled(config).unwrap();
+    step(app.wait_for_within(
+        "id:guide-row >> text:Generated live",
+        Duration::from_secs(20),
+    ));
+    open_movies(&mut app);
+    step(app.wait_for("id:vod-title >> text:/Generated Aurora/"));
+    step(app.press("id:vod-title >> text:/Generated Aurora/"));
+
+    if mounted_tsx {
+        step(app.wait_for("id:tsx-vod-detail >> id:vod-pilot-detail-header"));
+        step(app.wait_for("id:tsx-vod-detail >> id:vod-pilot-title"));
+        step(app.wait_for("id:vod-pilot-detail-header >> text:Generated Aurora"));
+        step(app.wait_for("id:vod-pilot-detail-header >> text:/8\\.4/"));
+        step(app.wait_for("id:vod-pilot-actions >> id:vod-action-play"));
+        step(app.wait_for("id:vod-pilot-actions >> id:vod-action-restart"));
+        step(app.wait_for("id:vod-pilot-actions >> id:vod-action-block"));
+        assert_eq!(
+            app.screen().count("id:vod-detail-info-native").unwrap(),
+            0,
+            "native detail info must not render alongside mounted TSX lab slot"
+        );
+        assert_eq!(
+            app.screen().count("id:vod-detail-actions-native").unwrap(),
+            0,
+            "native detail actions must not render alongside mounted TSX lab slot"
+        );
+
+        // Press a real mounted TSX detail button and verify it routes through
+        // VodPilot.send -> native VodStore::toggle_block() -> Rust parental
+        // policy prompt ("Choose a new PIN") while keeping focus/selection.
+        step(app.wait_for("id:vod-pilot-actions >> text:Block content"));
+        step(app.press("id:vod-action-block"));
+        step(app.wait_for("text:Choose a new PIN"));
+        step(app.back());
+        step(app.wait_for_gone("text:Choose a new PIN", Duration::from_secs(5)));
+        step(app.wait_for("id:vod-pilot-actions >> text:Block content"));
+
+        step(app.back());
+        step(app.wait_for_gone("id:vod-pilot-detail-header", Duration::from_secs(5)));
+        step(app.wait_for("id:vod-title >> text:/Generated Beacon/"));
+        step(app.press("id:vod-title >> text:/Generated Beacon/"));
+        step(app.wait_for("id:tsx-vod-detail >> id:vod-pilot-detail-header"));
+        step(app.wait_for("id:vod-pilot-detail-header >> text:Generated Beacon"));
+        step(app.wait_for("id:vod-pilot-detail-header >> text:/7\\.6/"));
+        assert_eq!(
+            app.screen().count("id:vod-detail-info-native").unwrap(),
+            0,
+            "native detail info must remain hidden after switching VOD titles"
+        );
+        assert_eq!(
+            app.screen().count("id:vod-detail-actions-native").unwrap(),
+            0,
+            "native detail actions must remain hidden after switching VOD titles"
+        );
+    } else {
+        step(app.wait_for("id:vod-detail-info-native >> text:Generated Aurora"));
+        step(app.wait_for("id:vod-detail-actions-native >> text:Play"));
+        assert_eq!(
+            app.screen().count("id:vod-pilot-detail-header").unwrap(),
+            0,
+            "TSX pilot header must not render in default native mode"
+        );
+        assert_eq!(
+            app.screen().count("id:vod-pilot-actions").unwrap(),
+            0,
+            "TSX pilot actions must not render in default native mode"
+        );
+        step(app.back());
+        step(app.wait_for("id:vod-title >> text:/Generated Beacon/"));
+        step(app.press("id:vod-title >> text:/Generated Beacon/"));
+        step(app.wait_for("id:vod-detail-info-native >> text:Generated Beacon"));
+        assert_eq!(
+            app.screen().count("id:vod-pilot-detail-header").unwrap(),
+            0,
+            "TSX pilot header must stay absent after switching titles in native mode"
+        );
+    }
+}
