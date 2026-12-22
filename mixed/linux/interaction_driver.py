@@ -289,19 +289,35 @@ def session():
             print('Private accessibility bus available', flush=True)
             assert Atspi.init() == 0, 'AT-SPI init failed'
             rollback = sys.argv[1:] == ['--rollback']
-            if sys.argv[1:] and not rollback:
+            deb_rollback = sys.argv[1:] == ['--deb-rollback']
+            if sys.argv[1:] and not (rollback or deb_rollback):
                 raise ValueError('Unexpected interaction mode')
             phases = [('extract', 'import'), ('extract', 'edit-mixed'), ('extract', 'verify-mixed')]
-            if rollback:
+            if rollback or deb_rollback:
                 phases.extend([('native', 'edit-native'), ('native', 'verify-native')])
             # Snapshot the verified payloads before either launcher can run.
             def digest(path):
                 with path.open('rb') as handle:
                     return hashlib.file_digest(handle, 'sha256').digest()
 
-            binaries = {name: ROOT / name / 'opt/patina/patina' for name, _ in phases}
-            expected_hashes = {name: digest(path) for name, path in binaries.items()}
+            if deb_rollback:
+                targets = json.loads((ROOT / 'deb-targets.json').read_text())
+                binaries = {
+                    name: ROOT / name / 'opt/patina' / targets[name]['binary']
+                    for name, _ in phases
+                }
+                expected_hashes = {name: digest(path) for name, path in binaries.items()}
+                for name, expected in expected_hashes.items():
+                    if expected.hex() != targets[name]['sha256']:
+                        raise RuntimeError(f'Snapshot hash mismatch for {name}')
+            else:
+                binaries = {name: ROOT / name / 'opt/patina/patina' for name, _ in phases}
+                expected_hashes = {name: digest(path) for name, path in binaries.items()}
             for package, phase in phases:
+                if deb_rollback:
+                    alias = ROOT / 'current'
+                    alias.unlink(missing_ok=True)
+                    alias.symlink_to(ROOT / package / 'opt')
                 print('PHASE', phase, flush=True)
                 app_log.seek(0)
                 app_log.truncate()

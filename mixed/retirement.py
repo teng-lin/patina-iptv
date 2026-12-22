@@ -43,7 +43,7 @@ def _discover_required_paths(repo_root: Path) -> set[str]:
         required.add(manifest.relative_to(repo_root).as_posix())
     tools_dir = repo_root / "tools"
     if tools_dir.is_dir():
-        for pat in ("package-*.sh", "package-*.ps1"):
+        for pat in ("package-*.sh", "package-*.ps1", "ci/package-*.sh"):
             for p in sorted(tools_dir.glob(pat)):
                 required.add(p.relative_to(repo_root).as_posix())
     examples_dir = repo_root / "crates/iptv-app/examples"
