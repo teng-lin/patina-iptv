@@ -129,7 +129,7 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub render_channel_picker_actions:
         Prop<Option<Renderer<crate::kit::picker_chrome::PickerChromeFrame>>>,
-    pub render_settings: Prop<Option<Renderer<settings::SettingsSurface>>>,
+    pub render_settings: Prop<Option<Renderer<SettingsSurface>>>,
     #[cfg(feature = "mixed-screens")]
     pub backup: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -522,9 +522,10 @@ pub(crate) fn rail_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     })
 }
 
+use crate::screens::settings_view::SettingsSurface;
 #[cfg(feature = "mixed-screens")]
 pub(crate) use search::{SearchRenderers, bind as bind_search};
-pub(crate) use settings::{SettingsSurface, bind, forward_text_ok};
+pub(crate) use settings::{bind, forward_text_ok};
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn search_renderers() -> Option<SearchRenderers> {
