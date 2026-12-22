@@ -15,12 +15,8 @@ try {
     if ($env:VERSION -and $env:VERSION -ne $version) { throw 'Release VERSION differs from Cargo.toml.' }
     if (!$env:PATINA_VPN) { $env:PATINA_VPN = '1' }
     $renderer = if (Test-Path Env:PATINA_WINDOWS_RENDERER) { $env:PATINA_WINDOWS_RENDERER } else { 'mixed-screens' }
-    if ($renderer -cnotin @('mixed-screens', 'rust')) {
-        throw "PATINA_WINDOWS_RENDERER must be 'mixed-screens' or 'rust', got '$renderer'."
-    }
-    if (Test-Path Env:PATINA_COMPILED_UI) {
-        throw 'Unset PATINA_COMPILED_UI; only the Windows package builder selects its embedded UI.'
-    }
+    & python -c "import sys; from mixed.desktop_artifact import validate_release_mode; validate_release_mode('Windows', sys.argv[1])" $renderer
+    if ($LASTEXITCODE -ne 0) { throw "Invalid PATINA_WINDOWS_RENDERER or build environment for '$renderer'." }
     $qualification = [bool]($ScreensArtifactDir -or $ScreensDepInfo -or $QualificationDir)
     if ($qualification -and $renderer -ceq 'rust') {
         throw 'Cannot combine PATINA_WINDOWS_RENDERER=rust with explicit screens qualification paths.'

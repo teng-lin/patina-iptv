@@ -23,12 +23,11 @@ from mixed.desktop_artifact import (
     REQUIRED_SCREENS_RENDERERS,
     SCREENS_PROFILE,
     SETTINGS_PROFILE,
+    validate_release_mode,
     verify_bundle_payload,
     verify_metadata,
 )
 from mixed.build_desktop import SCREENS_BRIDGE_DEPS
-
-RENDERER_MODES = ("mixed-screens", "rust")
 
 REQUIRED_ICON_SIZES = {16, 24, 32, 48, 64, 128, 256}
 
@@ -740,8 +739,10 @@ def inspect_installed_binary(
 ) -> list[str]:
     """Verify an installed Windows Patina.exe matches the requested renderer mode."""
     errors: list[str] = []
-    if renderer not in RENDERER_MODES:
-        return [f"PATINA_WINDOWS_RENDERER must be one of {RENDERER_MODES}, got {renderer!r}"]
+    try:
+        validate_release_mode("Windows", renderer, {})
+    except ValueError as exc:
+        return [str(exc)]
     if exe_path.is_symlink() or not exe_path.is_file():
         return [f"installed executable missing or symlink: {exe_path}"]
     exe_bytes = exe_path.read_bytes()
