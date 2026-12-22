@@ -49,47 +49,158 @@ pub fn action_label(action: TileAction) -> &'static str {
     }
 }
 
-/// The open menu's items, focus, and whether the tile failed on an HTTPS downgrade.
-fn content(store: MultiviewStore) -> (Vec<TileAction>, usize, bool) {
-    let (tile, items, focus) = with_state(store, |m| match m.dialog() {
-        Some(Dialog::Options { tile, items, focus }) => (
-            m.tiles().get(*tile).map(|t| t.surface),
-            items.clone(),
-            *focus,
-        ),
-        _ => (None, Vec::new(), 0),
-    })
-    .unwrap_or_default();
-    let allow_downgrade = tile.is_some_and(|surface| super::tile_allows_downgrade(store, surface));
-    (items, focus, allow_downgrade)
+#[derive(Clone, PartialEq)]
+struct MenuContent {
+    // A replacement can offer the same rows on the same surface.
+    tile: (usize, u32, usize, usize),
+    items: Vec<TileAction>,
+    focus: usize,
+    allow_downgrade: bool,
 }
 
-pub fn panel(store: MultiviewStore, kit: Kit) -> impl IntoElement {
-    let size = Scale::new();
+impl MenuContent {
+    fn label(&self, index: usize) -> &'static str {
+        match self.items.get(index).copied() {
+            Some(TileAction::Retry) if self.allow_downgrade => tr("Allow HTTPS to HTTP redirects"),
+            Some(action) => action_label(action),
+            None => "",
+        }
+    }
+}
+
+fn content(store: MultiviewStore) -> Option<MenuContent> {
+    let (tile, items, focus) = with_state(store, |state| {
+        let Some(Dialog::Options { tile, items, focus }) = state.dialog() else {
+            return None;
+        };
+        let target = state.tiles().get(*tile)?;
+        Some((
+            (*tile, target.id(), target.surface, target.channel),
+            items.clone(),
+            *focus,
+        ))
+    })
+    .flatten()?;
+    let allow_downgrade =
+        items.contains(&TileAction::Retry) && super::tile_allows_downgrade(store, tile.2);
+    Some(MenuContent {
+        tile,
+        items,
+        focus,
+        allow_downgrade,
+    })
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod mixed {
+    use super::*;
+    use crate::kit::fonts::LIST_ITEM;
+    use crate::theme::RADIUS;
+
+    #[derive(Clone, Default, PartialEq, JsObject)]
+    pub struct MultiviewMenuFrame {
+        pub mount: u32,
+        pub version: u32,
+        pub labels: Vec<String>,
+        pub focused: i32,
+        pub row_height: f32,
+        pub row_gap: f32,
+        pub row_inset: f32,
+        pub radius: f32,
+        pub text_size: f32,
+    }
+
+    #[derive(Clone, Copy)]
+    pub(crate) struct Model {
+        store: MultiviewStore,
+        kit: Kit,
+        scale: Scale,
+        content: Memo<Option<MenuContent>>,
+    }
+
+    #[derive(Clone, PartialEq)]
+    pub(crate) struct Projection {
+        content: Option<MenuContent>,
+        pub(crate) frame: MultiviewMenuFrame,
+    }
+
+    impl Model {
+        pub(crate) fn mount(store: MultiviewStore, kit: Kit, scale: Scale) -> Self {
+            Self {
+                store,
+                kit,
+                scale,
+                content: computed(move || content(store)),
+            }
+        }
+
+        pub(crate) fn visible(self) -> bool {
+            self.store.is_open() && !(self.store.hooks().any_overlay_open)()
+        }
+
+        pub(crate) fn project(self) -> Projection {
+            let content = self.content.get();
+            let gap = self.scale.whole(list_rows::GAP);
+            let frame = MultiviewMenuFrame {
+                row_height: list_rows::pitch(self.scale, ROW)().0 - 2.0 * gap,
+                row_gap: gap,
+                row_inset: self.scale.px(list_rows::INSET).0,
+                radius: RADIUS,
+                text_size: self.scale.text_px(LIST_ITEM).0,
+                focused: content
+                    .as_ref()
+                    .filter(|_| self.kit.keys_shown())
+                    .map_or(-1, |menu| menu.focus as i32),
+                labels: content.as_ref().map_or_else(Vec::new, |menu| {
+                    (0..menu.items.len())
+                        .map(|i| menu.label(i).to_owned())
+                        .collect()
+                }),
+                ..MultiviewMenuFrame::default()
+            };
+            Projection { content, frame }
+        }
+    }
+
+    impl Projection {
+        pub(crate) fn resolve(&self, index: usize) -> Option<impl FnOnce(Model) -> bool + use<>> {
+            self.content.as_ref()?.items.get(index)?;
+            Some(move |model: Model| {
+                (model.store.hooks().choose)(index);
+                true
+            })
+        }
+    }
+}
+
+pub(crate) fn rows(store: MultiviewStore, kit: Kit, size: Scale) -> Vec<AnyElement> {
     let content = computed(move || content(store));
     let item = move |i: usize| {
-        let action = move || content.with(|c| c.0.get(i).copied());
-        let mark = move || Mark::of(kit.keys_shown() && content.with(|c| c.1 == i), false);
-        when(
-            move || action().is_some(),
-            move || {
-                list_rows::row(size, ROW, mark)
-                    .role(AccessibilityRole::Menuitem)
-                    .hover(|s| s.bg(tint(WHITE, RESTING_ALPHA)))
-                    .on_press(move || (store.hooks().choose)(i))
-                    .child(
-                        list_rows::name(size, move || match action() {
-                            Some(TileAction::Retry) if content.with(|c| c.2) => {
-                                tr("Allow HTTPS to HTTP redirects")
-                            }
-                            Some(act) => action_label(act),
-                            None => "",
-                        })
-                        .text_color(move || mark().text()),
-                    )
-            },
-        )
+        let offered = move || content.with(|c| c.as_ref().is_some_and(|c| i < c.items.len()));
+        let mark = move || {
+            Mark::of(
+                kit.keys_shown() && content.with(|c| c.as_ref().is_some_and(|c| c.focus == i)),
+                false,
+            )
+        };
+        when(offered, move || {
+            list_rows::row(size, ROW, mark)
+                .role(AccessibilityRole::Menuitem)
+                .hover(|s| s.bg(tint(WHITE, RESTING_ALPHA)))
+                .on_press(move || (store.hooks().choose)(i))
+                .child(
+                    list_rows::name(size, move || {
+                        content.with(|c| c.as_ref().map_or("", |menu| menu.label(i)))
+                    })
+                    .text_color(move || mark().text()),
+                )
+        })
     };
+    (0..ITEMS).map(|i| item(i).into_element()).collect()
+}
+
+pub fn panel(kit: Kit, rows: impl FnOnce(Scale) -> Vec<AnyElement>) -> View {
+    let size = Scale::new();
     // A band down the right edge that takes no presses itself: beside the
     // panel they reach the tiles.
     view()
@@ -109,6 +220,6 @@ pub fn panel(store: MultiviewStore, kit: Kit) -> impl IntoElement {
                 .pointer_events(PointerEvents::Auto)
                 // Between the rows: nothing (not the tile under it).
                 .on_press(|| {})
-                .children((0..ITEMS).map(item)),
+                .children(rows(size)),
         )
 }

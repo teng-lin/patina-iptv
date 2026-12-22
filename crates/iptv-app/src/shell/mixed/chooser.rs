@@ -151,12 +151,9 @@ mod tests {
         }
     }
 
-    fn leave_fixture(
-        surface: usize,
-    ) -> (
-        Owner,
-        (ChooserStore, Signal<bool>, Signal<bool>, Memo<ChooserFrame>),
-    ) {
+    type LeaveFixture = (ChooserStore, Signal<bool>, Signal<bool>, Memo<ChooserFrame>);
+
+    fn leave_fixture(surface: usize) -> (Owner, LeaveFixture) {
         create_root(move || {
             let store = ChooserStore::new(
                 chooser::FakeChooserPort::default(),

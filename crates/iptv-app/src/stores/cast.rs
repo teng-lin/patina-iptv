@@ -404,8 +404,11 @@ impl CastStore {
         self.picker_open.get()
     }
 
-    pub(crate) fn prompt(&self) -> Option<Prompt> {
-        self.prompt.get()
+    pub(crate) fn prompt(&self) -> (Option<Prompt>, Option<u64>) {
+        (
+            self.prompt.get(),
+            self.state.with(|state| state.pairing_ticket()),
+        )
     }
 
     pub(crate) fn firewall_help(&self) -> Option<(FirewallHelp, FirewallKind)> {

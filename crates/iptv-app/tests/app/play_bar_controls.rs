@@ -380,3 +380,70 @@ fn a_desktop_bar_with_search_on_and_record_multiview_and_display_off() {
         );
     });
 }
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_play_bar_routes_transport_more_and_overlay_close() {
+    let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let Some(home) = isolated!() else { return };
+    with_bar(home, DESKTOP, Settings::new(), |app| {
+        if mixed {
+            assert!(
+                app.screen()
+                    .matches("id:tsx-play-bar >> id:play-bar-volume")
+                    .unwrap(),
+                "wide layout retains the native volume slider inside TSX"
+            );
+        }
+        step(app.set_viewport(Size::new(px(480.0), px(800.0))));
+        step(app.wait_for("id:play-bar-more"));
+        let prefix = if mixed { "id:tsx-play-bar >> " } else { "" };
+        let pause = format!("{prefix}id:play-bar-play-pause");
+        if mixed {
+            assert!(
+                app.screen()
+                    .matches(&format!("{prefix}id:play-bar-more"))
+                    .unwrap(),
+                "ordinary actions must render in TSX"
+            );
+        }
+        let start = std::time::Instant::now();
+        let before = app.screen().accessibility_state(&pause).unwrap().pressed;
+        let opened = iptv_app::player_opens(0);
+        step(app.press(&pause));
+        step(
+            app.wait_until("transport changes the pressed state", WAIT, |screen| {
+                screen
+                    .accessibility_state(&pause)
+                    .is_ok_and(|state| state.pressed != before)
+            }),
+        );
+        step(app.press(&pause));
+        step(
+            app.wait_until("transport returns to the initial state", WAIT, |screen| {
+                screen
+                    .accessibility_state(&pause)
+                    .is_ok_and(|state| state.pressed == before)
+            }),
+        );
+        step(app.press(&format!("{prefix}id:play-bar-more")));
+        let more_details = "id:chooser-items >> text:/Program details/";
+        step(app.wait_for(more_details));
+        step(app.press(&format!("{prefix}id:play-bar-more")));
+        step(app.wait_for_gone(more_details, WAIT));
+        step(app.press(&format!("{prefix}id:play-bar-channels")));
+        step(
+            app.wait_until("channel-list overlay is exposed", WAIT, |screen| {
+                screen
+                    .accessibility(Some("id:channel-list"))
+                    .is_ok_and(|node| node.is_some())
+            }),
+        );
+        step(app.wait_for_gone(&pause, WAIT));
+        eprintln!(
+            "PLAYBAR_PROBE renderer={mixed:?}, headless UI workflow {:?}",
+            start.elapsed()
+        );
+        assert_eq!(iptv_app::player_opens(0), opened);
+    });
+}

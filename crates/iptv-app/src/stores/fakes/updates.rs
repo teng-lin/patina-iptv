@@ -46,6 +46,7 @@ pub(crate) struct FakeUpdatesState {
     pub(crate) canceled_installs: Cell<usize>,
     pub(crate) persisted: Cell<usize>,
     pub(crate) check_result: RefCell<Option<Snapshot>>,
+    pub(crate) install_wait: RefCell<Option<futures_channel::oneshot::Receiver<()>>>,
     pub(crate) install_prompt: RefCell<Option<Prompt>>,
     pub(crate) install_prompt_answer: RefCell<Option<Option<&'static str>>>,
 }
@@ -82,6 +83,7 @@ impl Default for FakeUpdatesState {
             canceled_installs: Cell::new(0),
             persisted: Cell::new(0),
             check_result: RefCell::new(None),
+            install_wait: RefCell::new(None),
             install_prompt: RefCell::new(None),
             install_prompt_answer: RefCell::new(None),
         }
@@ -249,6 +251,10 @@ impl UpdatesPort for FakeUpdatesPort {
                 .installs_started
                 .borrow_mut()
                 .push(check.release.version.clone());
+            let wait = state.install_wait.borrow_mut().take();
+            if let Some(wait) = wait {
+                let _ = wait.await;
+            }
             let prompt = state.install_prompt.borrow_mut().take();
             if let Some(prompt) = prompt {
                 let answer = prompts.ask(prompt).await;
@@ -272,12 +278,12 @@ pub(crate) fn hooks() -> UpdatesHooks {
 }
 
 #[derive(Clone, Default)]
-struct FakeTasks {
+pub(crate) struct FakeTasks {
     pending: Rc<RefCell<Vec<BoxFuture<()>>>>,
 }
 
 impl FakeTasks {
-    fn poll_all(&self) {
+    pub(crate) fn poll_all(&self) {
         let waker = Waker::noop();
         let mut cx = Context::from_waker(waker);
         let mut remaining = Vec::new();

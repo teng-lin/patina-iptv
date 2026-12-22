@@ -598,9 +598,9 @@ fn cast_store_firewall_setup_copies_ufw_rules_and_acknowledges() {
         let ui = RecordingUi::default();
         let store = CastStore::new(true, port.clone(), ReadyTasks, ui.clone(), ui, hooks());
 
-        assert!(store.prompt().is_none());
+        assert!(store.prompt().0.is_none());
         store.pairing_action(PairingAction::ShowAirPlaySetup);
-        assert!(store.prompt().is_some());
+        assert!(store.prompt().0.is_some());
         assert!(store.firewall_help().is_some());
 
         store.pairing_action(PairingAction::CopyFirewall);
@@ -611,7 +611,7 @@ fn cast_store_firewall_setup_copies_ufw_rules_and_acknowledges() {
 
         store.pairing_action(PairingAction::FinishFirewall);
         assert!(port.state.airplay_firewall_acknowledged.get());
-        assert!(store.prompt().is_none());
+        assert!(store.prompt().0.is_none());
     });
 }
 

@@ -629,6 +629,15 @@ fn regular_window_stores(
         LiveNoticePort,
         crate::root::updates::hooks(ui),
     );
+    #[cfg(feature = "mixed-screens")]
+    let updates = if crate::mixed::updates_lab_enabled()
+        && let Some(main) =
+            parent.and_then(|parent| parent.run(WindowSet::lookup).regular(|main| main.updates))
+    {
+        updates.share_discovery_from(main)
+    } else {
+        updates
+    };
     #[derive(Clone, PartialEq)]
     enum FirstLibrary {
         Device(String),
@@ -1085,39 +1094,41 @@ fn notice_layer(
 ) -> View {
     let size = crate::kit::scale::Scale::new();
 
+    let placement = move || {
+        if updates.overlay_open() || updates.notice_open() || input::InputOwner::game_check(ui) {
+            toast::Placement::Top
+        } else if crate::kit::scale::tv() && menu.sports_panel().is_some() {
+            toast::Placement::BottomBeside(menu_view::panel_width(size))
+        } else if !pip::in_window(ui)
+            && let Some(height) = crate::root::play_bar::visible_height(ui)
+        {
+            toast::Placement::BottomAbove(height)
+        } else {
+            toast::Placement::Bottom
+        }
+    };
+    let allowed = move |sports_watch| {
+        let top = crate::wiring::navigation::top_overlay(ui);
+        !input::InputOwner::game_check(ui)
+            && (top.is_none()
+                || (sports_watch
+                    && top == Some(Overlay::Sports)
+                    && crate::root::sports::watch_notice_allowed(ui)))
+    };
+    let state = toast::mount(surface);
+    #[cfg(feature = "mixed-screens")]
+    let mixed = crate::mixed::toast(surface, state, placement, allowed);
+    #[cfg(not(feature = "mixed-screens"))]
+    let mixed: Option<AnyElement> = None;
+    let line =
+        mixed.unwrap_or_else(|| toast::render(state, surface, placement, allowed).into_element());
+
     view()
         .absolute()
         .inset_0()
         .pointer_events(PointerEvents::BoxNone)
         .accessibility_elements_hidden(move || input::InputOwner::game_check(ui))
-        .child(toast::layer(
-            surface,
-            move || {
-                if updates.overlay_open()
-                    || updates.notice_open()
-                    || input::InputOwner::game_check(ui)
-                {
-                    toast::Placement::Top
-                } else if crate::kit::scale::tv() && menu.sports_panel().is_some() {
-                    toast::Placement::BottomBeside(menu_view::panel_width(size))
-                } else if !pip::in_window(ui)
-                    && let Some(height) = crate::root::play_bar::visible_height(ui)
-                {
-                    toast::Placement::BottomAbove(height)
-                } else {
-                    toast::Placement::Bottom
-                }
-            },
-            move |sports_watch| {
-                use crate::kit::overlay::Overlay;
-                let top = crate::wiring::navigation::top_overlay(ui);
-                !input::InputOwner::game_check(ui)
-                    && (top.is_none()
-                        || (sports_watch
-                            && top == Some(Overlay::Sports)
-                            && crate::root::sports::watch_notice_allowed(ui)))
-            },
-        ))
+        .child(line)
 }
 
 fn player_window_layers(
@@ -1178,7 +1189,23 @@ fn ui_layers(
     };
     let primary_surface = stores.player.surface() == 0;
     #[cfg(feature = "mixed-screens")]
-    let sports_surface = stores.player.surface();
+    let surface = stores.player.surface();
+    #[cfg(feature = "mixed-screens")]
+    let panel_actions = move || {
+        let identity = computed(move || {
+            let stream = ui.run(use_context::<player::Player>)?.main();
+            Some((
+                stream.health.with(|health| health.session()),
+                stream.token.get(),
+            ))
+        });
+        let model = player_panels::pilot::Model::mount(panels, kit, identity, move || {
+            input::InputOwner::game_check(ui)
+        });
+        crate::mixed::player_panel_actions(surface, model, touch)
+    };
+    #[cfg(not(feature = "mixed-screens"))]
+    let panel_actions = move || player_panels::quick_row(panels, kit, touch);
     let shown = move || pip::ui_shown(ui) && !pip::in_window(ui);
     let gesture = touch_zap::Gesture::new();
     view()
@@ -1222,10 +1249,8 @@ fn ui_layers(
                         #[cfg(feature = "mixed-screens")]
                         {
                             crate::screens::sports_view::mixed_layer(
-                                crate::mixed::sports_slot(sports_surface),
-                                move |model| {
-                                    crate::mixed::bind_sports(sports_surface, model, touch)
-                                },
+                                crate::mixed::sports_slot(surface),
+                                move |model| crate::mixed::bind_sports(surface, model, touch),
                                 store,
                                 kit,
                                 touch,
@@ -1264,10 +1289,35 @@ fn ui_layers(
                     move || cast.interrupted() && !cast.is_busy(),
                     move || bar_bottom(8.0),
                 ))
-                .child(player_panels::layer(panels, kit, touch)),
+                .child(player_panels::layer(panels, kit, touch, panel_actions)),
         )
-        .child(crate::playback::game_check::layer(ui, kit, touch))
-        .child(multiview_view::layer(multiview, kit, touch))
+        .child({
+            #[cfg(feature = "mixed-screens")]
+            {
+                crate::playback::game_check::mixed_layer(
+                    crate::mixed::game_check_slot(primary_surface),
+                    crate::mixed::bind_game_check,
+                    ui,
+                    kit,
+                    touch,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                crate::playback::game_check::layer(ui, kit, touch)
+            }
+        })
+        .child(multiview_view::layer(multiview, kit, touch, move |scale| {
+            let native = move || multiview_view::menu_rows(multiview, kit, scale);
+            #[cfg(feature = "mixed-screens")]
+            if primary_surface {
+                return crate::mixed::multiview_rows(
+                    move || multiview_view::mixed_menu::Model::mount(multiview, kit, scale),
+                    native,
+                );
+            }
+            native()
+        }))
         .child({
             #[cfg(feature = "mixed-screens")]
             {
@@ -1367,7 +1417,23 @@ fn ui_layers(
         ))
         // Over the popups it opens (choosers, program details), so its
         // buttons stay usable and toggle them.
-        .child(play_bar::layer(play_bar, kit, touch, move || go_back(ui)))
+        .child({
+            #[cfg(feature = "mixed-screens")]
+            {
+                let surface = stores.player.surface();
+                play_bar::mixed_layer(
+                    crate::mixed::play_bar_slot(surface),
+                    move |model, volume| crate::mixed::bind_play_bar(surface, model, volume),
+                    shown,
+                    play_bar,
+                    kit,
+                    touch,
+                    move || go_back(ui),
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            play_bar::layer(play_bar, kit, touch, move || go_back(ui))
+        })
         .child({
             let covered = move || Overlay::FavoritesEditor.accessibility_hidden(ui);
             #[cfg(feature = "mixed-screens")]
@@ -1441,9 +1507,25 @@ fn ui_layers(
                 )
             }
         })
-        .child(vod_view::layer(vod, kit, touch, move || {
-            Overlay::Vod.accessibility_covered(ui)
-        }))
+        .child({
+            let covered = move || Overlay::Vod.accessibility_covered(ui);
+            #[cfg(feature = "mixed-screens")]
+            {
+                let surface = stores.player.surface();
+                vod_view::mixed_layer(
+                    crate::mixed::vod_slot(surface),
+                    move |model| crate::mixed::bind_vod(surface, model, touch),
+                    vod,
+                    kit,
+                    touch,
+                    covered,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                vod_view::layer(vod, kit, touch, covered)
+            }
+        })
         .child({
             let covered = move || Overlay::Recordings.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]
@@ -1509,17 +1591,21 @@ fn ui_layers(
         .child(custom_groups::layer(custom_groups, kit, touch, move || {
             Overlay::CustomGroups.accessibility_covered(ui)
         }))
-        .child(organization_view::layer(
-            organization,
-            crate::root::chrome::kit(ui),
-            touch,
-            move || Overlay::Organization.accessibility_covered(ui),
-            move || crate::root::organization::inline_layout(ui),
+        .child({
             #[cfg(feature = "mixed-screens")]
-            crate::mixed::organization_slots(sports_surface),
-            #[cfg(feature = "mixed-screens")]
-            move |model| crate::mixed::bind_organization(sports_surface, model, touch),
-        ))
+            let surface = stores.player.surface();
+            organization_view::layer(
+                organization,
+                crate::root::chrome::kit(ui),
+                touch,
+                move || Overlay::Organization.accessibility_covered(ui),
+                move || crate::root::organization::inline_layout(ui),
+                #[cfg(feature = "mixed-screens")]
+                crate::mixed::organization_slots(surface),
+                #[cfg(feature = "mixed-screens")]
+                move |model| crate::mixed::bind_organization(surface, model, touch),
+            )
+        })
         .child({
             let covered = move || Overlay::GuideSources.accessibility_covered(ui);
             let epg_kit = crate::root::chrome::kit(ui);
@@ -1642,18 +1728,44 @@ fn ui_layers(
             kit,
             touch,
             move || Overlay::AppUpdate.accessibility_covered(ui),
+            #[cfg(feature = "mixed-screens")]
+            crate::mixed::updates_slot(stores.player.surface()),
         ))
         .child(cast_pairing::layer(cast, kit, touch, move || {
             Overlay::CastPairing.accessibility_hidden(ui)
         }))
-        .child(parental_view::layer(parental, kit, touch))
+        .child(parental_view::layer(parental, kit, touch, move || {
+            Overlay::Parental.accessibility_covered(ui)
+        }))
         .child(startup_recovery_view::store_failure_layer(
             chrome, kit, touch,
         ))
         .child(desktop::quit_confirm_view::layer(chrome, kit, touch))
         // Frame-rate matching's notice and its trial prompt, under the
         // question before leaving (`Overlay::ALL`'s order).
-        .child(crate::playback::rate_match::layer(rate_match, kit, touch))
+        .child({
+            use crate::playback::rate_match;
+            let messages = rate_match::Messages::new(rate_match);
+            #[cfg(feature = "mixed-screens")]
+            let (warning, trial) = if primary_surface {
+                crate::mixed::rate_match(
+                    messages,
+                    kit,
+                    touch,
+                    computed(move || {
+                        shown() && !Overlay::KeepPictureMode.accessibility_covered(ui)
+                    }),
+                )
+            } else {
+                (None, None)
+            };
+            #[cfg(not(feature = "mixed-screens"))]
+            let (warning, trial): (Option<AnyElement>, Option<AnyElement>) = (None, None);
+            rate_match::layer(
+                warning.unwrap_or_else(|| messages.native_warning().into_element()),
+                trial.unwrap_or_else(|| messages.native_trial(kit, touch).into_element()),
+            )
+        })
         // The question before leaving, over every screen it can be asked
         // from (the first run's welcome screen too); mounted only while it
         // is asked.

@@ -8,3 +8,4 @@ search history	shell/app.rs	s.registry()	The secondary search store uses the par
 settings editor	shell/ports/settings.rs	set_setting_if_revision	Editors compare the shared key revision before accepting a draft.
 shared application facts	shell/app.rs	share_from(parent)	Secondary composition reuses the parent's shared application facts.
 sports score visibility	root/sports.rs	score_peer: parent.and_then(store)	Each hub keeps local navigation and shares the score display choice.
+updates discovery and installer	stores/updates.rs	share_discovery_from	Lab windows share discovery readiness, revision and the installation lease while the initiating window owns its panel, prompt and cancellation.
