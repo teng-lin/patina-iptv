@@ -78,6 +78,7 @@ lab=(
     desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet
     foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount
     foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal
+    foundation_repair::inspected_candidate_applies_verifies_and_undoes_during_uninterrupted_viewer_playback
 )
 check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}"
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"

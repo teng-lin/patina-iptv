@@ -3,7 +3,10 @@
 //! Pure view over [`GuideRepairStore`] — holds no `Ui`, no runtime/settings
 //! references, no `WindowSet`, and no sibling feature imports.
 
-use iptv_library::{Choice, guide_repair as model};
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod model;
+
+use iptv_library::{Choice, guide_repair as repair_model};
 use iptv_presentation::library::guide_repair_screen::Row;
 use nsh_core::Checked;
 use nsh_core::prelude::*;
@@ -21,12 +24,12 @@ fn time_label(store: GuideRepairStore, at: i64) -> String {
     iptv_presentation::clock::label(at, now, |u| store.local_offset_minutes(u), clock_style())
 }
 
-fn target(value: &model::Target) -> String {
+fn target(value: &repair_model::Target) -> String {
     match value {
-        model::Target::Automatic => tr("Automatic").into(),
-        model::Target::NoGuide => tr("No guide data").into(),
-        model::Target::Configured(key) => key.epg_channel.clone(),
-        model::Target::Staged { epg_channel, .. } => epg_channel.clone(),
+        repair_model::Target::Automatic => tr("Automatic").into(),
+        repair_model::Target::NoGuide => tr("No guide data").into(),
+        repair_model::Target::Configured(key) => key.epg_channel.clone(),
+        repair_model::Target::Staged { epg_channel, .. } => epg_channel.clone(),
     }
 }
 
@@ -47,16 +50,18 @@ fn choice(value: &Choice) -> String {
     }
 }
 
-fn error(error: &model::Error) -> &'static str {
+fn error(error: &repair_model::Error) -> &'static str {
     match error {
-        model::Error::Conflict(_) => tr("Guide changes conflict; inspect again"),
-        model::Error::UndoExpired => tr("Undo is no longer available"),
-        model::Error::CompletionUnknown { .. } => tr("Save outcome is unknown; check status"),
-        model::Error::PlanExpired | model::Error::PlanMissing | model::Error::WrongDigest => {
-            tr("Guide evidence changed; inspect again")
+        repair_model::Error::Conflict(_) => tr("Guide changes conflict; inspect again"),
+        repair_model::Error::UndoExpired => tr("Undo is no longer available"),
+        repair_model::Error::CompletionUnknown { .. } => {
+            tr("Save outcome is unknown; check status")
         }
-        model::Error::Inspection(value) => inspection_error_text(value.clone()),
-        model::Error::Canceled => tr("Canceled"),
+        repair_model::Error::PlanExpired
+        | repair_model::Error::PlanMissing
+        | repair_model::Error::WrongDigest => tr("Guide evidence changed; inspect again"),
+        repair_model::Error::Inspection(value) => inspection_error_text(value.clone()),
+        repair_model::Error::Canceled => tr("Canceled"),
         _ => tr("Guide changes could not be saved"),
     }
 }
@@ -151,7 +156,7 @@ fn outcome(store: GuideRepairStore, size: Scale) -> impl IntoElement {
                         } else if s
                             .outcome
                             .as_ref()
-                            .is_some_and(|o| o.effective == model::Effective::Failed)
+                            .is_some_and(|o| o.effective == repair_model::Effective::Failed)
                         {
                             tr("Guide choices saved; guide refresh failed")
                         } else {
@@ -501,16 +506,150 @@ pub(crate) fn layer(
     )
 }
 
+#[cfg(feature = "mixed-screens")]
+fn virtualized_rows(
+    store: GuideRepairStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+) -> impl IntoElement {
+    let list = element_ref();
+    let visible_rows = computed(move || {
+        store
+            .read_screen(|s| {
+                s.rows()
+                    .into_iter()
+                    .filter(model::is_virtualized_row)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    });
+    let focused = computed(move || {
+        store
+            .read_screen(|s| visible_rows.with(|list| list.iter().position(|r| *r == s.focus)))
+            .flatten()
+    });
+    effect(move || {
+        if let Some(index) = focused.get()
+            && kit.keys_shown()
+        {
+            list.scroll_to_index(index as u32, percentage(0.5), px(0.0), false);
+        }
+    });
+    nsh_core::element::list(
+        move || visible_rows.with(Vec::len),
+        move |at| {
+            let row = move || visible_rows.with(|items| items.get(at.index()).cloned());
+            let mark = move || {
+                Mark::of(
+                    kit.keys_shown()
+                        && store
+                            .read_screen(|s| {
+                                visible_rows.with(|items| {
+                                    items.get(at.index()).is_some_and(|r| s.focus == *r)
+                                })
+                            })
+                            .unwrap_or(false),
+                    false,
+                )
+            };
+            list_rows::row(size, ROW_TWO, mark)
+                .test_id("guide-repair-row")
+                .role(move || {
+                    if matches!(row(), Some(Row::Mapping(_))) {
+                        AccessibilityRole::Checkbox
+                    } else {
+                        AccessibilityRole::Button
+                    }
+                })
+                .accessibility_state(move || AccessibilityState {
+                    checked: if let Some(Row::Mapping(key)) = row() {
+                        Some(
+                            if store
+                                .read_screen(|s| {
+                                    s.request
+                                        .mappings
+                                        .iter()
+                                        .find(|r| r.channel == key)
+                                        .is_some_and(|r| r.replace_explicit)
+                                })
+                                .unwrap_or(false)
+                            {
+                                Checked::True
+                            } else {
+                                Checked::False
+                            },
+                        )
+                    } else {
+                        None
+                    },
+                    ..Default::default()
+                })
+                .child(
+                    ui_kit::label(size, move || {
+                        row().map(|r| title(store, &r)).unwrap_or_default()
+                    })
+                    .text_color(move || mark().text()),
+                )
+                .child(
+                    ui_kit::detail(size, move || {
+                        row().map(|r| detail(store, &r)).unwrap_or_default()
+                    })
+                    .text_color(move || mark().secondary()),
+                )
+                .on_press(move || {
+                    touch.notify();
+                    if let Some(row) = row() {
+                        store.activate(row);
+                    }
+                })
+        },
+    )
+    .estimated_item_size(move || size.px(ROW_TWO))
+    .element_ref(&list)
+    .flex_1()
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn mixed_layer(
+    slot: Option<Prop<Option<Slot>>>,
+    bind: impl Fn(model::Model) + Copy + 'static,
+    covered: impl Fn() -> bool + Copy + 'static,
+    store: GuideRepairStore,
+    kit: Kit,
+    touch: TouchHook,
+) -> impl IntoElement {
+    if let Some(slot) = slot {
+        let size = Scale::new();
+        return when(
+            move || slot.get().is_some() && store.is_open(),
+            move || {
+                bind(model::Model::mount(store, kit, covered));
+                ui_kit::screen_kit(kit, size)
+                    .test_id("guide-repair-screen")
+                    .accessibility_elements_hidden(covered)
+                    .child(slot.place(|s| s.w(percentage(1.0))))
+                    .child(feeds(store, size))
+                    .child(indirect(store, size))
+                    .child(virtualized_rows(store, kit, touch, size))
+            },
+        )
+        .otherwise(move || layer(store, kit, touch, covered))
+        .into_element();
+    }
+    layer(store, kit, touch, covered).into_element()
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
     use iptv_epg::FeedId;
-    use iptv_library::SourceId;
     use iptv_library::inspection::{
         CandidateRef, ChannelInfo, ChannelRef, InspectionError, ProbeEvidence, ProbeId, TimeWindow,
     };
+    use iptv_library::{SourceId, guide_repair as model};
     use nsh_core::{EventKind, EventPayload};
 
     use super::*;
@@ -558,8 +697,8 @@ mod tests {
         }
     }
 
-    fn configured(epg_channel: &str) -> model::Target {
-        model::Target::Configured(CandidateRef {
+    fn configured(epg_channel: &str) -> repair_model::Target {
+        repair_model::Target::Configured(CandidateRef {
             source: SourceId(1),
             feed: FeedId(4),
             incarnation: "generated".into(),
@@ -567,14 +706,14 @@ mod tests {
         })
     }
 
-    fn commit(id: &str, undone: bool) -> model::Commit {
-        model::Commit {
+    fn commit(id: &str, undone: bool) -> repair_model::Commit {
+        repair_model::Commit {
             id: id.into(),
             source: SourceId(1),
             created_at: WINDOW.from,
             undo_expires_at: WINDOW.to,
             undone,
-            revisions: model::Revisions {
+            revisions: repair_model::Revisions {
                 mapping: 1,
                 configuration: 1,
             },
@@ -582,8 +721,8 @@ mod tests {
         }
     }
 
-    fn outcome(effective: model::Effective, undone: bool) -> model::Outcome {
-        model::Outcome {
+    fn outcome(effective: repair_model::Effective, undone: bool) -> repair_model::Outcome {
+        repair_model::Outcome {
             commit: commit("generated-commit", undone),
             configuration_committed: true,
             mapping_saved: true,
@@ -593,8 +732,8 @@ mod tests {
         }
     }
 
-    fn preview() -> model::Preview {
-        model::Preview {
+    fn preview() -> repair_model::Preview {
+        repair_model::Preview {
             id: "generated-plan".into(),
             digest: [3; 32],
             source: SourceId(1),
@@ -603,7 +742,7 @@ mod tests {
             mapping_count: 2,
             indirect_count: 5,
             indirect_complete: true,
-            mappings: vec![model::MappingPreview {
+            mappings: vec![repair_model::MappingPreview {
                 channel: key("channel-a"),
                 name: "Generated Channel A".into(),
                 before: Choice::Channel {
@@ -1077,6 +1216,50 @@ mod tests {
             "{:?}",
             screen.texts()
         );
+        app.press("text:Back").unwrap();
+        app.wait_for_gone("id:guide-repair-screen", nsh_testing::WAIT)
+            .unwrap();
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[component]
+    fn MixedFallbackFixture() -> impl IntoElement {
+        let state = Rc::new(FakeGuideRepairState::default());
+        let store = GuideRepairStore::new(
+            FakeGuideRepairPort {
+                state: Rc::clone(&state),
+            },
+            ReadyTasks,
+            Quiet,
+            GuideRepairHooks {
+                protected_settings_if: Rc::new(|current, run| {
+                    if current() {
+                        run();
+                    }
+                }),
+                dismiss_inspection_input: Rc::new(|| {}),
+                inspection_cancel_token: Rc::new(|| None),
+            },
+        );
+        *state.channel.borrow_mut() =
+            Some(info("channel-a", "Generated Channel A", Choice::Automatic));
+        store.add(key("channel-a"), configured("generated.after"), WINDOW);
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Keys)),
+        );
+        let touch = TouchHook::new(|| {});
+        mixed_layer(None, |_| {}, || false, store, kit, touch)
+    }
+
+    /// When no TSX slot is provided (e.g. mixed/App.tsx Settings-only build),
+    /// mixed_layer falls back cleanly to the native Rust Guide Repair screen.
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn mixed_layer_falls_back_to_native_when_slot_is_absent() {
+        let mut app = start::<MixedFallbackFixture>();
+        app.wait_for("id:guide-repair-screen").unwrap();
+        app.wait_for("text:Preview guide changes").unwrap();
         app.press("text:Back").unwrap();
         app.wait_for_gone("id:guide-repair-screen", nsh_testing::WAIT)
             .unwrap();

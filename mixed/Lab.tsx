@@ -2,6 +2,7 @@
 import { nativeModule } from "nsh";
 import { Backup } from "./Backup";
 import { GuideInspect } from "./GuideInspect";
+import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { Playlists } from "./Playlists";
 import { Recordings } from "./Recordings";
@@ -15,10 +16,11 @@ import { Window } from "nsh/desktop";
 import { editorFor } from "./TextEditor";
 import { MixedRoot, SettingsBridge, Settings, Pages } from "./Settings";
 
-const { BackupPilot, GuideInspectPilot, GuideSourcesPilot, PlaylistsPilot, RecordingsPilot, SearchPilot, UpdatesPilot, WizardPilot, NativeGuideGrid, NativeChannelList } =
+const { BackupPilot, GuideInspectPilot, GuideRepairPilot, GuideSourcesPilot, PlaylistsPilot, RecordingsPilot, SearchPilot, UpdatesPilot, WizardPilot, NativeGuideGrid, NativeChannelList } =
   nativeModule<typeof import("./native")>("patina/desktop");
 const [
   backupMain,
+  mainGuideRepair,
   mainPlaylists,
   wizardMain,
   searchMain,
@@ -45,6 +47,7 @@ const [
   peer3,
 ] = await Promise.all([
   BackupPilot.frame(0),
+  GuideRepairPilot.frame(0),
   PlaylistsPilot.frame(0),
   WizardPilot.frame(0),
   SearchPilot.frame(0),
@@ -81,6 +84,7 @@ mount(() => {
       <Window id="tsx-root-mixed-screens-v1" open={false}>{null}</Window>
       <MixedRoot
         backup={<View testID="tsx-backup" style={{ flex: 1 }}>{() => Backup(backupMain())}</View>}
+        guideRepair={<View testID="tsx-guide-repair" style={{ width: "100%" }}>{() => GuideRepair(mainGuideRepair())}</View>}
         playlists={<View testID="tsx-playlists" style={{ flex: 1, width: "100%" }}>{() => Playlists(mainPlaylists())}</View>}
         wizard={<View testID="tsx-wizard" style={{ flex: 1 }}>{() => Wizard(wizardMain())}</View>}
         searchTitle={search.title}
