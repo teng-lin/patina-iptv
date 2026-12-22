@@ -18,11 +18,11 @@ and a clean sibling `nsh-patina` checkout at [`nsh.rev`](../nsh.rev). Set
 `../nsh-patina/target/release/`. For the iOS command below, set `NSH_CLI` to
 that executable and pass it through `--nsh`.
 
-| Host | Screens build (`--screens` optional) |
+| Host | Screens build |
 | --- | --- |
-| Linux, macOS, Windows | `python3 mixed/build_desktop.py` (or `--screens`) |
-| Android ARM64, Linux build host | `python3 mixed/android/build_android.py` (or `--screens`) |
-| iOS simulator, Apple Silicon Mac | `python3 mixed/ios/build_ios.py --nsh "$NSH_CLI"` (or `--screens`) |
+| Linux, macOS, Windows | `python3 mixed/build_desktop.py` |
+| Android ARM64, Linux build host | `python3 mixed/android/build_android.py` |
+| iOS simulator, Apple Silicon Mac | `python3 mixed/ios/build_ios.py --nsh "$NSH_CLI"` |
 
 Use `python` on Windows if that is how Python 3 is installed. On Linux and
 macOS, `./mixed/build-desktop.sh` wraps the desktop Python builder.
@@ -30,7 +30,7 @@ macOS, `./mixed/build-desktop.sh` wraps the desktop Python builder.
 - **Desktop** uses [`Lab.tsx`](Lab.tsx) with `mixed-screens` (sharing
   [`Settings.tsx`](Settings.tsx) for Settings pages and editors), with peer
   coverage defined by each slot. The builder type-checks and embeds the JS in
-  the executable (explicit `--screens` is accepted for compatibility). Outputs
+  the executable. Outputs
   are under `target/mixed-desktop-screens`; use `--release` for optimized
   outputs in `target/mixed-desktop-screens-release`. Keep the executable,
   `bundle.js` and `artifact.json` together for package checks. On Linux,
@@ -38,8 +38,7 @@ macOS, `./mixed/build-desktop.sh` wraps the desktop Python builder.
   pinned mpv runtime, a private session bus and a disposable profile. Use
   generated playlists.
 - **Android** uses the [Screens](android/screens/nsh.json) manifest and bridge
-  with a pilot application ID (explicit `--screens` is accepted for
-  compatibility). The checker uses the Linux x86-64 NDK
+  with a pilot application ID. The checker uses the Linux x86-64 NDK
   toolchain to check the generated ARM64 runner and writes verified JS and
   bytecode. Building a debug host APK is a separate step using a generic NSH
   APK as input to [`build_host_apk.py`](android/build_host_apk.py).
@@ -49,7 +48,7 @@ macOS, `./mixed/build-desktop.sh` wraps the desktop Python builder.
   before host sync, `tools/ci/notices.sh --android` and Gradle. Use the same
   renderer for every ABI. The pilot application ID stays separate.
 - **iOS** builds a separate arm64 simulator runner using the shared mobile
-  Screens entry (explicit `--screens` is accepted for compatibility). Use
+  Screens entry. Use
   `--bundle-only` for JS and bytecode verification without a native build. See
   the [simulator setup](ios/README.md) for MPVKit and the disposable simulator
   profile.

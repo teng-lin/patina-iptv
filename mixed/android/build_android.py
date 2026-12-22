@@ -307,11 +307,6 @@ def parse_args(argv: list[str] | None = None):
         default=None,
         help="Separate Cargo target directory for Android mixed-screens checks",
     )
-    parser.add_argument(
-        "--screens",
-        action="store_true",
-        help="Accepted for compatibility; Android mixed-screens is the default and only build path.",
-    )
     return parser.parse_args(argv)
 
 
