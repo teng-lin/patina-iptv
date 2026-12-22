@@ -260,8 +260,8 @@ fn leave_the_hub_without_a_hub_fails_before_any_back() {
 /// If parental controls lock while a Sports guide read is in flight (for
 /// example, while the Live TV banner keeps `needs_snapshot` true), the read's
 /// result was authorized under the old parental revision and must not be
-/// cached under the new one. Returning to the Sports hub must miss the cache
-/// and hide the re-locked channel's game.
+/// cached under the new one. A usable read under the locked revision must
+/// publish before the hub can show the re-locked channel's game as hidden.
 #[test]
 fn a_parental_lock_during_an_in_flight_read_does_not_cache_the_old_snapshot() {
     fn here() {}
@@ -274,6 +274,27 @@ fn a_parental_lock_during_an_in_flight_read_does_not_cache_the_old_snapshot() {
     ) else {
         return;
     };
+    parental_lock_during_read(home, false);
+}
+
+/// A truncated unlocked answer can cause a usable locked retry before the
+/// hub opens. The cache may then legitimately serve that new snapshot.
+#[test]
+fn a_parental_lock_during_a_truncated_read_accepts_the_locked_retry() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("IPTV_TEST_USE_ENGINE_WALL_CLOCK", "1"),
+        ],
+    ) else {
+        return;
+    };
+    parental_lock_during_read(home, true);
+}
+
+fn parental_lock_during_read(home: crate::isolated::Home, truncate: bool) {
     let (_server, mut fixture) = unlocked_c(home);
     let app = &mut fixture.app;
 
@@ -282,12 +303,15 @@ fn a_parental_lock_during_an_in_flight_read_does_not_cache_the_old_snapshot() {
     crate::browse_fixture::choose_fullscreen(app);
     step(
         app.wait_outside("initial live-banner read published", WAIT, || {
-            iptv_app::sports_hub_publishes() >= 1
+            iptv_app::sports_hub_current_reads() >= 1
         }),
     );
 
     // Start a fresh read under the unlocked parental revision and park its answer.
     let before_publishes = iptv_app::sports_hub_publishes();
+    if truncate {
+        iptv_app::truncate_next_sports_reads(1);
+    }
     let held = iptv_app::hold_sports_read_after(0);
     step(app.fast_forward(Duration::from_secs(300)));
     step(
@@ -305,18 +329,25 @@ fn a_parental_lock_during_an_in_flight_read_does_not_cache_the_old_snapshot() {
     wait_open(app, before_opens);
 
     // Release the old unlocked read and wait for it to publish.
+    let current_reads_before_release = iptv_app::sports_hub_current_reads();
     drop(held);
     step(app.wait_outside("parked read published", WAIT, || {
         iptv_app::sports_hub_publishes() > before_publishes
     }));
 
-    // Returning to the Sports hub must miss the cache (dispatched revision !=
-    // current locked revision) and hide Local C's game.
-    let publishes_before_hub = iptv_app::sports_hub_publishes();
+    // A truncated answer schedules its retry immediately, while the complete
+    // stale answer requires a fresh read when returning to the hub.
+    if truncate {
+        step(
+            app.wait_outside("locked retry published before opening hub", WAIT, || {
+                iptv_app::sports_hub_current_reads() > current_reads_before_release
+            }),
+        );
+    }
     open_loaded_hub(app);
     step(
         app.wait_outside("hub re-read under locked parental revision", WAIT, || {
-            iptv_app::sports_hub_publishes() > publishes_before_hub
+            iptv_app::sports_hub_current_reads() > current_reads_before_release
         }),
     );
     step(app.wait_for_gone(SUMMIT, WAIT));
