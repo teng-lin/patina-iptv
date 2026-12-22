@@ -17,6 +17,12 @@ check_workflows "$bin" desktop_workflows::mixed_settings_types_follow_registry
 "$cli" check mixed/App.tsx
 "$cli" check mixed/Lab.tsx
 "$cli" build mixed/Lab.tsx -o target/mixed/lab
+"$cli" build mixed/ios/Screens.tsx -o target/mixed/mobile
+android_source=target/mixed/android-source
+mkdir -p "$android_source/android"
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$android_source/"
+cp mixed/android/Screens.tsx "$android_source/android/"
+"$cli" build "$android_source/android/Screens.tsx" -o target/mixed/android
 settings=(
     vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot
     desktop_workflows::number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx
@@ -26,6 +32,7 @@ settings=(
     cov_sources::playlists_and_their_guide_sources
     cov_sources::manage_playlists_is_offered_for_hidden_sources_and_disappears_when_empty
     cov_sources::reusing_existing_guide_source_across_playlists_shares_download
+    foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse
     cov_settings_wizard::the_wizard_and_the_choosers
     cov_settings_wizard::a_late_result_from_a_closed_wizard_cannot_complete_its_reopened_successor
     backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library
@@ -66,10 +73,32 @@ desktop=(
     desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows
     desktop_workflows::secondary_window_opens_settings_and_syncs_preferences_independently
 )
+library=(
+    backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library
+    desktop_workflows::wizard_entry_add_back_and_cancellation
+    desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet
+    foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount
+    foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal
+    foundation_repair::inspected_candidate_applies_verifies_and_undoes_during_uninterrupted_viewer_playback
+    foundation_repair::protected_repair_apply_and_history_undo_recheck_pin_after_preview
+)
+editors=(
+    cov_sources_assign::choosing_a_channels_guide_data
+    multiview_menu::changing_picker_group_or_query_reveals_selection_after_touch_scrolling
+    personalization_groups::custom_groups_filter_select_copy_move_rename_delete_and_restore_focus
+    keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once
+)
 lab=(
+    "${editors[@]}"
+    keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key
+    desktop_workflows::recordings_keyboard_action_cursor_highlights_target_and_isolates_windows
+    interface_languages::custom_groups_and_guide_assignment_speak_the_interface_language
+    personalization_groups::a_group_edit_finishes_after_its_editor_is_closed_during_write_contention
+    personalization_groups::copy_channels_from_the_guide_is_scoped_to_its_group
+    personalization_groups::synced_blocked_custom_group_requests_local_pin_setup_and_completes_with_fresh_grant
+    personalization_groups::unblocked_custom_group_without_pin_needs_no_prompt
     sports_watch::mixed_game_check_routes_typed_answers_and_replaces_candidate_safely
     rate_match::mixed_rate_match_trial_countdown_accepts_keep_across_ticks
-    desktop_workflows::recordings_keyboard_action_cursor_highlights_target_and_isolates_windows
     play_bar_controls::mixed_play_bar_routes_transport_more_and_overlay_close
     play_bar_customization::tv_customizes_the_bar_and_opens_search_from_more
     desktop_workflows::a_secondary_window_touch_zap_keeps_its_banner_after_switch_delay
@@ -102,19 +131,26 @@ lab=(
     sports_watch::mixed_sports_renders_events_and_routes_score_visibility
     sports_watch::mixed_sports_renders_header_status_and_routes_hub_controls
     search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer
-    backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library
-    desktop_workflows::wizard_entry_add_back_and_cancellation
-    desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet
-    foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount
-    foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal
-    foundation_repair::inspected_candidate_applies_verifies_and_undoes_during_uninterrupted_viewer_playback
-    foundation_repair::protected_repair_apply_and_history_undo_recheck_pin_after_preview
+    "${library[@]}"
+    foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse
 )
 fallback=app_updates::mounted_updates_uses_native_fallback_when_peer_slot_is_absent
 check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "$fallback"
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"
 PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
+for platform in ipad android; do
+    mobile_dir=target/mixed/mobile
+    mobile_editors=("${editors[@]}")
+    if [ "$platform" = android ]; then
+        mobile_dir=target/mixed/android
+        mobile_editors+=(keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key)
+    fi
+    mobile_bundle="$PWD/$mobile_dir/bundle.js"
+    PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${library[@]}"
+    IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+        PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_editors[@]}"
+done
 probe_dir=$(mktemp -d "$PWD/target/mixed/player-panels-probe.XXXXXX")
 cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$probe_dir/"
 python3 mixed/player-panels-probe.py "$probe_dir/PlayerPanels.tsx"

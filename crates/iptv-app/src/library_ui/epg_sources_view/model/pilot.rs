@@ -171,7 +171,7 @@ impl Model {
                     "Delete guide data for “{playlist}”?",
                     &[("playlist", (&name).into())],
                 );
-                frame.modal_body = tr("The stored programs from every guide source of this playlist are deleted. Channels, guide sources and other playlists are kept. The guide stays empty until it is downloaded again.").to_owned();
+                frame.modal_body = super::super::clear_message().to_owned();
                 frame.dismiss = register(Action::DismissSheet);
                 let cancel_action = register(Action::ConfirmClear(false));
                 frame.actions.push(GuideSourcesActionItem {

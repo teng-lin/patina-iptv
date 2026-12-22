@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 import build_android as mod
+from mixed.mobile_library import EDITOR_SLOTS, MOBILE_PILOTS
 
 
 def write_valid_fixture(root: Path):
@@ -171,6 +172,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             "/screens/recordings_view/model/pilot.rs",
             "/screens/sports_view/model.rs",
             "/screens/sports_view/model/pilot.rs",
+            "/shell/mixed/backup.rs",
         ):
             with tempfile.TemporaryDirectory() as tmp:
                 _, _, _, _, _, dep, jsonl = write_valid_fixture(Path(tmp))
@@ -180,6 +182,351 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 )
                 with self.assertRaisesRegex(ValueError, "experimental lab dependency"):
                     mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True)
+
+    def _write_screens_fixture(self, root: Path):
+        _, manifest, shipping, stage, runner_lib, dep, jsonl = write_valid_fixture(root)
+        screens_tsx = root / "Screens.tsx"
+        screens_tsx.write_text(
+            'import { mount, nativeModule, View } from "nsh";\n'
+            'import { Recordings } from "./Recordings";\n'
+            'import { Sports, sportsFrame } from "./Sports";\n'
+            'import { searchChromeRenderers } from "./Search";\n'
+            'import { editorFor } from "./TextEditor";\n'
+            'import { SettingsBridge, Settings, Pages } from "./Settings";\n'
+            'const { MixedRoot, RecordingsPilot, SearchPilot } = nativeModule<typeof import("./native")>("patina/desktop");\n'
+            'const [sportsMain, mainRecordings, main] = await Promise.all([\n'
+            '  sportsFrame(0), RecordingsPilot.frame(0), SettingsBridge.frame(0),\n'
+            + "".join(f"  {pilot}.frame(0),\n" for pilot in mod.LIBRARY_FRAME_PILOTS)
+            + "".join(f"  {call},\n" for call in mod.EDITOR_FRAME_CALLS)
+            + ']);\n'
+            'const sendSearch = (c) => SearchPilot.send(c);\n'
+            'const search = searchChromeRenderers(sendSearch);\n'
+            'mount(() => {\n'
+            '  return (\n'
+            '    <MixedRoot\n'
+            + "".join(f'      {slot}={{<View testID="{marker}" />}}\n'
+                      for slot, marker in mod.MOBILE_VIEW_SLOTS.items())
+            + f"      {mod.LIBRARY_RENDERER_PROP}\n"
+            + '      renderSearchTitle={search.title}\n'
+            '      renderSearchControls={search.controls}\n'
+            '      renderSearchHint={search.hint}\n'
+            '      renderSearchHistory={search.history}\n'
+            '      renderSearchResults={search.results}\n'
+            '      sports={<View testID="tsx-sports" style={{ flex: 1 }}>{() => Sports(sportsMain())}</View>}\n'
+            '      recordings={<View testID="tsx-recordings">{() => Recordings(mainRecordings())}</View>}\n'
+            '      settings={<View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsBridge, Settings, Pages)}</View>}\n'
+            '    />\n'
+            '  );\n'
+            '});\n',
+            encoding="utf-8",
+        )
+        (stage / "bundle.js").write_text(
+            'nativeModule("patina/desktop"); SettingsBridge; RecordingsPilot; SearchPilot; SportsPilot; '
+            'MixedRoot; "tsx-settings"; "tsx-sports"; "tsx-recordings"; "tsx-search-title"; '
+            '"tsx-search-results"; "tsx-search-status"; renderSearchTitle; renderSearchControls; '
+            'renderSearchHint; renderSearchHistory; renderSearchResults; '
+            + "; ".join((*MOBILE_PILOTS, *(json.dumps(id_) for id_ in mod.MOBILE_SLOTS.values()))),
+            encoding="utf-8",
+        )
+        dep.write_text(
+            dep.read_text(encoding="utf-8").strip()
+            + " "
+            + " ".join(
+                f"/repo/crates/iptv-app/src{p}"
+                for p in (
+                    "/shell/mixed/search.rs",
+                    "/shell/mixed/recordings.rs",
+                    "/shell/mixed/sports.rs",
+                    "/screens/search_view/model.rs",
+                    "/screens/recordings_view/model.rs",
+                    "/screens/sports_view/model.rs",
+                    *mod.MOBILE_SLOT_BRIDGE_DEPS,
+                )
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        manifest.write_text(
+            json.dumps({"entry": "Screens.tsx", "rust": "bridge"}),
+            encoding="utf-8",
+        )
+        runner_lib.write_text(
+            "#[cfg(target_os = \"android\")]\n"
+            "nsh::ui_sets!(vec![nsh_base::registry(), set_app_patina_android_mixed_screens()]);\n"
+            "#[cfg(target_os = \"android\")]\n"
+            "nsh::components!(app_components);\n",
+            encoding="utf-8",
+        )
+        records = [json.loads(line) for line in jsonl.read_text(encoding="utf-8").splitlines() if line.strip()]
+        records[0]["features"] = ["mixed-ui", "mixed-screens"]
+        jsonl.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+        return screens_tsx, manifest, shipping, stage, runner_lib, dep, jsonl
+
+    def test_settings_bundle_rejects_mounted_editor_markers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, _, _, stage, _, _, _ = write_valid_fixture(Path(tmp))
+            bundle = stage / "bundle.js"
+            settings = bundle.read_text(encoding="utf-8")
+            for marker in EDITOR_SLOTS.values():
+                with self.subTest(marker=marker):
+                    bundle.write_text(settings + "; " + json.dumps(marker), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, f"unexpected {marker}"):
+                        mod.check_bundle_stage(stage)
+
+    def test_real_repo_screens_entry_passes_static_checks(self):
+        mod.check_app_entry(
+            mod.ANDROID_DIR / "Screens.tsx",
+            mod.SCREENS_DIR / "nsh.json",
+            mod.ROOT / "crates/iptv-app/nsh.json",
+            screens=True,
+            shared_mobile_tsx=mod.ROOT / mod.MOBILE_SCREENS_SHARED,
+        )
+
+    def test_resolve_build_plan_separates_settings_only_and_screens(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            default_plan = mod.resolve_build_plan(screens=False, root=root)
+            screens_plan = mod.resolve_build_plan(screens=True, root=root)
+            self.assertEqual(default_plan["entry"], "mixed/android/App.tsx")
+            self.assertEqual(default_plan["target_dir"], root / "target/mixed-android")
+            self.assertFalse(default_plan["screens"])
+            self.assertEqual(screens_plan["entry"], "mixed/android/Screens.tsx")
+            self.assertEqual(screens_plan["target_dir"], root / "target/mixed-android-screens")
+            self.assertTrue(screens_plan["screens"])
+
+    def test_valid_screens_fixture_passes_all_verifiers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            screens_tsx, manifest, shipping, stage, runner_lib, _, jsonl = self._write_screens_fixture(Path(tmp))
+            mod.check_app_entry(screens_tsx, manifest, shipping, screens=True)
+            mod.check_bundle_stage(stage, screens=True)
+            mod.check_generated_android_runner(runner_lib, screens=True)
+            mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True, screens=True)
+
+    def test_negative_screens_entry_rejects_desktop_window_and_unsupported_slots(self):
+        for forbidden in (
+            'import { Window } from "nsh/desktop";',
+            '<Window id="tsx-root" open={false}>{null}</Window>',
+            'guide={<NativeGuideGrid />}',
+            'channels={<NativeChannelList />}',
+            'peerSettings={<View />}',
+            'peerRecordings={<View />}',
+            'peerSearchControls={<View />}',
+            'peerGuideInspect={<View />}',
+            "GuideInspectPilot.frame(0)", "guideInspect={<View />}",
+            'peerGuideSourcesModal={<View />}',
+            'guideAssignPeerTitle={<View />}',
+            'channelPickerPeerActions={<View />}',
+            'searchStatus={<View />}',
+            'SettingsBridge.frame(1)',
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                screens_tsx, manifest, shipping, _, _, _, _ = self._write_screens_fixture(Path(tmp))
+                screens_tsx.write_text(
+                    screens_tsx.read_text(encoding="utf-8") + f"\n// {forbidden}\n",
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(ValueError, "must not include"):
+                    mod.check_app_entry(screens_tsx, manifest, shipping, screens=True)
+
+    def test_mobile_guide_sources_modal_must_be_wired_on_surface_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            screens, manifest, shipping, _, _, _, _ = self._write_screens_fixture(Path(tmp))
+            source = screens.read_text(encoding="utf-8")
+            screens.write_text(source.replace("guideSourcesModal=", "otherSlot="), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "guideSourcesModal="):
+                mod.check_app_entry(screens, manifest, shipping, screens=True)
+            screens.write_text(source.replace("GuideSourcesPilot.frame(0)", "GuideSourcesPilot.frame(1)"))
+            with self.assertRaisesRegex(ValueError, r"frame\(1\)"):
+                mod.check_app_entry(screens, manifest, shipping, screens=True)
+
+    def test_negative_screens_bundle_rejects_missing_screen_or_desktop_leak(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, _, _, stage, _, _, _ = self._write_screens_fixture(Path(tmp))
+            bundle = stage / "bundle.js"
+            original = bundle.read_text(encoding="utf-8")
+            bundle.write_text(original.replace("SportsPilot", ""), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "SportsPilot"):
+                mod.check_bundle_stage(stage, screens=True)
+
+            for marker in mod.MOBILE_SLOTS.values():
+                with self.subTest(marker=marker):
+                    bundle.write_text(original.replace(json.dumps(marker), ""), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, f"missing {marker}"):
+                        mod.check_bundle_stage(stage, screens=True)
+
+            bundle.write_text(original + " NativeGuideGrid;", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "NativeGuideGrid"):
+                mod.check_bundle_stage(stage, screens=True)
+
+    def test_negative_screens_cargo_rejects_missing_feature_test_flags_and_missing_bridges(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, _, _, _, _, dep, jsonl = self._write_screens_fixture(Path(tmp))
+            records = [json.loads(line) for line in jsonl.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+            # Missing mixed-screens
+            records[0]["features"] = ["mixed-ui"]
+            jsonl.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "mixed-screens"):
+                mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True, screens=True)
+
+            # Forbidden mixed-pilot or test-support
+            for forbidden in ("mixed-pilot", "test-support"):
+                records[0]["features"] = ["mixed-ui", "mixed-screens", forbidden]
+                jsonl.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, forbidden):
+                    mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True, screens=True)
+
+            # Missing mandatory bridge dependency
+            records[0]["features"] = ["mixed-ui", "mixed-screens"]
+            jsonl.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+            full_dep = dep.read_text(encoding="utf-8")
+            for required in (
+                "/shell/mixed/search.rs",
+                "/shell/mixed/recordings.rs",
+                "/shell/mixed/sports.rs",
+                "/screens/search_view/model.rs",
+                "/screens/recordings_view/model.rs",
+                "/screens/sports_view/model.rs",
+                "/shell/mixed/guide_repair.rs",
+            ):
+                dep.write_text(full_dep.replace(required, "/removed.rs"), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "screens bridge dependency"):
+                    mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True, screens=True)
+
+    def test_rejects_transitive_fixture_artifacts_in_both_tiers(self):
+        for screens in (False, True):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                if screens:
+                    *_, jsonl = self._write_screens_fixture(root)
+                else:
+                    *_, jsonl = write_valid_fixture(root)
+                original = jsonl.read_text(encoding="utf-8")
+                mod.check_cargo_artifacts(jsonl, screens=screens)
+                for package, features, problem in (
+                    ("iptv-runtime", ["native", "test-pin-cost"], "iptv-runtime/test-pin-cost"),
+                    ("iptv-import", ["work-ledger"], "iptv-import/work-ledger"),
+                    ("iptv-store-sqlite", ["test-support"], "iptv-store-sqlite/test-support"),
+                    ("iptv-test-headless", [], "package iptv-test-headless"),
+                    ("nsh-testing", [], "package nsh-testing"),
+                    ("nsh-dev", [], "package nsh-dev"),
+                ):
+                    with self.subTest(screens=screens, package=package):
+                        record = {
+                            "reason": "compiler-artifact",
+                            "package_id": f"path+file:///repo/crates/{package}#0.1.0",
+                            "target": {"name": package.replace("-", "_"), "kind": ["lib"]},
+                            "manifest_path": f"/repo/crates/{package}/Cargo.toml",
+                            "features": features,
+                        }
+                        jsonl.write_text(original + json.dumps(record) + "\n", encoding="utf-8")
+                        with self.assertRaisesRegex(ValueError, problem):
+                            mod.check_cargo_artifacts(jsonl, screens=screens)
+
+    def test_screens_build_plan_and_bridge_isolation(self):
+        settings_plan = mod.resolve_build_plan(screens=False)
+        screens_plan = mod.resolve_build_plan(screens=True)
+
+        self.assertEqual(settings_plan["nsh_entry"], "mixed/android/App.tsx")
+        self.assertEqual(screens_plan["nsh_entry"], "mixed/android/screens/Screens.tsx")
+        self.assertNotEqual(settings_plan["manifest"], screens_plan["manifest"])
+        self.assertNotEqual(settings_plan["bridge_cargo"], screens_plan["bridge_cargo"])
+        self.assertNotEqual(settings_plan["runner_dir"], screens_plan["runner_dir"])
+
+        mod.check_bridge_manifest(settings_plan["bridge_cargo"], screens=False)
+        mod.check_bridge_manifest(screens_plan["bridge_cargo"], screens=True)
+        mod.check_app_entry(
+            mod.ROOT / screens_plan["entry"],
+            screens_plan["manifest"],
+            mod.ROOT / "crates/iptv-app/nsh.json",
+            screens=True,
+            shared_mobile_tsx=mod.ROOT / mod.MOBILE_SCREENS_SHARED,
+        )
+
+    def test_negative_bridge_manifest_rejects_feature_leaks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            settings_cargo = root / "settings_bridge.toml"
+            settings_cargo.write_text(
+                '[package]\nname = "patina-android-mixed"\n'
+                '[dependencies]\niptv-app = { path = "...", features = ["mixed-ui", "mixed-screens"] }\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "mixed-screens"):
+                mod.check_bridge_manifest(settings_cargo, screens=False)
+
+            screens_cargo = root / "screens_bridge.toml"
+            screens_cargo.write_text(
+                '[package]\nname = "patina-android-mixed-screens"\n'
+                '[dependencies]\niptv-app = { path = "...", features = ["mixed-pilot"] }\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "mixed-pilot"):
+                mod.check_bridge_manifest(screens_cargo, screens=True)
+
+            screens_missing = root / "screens_missing.toml"
+            screens_missing.write_text(
+                '[package]\nname = "patina-android-mixed-screens"\n'
+                '[dependencies]\niptv-app = { path = "...", features = ["mixed-ui"] }\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "mixed-screens"):
+                mod.check_bridge_manifest(screens_missing, screens=True)
+
+    def test_generated_runner_distinguishes_settings_vs_screens_bridge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            settings_lib = root / "settings_lib.rs"
+            settings_lib.write_text(
+                "nsh::ui_sets!(vec![nsh_base::registry(), set_app_patina_android_mixed()]);\n"
+                "nsh::components!(app_components);\n",
+                encoding="utf-8",
+            )
+            screens_lib = root / "screens_lib.rs"
+            screens_lib.write_text(
+                "nsh::ui_sets!(vec![nsh_base::registry(), set_app_patina_android_mixed_screens()]);\n"
+                "nsh::components!(app_components);\n",
+                encoding="utf-8",
+            )
+            mod.check_generated_android_runner(settings_lib, screens=False)
+            mod.check_generated_android_runner(screens_lib, screens=True)
+            with self.assertRaisesRegex(ValueError, "set_app_patina_android_mixed_screens"):
+                mod.check_generated_android_runner(settings_lib, screens=True)
+            with self.assertRaisesRegex(ValueError, "set_app_patina_android_mixed"):
+                mod.check_generated_android_runner(screens_lib, screens=False)
+
+    def test_rejects_malformed_search_role_and_peer_leakage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            screens_tsx, manifest, shipping, stage, _, _, _ = self._write_screens_fixture(root)
+            orig = screens_tsx.read_text(encoding="utf-8")
+            for bad in ("SearchPilot.frame(0)", "searchTitle={search.title}", "peerSearch"):
+                with self.subTest(screens_bad=bad):
+                    screens_tsx.write_text(orig + f"\n// {bad}\n", encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "must not include"):
+                        mod.check_app_entry(screens_tsx, manifest, shipping, screens=True)
+            screens_tsx.write_text(orig, encoding="utf-8")
+
+            settings_dir = root / "settings_only"
+            settings_dir.mkdir()
+            settings_tsx, settings_manifest, settings_shipping, settings_stage, _, _, _ = (
+                write_valid_fixture(settings_dir)
+            )
+            orig_settings = settings_tsx.read_text(encoding="utf-8")
+            for bad in ("renderSearchTitle={x}", "searchChromeRenderers", "peerSearch"):
+                with self.subTest(settings_bad=bad):
+                    settings_tsx.write_text(orig_settings + f"\n// {bad}\n", encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "must not include"):
+                        mod.check_app_entry(
+                            settings_tsx, settings_manifest, settings_shipping, screens=False
+                        )
+            settings_bundle = settings_stage / "bundle.js"
+            settings_bundle.write_text(
+                settings_bundle.read_text(encoding="utf-8") + " renderSearchTitle;",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "renderSearchTitle"):
+                mod.check_bundle_stage(settings_stage, screens=False)
 
 
 if __name__ == "__main__":

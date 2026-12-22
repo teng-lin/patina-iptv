@@ -1,0 +1,112 @@
+// Shared opt-in mobile multi-screen TSX entry (Android tablet and iOS/iPadOS).
+// Mounts primary surface 0 only, with no desktop Window, no peer surfaces, and
+// no desktop-only guide or channel host slots.
+import { mount, nativeModule, View } from "nsh";
+import { Backup } from "./Backup";
+import { CustomGroups, customGroupsFrame } from "./CustomGroups";
+import { guideInspectChrome } from "./GuideInspect";
+import { GuideRepair } from "./GuideRepair";
+import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
+import { pickerChrome } from "./PickerChrome";
+import { Playlists } from "./Playlists";
+import { Recordings } from "./Recordings";
+import { RemoteEditor } from "./RemoteEditor";
+import { Sports, sportsFrame } from "./Sports";
+import { Wizard } from "./Wizard";
+import { searchChromeRenderers } from "./Search";
+import type { RemoteEditorCommand, SearchCommand } from "./native";
+import { editorFor } from "./TextEditor";
+import { SettingsBridge, Settings, Pages } from "./Settings";
+
+const {
+  BackupPilot, GuideRepairPilot, GuideSourcesPilot,
+  MixedRoot, PickerChrome, PlaylistsPilot, RecordingsPilot, RemoteEditorPilot, SearchPilot, WizardPilot,
+} = nativeModule<typeof import("./native")>("patina/desktop");
+
+export async function mountMobileScreens() {
+  const [
+    backup, guideRepair, guideSources, playlists, wizard,
+    sportsMain, mainRecordings, mainSettings,
+    guideAssign, channelPicker, customGroups, remoteEditor,
+  ] = await Promise.all([
+    BackupPilot.frame(0),
+    GuideRepairPilot.frame(0),
+    GuideSourcesPilot.frame(0),
+    PlaylistsPilot.frame(0),
+    WizardPilot.frame(0),
+    sportsFrame(0),
+    RecordingsPilot.frame(0),
+    SettingsBridge.frame(0),
+    PickerChrome.guideFrame(0),
+    PickerChrome.channelFrame(0),
+    customGroupsFrame(),
+    RemoteEditorPilot.frame(),
+  ]);
+
+  const sendSearch = (command: SearchCommand) => SearchPilot.send(command);
+  const sendRemote = (command: RemoteEditorCommand) => RemoteEditorPilot.send(command);
+  mount(() => {
+    const search = searchChromeRenderers(sendSearch);
+    const guide = pickerChrome(guideAssign, true);
+    const channel = pickerChrome(channelPicker, false);
+    return (
+      <MixedRoot
+        backup={
+          <View testID="tsx-backup" style={{ flex: 1 }}>
+            {() => Backup(backup())}
+          </View>
+        }
+        renderGuideInspect={guideInspectChrome}
+        guideRepair={
+          <View testID="tsx-guide-repair" style={{ width: "100%" }}>
+            {() => GuideRepair(guideRepair())}
+          </View>
+        }
+        guideSources={
+          <View testID="tsx-guide-sources">{() => GuideSourcesHeader(guideSources())}</View>
+        }
+        guideSourcesModal={
+          <View testID="tsx-guide-sources-modal" style={{ flex: 1, pointerEvents: "box-none" }}>
+            {() => GuideSourcesModal(guideSources())}
+          </View>
+        }
+        playlists={
+          <View testID="tsx-playlists" style={{ flex: 1, width: "100%" }}>
+            {() => Playlists(playlists())}
+          </View>
+        }
+        wizard={
+          <View testID="tsx-wizard" style={{ flex: 1 }}>
+            {() => Wizard(wizard())}
+          </View>
+        }
+        guideAssignTitle={guide.title}
+        guideAssignActions={guide.actions}
+        channelPickerTitle={channel.title}
+        channelPickerActions={channel.actions}
+        customGroups={<View>{() => CustomGroups(customGroups())}</View>}
+        remoteEditor={<View style={{ flex: 1 }}>{() => RemoteEditor(remoteEditor(), sendRemote)}</View>}
+        renderSearchTitle={search.title}
+        renderSearchControls={search.controls}
+        renderSearchHint={search.hint}
+        renderSearchHistory={search.history}
+        renderSearchResults={search.results}
+        sports={
+          <View testID="tsx-sports" style={{ flex: 1 }}>
+            {() => Sports(sportsMain())}
+          </View>
+        }
+        recordings={
+          <View testID="tsx-recordings">
+            {() => Recordings(mainRecordings())}
+          </View>
+        }
+        settings={
+          <View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>
+            {editorFor(mainSettings, SettingsBridge, Settings, Pages)}
+          </View>
+        }
+      />
+    );
+  });
+}

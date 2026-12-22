@@ -74,6 +74,50 @@ export interface Command {
   input: string;
 }
 
+export interface CustomGroupsAction {
+  action: number;
+  id: string;
+  label: string;
+  focused: boolean;
+  background: string;
+  color: string;
+}
+
+export interface CustomGroupsCommand {
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface CustomGroupsFrame {
+  mount: number;
+  version: number;
+  title: string;
+  caption: string;
+  status: string;
+  summary: string;
+  close?: string | null;
+  font: string;
+  titleSize: number;
+  captionSize: number;
+  bodySize: number;
+  summarySize: number;
+  itemSize: number;
+  buttonSize: number;
+  gap: number;
+  rowHeight: number;
+  rowMargin: number;
+  rowPadding: number;
+  actionsHeight: number;
+  closeHeight: number;
+  closePadding: number;
+  closeBackground: string;
+  radius: number;
+  text: string;
+  secondary: string;
+  actions: (CustomGroupsAction)[];
+}
+
 export interface Frame {
   panelBg: string;
   altBg: string;
@@ -316,6 +360,37 @@ export interface ParentalChromeFrame {
   buttonTextSize: number;
 }
 
+export interface PickerAction {
+  action: number;
+  title: string;
+  detail: string;
+  current: boolean;
+  focused: boolean;
+  disabled: boolean;
+}
+
+export interface PickerChromeCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface PickerChromeFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  open: boolean;
+  scale: number;
+  textScale: number;
+  accent: string;
+  title: string;
+  info: string;
+  hint: string;
+  currentLabel: string;
+  actions: (PickerAction)[];
+}
+
 export interface PictureModeFrame {
   mount: number;
   revision: number;
@@ -490,6 +565,43 @@ export interface RecordingsFrame {
   focusedStatus: string;
   focusedBusy: boolean;
   actions: (RecordingsActionItem)[];
+}
+
+export interface RemoteEditorCommand {
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface RemoteEditorFrame {
+  mount: number;
+  version: number;
+  open: boolean;
+  title: string;
+  closeLabel: string;
+  closeAction: number;
+  caption: string;
+  status: string;
+  rows: (RemoteEditorRowFrame)[];
+  confirmOpen: boolean;
+  confirmQuestion: string;
+  confirmCancelLabel: string;
+  confirmAcceptLabel: string;
+  confirmAcceptFocused: boolean;
+  confirmCancelAction: number;
+  confirmAcceptAction: number;
+  scale: number;
+  titleTextSize: number;
+  bodyTextSize: number;
+  captionTextSize: number;
+  rowTextSize: number;
+}
+
+export interface RemoteEditorRowFrame {
+  id: string;
+  label: string;
+  focused: boolean;
+  action: number;
 }
 
 export interface SearchChoice {
@@ -701,13 +813,11 @@ export interface WizardRow {
 }
 
 export interface MixedRootProps extends ComponentHostProps {
+  customGroups?: JSX.Element;
   guide?: JSX.Element;
   channels?: JSX.Element;
   sports?: JSX.Element;
-  guideInspect?: JSX.Element;
-  peerGuideInspect?: JSX.Element;
-  peerGuideInspect2?: JSX.Element;
-  peerGuideInspect3?: JSX.Element;
+  renderGuideInspect?: (value: GuideInspectFrame) => JSX.Element;
   guideSources?: JSX.Element;
   guideSourcesModal?: JSX.Element;
   peerGuideSources?: JSX.Element;
@@ -721,6 +831,22 @@ export interface MixedRootProps extends ComponentHostProps {
   peerRecordings?: JSX.Element;
   peerRecordings2?: JSX.Element;
   peerRecordings3?: JSX.Element;
+  guideAssignTitle?: JSX.Element;
+  guideAssignActions?: JSX.Element;
+  guideAssignPeerTitle?: JSX.Element;
+  guideAssignPeerActions?: JSX.Element;
+  guideAssignPeer2Title?: JSX.Element;
+  guideAssignPeer2Actions?: JSX.Element;
+  guideAssignPeer3Title?: JSX.Element;
+  guideAssignPeer3Actions?: JSX.Element;
+  channelPickerTitle?: JSX.Element;
+  channelPickerActions?: JSX.Element;
+  channelPickerPeerTitle?: JSX.Element;
+  channelPickerPeerActions?: JSX.Element;
+  channelPickerPeer2Title?: JSX.Element;
+  channelPickerPeer2Actions?: JSX.Element;
+  channelPickerPeer3Title?: JSX.Element;
+  channelPickerPeer3Actions?: JSX.Element;
   playBar?: JSX.Element;
   peerPlayBar?: JSX.Element;
   peerPlayBar2?: JSX.Element;
@@ -730,26 +856,11 @@ export interface MixedRootProps extends ComponentHostProps {
   peerSettings2?: JSX.Element;
   peerSettings3?: JSX.Element;
   backup?: JSX.Element;
-  searchTitle?: JSX.Element;
-  searchControls?: JSX.Element;
-  searchHint?: JSX.Element;
-  searchHistory?: JSX.Element;
-  searchResults?: JSX.Element;
-  peerSearchTitle?: JSX.Element;
-  peerSearchControls?: JSX.Element;
-  peerSearchHint?: JSX.Element;
-  peerSearchHistory?: JSX.Element;
-  peerSearchResults?: JSX.Element;
-  peerSearchTitle2?: JSX.Element;
-  peerSearchControls2?: JSX.Element;
-  peerSearchHint2?: JSX.Element;
-  peerSearchHistory2?: JSX.Element;
-  peerSearchResults2?: JSX.Element;
-  peerSearchTitle3?: JSX.Element;
-  peerSearchControls3?: JSX.Element;
-  peerSearchHint3?: JSX.Element;
-  peerSearchHistory3?: JSX.Element;
-  peerSearchResults3?: JSX.Element;
+  renderSearchTitle?: (value: SearchHeaderFrame) => JSX.Element;
+  renderSearchControls?: (value: SearchHeaderFrame) => JSX.Element;
+  renderSearchHint?: (value: SearchHeaderFrame) => JSX.Element;
+  renderSearchHistory?: (value: SearchHeaderFrame) => JSX.Element;
+  renderSearchResults?: (value: SearchHeaderFrame) => JSX.Element;
   updates?: JSX.Element;
   peerUpdates?: JSX.Element;
   peerUpdates2?: JSX.Element;
@@ -757,6 +868,7 @@ export interface MixedRootProps extends ComponentHostProps {
   vodDetail?: JSX.Element;
   guideRepair?: JSX.Element;
   playlists?: JSX.Element;
+  remoteEditor?: JSX.Element;
   wizard?: JSX.Element;
   castPairing?: JSX.Element;
   parental?: JSX.Element;
@@ -824,6 +936,13 @@ export interface CastPairingPilotModule {
 
 export declare const CastPairingPilot: CastPairingPilotModule;
 
+export interface CustomGroupsPilotModule {
+  frame(): Promise<Accessor<CustomGroupsFrame>>;
+  send(command: CustomGroupsCommand): void;
+}
+
+export declare const CustomGroupsPilot: CustomGroupsPilotModule;
+
 export interface GameCheckPilotModule {
   frame(): Promise<Accessor<GameCheckFrame>>;
   send(command: GameCheckCommand): void;
@@ -832,7 +951,6 @@ export interface GameCheckPilotModule {
 export declare const GameCheckPilot: GameCheckPilotModule;
 
 export interface GuideInspectPilotModule {
-  frame(surface: number): Promise<Accessor<GuideInspectFrame>>;
   send(command: GuideInspectCommand): void;
 }
 
@@ -877,6 +995,15 @@ export interface ParentalPilotModule {
 
 export declare const ParentalPilot: ParentalPilotModule;
 
+export interface PickerChromeModule {
+  guideFrame(surface: number): Promise<Accessor<PickerChromeFrame>>;
+  channelFrame(surface: number): Promise<Accessor<PickerChromeFrame>>;
+  guideSend(command: PickerChromeCommand): void;
+  channelSend(command: PickerChromeCommand): void;
+}
+
+export declare const PickerChrome: PickerChromeModule;
+
 export interface PlayBarPilotModule {
   frame(surface: number): Promise<Accessor<PlayBarFrame>>;
   send(selection: PlayBarSelection): Promise<boolean>;
@@ -905,8 +1032,14 @@ export interface RecordingsPilotModule {
 
 export declare const RecordingsPilot: RecordingsPilotModule;
 
+export interface RemoteEditorPilotModule {
+  frame(): Promise<Accessor<RemoteEditorFrame>>;
+  send(command: RemoteEditorCommand): void;
+}
+
+export declare const RemoteEditorPilot: RemoteEditorPilotModule;
+
 export interface SearchPilotModule {
-  frame(surface: number): Promise<Accessor<SearchHeaderFrame>>;
   send(command: SearchCommand): void;
 }
 

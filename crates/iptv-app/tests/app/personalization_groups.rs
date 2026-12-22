@@ -83,12 +83,32 @@ fn guide_group_rename_requires_a_custom_name_and_can_restore_a_provider_name() {
 #[test]
 fn custom_groups_filter_select_copy_move_rename_delete_and_restore_focus() {
     let Some(home) = isolated!() else { return };
-    let mut f = start(home, Settings::new());
+    let mut f = focus_guide(launch(
+        home,
+        Settings::new(),
+        crate::headless::configure_mobile_editor,
+        |_| {},
+    ));
     let app = &mut f.app;
+    if std::env::var_os("IPTV_TEST_DEVICE_SIGNALS").is_some() {
+        crate::device_signals::report(app, "tablet", true, false);
+    }
     menu(app, "New group…");
     step(app.wait_for("id:custom-groups-screen"));
+    let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    if mixed {
+        step(
+            app.wait_for(
+                "id:custom-groups-screen >> id:tsx-custom-groups >> role:button[New group]",
+            ),
+        );
+    } else {
+        step(app.wait_for("id:custom-groups-screen >> role:button[New group]"));
+        assert!(!app.screen().matches("id:tsx-custom-groups").unwrap());
+    }
     // Blank and canceled drafts do not create groups.
     step(app.press("text:New group"));
+    step(app.wait_for("id:custom-groups-editor >> text:Group name"));
     step(app.submit("text:Enter text"));
     step(app.wait_for("text:Enter a group name."));
     step(app.press("text:Cancel"));
@@ -102,14 +122,31 @@ fn custom_groups_filter_select_copy_move_rename_delete_and_restore_focus() {
     );
     new_group(app, "My group");
     new_group(app, "Second group");
+    step(app.wait_for("id:custom-groups-list >> text:Second group · 0 channels"));
     step(app.press("text:Browse all channels"));
     step(app.wait_for("text:Search · all channels"));
+    step(app.wait_for("id:custom-members-list >> role:checkbox[Local A]"));
     step(app.press("text:Search · all channels"));
     step(app.type_text("text:Enter text", "local a"));
     step(app.submit("text:local a"));
     step(app.wait_for("text:0 selected · 1 matching · 3 total"));
     // Remote navigation reaches selection, clearing and individual rows.
     step(app.press_key("down"));
+    if mixed {
+        let select = "id:tsx-custom-groups >> role:button[Select filtered]";
+        let fill = (iptv_app::theme::FOCUSED_CELL << 8) | 0xff;
+        step(app.wait_until(
+            "Select filtered takes keyboard focus",
+            Duration::from_secs(5),
+            |s| {
+                s.accessibility_state(select)
+                    .is_ok_and(|state| state.selected)
+                    && s.view_style(select).is_ok_and(|style| {
+                        style.and_then(|style| style.background_color) == Some(fill)
+                    })
+            },
+        ));
+    }
     step(app.press_key("enter"));
     step(app.wait_for("text:1 selected · 1 matching · 3 total"));
     step(app.press_key("down"));
@@ -238,7 +275,11 @@ fn custom_groups_filter_select_copy_move_rename_delete_and_restore_focus() {
             .len(),
         3
     );
-    step(app.back());
+    if mixed {
+        step(app.press("id:tsx-custom-groups >> id:custom-groups-close"));
+    } else {
+        step(app.back());
+    }
     step(app.wait_for_gone("id:custom-groups-screen", Duration::from_secs(2)));
     group(app, "My group");
     step(app.wait_for("text:This group has no channels."));

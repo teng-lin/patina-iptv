@@ -9,12 +9,12 @@ epg_sources	stores/epg_sources.rs	library_ui/epg_sources_view.rs	shell/ports/epg
 external_player	stores/external_player.rs	-	-
 favorites_editor	stores/favorites_editor.rs	guide/fav_editor.rs	shell/ports/favorites_editor.rs
 guide	stores/guide.rs	guide/grid.rs,guide/grid/cell.rs,guide/grid/channel.rs,guide/grid/keys.rs,guide/grid/pan.rs,guide/grid/ruler.rs,guide/grid/wheel.rs,guide/header.rs,guide/numbers.rs,guide/panels.rs,guide/rail.rs	-
-guide_assign	stores/guide_assign.rs	library_ui/guide_assign_view.rs	shell/ports/guide_assign.rs
+guide_assign	stores/guide_assign.rs	library_ui/guide_assign_view.rs,library_ui/guide_assign_view/mixed.rs	shell/ports/guide_assign.rs
 guide_inspect	stores/guide_inspect.rs	library_ui/guide_inspect_view.rs	shell/ports/guide_inspect.rs
 guide_repair	stores/guide_repair.rs	library_ui/guide_repair_view.rs	shell/ports/guide_repair.rs
 media	stores/media.rs	-	shell/ports/media.rs
 menu	stores/menu.rs	shell/menu_view.rs	shell/ports/menu.rs
-multiview	stores/multiview.rs	playback/multiview_picker.rs,playback/multiview_view.rs,playback/multiview_view/chrome.rs,playback/multiview_view/menu.rs	-
+multiview	stores/multiview.rs	playback/multiview_picker.rs,playback/multiview_picker/mixed.rs,playback/multiview_view.rs,playback/multiview_view/chrome.rs,playback/multiview_view/menu.rs	-
 organization	stores/organization.rs	library_ui/organization_view.rs	shell/ports/organization.rs
 panels	stores/panels.rs	playback/player_panels.rs,playback/player_panels/card.rs,playback/player_panels/pilot.rs,playback/player_panels/status.rs,playback/player_panels/words.rs,playback/touch_zap.rs	shell/ports/panels.rs
 parental	stores/parental.rs	screens/parental_view.rs	shell/ports/parental.rs

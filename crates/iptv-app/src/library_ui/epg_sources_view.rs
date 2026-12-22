@@ -634,6 +634,12 @@ fn actions_card(
         )
 }
 
+fn clear_message() -> &'static str {
+    tr(
+        "The stored programs from every guide source of this playlist are deleted. Channels, guide sources and other playlists are kept. The guide stays empty until it is downloaded again.",
+    )
+}
+
 fn clear_card(store: EpgSourcesStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
     let name = store
         .view()
@@ -649,12 +655,12 @@ fn clear_card(store: EpgSourcesStore, kit: Kit, touch: TouchHook, size: Scale) -
     card(kit, size)
         .child(ui_kit::title(
             size,
-            trf("Delete guide data for “{playlist}”?", &[("playlist", (&name).into())]),
+            trf(
+                "Delete guide data for “{playlist}”?",
+                &[("playlist", (&name).into())],
+            ),
         ))
-        .child(ui_kit::body(
-            size,
-            tr("The stored programs from every guide source of this playlist are deleted. Channels, guide sources and other playlists are kept. The guide stays empty until it is downloaded again."),
-        ))
+        .child(ui_kit::body(size, clear_message()))
         .child(ui_kit::action_kit(
             kit,
             touch,

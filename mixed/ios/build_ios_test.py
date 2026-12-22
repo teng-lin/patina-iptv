@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 import build_ios
+from mixed.mobile_library import EDITOR_SLOTS, MOBILE_MARKERS, MOBILE_PILOTS, MOBILE_SLOTS
 
 
 class ArtifactIdentity(unittest.TestCase):
@@ -35,6 +36,7 @@ class ArtifactIdentity(unittest.TestCase):
             "manifest_path": str(runner_manifest),
             "features": [],
             "target": {"kind": ["bin"], "name": build_ios.RUNNER},
+            "profile": {"opt_level": "0", "debug_assertions": True, "test": False},
             "executable": str(runner_manifest.parent / build_ios.RUNNER),
         }]
 
@@ -84,6 +86,80 @@ class ArtifactIdentity(unittest.TestCase):
                     records[0]["features"].append(feature)
                     with self.assertRaisesRegex(ValueError, feature):
                         build_ios.checked_runner(records, manifest)
+
+    def test_screens_requires_matching_app_and_runner_features(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            manifest = (Path(scratch) / "Cargo.toml").resolve()
+            records = self.cargo_records(manifest)
+            records[-1]["features"] = ["screens"]
+            with self.assertRaisesRegex(ValueError, "missing iptv-app/mixed-screens"):
+                build_ios.checked_runner(records, manifest, screens=True)
+
+            records[0]["features"].append("mixed-screens")
+            self.assertEqual(
+                build_ios.checked_runner(records, manifest, screens=True), manifest.parent / build_ios.RUNNER
+            )
+            with self.assertRaisesRegex(ValueError, "Wrong runner tier"):
+                build_ios.checked_runner(records, manifest)
+
+            records.insert(-1, {
+                "reason": "compiler-artifact",
+                "manifest_path": str(build_ios.ROOT / "crates/iptv-runtime/Cargo.toml"),
+                "features": ["native", "test-pin-cost"],
+                "target": {"kind": ["lib"], "name": "iptv_runtime"},
+                "executable": None,
+            })
+            with self.assertRaisesRegex(ValueError, "iptv-runtime/test-pin-cost"):
+                build_ios.checked_runner(records, manifest, screens=True)
+
+    def test_requires_the_dev_simulator_profile(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            manifest = (Path(scratch) / "Cargo.toml").resolve()
+            records = self.cargo_records(manifest)
+            records[-1]["profile"]["opt_level"] = "3"
+            with self.assertRaisesRegex(ValueError, "simulator dev profile"):
+                build_ios.checked_runner(records, manifest)
+
+    def test_mobile_bundle_tiers_reject_each_other_and_desktop_symbols(self):
+        settings = 'nativeModule("patina/desktop").SettingsBridge; "tsx-settings";'
+        screens = (
+            settings + " SearchPilot; RecordingsPilot; SportsPilot; "
+            '"tsx-search-title"; "tsx-search-results"; "tsx-sports"; "tsx-recordings"; '
+            "renderSearchTitle; renderSearchControls; renderSearchHint; "
+            "renderSearchHistory; renderSearchResults; "
+            + "; ".join((*MOBILE_PILOTS, *(f"`{id_}`" for id_ in MOBILE_SLOTS.values())))
+        )
+        with tempfile.TemporaryDirectory() as scratch:
+            bundle = Path(scratch)
+            js = bundle / "bundle.js"
+            (bundle / "bundle.nshc").write_bytes(b"synthetic bytecode")
+            js.write_text(settings)
+            build_ios.check_bundle(bundle)
+            with self.assertRaisesRegex(ValueError, "missing SearchPilot"):
+                build_ios.check_bundle(bundle, screens=True)
+            js.write_text(screens)
+            build_ios.check_bundle(bundle, screens=True)
+            with self.assertRaisesRegex(ValueError, "unexpected SearchPilot"):
+                build_ios.check_bundle(bundle)
+            for token in (
+                "nsh/desktop", "peerSettings", "NativeGuideGrid", "UpdatesPilot",
+                "peerGuideInspect", "peerGuideSources", "guideAssignPeer", "channelPickerPeer",
+            ):
+                with self.subTest(token=token):
+                    js.write_text(f'{screens} "{token}";')
+                    with self.assertRaisesRegex(ValueError, token):
+                        build_ios.check_bundle(bundle, screens=True)
+            for marker in MOBILE_MARKERS:
+                with self.subTest(marker=marker):
+                    literal = f"`{marker}`" if marker in MOBILE_SLOTS.values() else marker
+                    js.write_text(screens.replace(literal, ""))
+                    with self.assertRaisesRegex(ValueError, f"missing {marker}"):
+                        build_ios.check_bundle(bundle, screens=True)
+            for marker in EDITOR_SLOTS.values():
+                with self.subTest(marker=marker):
+                    js.write_text(f'{settings} "{marker}";')
+                    with self.assertRaisesRegex(ValueError, f"unexpected {marker}"):
+                        build_ios.check_bundle(bundle)
 
     def test_requires_the_selected_runner_manifest(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -161,24 +237,31 @@ class PinnedCompiler(unittest.TestCase):
             self.assertIn("--locked", command)
             self.assertEqual(command[command.index("--target-dir") + 1], build / "cargo")
 
-
     def test_transitive_feature_leak_stops_before_build(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
             build = root / "target/mixed-ios"
             (root / "Cargo.lock").write_text("version = 4\n")
             (root / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "synthetic-pinned"\n')
-            graph = "iptv-app v0.1.0|mixed-ui\niptv-runtime v0.1.0|native,test-pin-cost\n"
-            with (
-                mock.patch.object(build_ios, "ROOT", root),
-                mock.patch.object(build_ios, "BUILD", build),
-                mock.patch.object(build_ios, "output", return_value="/synthetic/pinned/tool"),
-                mock.patch.object(build_ios, "run", return_value=subprocess.CompletedProcess([], 0, stdout=graph)) as run,
-            ):
-                with self.assertRaisesRegex(ValueError, "iptv-runtime/test-pin-cost"):
-                    build_ios.build_runner(root / "mpvkit")
-            run.assert_called_once()
-            self.assertEqual(run.call_args.args[0][1], "tree")
+            for screens, features in ((False, "mixed-ui"), (True, "mixed-ui,mixed-screens")):
+                graph = f"iptv-app v0.1.0|{features}\niptv-runtime v0.1.0|native,test-pin-cost\n"
+                with (
+                    self.subTest(screens=screens),
+                    mock.patch.object(build_ios, "ROOT", root),
+                    mock.patch.object(build_ios, "BUILD", build),
+                    mock.patch.object(build_ios, "output", return_value="/synthetic/pinned/tool"),
+                    mock.patch.object(build_ios, "run", return_value=subprocess.CompletedProcess(
+                        [], 0, stdout=graph,
+                    )) as run,
+                ):
+                    with self.assertRaisesRegex(ValueError, "iptv-runtime/test-pin-cost"):
+                        build_ios.build_runner(root / "mpvkit", screens=screens)
+                    run.assert_called_once()
+                    command = run.call_args.args[0]
+                    self.assertEqual(command[1], "tree")
+                    self.assertEqual("--features" in command, screens)
+                    if screens:
+                        self.assertEqual(command[command.index("--features") + 1], "screens")
 
 
 if __name__ == "__main__":

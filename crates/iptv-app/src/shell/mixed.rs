@@ -1,5 +1,7 @@
 //! Desktop UI integration. The Rust root still owns windows and player surfaces.
 #[cfg(feature = "mixed-screens")]
+mod custom_groups;
+#[cfg(feature = "mixed-screens")]
 use std::rc::Rc;
 #[cfg(feature = "mixed-screens")]
 mod backup;
@@ -20,6 +22,8 @@ mod notifications;
 #[cfg(feature = "mixed-screens")]
 mod parental;
 #[cfg(feature = "mixed-screens")]
+mod pickers;
+#[cfg(feature = "mixed-screens")]
 mod play_bar;
 #[cfg(feature = "mixed-screens")]
 mod player_panels;
@@ -29,6 +33,8 @@ mod playlists;
 mod rate_match;
 #[cfg(feature = "mixed-screens")]
 mod recordings;
+#[cfg(feature = "mixed-screens")]
+mod remote_editor;
 #[cfg(feature = "mixed-screens")]
 mod search;
 mod session;
@@ -54,19 +60,15 @@ const _: () = assert!(
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
+    pub custom_groups: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
     pub guide: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub channels: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub sports: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
-    pub guide_inspect: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_guide_inspect: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_guide_inspect_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_guide_inspect_3: Prop<Option<Slot>>,
+    pub render_guide_inspect: Prop<Option<Renderer<guide_inspect::Frame>>>,
     #[cfg(feature = "mixed-screens")]
     pub guide_sources: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -94,6 +96,38 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub peer_recordings_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
+    pub guide_assign_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_peer_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_peer_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_peer_2_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_peer_2_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_peer_3_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_assign_peer_3_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_peer_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_peer_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_peer_2_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_peer_2_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_peer_3_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub channel_picker_peer_3_actions: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
     pub play_bar: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub peer_play_bar: Prop<Option<Slot>>,
@@ -108,45 +142,15 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub backup: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
-    pub search_title: Prop<Option<Slot>>,
+    pub render_search_title: Prop<Option<Renderer<search::SearchHeaderFrame>>>,
     #[cfg(feature = "mixed-screens")]
-    pub search_controls: Prop<Option<Slot>>,
+    pub render_search_controls: Prop<Option<Renderer<search::SearchHeaderFrame>>>,
     #[cfg(feature = "mixed-screens")]
-    pub search_hint: Prop<Option<Slot>>,
+    pub render_search_hint: Prop<Option<Renderer<search::SearchHeaderFrame>>>,
     #[cfg(feature = "mixed-screens")]
-    pub search_history: Prop<Option<Slot>>,
+    pub render_search_history: Prop<Option<Renderer<search::SearchHeaderFrame>>>,
     #[cfg(feature = "mixed-screens")]
-    pub search_results: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_title: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_controls: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_hint: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_history: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_results: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_title_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_controls_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_hint_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_history_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_results_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_title_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_controls_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_hint_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_history_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_results_3: Prop<Option<Slot>>,
+    pub render_search_results: Prop<Option<Renderer<search::SearchHeaderFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub updates: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -161,6 +165,8 @@ pub struct MixedRootProps {
     pub guide_repair: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub playlists: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub remote_editor: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub wizard: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -193,6 +199,12 @@ pub struct MixedRootProps {
 
 #[component]
 pub fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
+    #[cfg(feature = "mixed-screens")]
+    provide_context(crate::library_ui::custom_groups::CustomGroupsSlot {
+        slot: props.custom_groups,
+        is_primary: || nsh_core::element::desktop::current_window().id() == "main",
+        bind: custom_groups::bind,
+    });
     #[cfg(feature = "mixed-screens")]
     provide_context(crate::screens::cast_pairing::CastPairingSlot(
         |model, touch, render_input, fallback| {
@@ -324,6 +336,23 @@ pub(crate) fn guide(primary: bool, render: impl Fn() -> AnyElement + 'static) ->
 }
 
 #[cfg(feature = "mixed-screens")]
+pub(crate) fn remote_editor_slot(
+    primary: bool,
+    model: crate::shell::remote_editor::RemoteEditorModel,
+    touch: crate::kit::facts::TouchHook,
+    fallback: impl FnOnce() -> View,
+) -> AnyElement {
+    if primary
+        && let Some(props) = global::<Option<MixedRootProps>>().get_untracked()
+        && props.remote_editor.get_untracked().is_some()
+    {
+        remote_editor::bind(model, touch);
+        return props.remote_editor.place(|s| s.flex_1());
+    }
+    fallback().into_element()
+}
+
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn cast_pairing_pin(
     primary: bool,
     model: crate::screens::cast_pairing::PinChromeModel,
@@ -372,17 +401,20 @@ pub fn registry() -> Registry {
         .register::<updates::NativeUpdatesScroll>()
         .module::<backup::BackupPilot>()
         .module::<cast_pairing::CastPairingPilot>()
+        .module::<custom_groups::CustomGroupsPilot>()
+        .module::<game_check::GameCheckPilot>()
         .module::<guide_inspect::GuideInspectPilot>()
         .module::<guide_repair::GuideRepairPilot>()
         .module::<guide_sources::GuideSourcesPilot>()
+        .module::<multiview::MultiviewPilot>()
         .module::<parental::ParentalPilot>()
+        .module::<pickers::PickerChrome>()
         .module::<player_panels::PlayerPanelsPilot>()
         .module::<playlists::PlaylistsPilot>()
-        .module::<game_check::GameCheckPilot>()
+        .module::<recordings::RecordingsPilot>()
+        .module::<remote_editor::RemoteEditorPilot>()
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
-        .module::<multiview::MultiviewPilot>()
-        .module::<recordings::RecordingsPilot>()
         .module::<updates::UpdatesPilot>()
         .module::<vod::VodPilot>()
         .module::<wizard::WizardPilot>()
@@ -412,7 +444,7 @@ pub(crate) fn play_bar_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
 #[cfg(feature = "mixed-screens")]
 pub(crate) use player_panels::actions as player_panel_actions;
 #[cfg(feature = "mixed-screens")]
-pub(crate) use search::{SearchSlots, bind as bind_search};
+pub(crate) use search::{SearchRenderers, bind as bind_search};
 pub(crate) use settings::{bind, forward_text_ok};
 
 #[cfg(feature = "mixed-screens")]
@@ -429,38 +461,15 @@ fn player_panel_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
 }
 
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn search_slots(surface: usize) -> Option<SearchSlots> {
-    let props = global::<Option<MixedRootProps>>().get_untracked()?;
-    Some(match surface {
-        0 => SearchSlots {
-            title: props.search_title,
-            controls: props.search_controls,
-            hint: props.search_hint,
-            history: props.search_history,
-            results: props.search_results,
-        },
-        1 => SearchSlots {
-            title: props.peer_search_title,
-            controls: props.peer_search_controls,
-            hint: props.peer_search_hint,
-            history: props.peer_search_history,
-            results: props.peer_search_results,
-        },
-        2 => SearchSlots {
-            title: props.peer_search_title_2,
-            controls: props.peer_search_controls_2,
-            hint: props.peer_search_hint_2,
-            history: props.peer_search_history_2,
-            results: props.peer_search_results_2,
-        },
-        3 => SearchSlots {
-            title: props.peer_search_title_3,
-            controls: props.peer_search_controls_3,
-            hint: props.peer_search_hint_3,
-            history: props.peer_search_history_3,
-            results: props.peer_search_results_3,
-        },
-        _ => return None,
+pub(crate) fn search_renderers() -> Option<SearchRenderers> {
+    global::<Option<MixedRootProps>>().with_untracked(|config| {
+        config.as_ref().map(|props| SearchRenderers {
+            title: props.render_search_title,
+            controls: props.render_search_controls,
+            hint: props.render_search_hint,
+            history: props.render_search_history,
+            results: props.render_search_results,
+        })
     })
 }
 
@@ -504,15 +513,10 @@ pub(crate) fn playlists_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
 #[cfg(feature = "mixed-screens")]
 pub(crate) use guide_inspect::bind as bind_guide_inspect;
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn guide_inspect_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
-    surface_slot(surface, |p| {
-        [
-            p.guide_inspect,
-            p.peer_guide_inspect,
-            p.peer_guide_inspect_2,
-            p.peer_guide_inspect_3,
-        ]
-    })
+pub(crate) fn guide_inspect_renderer()
+-> Option<crate::library_ui::guide_inspect_view::GuideInspectRenderer> {
+    global::<Option<MixedRootProps>>()
+        .with_untracked(|config| config.as_ref().map(|props| props.render_guide_inspect))
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) use guide_repair::bind as bind_guide_repair;
@@ -655,6 +659,47 @@ pub(crate) fn rate_match(
     (warning, trial)
 }
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) use pickers::{bind_channel as bind_channel_picker, bind_guide as bind_guide_assign};
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn picker_slots(
+    surface: usize,
+    guide: bool,
+) -> Option<crate::kit::picker_chrome::Slots> {
+    let props = global::<Option<MixedRootProps>>().get_untracked()?;
+    let (title, actions) = match (guide, surface) {
+        (true, 0) => (props.guide_assign_title, props.guide_assign_actions),
+        (true, 1) => (
+            props.guide_assign_peer_title,
+            props.guide_assign_peer_actions,
+        ),
+        (true, 2) => (
+            props.guide_assign_peer_2_title,
+            props.guide_assign_peer_2_actions,
+        ),
+        (true, 3) => (
+            props.guide_assign_peer_3_title,
+            props.guide_assign_peer_3_actions,
+        ),
+        (false, 0) => (props.channel_picker_title, props.channel_picker_actions),
+        (false, 1) => (
+            props.channel_picker_peer_title,
+            props.channel_picker_peer_actions,
+        ),
+        (false, 2) => (
+            props.channel_picker_peer_2_title,
+            props.channel_picker_peer_2_actions,
+        ),
+        (false, 3) => (
+            props.channel_picker_peer_3_title,
+            props.channel_picker_peer_3_actions,
+        ),
+        _ => return None,
+    };
+    Some(crate::kit::picker_chrome::Slots { title, actions })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -703,6 +748,7 @@ mod tests {
                 vec![
                     "BackupPilot",
                     "CastPairingPilot",
+                    "CustomGroupsPilot",
                     "GameCheckPilot",
                     "GuideInspectPilot",
                     "GuideRepairPilot",
@@ -710,10 +756,12 @@ mod tests {
                     "MultiviewPilot",
                     "NotificationsPilot",
                     "ParentalPilot",
+                    "PickerChrome",
                     "PlayBarPilot",
                     "PlayerPanelsPilot",
                     "PlaylistsPilot",
                     "RecordingsPilot",
+                    "RemoteEditorPilot",
                     "SearchPilot",
                     "SettingsBridge",
                     "SportsPilot",

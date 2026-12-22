@@ -54,13 +54,19 @@ fn choosing_a_channels_guide_data() {
          #EXTINF:-1 group-title=\"News\",Test Channel Three\nhttp://stream.example.test/3.m3u8\n",
         srv.url("/missing.xml")
     );
-    let config = EngineConfig {
+    let mut config = EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
+    crate::headless::configure_mobile_editor(&mut config);
+    #[cfg(feature = "mixed-pilot")]
+    crate::headless::mount_mixed_bundle(&mut config);
     let mut t = T::new_controlled(config);
     t.app.on_pick(move |_| support::picked(playlist.clone()));
     t.wait("id:wizard-welcome", 5);
+    if std::env::var_os("IPTV_TEST_DEVICE_SIGNALS").is_some() {
+        crate::device_signals::report(&mut t.app, "tablet", true, false);
+    }
     t.press("id:wizard-welcome-add");
     // The wizard's options come on a later frame (slow on a loaded machine).
     t.press("id:wizard-source-type");
@@ -97,11 +103,11 @@ fn choosing_a_channels_guide_data() {
 fn add_sources(t: &mut T, srv: &Server) {
     open_guide_settings(t);
     t.press("text:Guide sources");
+    t.wait("text:Guide data · synthetic", 2);
     t.open_sheet(
         "text:+ Add a guide source",
         "text:New guide source: link (XMLTV)",
     );
-    t.wait("text:Guide data · synthetic", 2);
     t.enter(&srv.url("/guide.xml"));
     t.wait("text:Its name (optional)", 2);
     t.enter("Main Guide");
@@ -189,6 +195,62 @@ fn lists_and_narrows(t: &mut T) {
     let at = |s: &str| texts.iter().position(|t| t == s).unwrap();
     assert!(at("Automatic") < at("Current") && at("Current") < at("No guide data"));
     assert!(at("Guide One") < at("Spare Channel") && at("Spare Channel") < at("Alt News"));
+    if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        t.wait(
+            "id:tsx-guide-assign-actions >> role:option[Showing every guide channel]",
+            5,
+        );
+        t.wait(
+            "id:tsx-guide-assign-title >> text:Guide data for Test Channel Three",
+            5,
+        );
+        // The fixed actions still follow the Rust remote focus order.
+        let filter = "id:tsx-guide-assign-actions >> role:option[Showing every guide channel]";
+        let automatic = "id:tsx-guide-assign-actions >> role:option[Automatic]";
+        let plain = t
+            .app
+            .screen()
+            .view_style(filter)
+            .unwrap()
+            .unwrap()
+            .background_color;
+        t.key("up");
+        t.app
+            .wait_until(
+                "filter focus is visible",
+                std::time::Duration::from_secs(5),
+                |screen| {
+                    screen
+                        .view_style(filter)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|style| style.background_color != plain)
+                },
+            )
+            .unwrap();
+        t.key("down");
+        t.app
+            .wait_until(
+                "automatic focus is visible",
+                std::time::Duration::from_secs(5),
+                |screen| {
+                    screen
+                        .view_style(automatic)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|style| style.background_color != plain)
+                        && screen
+                            .view_style(filter)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|style| style.background_color == plain)
+                },
+            )
+            .unwrap();
+    } else {
+        assert!(!t.shows("id:tsx-guide-assign-title"));
+        assert!(!t.shows("id:tsx-guide-assign-actions"));
+    }
     // The filter: only what no channel uses.
     t.press("text:Showing every guide channel");
     t.wait("text:Showing only guide channels no channel uses", 2);
