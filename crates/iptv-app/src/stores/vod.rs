@@ -607,6 +607,15 @@ impl VodStore {
         })
     }
 
+    fn begin_authorization(self) -> u64 {
+        // Retire queued mixed commands before the check can suspend. Native
+        // authorization and async reply ownership continue to use generation.
+        #[cfg(feature = "mixed-screens")]
+        self.authorization_intent
+            .update(|intent| *intent = intent.wrapping_add(1));
+        self.screen.with_untracked(|s| s.generation)
+    }
+
     /// Mixed command identity changes as soon as an authorization request starts.
     #[cfg(feature = "mixed-screens")]
     pub(crate) fn authorization_intent(self) -> u64 {
@@ -1371,12 +1380,7 @@ impl VodStore {
         let Some(deps) = self.deps() else {
             return;
         };
-        // Retire queued mixed commands before the check can suspend. Native
-        // authorization and async reply ownership continue to use generation.
-        #[cfg(feature = "mixed-screens")]
-        self.authorization_intent
-            .update(|intent| *intent = intent.wrapping_add(1));
-        let generation = self.screen.with_untracked(|s| s.generation);
+        let generation = self.begin_authorization();
         let target = Target::vod(&item);
         let current = Box::new(move || self.accepts_reply(generation));
         (deps.hooks.request_parental)(
@@ -1484,12 +1488,7 @@ impl VodStore {
         if expected.is_none() && !(deps.hooks.vod_playing_item_is)(&key) {
             deps.port.parental_content_closed();
         }
-        // Retire queued mixed commands before the check can suspend. Native
-        // authorization and async reply ownership continue to use generation.
-        #[cfg(feature = "mixed-screens")]
-        self.authorization_intent
-            .update(|intent| *intent = intent.wrapping_add(1));
-        let generation = self.screen.with_untracked(|s| s.generation);
+        let generation = self.begin_authorization();
         let target = Target::vod(&key);
         let current = Box::new(move || self.accepts_reply(generation));
         (deps.hooks.request_parental)(
