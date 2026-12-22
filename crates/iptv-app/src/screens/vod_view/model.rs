@@ -5,31 +5,55 @@
 //! display frames and typed action indices. Video, backdrop images, episode
 //! lists, and lifecycle stay in Rust.
 
-use iptv_core::vod::Key;
 use iptv_presentation::vod::Control;
 use nsh_core::prelude::*;
 
-use crate::kit::facts::Kit;
+use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::scale::Scale;
-use crate::stores::vod::VodStore;
+use crate::stores::vod::{DetailActionTarget, VodStore};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DetailAction {
-    pub(crate) item_key: Option<Key>,
-    pub(crate) control: Control,
+struct DetailAction {
+    control: Control,
+    target: DetailActionTarget,
 }
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Projection {
     pub(crate) frame: VodFrame,
-    item_key: Option<Key>,
-    actions: Vec<DetailAction>,
+    actions: Vec<(u32, DetailAction)>,
 }
 
 impl Projection {
-    pub(crate) fn resolve(&self, index: u32) -> Option<impl FnOnce(Model) -> bool + use<>> {
-        let action = self.actions.get(index.checked_sub(1)? as usize)?.clone();
+    pub(crate) fn resolve(&self, id: u32) -> Option<impl FnOnce(Model) -> bool + use<>> {
+        let action = self
+            .actions
+            .iter()
+            .find(|(token, _)| *token == id)?
+            .1
+            .clone();
         Some(move |model: Model| model.apply(action))
+    }
+}
+
+// An action token survives visual changes while its exact target is offered.
+// Removing the action or covering the detail page retires the token.
+#[derive(Default)]
+struct ActionVersions {
+    active: Vec<(u32, DetailAction)>,
+    next: u32,
+}
+
+impl ActionVersions {
+    fn version(&mut self, action: &DetailAction) -> u32 {
+        if let Some((id, _)) = self.active.iter().find(|(_, old)| old == action) {
+            return *id;
+        }
+        self.next = self
+            .next
+            .checked_add(1)
+            .expect("VOD action version exhausted");
+        self.next
     }
 }
 
@@ -68,38 +92,57 @@ pub(crate) struct Model {
     store: VodStore,
     kit: Option<Kit>,
     size: Option<Scale>,
+    covered: Memo<bool>,
+    versions: Stored<ActionVersions>,
+    touch: Option<TouchHook>,
 }
 
 impl Model {
-    pub(crate) fn mount(store: VodStore, kit: Kit, size: Scale) -> Self {
+    pub(crate) fn mount(store: VodStore, kit: Kit, size: Scale, covered: Memo<bool>) -> Self {
         Self {
             store,
             kit: Some(kit),
             size: Some(size),
+            covered,
+            versions: stored(ActionVersions::default()),
+            touch: None,
         }
     }
 
     #[cfg(test)]
-    pub(crate) fn mount_unscaled(store: VodStore) -> Self {
+    pub(crate) fn mount_unscaled(store: VodStore, covered: Memo<bool>) -> Self {
         Self {
             store,
             kit: None,
             size: None,
+            covered,
+            versions: stored(ActionVersions::default()),
+            touch: None,
         }
+    }
+
+    pub(crate) fn with_touch(mut self, touch: TouchHook) -> Self {
+        self.touch = Some(touch);
+        self
     }
 
     pub(crate) fn visible(self) -> bool {
-        self.store.is_open() && self.store.chrome().has_details
+        let visible = self.store.is_open() && self.store.chrome().has_details;
+        if !visible {
+            self.versions.with(|versions| versions.active.clear());
+        }
+        visible
     }
 
-    pub(crate) fn apply(self, action: DetailAction) -> bool {
-        if !self.visible() {
+    fn apply(self, action: DetailAction) -> bool {
+        if !self.visible()
+            || self.covered.get_untracked()
+            || self.store.detail_action_target(action.control) != Some(action.target)
+        {
             return false;
         }
-        // Delayed item check: reject commands captured for an earlier title.
-        let current_key = self.store.hero().card.as_ref().map(|c| c.key.clone());
-        if current_key != action.item_key {
-            return false;
+        if let Some(touch) = self.touch {
+            touch.notify();
         }
         super::apply_detail_action(self.store, action.control)
     }
@@ -111,7 +154,7 @@ impl Model {
         let hero = self.store.hero();
         let details = self.store.details();
         let chrome = self.store.chrome();
-        let item_key = hero.card.as_ref().map(|c| c.key.clone());
+        let covered = self.covered.get();
         let title = hero
             .card
             .as_ref()
@@ -156,11 +199,22 @@ impl Model {
         let mut actions = Vec::with_capacity(specs.len());
         let mut action_items = Vec::with_capacity(specs.len());
         for spec in specs {
-            actions.push(DetailAction {
-                item_key: item_key.clone(),
-                control: spec.control,
-            });
-            let index = u32::try_from(actions.len()).expect("vod action count fits in u32");
+            let index = if !covered {
+                self.store
+                    .detail_action_target(spec.control)
+                    .map(|target| {
+                        let action = DetailAction {
+                            control: spec.control,
+                            target,
+                        };
+                        let id = self.versions.with(|versions| versions.version(&action));
+                        actions.push((id, action));
+                        id
+                    })
+                    .unwrap_or(0)
+            } else {
+                0
+            };
             let selected = chrome.control == spec.control;
             action_items.push(VodActionItem {
                 id: spec.id.to_owned(),
@@ -170,6 +224,8 @@ impl Model {
                 action: index,
             });
         }
+        self.versions
+            .with(|versions| versions.active = actions.clone());
         Projection {
             frame: VodFrame {
                 visible: true,
@@ -188,7 +244,6 @@ impl Model {
                 actions: action_items,
                 ..VodFrame::default()
             },
-            item_key,
             actions,
         }
     }
@@ -201,12 +256,12 @@ pub(crate) use test_support::{VodHarness, sample_movie, sample_series};
 mod test_support {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
-    use std::task::{Context, Waker};
+    use std::task::{Context, Poll, Waker};
 
     use iptv_core::vod::{Card, Key, Kind, Progress};
     use iptv_presentation::vod::SourceVod;
     use nsh_core::element::create_root;
-    use nsh_core::prelude::Owner;
+    use nsh_core::prelude::{Owner, Signal, computed, signal};
 
     use super::Model;
     use crate::kit::facts::TouchHook;
@@ -217,7 +272,13 @@ mod test_support {
     struct ReadyTasks;
     impl TaskPort for ReadyTasks {
         fn spawn(&self, mut task: BoxFuture<()>) {
-            let _ = task.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+            assert!(
+                matches!(
+                    task.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+                    Poll::Ready(())
+                ),
+                "synthetic VOD task must finish inline"
+            );
         }
     }
 
@@ -227,6 +288,7 @@ mod test_support {
         pub(crate) model: Model,
         pub(crate) state: Rc<RefCell<FakeVodState>>,
         pub(crate) blocked_toggles: Rc<Cell<usize>>,
+        pub(crate) covered: Signal<bool>,
     }
 
     impl VodHarness {
@@ -247,7 +309,7 @@ mod test_support {
             let state_for_root = Rc::clone(&state);
             let blocked_toggles = Rc::new(Cell::new(0usize));
             let blocked_for_hook = Rc::clone(&blocked_toggles);
-            let (owner, store) = create_root(move || {
+            let (owner, (store, covered, model)) = create_root(move || {
                 let store = VodStore::new(
                     0,
                     FakeVodPort(Rc::clone(&state_for_root)),
@@ -274,12 +336,15 @@ mod test_support {
                 {
                     store.select(card.key);
                 }
-                store
+                let covered = signal(false);
+                let model = Model::mount_unscaled(store, computed(move || covered.get()));
+                (store, covered, model)
             });
             Self {
                 owner,
                 store,
-                model: Model::mount_unscaled(store),
+                model,
+                covered,
                 state,
                 blocked_toggles,
             }

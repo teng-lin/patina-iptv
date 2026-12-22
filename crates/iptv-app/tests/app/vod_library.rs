@@ -2953,17 +2953,11 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
         step(app.press("id:vod-action-block"));
         step(app.wait_for("text:Choose a new PIN"));
         step(app.back());
-        step(app.wait_for_gone(
-            "text:Choose a new PIN",
-            Duration::from_secs(5),
-        ));
+        step(app.wait_for_gone("text:Choose a new PIN", Duration::from_secs(5)));
         step(app.wait_for("id:vod-pilot-actions >> text:Block content"));
 
         step(app.back());
-        step(app.wait_for_gone(
-            "id:vod-pilot-detail-header",
-            Duration::from_secs(5),
-        ));
+        step(app.wait_for_gone("id:vod-pilot-detail-header", Duration::from_secs(5)));
         step(app.wait_for("id:vod-title >> text:/Generated Beacon/"));
         step(app.press("id:vod-title >> text:/Generated Beacon/"));
         step(app.wait_for("id:tsx-vod-detail >> id:vod-pilot-detail-header"));

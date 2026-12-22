@@ -16,7 +16,6 @@ export function VodDetailInfo(panel: VodFrame) {
     VodPilot.send({
       surface: panel.surface,
       mount: panel.mount,
-      version: panel.version,
       action,
     });
 
@@ -26,8 +25,8 @@ export function VodDetailInfo(panel: VodFrame) {
       accessible
       role="button"
       accessibilityLabel={item.title}
-      accessibilityState={{ selected: item.selected }}
-      onPress={() => send(item.action)}
+      accessibilityState={{ selected: item.selected, disabled: item.action === 0 }}
+      onPress={() => { if (item.action) send(item.action); }}
       style={{
         minHeight: panel.buttonHeight,
         paddingHorizontal: panel.buttonPaddingX,

@@ -686,16 +686,7 @@ fn library_screen(
     });
     let content = when(
         move || store.chrome().has_details,
-        move || {
-            details(
-                store,
-                kit,
-                touch,
-                size,
-                detail_info,
-                tsx_detail_active,
-            )
-        },
+        move || details(store, kit, touch, size, detail_info, tsx_detail_active),
     )
     .otherwise(move || shelf_catalog(store, kit, touch, size));
     ui_kit::screen_kit(kit, size)
@@ -793,7 +784,7 @@ pub(crate) fn mixed_layer(
         covered,
         move |size| {
             when(tsx_active, move || {
-                bind(model::Model::mount(store, kit, size));
+                bind(model::Model::mount(store, kit, size, computed(covered)));
                 slot.place(|slot| slot)
             })
             .otherwise(move || browser::hero_info(store, size))
@@ -926,7 +917,9 @@ mod tests {
                 "native title must render (use_mixed_none={use_mixed_none}): {texts:?}"
             );
             assert!(
-                texts.iter().any(|t| t.contains("8.2") && t.contains("2025")),
+                texts
+                    .iter()
+                    .any(|t| t.contains("8.2") && t.contains("2025")),
                 "native metadata must render (use_mixed_none={use_mixed_none}): {texts:?}"
             );
             assert!(

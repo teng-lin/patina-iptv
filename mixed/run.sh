@@ -18,6 +18,7 @@ check_workflows "$bin" desktop_workflows::mixed_settings_types_follow_registry
 "$cli" check mixed/Lab.tsx
 "$cli" build mixed/Lab.tsx -o target/mixed/lab
 settings=(
+    vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot
     desktop_workflows::number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx
     keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings
     desktop_workflows::settings_secondary_click_opens_playlist_actions_without_toggling_visibility
@@ -76,6 +77,17 @@ lab=(
     search_history::search_tabs_switch_between_native_channel_and_program_rows
     search_history::keyboard_search_keeps_the_editor_and_reaches_named_results_at_narrow_width
     app_updates::a_held_release_check_disables_cached_downloads_and_keeps_remote_focus_on_enabled_actions
+    app_updates::mounted_updates_route_four_windows_and_accept_discovery_after_initiator_closes
+    app_updates::actual_about_check_shows_notes_retains_result_and_recovers_from_failed_check
+    app_updates::compact_large_text_update_panel_keeps_actions_reachable_and_notes_scrollable
+    app_updates::closing_a_joined_manual_check_keeps_the_unseen_result_and_notice_remote_focus
+    app_updates::a_signed_manifest_supplies_the_release_summary_and_a_forged_one_is_an_error
+    app_updates::copying_a_verified_linux_install_command_leaves_the_download_action_open
+    app_updates::default_launch_notice_physical_right_selects_no_without_opening_or_downloading
+    app_updates::default_launch_notice_yes_triggers_update_and_about_hides_frequency_picker
+    app_updates::update_notice_accept_requires_the_settings_pin_and_cancellation_keeps_the_notice
+    personalization_appearance::the_about_update_action_keeps_manual_downloads_viewer_initiated
+    vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot
     desktop_workflows::recordings_controls_follow_the_reused_surface_and_close_only_their_own_window_panel
     desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows
     desktop_workflows::native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_identity
@@ -90,7 +102,8 @@ lab=(
     foundation_repair::inspected_candidate_applies_verifies_and_undoes_during_uninterrupted_viewer_playback
     foundation_repair::protected_repair_apply_and_history_undo_recheck_pin_after_preview
 )
-check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}"
+fallback=app_updates::mounted_updates_uses_native_fallback_when_peer_slot_is_absent
+check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "$fallback"
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"
 PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
@@ -100,4 +113,15 @@ python3 mixed/player-panels-probe.py "$probe_dir/PlayerPanels.tsx"
 "$cli" build "$probe_dir/Lab.tsx" -o "$probe_dir/bundle"
 PATINA_LAB_SLOTS=1 PATINA_PLAYER_PANELS_PROBE=1 PATINA_MIXED_BUNDLE="$probe_dir/bundle/bundle.js" \
     "$bin" --exact desktop_workflows::mixed_player_info_actions_follow_focus_and_reject_retired_sessions
+# The main Lab slot remains present, while this peer must use native Updates.
+fallback_tmp=$(mktemp mixed/.Lab-without-updates-peer-XXXXXX)
+fallback_entry="$fallback_tmp.tsx"
+mv "$fallback_tmp" "$fallback_entry"
+trap 'unlink "$fallback_entry"' EXIT
+sed '/^[[:space:]]*peerUpdates={/d' mixed/Lab.tsx >"$fallback_entry"
+"$cli" build "$fallback_entry" -o target/mixed/lab-without-updates-peer
+PATINA_LAB_SLOTS=1 PATINA_UPDATES_MISSING_PEER=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab-without-updates-peer/bundle.js" \
+    "$bin" --exact "$fallback"
+unlink "$fallback_entry"
+trap - EXIT
 python3 mixed/compare.py "$bin" "$PWD/target/mixed/bundle.js" "${1:-1}"
