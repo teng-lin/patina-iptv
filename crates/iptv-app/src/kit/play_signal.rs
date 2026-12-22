@@ -118,10 +118,26 @@ pub(crate) struct SeekSpan {
     pub limit: i32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SeekPhase {
+    Start(i32),
+    Move(i32),
+    End(i32),
+    Cancel,
+}
+
+/// What an accepted gesture can continue. On-demand transport seeks
+/// natively, while an archive gesture must still own its last draft.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SeekContinuation {
+    Archive(u64),
+    OnDemand,
+}
+
 /// Typed timeline gesture action from the play bar's progress bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SeekAction {
-    Preview(i32),
-    Commit(i32),
-    Cancel(SeekIdentity),
+pub(crate) struct SeekAction {
+    pub(crate) identity: SeekIdentity,
+    pub(crate) phase: SeekPhase,
+    pub(crate) continuation: Option<SeekContinuation>,
 }

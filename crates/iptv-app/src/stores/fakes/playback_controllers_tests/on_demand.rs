@@ -221,7 +221,17 @@ fn an_emby_scrub_reopens_at_the_release_position_and_keeps_it_for_retry() {
             let token = stream.token.get_untracked();
             on_demand::observe(ui, 0, token, 0, 5_000, Some(120_000), true);
 
-            crate::playback::seek::to(ui, 55, false);
+            use crate::kit::play_signal::{SeekAction, SeekContinuation, SeekPhase};
+            let identity = crate::playback::seek::span(ui).unwrap().identity;
+            let continuation = crate::playback::seek::timeline(
+                ui,
+                SeekAction {
+                    identity,
+                    phase: SeekPhase::Start(55),
+                    continuation: None,
+                },
+            );
+            assert_eq!(continuation, Some(SeekContinuation::OnDemand));
             assert!(on_demand::seekable(ui));
             assert_eq!(stream.reopen_seek.get_untracked(), None);
             let ended = || {
@@ -230,7 +240,17 @@ fn an_emby_scrub_reopens_at_the_release_position_and_keeps_it_for_retry() {
                     .with_untracked(|p| p.as_ref().unwrap().0.ended)
             };
             assert!(stream.finished.get_untracked() && ended());
-            crate::playback::seek::to(ui, 10, true);
+            assert_eq!(
+                crate::playback::seek::timeline(
+                    ui,
+                    SeekAction {
+                        identity,
+                        phase: SeekPhase::End(10),
+                        continuation,
+                    }
+                ),
+                Some(SeekContinuation::OnDemand)
+            );
             // Pending autoplay must already see the seek before the provider replies.
             assert!(!stream.finished.get_untracked());
             assert!(!ended());
@@ -548,6 +568,16 @@ fn seek_span_stamps_stream_identity_and_advances_on_replacement() {
             let span_a = untracked(|| crate::playback::seek::span(ui)).expect("seekable A");
             assert_eq!(span_a.identity.token, token_a);
             assert_eq!(span_a.length, 120);
+            use crate::kit::play_signal::{SeekAction, SeekContinuation, SeekPhase};
+            let drag_a = crate::playback::seek::timeline(
+                ui,
+                SeekAction {
+                    identity: span_a.identity,
+                    phase: SeekPhase::Start(15),
+                    continuation: None,
+                },
+            );
+            assert_eq!(drag_a, Some(SeekContinuation::OnDemand));
 
             let (job_b, src_b) = sample_job("Recording B");
             player::play_recording(ui, job_b, src_b, 0);
@@ -564,6 +594,30 @@ fn seek_span_stamps_stream_identity_and_advances_on_replacement() {
                 span_a.identity, span_b.identity,
                 "replacement must advance stream identity for timeline drag fencing"
             );
+
+            assert!(
+                crate::playback::seek::timeline(
+                    ui,
+                    SeekAction {
+                        identity: span_a.identity,
+                        phase: SeekPhase::End(20),
+                        continuation: drag_a,
+                    },
+                )
+                .is_none()
+            );
+            assert!(main.seek.get_untracked().is_none());
+            let drag_b = crate::playback::seek::timeline(
+                ui,
+                SeekAction {
+                    identity: span_b.identity,
+                    phase: SeekPhase::Start(25),
+                    continuation: None,
+                },
+            );
+            assert_eq!(drag_b, Some(SeekContinuation::OnDemand));
+            let seek = main.seek.get_untracked().unwrap();
+            assert_eq!((seek.token, seek.ms), (token_b, 25_000));
 
             player::stop(ui);
             fx.dispose();

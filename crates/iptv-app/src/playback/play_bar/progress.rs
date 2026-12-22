@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use crate::kit::play_signal::{SeekAction, SeekIdentity, SeekSpan};
+use crate::kit::play_signal::{SeekAction, SeekContinuation, SeekIdentity, SeekPhase, SeekSpan};
 use crate::kit::playback_schedule::PlaybackSchedule;
 use iptv_presentation::play_bar::Control;
 use nsh_core::platform::Idiom;
@@ -81,8 +81,9 @@ pub(super) fn line(store: PlayBarStore, kit: Kit) -> impl IntoElement {
     let drag = TimelineDrag::default();
     let seek = move |e: &TouchEvent| {
         if let Some(action) = drag.handle(e, width.get_untracked(), seek_span()) {
-            seek_to(action);
-            if !matches!(action, SeekAction::Cancel(_)) {
+            let continuation = seek_to(action);
+            drag.set_continuation(continuation);
+            if continuation.is_some() {
                 store.command(PlayBarCommand::Used);
             }
         }
@@ -209,13 +210,22 @@ pub(super) fn line(store: PlayBarStore, kit: Kit) -> impl IntoElement {
 struct ActiveDrag {
     pointer: u32,
     identity: SeekIdentity,
+    continuation: Option<SeekContinuation>,
 }
 
 impl ActiveDrag {
+    fn action(self, phase: SeekPhase) -> SeekAction {
+        SeekAction {
+            identity: self.identity,
+            phase,
+            continuation: self.continuation,
+        }
+    }
+
     fn cancel(self, current: Option<SeekIdentity>) -> Option<SeekAction> {
         current
             .is_none_or(|identity| self.identity.same_stream(identity))
-            .then_some(SeekAction::Cancel(self.identity))
+            .then_some(self.action(SeekPhase::Cancel))
     }
 }
 
@@ -229,6 +239,13 @@ struct TimelineDrag {
 }
 
 impl TimelineDrag {
+    fn set_continuation(&self, continuation: Option<SeekContinuation>) {
+        if let Some(mut active) = self.active.get() {
+            active.continuation = continuation;
+            self.active.set(Some(active));
+        }
+    }
+
     fn handle(&self, e: &TouchEvent, width: f32, span: Option<SeekSpan>) -> Option<SeekAction> {
         let current = span.map(|s| s.identity);
         match e.phase {
@@ -241,16 +258,18 @@ impl TimelineDrag {
                 {
                     return None;
                 }
-                self.active.set(Some(ActiveDrag {
+                let active = ActiveDrag {
                     pointer: p.id,
                     identity: span.identity,
-                }));
-                Some(SeekAction::Preview(seek_target(
+                    continuation: None,
+                };
+                self.active.set(Some(active));
+                Some(active.action(SeekPhase::Start(seek_target(
                     p.location.x.0,
                     width,
                     span.length,
                     span.limit,
-                )))
+                ))))
             }
             TouchPhase::Move => {
                 let active = self.active.get()?;
@@ -262,12 +281,12 @@ impl TimelineDrag {
                     self.active.set(None);
                     return active.cancel(current);
                 };
-                Some(SeekAction::Preview(seek_target(
+                Some(active.action(SeekPhase::Move(seek_target(
                     p.location.x.0,
                     width,
                     span.length,
                     span.limit,
-                )))
+                ))))
             }
             TouchPhase::End => {
                 let active = self.active.get()?;
@@ -280,12 +299,12 @@ impl TimelineDrag {
                     let Some(span) = span.filter(|span| span.identity == active.identity) else {
                         return active.cancel(current);
                     };
-                    return Some(SeekAction::Commit(seek_target(
+                    return Some(active.action(SeekPhase::End(seek_target(
                         p.location.x.0,
                         width,
                         span.length,
                         span.limit,
-                    )));
+                    ))));
                 }
                 // Another finger lifted while our active finger is still down.
                 if e.points.iter().any(|p| p.id == active.pointer)
@@ -337,7 +356,10 @@ mod tests {
     use nsh_core::{NodeId, PointerType, TouchEvent, TouchPhase, TouchPoint};
     use nsh_testing::{TouchAction, TouchPointer};
 
-    use super::{SeekAction, SeekIdentity, SeekSpan, TimelineDrag, line, seek_target};
+    use super::{
+        SeekAction, SeekContinuation, SeekIdentity, SeekPhase, SeekSpan, TimelineDrag, line,
+        seek_target,
+    };
     use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
     use crate::stores::fakes::play_bar::{FakePlayBarPort, FakePlayBarState, hooks as fake_hooks};
     use crate::stores::play_bar::PlayBarStore;
@@ -417,8 +439,9 @@ mod tests {
                 &touch_event(TouchPhase::Start, vec![touch_point(1, 100.0, true)]),
                 600.0,
                 Some(s1)
-            ),
-            Some(SeekAction::Preview(100))
+            )
+            .map(|action| action.phase),
+            Some(SeekPhase::Start(100))
         );
         // Accidental finger 2 down, move, and up while finger 1 stays down are ignored.
         assert_eq!(
@@ -460,8 +483,9 @@ mod tests {
                 &touch_event(TouchPhase::End, vec![touch_point(1, 200.0, true)]),
                 600.0,
                 Some(s1)
-            ),
-            Some(SeekAction::Commit(200))
+            )
+            .map(|action| action.phase),
+            Some(SeekPhase::End(200))
         );
 
         // End with no changed point clears the drag and cancels any leftover draft on same stream.
@@ -470,12 +494,14 @@ mod tests {
                 &touch_event(TouchPhase::Start, vec![touch_point(3, 150.0, true)]),
                 600.0,
                 Some(s1)
-            ),
-            Some(SeekAction::Preview(150))
+            )
+            .map(|action| action.phase),
+            Some(SeekPhase::Start(150))
         );
         assert_eq!(
-            drag.handle(&touch_event(TouchPhase::End, Vec::new()), 600.0, Some(s1)),
-            Some(SeekAction::Cancel(s1.identity))
+            drag.handle(&touch_event(TouchPhase::End, Vec::new()), 600.0, Some(s1))
+                .map(|action| (action.phase, action.identity)),
+            Some((SeekPhase::Cancel, s1.identity))
         );
         // Drag is not wedged: a fresh Start works immediately.
         assert_eq!(
@@ -483,8 +509,9 @@ mod tests {
                 &touch_event(TouchPhase::Start, vec![touch_point(4, 300.0, true)]),
                 600.0,
                 Some(s1)
-            ),
-            Some(SeekAction::Preview(300))
+            )
+            .map(|action| action.phase),
+            Some(SeekPhase::Start(300))
         );
         // Cancel after stream replacement clears stale drag without cancelling replacement stream's draft.
         assert_eq!(
@@ -501,16 +528,18 @@ mod tests {
                 &touch_event(TouchPhase::Start, vec![touch_point(5, 300.0, true)]),
                 600.0,
                 s2
-            ),
-            Some(SeekAction::Preview(150))
+            )
+            .map(|action| action.phase),
+            Some(SeekPhase::Start(150))
         );
         assert_eq!(
             drag.handle(
                 &touch_event(TouchPhase::End, vec![touch_point(5, 400.0, true)]),
                 600.0,
                 s2
-            ),
-            Some(SeekAction::Commit(200))
+            )
+            .map(|action| action.phase),
+            Some(SeekPhase::End(200))
         );
 
         // Issue 2 witness (seek60proof): Finger 1 starts on s1 -> stream replaced to s2 ->
@@ -521,8 +550,9 @@ mod tests {
                 &touch_event(TouchPhase::Start, vec![touch_point(1, 100.0, true)]),
                 600.0,
                 Some(s1)
-            ),
-            Some(SeekAction::Preview(100))
+            )
+            .map(|action| action.phase),
+            Some(SeekPhase::Start(100))
         );
         assert_eq!(
             drag.handle(
@@ -532,8 +562,9 @@ mod tests {
                 ),
                 600.0,
                 s2
-            ),
-            Some(SeekAction::Preview(60))
+            )
+            .map(|action| action.phase),
+            Some(SeekPhase::Start(60))
         );
         assert_eq!(
             drag.handle(
@@ -551,8 +582,9 @@ mod tests {
                 &touch_event(TouchPhase::End, vec![touch_point(2, 300.0, true)]),
                 600.0,
                 s2
-            ),
-            Some(SeekAction::Commit(150))
+            )
+            .map(|action| action.phase),
+            Some(SeekPhase::End(150))
         );
 
         // Issue 4 witness (seek60proof): archive program rollover on same (session, token)
@@ -564,22 +596,24 @@ mod tests {
                 &touch_event(TouchPhase::Start, vec![touch_point(7, 100.0, true)]),
                 600.0,
                 Some(p1)
-            ),
-            Some(SeekAction::Preview(100))
+            )
+            .map(|action| action.phase),
+            Some(SeekPhase::Start(100))
         );
         assert_eq!(
             drag.handle(
                 &touch_event(TouchPhase::End, vec![touch_point(7, 400.0, true)]),
                 600.0,
                 p2
-            ),
-            Some(SeekAction::Cancel(p1.identity))
+            )
+            .map(|action| (action.phase, action.identity)),
+            Some((SeekPhase::Cancel, p1.identity))
         );
     }
 
     fn make_bar(
         stream: Signal<SeekSpan>,
-        on_action: impl Fn(SeekAction) + 'static,
+        on_action: impl Fn(SeekAction) -> Option<SeekContinuation> + 'static,
     ) -> (PlayBarStore, Kit) {
         let mut h = fake_hooks();
         h.on_demand_seekable = Rc::new(|| true);
@@ -602,10 +636,10 @@ mod tests {
     fn format_actions(actions: &[(u64, SeekAction)]) -> String {
         let items: Vec<String> = actions
             .iter()
-            .map(|&(tok, act)| match act {
-                SeekAction::Preview(s) => format!("t{tok}:preview:{s}"),
-                SeekAction::Commit(s) => format!("t{tok}:commit:{s}"),
-                SeekAction::Cancel(_) => format!("t{tok}:cancel"),
+            .map(|&(tok, act)| match act.phase {
+                SeekPhase::Start(s) | SeekPhase::Move(s) => format!("t{tok}:preview:{s}"),
+                SeekPhase::End(s) => format!("t{tok}:commit:{s}"),
+                SeekPhase::Cancel => format!("t{tok}:cancel"),
             })
             .collect();
         format!("seeks=[{}]", items.join(","))
@@ -636,14 +670,14 @@ mod tests {
 
         let main_stream = signal(span(1, 1, 120));
         let main_log: Signal<Vec<(u64, SeekAction)>> = signal(Vec::new());
-        let (main_bar, main_kit) = make_bar(main_stream, move |action| {
+        let archive_identity = crate::playback::seek::span(owner).unwrap().identity;
+        let (main_bar, main_kit) = make_bar(main_stream, move |mut action| {
             let tok = main_stream.get_untracked().identity.token;
-            match action {
-                SeekAction::Preview(t) => crate::playback::seek::to(owner, t, false),
-                SeekAction::Commit(t) => crate::playback::seek::to(owner, t, true),
-                SeekAction::Cancel(_) => crate::playback::seek::cancel(owner),
-            }
             main_log.update(|log| log.push((tok, action)));
+            // This fixture varies a synthetic span for the pointer reducer.
+            // The accepted action still drives the real archive's draft.
+            action.identity = archive_identity;
+            crate::playback::seek::timeline(owner, action)
         });
 
         let peer_stream = signal(span(10, 10, 240));
@@ -651,6 +685,7 @@ mod tests {
         let (peer_bar, peer_kit) = make_bar(peer_stream, move |action| {
             let tok = peer_stream.get_untracked().identity.token;
             peer_log.update(|log| log.push((tok, action)));
+            (action.phase != SeekPhase::Cancel).then_some(SeekContinuation::OnDemand)
         });
 
         view()
@@ -905,34 +940,52 @@ mod tests {
         runtime.set_test_schedule(Rc::clone(&original));
 
         let (player_store, player) = crate::root::player::build_player_store();
-        FixtureStores::default().with(player_store).provide();
+        FixtureStores::default()
+            .with(player_store)
+            .with(crate::root::shared::build_shared_store())
+            .provide();
         crate::playback::player::begin_main(owner, 0, playback).unwrap();
         let stream = player.main();
         stream.position_ms.set(17_000);
         let initial = stream.identity_untracked();
+        let initial_span = crate::playback::seek::span(owner).unwrap().identity;
         let revision = signal("original");
         let roll_on_release = signal(false);
+        let replace_on_release = signal(false);
+        let last_gesture = signal("none");
+        let previews = signal(0);
         let refreshed: Rc<dyn Schedule> = Rc::new(rollover_guide(epoch, start - 600, end, false));
         let seek_runtime = Rc::clone(&runtime);
         let mut h = fake_hooks();
         h.playing_kind = Rc::new(move || crate::root::player::kind(owner));
-        h.seek_elapsed = Rc::new(move || {
-            revision.get();
-            crate::playback::seek::elapsed(owner)
-        });
+        h.seek_elapsed = Rc::new(move || crate::playback::seek::elapsed(owner));
         h.seek_span = Rc::new(move || crate::playback::seek::span(owner));
-        h.seek_to = Rc::new(move |action| match action {
-            SeekAction::Preview(target) => crate::playback::seek::to(owner, target, false),
-            SeekAction::Commit(target) => {
-                crate::playback::seek::to(owner, target, true);
-                if roll_on_release.get_untracked() {
-                    // Publish the live guide update before the zero-delay timer runs.
-                    seek_runtime.set_test_schedule(Rc::clone(&refreshed));
-                    assert_eq!(stream.identity_untracked(), initial);
-                    revision.set("rolled after release");
+        h.seek_to = Rc::new(move |action| {
+            let continuation = crate::playback::seek::timeline(owner, action);
+            match action.phase {
+                SeekPhase::Start(_) | SeekPhase::Move(_) => previews.update(|count| *count += 1),
+                SeekPhase::End(_) => {
+                    if continuation.is_some() && roll_on_release.get_untracked() {
+                        // Publish the live guide update before the zero-delay timer runs.
+                        seek_runtime.set_test_schedule(Rc::clone(&refreshed));
+                        crate::root::shared::apply(
+                            owner,
+                            crate::root::shared::SharedCommand::BumpGuidePages,
+                        );
+                        assert_eq!(stream.identity_untracked(), initial);
+                        revision.set("rolled after release");
+                    }
+                    if continuation.is_some() && replace_on_release.get_untracked() {
+                        crate::playback::player::begin_main(owner, 0, playback).unwrap();
+                        assert_ne!(stream.identity_untracked(), initial);
+                        stream.position_ms.set(23_000);
+                        revision.set("replaced after release");
+                    }
+                    last_gesture.set("release");
                 }
+                SeekPhase::Cancel => last_gesture.set("cancel"),
             }
-            SeekAction::Cancel(identity) => crate::playback::seek::cancel_drag(owner, identity),
+            continuation
         });
         let bar_state = Rc::new(FakePlayBarState::default());
         let bar = PlayBarStore::new(
@@ -945,11 +998,18 @@ mod tests {
         let used_timeouts = signal(bar_state.calls.borrow().len());
         let bar_state_live = Rc::clone(&bar_state);
         let bar_state_sync = Rc::clone(&bar_state);
-        let sync_timeouts = move || used_timeouts.set(bar_state_sync.calls.borrow().len());
+        let timeout_reads = signal(0);
+        let sync_timeouts = move || {
+            used_timeouts.set(bar_state_sync.calls.borrow().len());
+            timeout_reads.update(|reads| *reads += 1);
+        };
         let kit = Kit::new(
             ThemeFacts::new(signal(crate::theme::Theme::default())),
             InputFacts::new(signal(crate::Input::Pointer)),
         );
+        on_key("right", move |_| {
+            assert!(crate::playback::seek::key(owner, 30, false));
+        });
         view()
             .w(px(600.0))
             .gap(px(10.0))
@@ -969,6 +1029,10 @@ mod tests {
                             runtime.set_test_schedule(Rc::new(rollover_guide(
                                 epoch, start, end, reordered,
                             )));
+                            crate::root::shared::apply(
+                                owner,
+                                crate::root::shared::SharedCommand::BumpGuidePages,
+                            );
                             assert_eq!(stream.identity_untracked(), initial);
                             revision.set(name);
                         })
@@ -981,6 +1045,18 @@ mod tests {
                     .h(px(36.0))
                     .on_press(move || roll_on_release.set(true)),
             )
+            .child(
+                view()
+                    .label("Replace after release")
+                    .w(px(250.0))
+                    .h(px(36.0))
+                    .on_press(move || replace_on_release.set(true)),
+            )
+            .child(text(move || {
+                format!("replace after release:{}", replace_on_release.get())
+            }))
+            .child(text(move || format!("gesture:{}", last_gesture.get())))
+            .child(text(move || format!("previews:{}", previews.get())))
             .child(
                 view()
                     .label("Choose a fresh seek")
@@ -1000,14 +1076,32 @@ mod tests {
                     .label("Seek to 500")
                     .w(px(250.0))
                     .h(px(36.0))
-                    .on_press(move || crate::playback::seek::to(owner, 500, false)),
+                    .on_press(move || {
+                        crate::playback::seek::timeline(
+                            owner,
+                            SeekAction {
+                                identity: initial_span,
+                                phase: SeekPhase::Start(500),
+                                continuation: None,
+                            },
+                        );
+                    }),
             )
             .child(
                 view()
                     .label("Seek past limit")
                     .w(px(250.0))
                     .h(px(36.0))
-                    .on_press(move || crate::playback::seek::to(owner, 99_999, false)),
+                    .on_press(move || {
+                        crate::playback::seek::timeline(
+                            owner,
+                            SeekAction {
+                                identity: initial_span,
+                                phase: SeekPhase::Start(99_999),
+                                continuation: None,
+                            },
+                        );
+                    }),
             )
             .child(
                 view()
@@ -1041,24 +1135,24 @@ mod tests {
                 Some(draft) => format!("draft:{}", draft.target),
                 None => "draft:none".to_owned(),
             }))
-            .child(text(move || {
-                revision.get();
-                match crate::playback::seek::elapsed(owner) {
-                    Some((at, length)) => format!("elapsed:{at}/{length}"),
-                    None => "elapsed:none".to_owned(),
-                }
+            .child(text(move || match crate::playback::seek::elapsed(owner) {
+                Some((at, length)) => format!("elapsed:{at}/{length}"),
+                None => "elapsed:none".to_owned(),
             }))
             .child(text(move || {
-                revision.get();
+                crate::root::shared::guide_data(owner);
                 let _ = player_store.seek_draft();
                 format!("pending:{}", crate::playback::seek::pending(owner))
             }))
             .child(text(move || format!("timeouts:{}", used_timeouts.get())))
+            .child(text(move || {
+                format!("timeout reads:{}", timeout_reads.get())
+            }))
     }
 
     fn begin_rollover_scrub() -> crate::test_support::headless::Headless {
         let mut config = nsh_engine::EngineConfig::new(Root::of::<RolloverTimelineHarness>());
-        config.viewport = nsh_core::Size::new(px(640.0), px(720.0));
+        config.viewport = nsh_core::Size::new(px(640.0), px(900.0));
         config.clock = crate::host::manual_test_clock();
         let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
         app.wait_for("id:play-bar-seek").unwrap();
@@ -1137,6 +1231,68 @@ mod tests {
         app.wait_for("text:position:0").unwrap();
     }
 
+    fn keyboard_takes_over_scrub(end: TouchAction, acknowledgement: &str) {
+        let mut app = begin_rollover_scrub();
+        let previous: i32 = app
+            .screen()
+            .texts()
+            .into_iter()
+            .find_map(|text| text.strip_prefix("draft:")?.parse().ok())
+            .unwrap();
+        app.press_key("right").unwrap();
+        let keyboard = format!("draft:{}", previous + 30);
+        app.wait_for(&format!("text:{keyboard}")).unwrap();
+
+        app.touch(&[TouchPointer::new(1, vec![end])]).unwrap();
+        app.wait_for(acknowledgement).unwrap();
+        assert!(
+            app.screen().shows(&keyboard),
+            "late gesture replaced the keyboard's chosen seek: {:?}",
+            app.screen().texts()
+        );
+        app.fast_forward(Duration::from_millis(900)).unwrap();
+        app.wait_for("text:position:0").unwrap();
+        app.wait_for("text:draft:none").unwrap();
+    }
+
+    #[test]
+    fn late_cancel_leaves_a_keyboard_seek_on_the_same_airing_intact() {
+        keyboard_takes_over_scrub(TouchAction::Cancel, "text:gesture:cancel");
+    }
+
+    #[test]
+    fn late_move_leaves_a_keyboard_seek_on_the_same_airing_intact() {
+        keyboard_takes_over_scrub(
+            TouchAction::Move {
+                position: Point::new(px(240.0), px(10.0)),
+            },
+            "text:previews:2",
+        );
+    }
+
+    #[test]
+    fn late_release_leaves_a_keyboard_seek_on_the_same_airing_intact() {
+        keyboard_takes_over_scrub(TouchAction::Up, "text:gesture:release");
+    }
+
+    #[test]
+    fn release_queued_before_session_replacement_cannot_seek_the_new_session() {
+        let mut app = begin_rollover_scrub();
+        app.press("label:Replace after release").unwrap();
+        app.wait_for("text:replace after release:true").unwrap();
+        app.touch(&[TouchPointer::new(1, vec![TouchAction::Up])])
+            .unwrap();
+        app.wait_for("text:guide:replaced after release").unwrap();
+        app.fast_forward(Duration::from_millis(900)).unwrap();
+        app.wait_for("text:draft:none").unwrap();
+        assert!(app.screen().shows("position:23000"));
+
+        app.press_key("right").unwrap();
+        app.wait_for("text:draft:53").unwrap();
+        app.fast_forward(Duration::from_millis(900)).unwrap();
+        app.wait_for("text:position:0").unwrap();
+    }
+
     #[test]
     fn held_scrub_still_commits_after_the_same_listing_moves_to_another_row() {
         let mut app = begin_rollover_scrub();
@@ -1170,8 +1326,9 @@ mod tests {
                     &touch_event(phase, vec![touch_point(1, 200.0, true)]),
                     600.0,
                     None,
-                ),
-                Some(SeekAction::Cancel(s1.identity)),
+                )
+                .map(|action| (action.phase, action.identity)),
+                Some((SeekPhase::Cancel, s1.identity)),
                 "vanished span during {phase:?} must cancel the active draft"
             );
         }
@@ -1240,7 +1397,7 @@ mod tests {
     }
 
     #[test]
-    fn seek_to_ignores_none_span_and_clamps_to_limit() {
+    fn timeline_ignores_none_span_and_clamps_to_limit() {
         let mut app = begin_rollover_scrub();
         // Catch-up airing is 1800s long, END_MARGIN = 10s -> limit = 1790s.
         app.press("label:Seek past limit").unwrap();
@@ -1264,6 +1421,7 @@ mod tests {
     fn stale_cancel_after_replacement_to_live_does_not_extend_play_bar_timer() {
         let mut app = begin_rollover_scrub();
         app.press("label:Read timeouts").unwrap();
+        app.wait_for("text:timeout reads:1").unwrap();
         let before = app
             .screen()
             .texts()
@@ -1282,6 +1440,7 @@ mod tests {
         app.touch(&[TouchPointer::new(1, vec![TouchAction::Up])])
             .unwrap();
         app.press("label:Read timeouts").unwrap();
+        app.wait_for("text:timeout reads:2").unwrap();
         assert!(
             app.screen().shows(&before),
             "stale Cancel after replacement to live must not call PlayBarCommand::Used (expected {before}, got {:?})",

@@ -516,6 +516,7 @@ playback/seek.rs	root::player::seek_draft
 playback/seek.rs	root::player::seek_draft_untracked
 playback/seek.rs	root::player::surface_play_untracked
 playback/seek.rs	root::player::try_player
+playback/seek.rs	root::shared::guide_data
 playback/seek.rs	root::shared::now_ms
 playback/seek.rs	root::sports_watch::seek_replay
 playback/touch_zap.rs	stores::panels::PanelsStore

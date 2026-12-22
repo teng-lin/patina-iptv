@@ -119,7 +119,11 @@ pub(crate) struct PlayBarHooks {
     pub(crate) stream_fps: Rc<dyn Fn() -> f32>,
     pub(crate) seek_elapsed: Rc<dyn Fn() -> Option<(i32, i32)>>,
     pub(crate) seek_span: Rc<dyn Fn() -> Option<crate::kit::play_signal::SeekSpan>>,
-    pub(crate) seek_to: Rc<dyn Fn(crate::kit::play_signal::SeekAction)>,
+    pub(crate) seek_to: Rc<
+        dyn Fn(
+            crate::kit::play_signal::SeekAction,
+        ) -> Option<crate::kit::play_signal::SeekContinuation>,
+    >,
     pub(crate) seek_timeline: Rc<dyn Fn(bool)>,
     pub(crate) guide_data: Rc<dyn Fn() -> u64>,
     pub(crate) focus_now: Rc<dyn Fn() -> i32>,
@@ -556,7 +560,7 @@ mod tests {
             stream_fps: Rc::new(|| 0.0),
             seek_elapsed: Rc::new(|| None),
             seek_span: Rc::new(|| None),
-            seek_to: Rc::new(|_| {}),
+            seek_to: Rc::new(|_| None),
             seek_timeline: Rc::new(|_| {}),
             guide_data: Rc::new(|| 0),
             focus_now: Rc::new(|| 0),

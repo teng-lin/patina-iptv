@@ -21,7 +21,9 @@ use iptv_settings::{Settings, Target, keys};
 use nsh_core::prelude::*;
 
 use crate::Playback;
-use crate::kit::play_signal::{SeekDraft, SeekIdentity, SeekSpan};
+use crate::kit::play_signal::{
+    SeekAction, SeekContinuation, SeekDraft, SeekIdentity, SeekPhase, SeekSpan,
+};
 use crate::playback::player::Stream;
 use crate::root::player::PlayerCommand;
 use crate::wiring::runtime_owner::schedule;
@@ -130,6 +132,8 @@ pub fn elapsed(owner: Owner) -> Option<(i32, i32)> {
     };
     let _ = crate::root::player::playing(owner)?;
     let stream = crate::root::player::try_player(owner)?.main();
+    // The runtime publishes the schedule before this window's guide revision.
+    crate::root::shared::guide_data(owner);
     let schedule = schedule();
     let (row, remapped) = stream.seek_target(&*schedule, playback, offset)?;
     let current = archive_span(stream, &schedule, row, remapped)?;
@@ -217,15 +221,6 @@ pub(crate) fn cancel(owner: Owner) {
     }
 }
 
-/// A rollover or late touch must clear only the draft from its own timeline.
-pub(crate) fn cancel_drag(owner: Owner, identity: SeekIdentity) {
-    if crate::root::player::seek_draft_untracked(owner)
-        .is_some_and(|draft| draft.identity == Some(identity))
-    {
-        crate::root::player::command(owner, PlayerCommand::SetSeekDraft(None));
-    }
-}
-
 /// OK while a seek is being chosen: the archive opens there now.
 pub fn commit_now(ui: Owner) {
     if let Some(draft) = crate::root::player::seek_draft_untracked(ui) {
@@ -272,28 +267,52 @@ pub fn span(owner: Owner) -> Option<SeekSpan> {
     program(owner).map(|(span, _)| span)
 }
 
-/// A seek to `target` seconds into the archived program being chosen
-/// (the play bar's progress bar under a finger or the mouse, within
-/// [`span`]'s limit): shown at once, opened once `commit` says so or the
-/// pointer pauses.
-pub fn to(ui: nsh_core::prelude::Owner, target: i32, commit_now: bool) {
-    if crate::playback::on_demand::active(ui) {
-        crate::playback::on_demand::seek_to(ui, target.max(0) as u64 * 1000, commit_now);
-        return;
-    }
-    let Some(current) = span(ui) else {
-        return;
+/// Applies a native timeline event and returns the continuation a gesture
+/// can use on its next event. A key step can replace a draft on the same
+/// airing, so only the draft last issued to this gesture can be changed.
+pub(crate) fn timeline(ui: Owner, action: SeekAction) -> Option<SeekContinuation> {
+    let SeekAction {
+        identity,
+        phase,
+        continuation,
+    } = action;
+    let owns_draft = || {
+        let Some(SeekContinuation::Archive(serial)) = continuation else {
+            return false;
+        };
+        crate::root::player::seek_draft_untracked(ui)
+            .is_some_and(|draft| draft.serial == serial && draft.identity == Some(identity))
     };
+    let target = match phase {
+        SeekPhase::Start(target) | SeekPhase::Move(target) | SeekPhase::End(target) => target,
+        SeekPhase::Cancel => {
+            if owns_draft() {
+                cancel(ui);
+            }
+            return None;
+        }
+    };
+    let current = span(ui).filter(|span| span.identity == identity)?;
+    let start = matches!(phase, SeekPhase::Start(_));
+    let commit = matches!(phase, SeekPhase::End(_));
+    if current.identity.program.is_none() {
+        if !start && continuation != Some(SeekContinuation::OnDemand) {
+            return None;
+        }
+        crate::playback::on_demand::seek_to(ui, target.max(0) as u64 * 1000, commit);
+        return Some(SeekContinuation::OnDemand);
+    }
+    if !start && !owns_draft() {
+        return None;
+    }
     crate::playback::interruption::viewer_acted(ui);
+    let draft = SeekDraft::new(target.clamp(0, current.limit), Some(current.identity));
     arm(
         ui,
-        SeekDraft::new(target.clamp(0, current.limit), Some(current.identity)),
-        if commit_now {
-            Duration::ZERO
-        } else {
-            COMMIT_AFTER
-        },
+        draft,
+        if commit { Duration::ZERO } else { COMMIT_AFTER },
     );
+    Some(SeekContinuation::Archive(draft.serial))
 }
 
 /// A timer owns one draft in one window. Replacing or taking that draft
