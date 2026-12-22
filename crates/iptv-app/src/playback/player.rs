@@ -364,6 +364,16 @@ impl Stream {
             publication.accepts(self.health.with(|health| health.session()), None)
         })
     }
+
+    /// Unreactive `(session, token)` identity of the stream currently hosted on
+    /// this surface; changes immediately when replacement starts or a new
+    /// stream opens.
+    pub(crate) fn identity_untracked(self) -> (u64, u64) {
+        (
+            self.health.with_untracked(|h| h.session()),
+            self.token.get_untracked(),
+        )
+    }
     pub(crate) fn accepts_native(self, token: Option<u64>) -> bool {
         untracked(|| {
             let Some(publication) = self.publication.try_get() else {

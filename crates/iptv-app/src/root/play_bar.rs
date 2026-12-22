@@ -139,8 +139,16 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
                 }),
                 seek_elapsed: Rc::new(move || crate::playback::seek::elapsed(owner)),
                 seek_span: Rc::new(move || crate::playback::seek::span(owner)),
-                seek_to: Rc::new(move |target, done| {
-                    crate::playback::seek::to(owner, target, done)
+                seek_to: Rc::new(move |action| match action {
+                    crate::playback::seek::SeekAction::Preview(target) => {
+                        crate::playback::seek::to(owner, target, false)
+                    }
+                    crate::playback::seek::SeekAction::Commit(target) => {
+                        crate::playback::seek::to(owner, target, true)
+                    }
+                    crate::playback::seek::SeekAction::Cancel => {
+                        crate::playback::seek::cancel(owner)
+                    }
                 }),
                 seek_timeline: Rc::new(move |forward| coord.seek_timeline(forward)),
                 guide_data: Rc::new(move || crate::root::shared::guide_data(owner)),

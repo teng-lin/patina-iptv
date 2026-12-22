@@ -72,9 +72,9 @@ fn bounds(
     ))
 }
 
-/// The archived program playing: its start and length in seconds and how
-/// far into it the archive can go now.
-fn program(owner: Owner) -> Option<(i32, i32, i32)> {
+/// The archived program playing: its channel, Unix start, current offset,
+/// length in seconds, and how far into it the archive can go now.
+fn program(owner: Owner) -> Option<(usize, i64, i32, i32, i32)> {
     let play = crate::root::player::surface_play_untracked(owner);
     let channel = play.channel()?;
     let Playback::CatchUp {
@@ -88,7 +88,7 @@ fn program(owner: Owner) -> Option<(i32, i32, i32)> {
     let (from, length) = bounds(channel, start, window)?;
     let aired = crate::kit::clock::wall_unix() - from;
     let limit = length.min(i32::try_from(aired).unwrap_or(i32::MAX)) - END_MARGIN;
-    Some((offset, length, limit.max(0)))
+    Some((channel, from, offset, length, limit.max(0)))
 }
 
 /// Seconds into the archived program: the seek being chosen, else where
@@ -130,7 +130,7 @@ pub fn step(ui: nsh_core::prelude::Owner, delta: i32) -> bool {
         }
         return moved;
     }
-    let Some((offset, _, limit)) = program(ui) else {
+    let Some((_, _, offset, _, limit)) = program(ui) else {
         return false;
     };
     let from = crate::root::player::seek_target_untracked(ui).unwrap_or_else(|| {
@@ -192,17 +192,63 @@ pub fn commit_now(ui: nsh_core::prelude::Owner) {
     commit(ui);
 }
 
-/// The program playing from the archive: its length in seconds and how
-/// far into it a seek may go now. `None` unless one plays.
-pub fn span(owner: Owner) -> Option<(i32, i32)> {
+/// Identity of the active seekable timeline: stream `(session, token)` plus
+/// archive program `(channel, start_unix, length)` for CatchUp so neither
+/// stream replacement nor archive program rollover can alias an active drag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SeekIdentity {
+    pub session: u64,
+    pub token: u64,
+    pub program: Option<(usize, i64, i32)>,
+}
+
+/// Seekable span of the active stream, stamped with its [`SeekIdentity`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SeekSpan {
+    pub identity: SeekIdentity,
+    pub length: i32,
+    pub limit: i32,
+}
+
+/// Typed timeline gesture action from the play bar's progress bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeekAction {
+    Preview(i32),
+    Commit(i32),
+    Cancel,
+}
+
+/// The program playing from the archive: its length in seconds, how far into
+/// it a seek may go now, and the active stream's [`SeekIdentity`].
+/// `None` unless a seekable stream plays.
+pub fn span(owner: Owner) -> Option<SeekSpan> {
+    let player = crate::root::player::try_player(owner)?;
+    let surface = crate::root::player::surface(owner)?;
+    let (session, token) = player.stream(surface).identity_untracked();
     if crate::playback::on_demand::active(owner) {
         if !crate::playback::on_demand::seekable(owner) {
             return None;
         }
         let (_, length) = elapsed(owner)?;
-        return (length > 0).then_some((length, length));
+        return (length > 0).then_some(SeekSpan {
+            identity: SeekIdentity {
+                session,
+                token,
+                program: None,
+            },
+            length,
+            limit: length,
+        });
     }
-    program(owner).map(|(_, length, limit)| (length, limit))
+    program(owner).map(|(channel, from, _, length, limit)| SeekSpan {
+        identity: SeekIdentity {
+            session,
+            token,
+            program: Some((channel, from, length)),
+        },
+        length,
+        limit,
+    })
 }
 
 /// A seek to `target` seconds into the archived program being chosen
