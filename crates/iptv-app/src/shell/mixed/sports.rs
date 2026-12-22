@@ -18,6 +18,9 @@ use super::session::{Panel, Sessions, Stamp};
 impl Panel for Model {
     type Projection = SportsProjection;
     type Frame = SportsFrame;
+    fn paint(self, frame: &mut Self::Frame) {
+        self.paint_focus(frame);
+    }
     fn visible(self) -> bool {
         Model::visible(self)
     }
@@ -777,5 +780,283 @@ mod tests {
             main_owner.dispose();
         });
         root.dispose();
+    }
+
+    #[test]
+    fn wide_preview_and_rail_actions_preserve_disabled_state_exploring_cover_and_narrow_fallback() {
+        let config =
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<WideSportsFixture>());
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        app.wait_for("text:Wide sports verified").unwrap();
+    }
+
+    #[component]
+    fn WideSportsFixture() -> impl IntoElement {
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
+        use crate::kit::layout::GuideHeader;
+        use crate::kit::scale::Scale;
+        use crate::screens::sports_view::model::WideChrome;
+        use crate::{Input, theme::Theme};
+        use iptv_presentation::browse::RailItem;
+
+        let (root, ()) = create_root(|| {
+            let viewport = crate::kit::viewport::provide(Size::new(px(1280.0), px(800.0)));
+            let kit = Kit::new(
+                ThemeFacts::new(signal(Theme::default())),
+                InputFacts::new(signal(Input::Pointer)),
+            );
+            let size = Scale::new();
+            let playing = signal(false);
+            let playing_label = signal("Arena 1".to_owned());
+            let covered_sig = signal(false);
+            let covered = computed(move || covered_sig.get());
+            let returns = Rc::new(Cell::new(0u32));
+            let returns_hook = Rc::clone(&returns);
+            let destinations = Rc::new(std::cell::RefCell::new(Vec::<RailItem>::new()));
+            let dest_hook = Rc::clone(&destinations);
+            let touches = Rc::new(Cell::new(0u32));
+            let touches_hook = Rc::clone(&touches);
+
+            let surfaces = SurfacesStore::new();
+            let hooks = Hooks {
+                espn_fixtures: true,
+                fixture_consent: Rc::new(|| true),
+                fullscreen: Rc::new(move || returns_hook.set(returns_hook.get() + 1)),
+                open_destination: Rc::new(move |item| dest_hook.borrow_mut().push(item)),
+                rail_items: Rc::new(|| vec![RailItem::Tv, RailItem::Sports, RailItem::Settings]),
+                ..Hooks::default()
+            };
+            let store = SportsStore::new(
+                hooks,
+                surfaces,
+                NOW,
+                interval(-3_600, 7_200),
+                interval(-3_600, 21_600),
+            );
+            store.configure_fixtures(true, true);
+            store.show(false);
+
+            let (owner, frame) = create_root(|| {
+                let model = Model::mount_wide(
+                    store,
+                    covered,
+                    computed(|| true),
+                    WideChrome {
+                        kit,
+                        size,
+                        layout: Rc::new(move || GuideHeader::side_by_side(size)),
+                        playing: Rc::new(move || playing.get()),
+                        label: Rc::new(move || playing_label.get()),
+                        has_fixture: false,
+                    },
+                );
+                bind(
+                    0,
+                    model,
+                    TouchHook::new(move || touches_hook.set(touches_hook.get() + 1)),
+                )
+            });
+
+            // 1. Idle preview is disabled (open_action == 0) and rejects ReturnToPlayer.
+            let f_idle = frame.get();
+            assert!(f_idle.visible);
+            assert!(!f_idle.preview.playing);
+            assert!(!f_idle.preview.can_open);
+            assert_eq!(f_idle.preview.open_action, 0);
+            assert!(f_idle.preview.back_shown);
+            assert!(f_idle.preview.back_action > 0);
+            assert!(f_idle.rail.visible);
+            assert_eq!(f_idle.rail.rows.len(), 3);
+            assert!(
+                f_idle
+                    .rail
+                    .rows
+                    .iter()
+                    .any(|r| r.label == "Sports hub" && r.selected)
+            );
+            let live_action = f_idle
+                .rail
+                .rows
+                .iter()
+                .find(|r| r.label == "Live TV")
+                .expect("Live TV rail tab")
+                .action;
+            assert!(dispatch(SportsCommand {
+                surface: f_idle.surface,
+                mount: f_idle.mount,
+                version: f_idle.version,
+                action: live_action,
+            }));
+            assert_eq!(*destinations.borrow(), vec![RailItem::Tv]);
+            // Choosing a destination closes the hub; reopen to test playing preview.
+            store.show(false);
+
+            // 2. Playing enables preview ReturnToPlayer; swapping the playing channel under
+            // generic_caption ("Current preview") preserves caption privacy, bumps version,
+            // and rejects stale ReturnToPlayer for the previous channel.
+            playing.set(true);
+            let f_play = frame.get();
+            assert!(f_play.preview.playing);
+            assert!(f_play.preview.can_open);
+            assert!(f_play.preview.open_action > 0);
+            assert_eq!(f_play.preview.caption, "Current preview");
+            assert!(dispatch(SportsCommand {
+                surface: f_play.surface,
+                mount: f_play.mount,
+                version: f_play.version,
+                action: f_play.preview.open_action,
+            }));
+            assert_eq!(returns.get(), 1);
+
+            playing_label.set("Arena 2".to_owned());
+            let f_swapped = frame.get();
+            assert_eq!(f_swapped.preview.caption, "Current preview");
+            assert!(
+                f_swapped.version > f_play.version,
+                "playing channel swap under generic_caption must bump stamp version"
+            );
+            assert!(
+                !dispatch(SportsCommand {
+                    surface: f_play.surface,
+                    mount: f_play.mount,
+                    version: f_play.version,
+                    action: f_play.preview.open_action,
+                }),
+                "stale ReturnToPlayer for Arena 1 must be rejected after swap to Arena 2"
+            );
+            assert!(dispatch(SportsCommand {
+                surface: f_swapped.surface,
+                mount: f_swapped.mount,
+                version: f_swapped.version,
+                action: f_swapped.preview.open_action,
+            }));
+            assert_eq!(returns.get(), 2);
+
+            playing.set(false);
+            let _ = frame.get();
+            assert!(
+                !dispatch(SportsCommand {
+                    surface: f_swapped.surface,
+                    mount: f_swapped.mount,
+                    version: f_swapped.version,
+                    action: f_swapped.preview.open_action,
+                }),
+                "stale ReturnToPlayer after playback stops must be rejected"
+            );
+            assert_eq!(returns.get(), 2);
+
+            // 3. Focusing the rail hides corner-back and expands rail; stale back is rejected.
+            // Moving focus within the expanded rail updates paint WITHOUT bumping stamp version.
+            let f_before_rail = frame.get();
+            assert!(store.back());
+            let f_rail = frame.get();
+            assert!(f_rail.rail.expanded);
+            assert!(!f_rail.preview.back_shown);
+            assert_eq!(f_rail.preview.back_action, 0);
+            assert!(
+                !dispatch(SportsCommand {
+                    surface: f_before_rail.surface,
+                    mount: f_before_rail.mount,
+                    version: f_before_rail.version,
+                    action: f_before_rail.preview.back_action,
+                }),
+                "stale corner-back command while on Rail must be rejected"
+            );
+            let settings_idx = f_rail
+                .rail
+                .rows
+                .iter()
+                .position(|r| r.label == "Settings")
+                .expect("Settings rail tab");
+            let settings_bg_before = f_rail.rail.rows[settings_idx].background.clone();
+            store.key(iptv_nav::Action::MoveDown);
+            let f_rail_moved = frame.get();
+            assert_eq!(
+                f_rail_moved.version, f_rail.version,
+                "focus move within rail must be paint-only and keep command version stable"
+            );
+            assert_ne!(
+                f_rail_moved.rail.rows[settings_idx].background, settings_bg_before,
+                "Panel::paint must update focused rail row background"
+            );
+            assert!(
+                dispatch(SportsCommand {
+                    surface: f_rail.surface,
+                    mount: f_rail.mount,
+                    version: f_rail.version,
+                    action: f_rail.rail.rows[settings_idx].action,
+                }),
+                "pre-focus-paint rail command must still dispatch cleanly"
+            );
+            assert_eq!(
+                *destinations.borrow(),
+                vec![RailItem::Tv, RailItem::Settings]
+            );
+            let f_rail = frame.get();
+
+            // 4. Exploring hides the rail and rejects stale rail destination commands.
+            let stale_rail = f_rail
+                .rail
+                .rows
+                .iter()
+                .find(|r| r.label == "Settings")
+                .expect("Settings rail tab")
+                .action;
+            store.explore();
+            let f_explore = frame.get();
+            assert!(!f_explore.rail.visible);
+            assert!(f_explore.rail.rows.is_empty());
+            assert!(f_explore.preview.back_shown);
+            assert!(!dispatch(SportsCommand {
+                surface: f_rail.surface,
+                mount: f_rail.mount,
+                version: f_rail.version,
+                action: stale_rail,
+            }));
+            assert_eq!(
+                *destinations.borrow(),
+                vec![RailItem::Tv, RailItem::Settings]
+            );
+
+            // 5. Covering hides frame and rejects commands before touch.notify().
+            store.close();
+            store.show(false);
+            playing.set(true);
+            let f_uncovered = frame.get();
+            let touches_before = touches.get();
+            covered_sig.set(true);
+            assert!(!frame.get().visible);
+            assert!(!dispatch(SportsCommand {
+                surface: f_uncovered.surface,
+                mount: f_uncovered.mount,
+                version: f_uncovered.version,
+                action: f_uncovered.preview.open_action,
+            }));
+            assert_eq!(touches.get(), touches_before);
+            covered_sig.set(false);
+            assert!(frame.get().visible);
+
+            // 6. Narrow viewport switches to agenda mode -> wide preview/rail omitted and stale wide commands rejected.
+            let f_wide_before_narrow = frame.get();
+            viewport.set(Size::new(px(400.0), px(800.0)));
+            let f_narrow = frame.get();
+            assert!(f_narrow.agenda, "narrow viewport must project agenda mode");
+            assert_eq!(f_narrow.preview.open_action, 0);
+            assert!(!f_narrow.rail.visible);
+            assert!(f_narrow.rail.rows.is_empty());
+            assert!(
+                !dispatch(SportsCommand {
+                    surface: f_wide_before_narrow.surface,
+                    mount: f_wide_before_narrow.mount,
+                    version: f_wide_before_narrow.version,
+                    action: f_wide_before_narrow.preview.open_action,
+                }),
+                "stale wide ReturnToPlayer must be rejected in narrow agenda mode"
+            );
+
+            owner.dispose();
+        });
+        root.dispose();
+        text(|| "Wide sports verified".to_owned())
     }
 }

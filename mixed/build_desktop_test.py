@@ -27,6 +27,8 @@ SCREENS_BUNDLE = (
     b'const vodBrowseFn = () => View({testID:"tsx-vod-browse-nav"});'
     b'const vodDetailFn = () => View({testID:"tsx-vod-detail"});'
     b'const recordingsFn = () => View({testID:"recording-delete-confirmation"});'
+    b'const preview = () => View({testID:"tsx-sports-preview"});'
+    b'const rail = () => View({testID:"tsx-sports-rail"});'
     b'const pip = () => View({testID:"tsx-pip-controls"});'
     b'const info = () => View({testID:"tsx-player-info-header"});'
     b'MixedRoot({'
@@ -40,7 +42,8 @@ SCREENS_BUNDLE = (
     b'renderPlayerStatus:status,'
     b'renderStartupRecovery:recovery,'
     b'renderVodBrowse:vodBrowseFn,'
-    b'renderVodDetail:vodDetailFn,renderRecordings:recordingsFn,renderPlayerInfo:info,renderPipControls:pip'
+    b'renderVodDetail:vodDetailFn,renderRecordings:recordingsFn,renderPlayerInfo:info,renderPipControls:pip,'
+    b'renderSportsPreview:preview,renderSportsRail:rail'
     b'});'
 )
 
@@ -358,6 +361,8 @@ class DesktopArtifact(unittest.TestCase):
             (b"renderVodBrowse", b"vodBrowseFn", b"tsx-vod-browse-nav"),
             (b"renderVodDetail", b"vodDetailFn", b"tsx-vod-detail"),
             (b"renderRecordings", b"recordingsFn", b"recording-delete-confirmation"),
+            (b"renderSportsPreview", b"preview", b"tsx-sports-preview"),
+            (b"renderSportsRail", b"rail", b"tsx-sports-rail"),
             (b"renderPipControls", b"pip", b"tsx-pip-controls"),
         ):
             assignment = prop + b":" + binding
@@ -422,6 +427,8 @@ class DesktopArtifact(unittest.TestCase):
             ("renderVodBrowse", "vodBrowseText", "VodBrowse.tsx"),
             ("renderVodDetail", "renderVodDetail", "Vod.tsx"),
             ("renderRecordings", "recordingsChrome", "Recordings.tsx"),
+            ("renderSportsPreview", "sportsPreviewChrome", "Sports.tsx"),
+            ("renderSportsRail", "sportsRailChrome", "Sports.tsx"),
             ("renderPipControls", "pipControlsChrome", "PipControls.tsx"),
         ):
             with self.subTest(prop=prop):

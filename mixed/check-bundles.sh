@@ -799,3 +799,21 @@ fi
 grep -Fq 'id:auxiliary-player-1 >> id:sports-screen >> id:tsx-sports >> text:Show scores` showing never happened' \
     "$dir/no-typed-sports-peer.log"
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$peer_bundle" "$bin" --exact "$peer_sports"
+
+# Omitting wide Sports preview or rail renderers must fail mounted Lab assertions
+# and fall back cleanly to their native Rust implementations.
+while IFS='|' read -r prop selector; do
+    sed "/^[[:space:]]*$prop={/d" mixed/Lab.tsx >"$dir/no-$prop.tsx"
+    "$cli" build "$dir/no-$prop.tsx" -o "$dir/no-$prop"
+    if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/no-$prop/bundle.js" \
+        "$bin" --exact "$peer_sports" >"$dir/no-$prop.log" 2>&1; then
+        echo "Missing $prop escaped mounted Sports wide verification" >&2
+        exit 1
+    fi
+    grep -Fq "\`$selector\` showing never happened" "$dir/no-$prop.log"
+    env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$dir/no-$prop/bundle.js" \
+        "$bin" --exact "$peer_sports"
+done <<'SPORTS_WIDE'
+renderSportsPreview|id:auxiliary-player-1 >> id:sports-screen >> id:tsx-sports-preview >> id:sports-preview
+renderSportsRail|id:auxiliary-player-1 >> id:sports-screen >> id:tsx-sports-rail >> id:sports-navigation-rail >> role:tab[Sports hub]
+SPORTS_WIDE

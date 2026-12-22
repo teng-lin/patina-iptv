@@ -21,8 +21,11 @@ screens_renderers::required_screens_renderers!(bundle_requirements);
 
 // Desktop artifacts carry PiP chrome. The live root may use the native
 // controls if this binding is absent.
-const REQUIRED_DESKTOP_ONLY_RENDERERS: &[(&str, &str)] =
-    &[("renderPipControls", "tsx-pip-controls")];
+const REQUIRED_DESKTOP_ONLY_RENDERERS: &[(&str, &str)] = &[
+    ("renderPipControls", "tsx-pip-controls"),
+    ("renderSportsPreview", "tsx-sports-preview"),
+    ("renderSportsRail", "tsx-sports-rail"),
+];
 
 /// Retired pre-renderer Library slot props that must never reappear in a
 /// staged desktop `mixed-screens` bundle.
