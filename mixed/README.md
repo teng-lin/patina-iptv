@@ -4,6 +4,8 @@ Patina’s normal desktop packages and shipping Android and iOS apps use the
 Rust root. The Tizen NSH host also uses a Rust root, and the terminal app keeps
 its own Rust interface. The [retirement inventory](retirement-inventory.json)
 tracks the native Settings consumers and the evidence required to remove them.
+For input ownership, stale commands and adding a second window, see
+[Composing Rust and TSX views](../docs/architecture.md#composing-rust-and-tsx-views).
 
 ## Build paths
 
