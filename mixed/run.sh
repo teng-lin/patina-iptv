@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 test "$(cat nsh.rev)" = "$(git -C ../nsh-patina rev-parse HEAD)"
 source mixed/env.sh
-unset PATINA_LAB_SLOTS
+unset PATINA_LAB_SLOTS PATINA_PLAYER_PANELS_PROBE
 python3 mixed/retirement.py
 python3 mixed/retirement_test.py
 python3 mixed/parity.py
@@ -70,6 +70,7 @@ lab=(
     play_bar_controls::mixed_play_bar_routes_transport_more_and_overlay_close
     play_bar_customization::tv_customizes_the_bar_and_opens_search_from_more
     desktop_workflows::a_secondary_window_touch_zap_keeps_its_banner_after_switch_delay
+    desktop_workflows::mixed_player_info_actions_follow_focus_and_reject_retired_sessions
     desktop_workflows::search_chrome_is_independent_across_desktop_windows_and_surface_reuse
     search_history::search_tabs_switch_between_native_channel_and_program_rows
     search_history::keyboard_search_keeps_the_editor_and_reaches_named_results_at_narrow_width
@@ -92,4 +93,10 @@ check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}"
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"
 PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
+probe_dir=$(mktemp -d "$PWD/target/mixed/player-panels-probe.XXXXXX")
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$probe_dir/"
+python3 mixed/player-panels-probe.py "$probe_dir/PlayerPanels.tsx"
+"$cli" build "$probe_dir/Lab.tsx" -o "$probe_dir/bundle"
+PATINA_LAB_SLOTS=1 PATINA_PLAYER_PANELS_PROBE=1 PATINA_MIXED_BUNDLE="$probe_dir/bundle/bundle.js" \
+    "$bin" --exact desktop_workflows::mixed_player_info_actions_follow_focus_and_reject_retired_sessions
 python3 mixed/compare.py "$bin" "$PWD/target/mixed/bundle.js" "${1:-1}"

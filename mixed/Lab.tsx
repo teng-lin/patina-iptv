@@ -9,6 +9,7 @@ import { ParentalChrome } from "./Parental";
 import { Playlists } from "./Playlists";
 import { Recordings } from "./Recordings";
 import { PlayBar } from "./PlayBar";
+import { PlayerPanels } from "./PlayerPanels";
 import { Sports, sportsFrame } from "./Sports";
 import { Updates } from "./Updates";
 import { Wizard } from "./Wizard";
@@ -29,6 +30,7 @@ const {
   NativeParentalBody,
   ParentalPilot,
   PlayBarPilot,
+  PlayerPanelsPilot,
   PlaylistsPilot,
   RecordingsPilot,
   SearchPilot,
@@ -66,6 +68,10 @@ const [
   peerRecordings,
   peerRecordings2,
   peerRecordings3,
+  mainPlayerPanel,
+  peerPlayerPanel,
+  peerPlayerPanel2,
+  peerPlayerPanel3,
   main,
   peer,
   peer2,
@@ -99,6 +105,10 @@ const [
   RecordingsPilot.frame(1),
   RecordingsPilot.frame(2),
   RecordingsPilot.frame(3),
+  PlayerPanelsPilot.frame(0),
+  PlayerPanelsPilot.frame(1),
+  PlayerPanelsPilot.frame(2),
+  PlayerPanelsPilot.frame(3),
   SettingsBridge.frame(0),
   SettingsBridge.frame(1),
   SettingsBridge.frame(2),
@@ -182,6 +192,10 @@ mount(() => {
         peerRecordings={<View testID="tsx-peer-recordings">{() => Recordings(peerRecordings())}</View>}
         peerRecordings2={<View testID="tsx-peer-recordings-2">{() => Recordings(peerRecordings2())}</View>}
         peerRecordings3={<View testID="tsx-peer-recordings-3">{() => Recordings(peerRecordings3())}</View>}
+        playerPanel={<View>{() => PlayerPanels(mainPlayerPanel())}</View>}
+        peerPlayerPanel={<View>{() => PlayerPanels(peerPlayerPanel())}</View>}
+        peerPlayerPanel2={<View>{() => PlayerPanels(peerPlayerPanel2())}</View>}
+        peerPlayerPanel3={<View>{() => PlayerPanels(peerPlayerPanel3())}</View>}
         updatesNotes={<View testID="tsx-update-notes" style={{width:"100%"}}>{() => Updates(updatesNotes())}</View>}
         guide={<NativeGuideGrid />}
         channels={<NativeChannelList />}

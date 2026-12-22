@@ -2518,6 +2518,93 @@ fn mixed_settings_types_follow_registry() {
 
 #[cfg(feature = "mixed-pilot")]
 #[test]
+fn mixed_player_info_actions_follow_focus_and_reject_retired_sessions() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_with(
+        home,
+        |settings| {
+            crate::browse_fixture::bind_ok_to_info_card(settings);
+            settings
+                .set("guide.after_choosing", Setting::choice("stay"))
+                .unwrap();
+            settings.set("guide.switch_delay", Setting::ms(0)).unwrap();
+        },
+        3,
+        0,
+    );
+    let app = &mut fixture.app;
+    let seen = &fixture.seen;
+    step(app.press("id:guide-ui >> text:Desk 01"));
+    let initial = seen.wait(
+        app,
+        "Desk 01 plays in preview",
+        Duration::from_secs(5),
+        |s| main_stream(s).ends_with("/1.m3u8"),
+    );
+    step(app.press("id:guide-ui >> text:Desk 01"));
+    step(app.wait_for("id:player-banner"));
+    step(app.set_environment("a TV", |e| e.idiom = Idiom::Tv));
+    step(app.press_key("enter"));
+
+    let panel = "id:tsx-player-panel";
+    let controls = "id:player-controls >> text:Picture size · Normal";
+    let guide_action = "id:tsx-player-panel >> role:button[TV guide]";
+    let more = "id:tsx-player-panel >> role:button[More controls]";
+    step(app.wait_for(more));
+    assert_eq!(app.screen().count("id:player-actions").unwrap(), 1);
+    assert_eq!(app.screen().count("id:player-time-line").unwrap(), 1);
+    step(app.press_key("right"));
+    step(app.run_until(
+        "the info panel exposes the Rust cursor",
+        Duration::from_secs(2),
+        |screen| {
+            screen
+                .accessibility_state(guide_action)
+                .is_ok_and(|state| state.selected)
+        },
+    ));
+
+    let probe = std::env::var_os("PATINA_PLAYER_PANELS_PROBE").is_some();
+    if probe {
+        step(app.press("id:player-panel-save"));
+        step(app.wait_for("id:player-panel-saved"));
+    }
+    step(app.press_key("up"));
+    let replaced = seen.wait(
+        app,
+        "Desk 02 replaces the player source",
+        Duration::from_secs(5),
+        |s| main_stream(s).ends_with("/2.m3u8"),
+    );
+    assert_eq!(initial.player(0), replaced.player(0));
+    step(app.wait_for("id:player-card >> text:/Desk 02$/"));
+    step(app.wait_for(more));
+    if probe {
+        step(app.press("id:player-panel-replay"));
+        step(app.wait_for("id:player-panel-stale-version"));
+    }
+    step(app.back());
+    step(app.wait_for_gone(panel, Duration::from_secs(2)));
+    step(app.press_key("enter"));
+    step(app.wait_for(more));
+    if probe {
+        step(app.press("id:player-panel-replay"));
+        step(app.wait_for("id:player-panel-stale-mount"));
+    }
+
+    // A fresh TSX press opens the native strip and routes into its native picker.
+    step(app.press(more));
+    step(app.wait_for_gone(panel, Duration::from_secs(2)));
+    step(app.wait_for(controls));
+    step(app.press(controls));
+    step(app.wait_for("id:chooser-panel >> text:Picture size"));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
 fn mixed_draft_survives_peer_change_and_commits_to_disk() {
     if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
         return;

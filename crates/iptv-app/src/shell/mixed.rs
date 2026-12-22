@@ -16,6 +16,8 @@ mod parental;
 #[cfg(feature = "mixed-screens")]
 mod play_bar;
 #[cfg(feature = "mixed-screens")]
+mod player_panels;
+#[cfg(feature = "mixed-screens")]
 mod playlists;
 #[cfg(feature = "mixed-screens")]
 mod recordings;
@@ -145,6 +147,14 @@ pub struct MixedRootProps {
     pub cast_pairing: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub parental: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub player_panel: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_player_panel: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_player_panel_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_player_panel_3: Prop<Option<Slot>>,
 }
 
 #[component]
@@ -337,6 +347,7 @@ pub fn registry() -> Registry {
         .module::<guide_repair::GuideRepairPilot>()
         .module::<guide_sources::GuideSourcesPilot>()
         .module::<parental::ParentalPilot>()
+        .module::<player_panels::PlayerPanelsPilot>()
         .module::<playlists::PlaylistsPilot>()
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
@@ -364,8 +375,23 @@ pub(crate) fn play_bar_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
 }
 
 #[cfg(feature = "mixed-screens")]
+pub(crate) use player_panels::actions as player_panel_actions;
+#[cfg(feature = "mixed-screens")]
 pub(crate) use search::{SearchSlots, bind as bind_search};
 pub(crate) use settings::{bind, forward_text_ok};
+
+#[cfg(feature = "mixed-screens")]
+fn player_panel_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+    let props = global::<Option<MixedRootProps>>().get_untracked()?;
+    [
+        props.player_panel,
+        props.peer_player_panel,
+        props.peer_player_panel_2,
+        props.peer_player_panel_3,
+    ]
+    .get(surface)
+    .copied()
+}
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn search_slots(surface: usize) -> Option<SearchSlots> {
@@ -554,6 +580,7 @@ mod tests {
                     "GuideSourcesPilot",
                     "ParentalPilot",
                     "PlayBarPilot",
+                    "PlayerPanelsPilot",
                     "PlaylistsPilot",
                     "RecordingsPilot",
                     "SearchPilot",

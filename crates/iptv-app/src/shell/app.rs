@@ -1177,7 +1177,23 @@ fn ui_layers(
     };
     let primary_surface = stores.player.surface() == 0;
     #[cfg(feature = "mixed-screens")]
-    let sports_surface = stores.player.surface();
+    let surface = stores.player.surface();
+    #[cfg(feature = "mixed-screens")]
+    let panel_actions = move || {
+        let identity = computed(move || {
+            let stream = ui.run(use_context::<player::Player>)?.main();
+            Some((
+                stream.health.with(|health| health.session()),
+                stream.token.get(),
+            ))
+        });
+        let model = player_panels::pilot::Model::mount(panels, kit, identity, move || {
+            input::InputOwner::game_check(ui)
+        });
+        crate::mixed::player_panel_actions(surface, model, touch)
+    };
+    #[cfg(not(feature = "mixed-screens"))]
+    let panel_actions = move || player_panels::quick_row(panels, kit, touch);
     let shown = move || pip::ui_shown(ui) && !pip::in_window(ui);
     let gesture = touch_zap::Gesture::new();
     view()
@@ -1221,10 +1237,8 @@ fn ui_layers(
                         #[cfg(feature = "mixed-screens")]
                         {
                             crate::screens::sports_view::mixed_layer(
-                                crate::mixed::sports_slot(sports_surface),
-                                move |model| {
-                                    crate::mixed::bind_sports(sports_surface, model, touch)
-                                },
+                                crate::mixed::sports_slot(surface),
+                                move |model| crate::mixed::bind_sports(surface, model, touch),
                                 store,
                                 kit,
                                 touch,
@@ -1263,7 +1277,7 @@ fn ui_layers(
                     move || cast.interrupted() && !cast.is_busy(),
                     move || bar_bottom(8.0),
                 ))
-                .child(player_panels::layer(panels, kit, touch)),
+                .child(player_panels::layer(panels, kit, touch, panel_actions)),
         )
         .child(crate::playback::game_check::layer(ui, kit, touch))
         .child(multiview_view::layer(multiview, kit, touch))
