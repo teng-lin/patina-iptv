@@ -25,6 +25,10 @@ case ${1:-} in
     feature_args+=(--features iptv-app/mixed-screens)
     audit_args+=(--linux-mixed-screens)
     ;;
+  --macos-mixed-screens)
+    feature_args+=(--features iptv-app/mixed-screens)
+    audit_args+=(--macos-mixed-screens)
+    ;;
   *) echo "Unknown notices profile: $1" >&2; exit 1 ;;
 esac
 # Bash 3.2 treats an empty array as unset with nounset.

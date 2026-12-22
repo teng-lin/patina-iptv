@@ -50,4 +50,7 @@ cargo deny --locked --exclude-dev --manifest-path crates/iptv-app/Cargo.toml \
 if [[ ${2:-} == --linux-mixed-screens ]]; then
   cargo deny --locked --exclude-dev --manifest-path crates/iptv-app/Cargo.toml \
     --features mixed-screens --target x86_64-unknown-linux-gnu --config deny.toml "${deny_checks[@]}"
+elif [[ ${2:-} == --macos-mixed-screens ]]; then
+  cargo deny --locked --exclude-dev --manifest-path crates/iptv-app/Cargo.toml \
+    --features mixed-screens --target aarch64-apple-darwin --config deny.toml "${deny_checks[@]}"
 fi

@@ -104,6 +104,8 @@ TOOLS = {
 WASM = "wasm32-unknown-unknown"
 # Shipped outside the release workflows, by their own build scripts.
 EXTRA_QUERIES = (
+    *((f"iptv-app Screens on {target}", ["-p", "iptv-app", "--target", target, "--features", "mixed-screens"])
+      for target in ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc")),
     ("iptv-app device Screens on aarch64-apple-ios",
      ["-p", "iptv-app", "--target", "aarch64-apple-ios", "--features", "mixed-screens,nsh-platform-ios/js"]),
     (f"iptv-web on {WASM} (hosts/tizen/build.sh)", ["-p", "iptv-web", "--target", WASM]),
