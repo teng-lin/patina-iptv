@@ -78,11 +78,7 @@ impl FakeCast {
     }
 
     fn has_event(&self, event: &str) -> bool {
-        self.events
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|seen| *seen == event)
+        self.events.lock().unwrap().contains(&event)
     }
 
     fn event_count(&self, event: &str) -> usize {
@@ -476,7 +472,6 @@ fn wait_event(app: &mut Headless, fake: &FakeCast, event: &str, what: &str) {
     step(app.wait_outside(what, WAIT, || fake.has_event(event)));
 }
 
-#[track_caller]
 #[track_caller]
 fn return_to_this_device(app: &mut Headless, what: &str) {
     open_cast(app);
