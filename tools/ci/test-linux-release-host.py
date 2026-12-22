@@ -18,10 +18,9 @@ SPEC.loader.exec_module(HOST)
 
 
 def screens_bundle():
-    from mixed.build_desktop import SCREENS_REQUIRED_RENDERERS
-
-    bindings = ",".join(f'{name}: () => "{marker}"' for name, marker in SCREENS_REQUIRED_RENDERERS.items())
-    return f'const profile="tsx-root-mixed-screens-v1", renderers={{{bindings}}};'.encode()
+    from mixed.desktop_artifact import REQUIRED_SCREENS_RENDERERS, SCREENS_PROFILE
+    bindings = ",".join(f'{name}: () => "{marker}"' for name, marker in REQUIRED_SCREENS_RENDERERS)
+    return f'const profile="{SCREENS_PROFILE}", renderers={{{bindings}}};'.encode()
 
 
 class ReleaseHost(unittest.TestCase):
@@ -78,6 +77,12 @@ class ReleaseHost(unittest.TestCase):
         self.assertEqual(env["PATINA_COMPILED_UI"], str(stage / "bundle.js"))
         self.assertEqual(env["PATINA_LINUX_RELEASE_HOST"], "1")
         self.assertEqual(env["CARGO_TARGET_DIR"], str(self.root / "cargo"))
+
+    def test_matching_image_with_missing_renderer_is_rejected(self):
+        bundle = screens_bundle().replace(b"renderWizard", b"missing")
+        self.exe.write_bytes(b"\x7fELF " + HOST.RELEASE_MARKER + b" " + bundle)
+        with self.assertRaisesRegex(ValueError, "renderWizard"):
+            HOST.verify_image(self.exe, "mixed-screens", bundle)
 
     def fake_candidate(self):
         bundle = screens_bundle()
@@ -427,22 +432,7 @@ class ReleaseHost(unittest.TestCase):
             HOST.verify_package_stamp(self.native, "flatpak")
 
         # Mixed-screens mode enforces the stamp as well.
-        bundle = b'const profile="tsx-root-mixed-screens-v1";'
-        self.evidence.mkdir()
-        (self.evidence / "bundle.js").write_bytes(bundle)
-        binary = b"\x7fELF " + HOST.RELEASE_MARKER + b" " + bundle
-        (self.evidence / self.exe.name).write_bytes(binary)
-        (self.evidence / self.exe.name).chmod(0o755)
-        (self.evidence / "artifact.json").write_text(json.dumps({
-            "profile": "release",
-            "opt_level": "3",
-            "debug_assertions": False,
-            "features": ["mixed-ui", "mixed-screens"],
-            "entry": "mixed/Lab.tsx",
-            "binary": self.exe.name,
-            "binary_sha256": HOST.sha256_file(self.evidence / self.exe.name),
-            "bundle_sha256": HOST.sha256_file(self.evidence / "bundle.js"),
-        }))
+        self.fake_candidate()
         HOST.install_candidate(self.native, self.exe.name, self.evidence)
         stamp.write_text("deb\n", encoding="utf-8")
         HOST.verify(self.native, "mixed-screens", self.evidence, package_format="deb")

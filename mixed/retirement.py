@@ -39,13 +39,13 @@ def _discover_required_paths(repo_root: Path) -> set[str]:
     for rel in ("crates/iptv-app/src/main.rs", "crates/iptv-tui/src/main.rs"):
         if (repo_root / rel).is_file():
             required.add(rel)
-    for manifest in (repo_root / "mixed").glob("*/nsh.json"):
+    for manifest in sorted((repo_root / "mixed").rglob("nsh.json")):
         required.add(manifest.relative_to(repo_root).as_posix())
-    tools_dir = repo_root / "tools"
-    if tools_dir.is_dir():
-        for pat in ("package-*.sh", "package-*.ps1", "ci/package-*.sh"):
-            for p in sorted(tools_dir.glob(pat)):
-                required.add(p.relative_to(repo_root).as_posix())
+    for pkg_dir in (repo_root / "tools", repo_root / "tools" / "ci"):
+        if pkg_dir.is_dir():
+            for pat in ("package-*.sh", "package-*.ps1"):
+                for p in sorted(pkg_dir.glob(pat)):
+                    required.add(p.relative_to(repo_root).as_posix())
     examples_dir = repo_root / "crates/iptv-app/examples"
     if examples_dir.is_dir():
         for p in sorted(examples_dir.glob("*.rs")):

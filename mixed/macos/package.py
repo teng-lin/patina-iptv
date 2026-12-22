@@ -19,7 +19,15 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from mixed.desktop_artifact import SCREENS_ENTRY, SETTINGS_ENTRY, sha256_file, verify_release_inputs
+from mixed.desktop_artifact import (
+    SCREENS_ENTRY,
+    SETTINGS_ENTRY,
+    REQUIRED_SCREENS_RENDERERS as REQUIRED_SCREENS_RENDERERS,
+    STALE_LIBRARY_SLOT_PROPS as STALE_LIBRARY_SLOT_PROPS,
+    sha256_file,
+    verify_bundle_file,
+    verify_release_inputs,
+)
 
 APP_SOURCE = ROOT / "crates/iptv-app"
 TITLE = "Patina Settings Pilot"
@@ -60,6 +68,13 @@ def expect_bundle(binary, source):
         with mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as image:
             if image.find(bundle) < 0:
                 raise ValueError("Executable lacks the requested TSX bundle")
+
+
+def verify_library_bundle(bundle_path, *, screens):
+    """Fail before packaging when a macOS release bundle omits required typed
+    renderers, has profile drift, carries stale pre-renderer Library props, or
+    leaks screens/Library renderers into a Settings-only archive."""
+    verify_bundle_file(bundle_path, screens=screens, subject="macOS")
 
 
 def make_icon(source, destination, scratch):
@@ -391,6 +406,7 @@ def main():
                 staged_bundle = scratch / "bundle.js"
                 shutil.copyfile(bundle, staged_bundle)
                 verify_release_inputs(binary, exe, staged_bundle, screens=args.screens)
+                verify_library_bundle(staged_bundle, screens=args.screens)
                 verify_input(exe, staged_bundle, runtime, library)
                 bundle = staged_bundle
             (contents / "Info.plist").write_bytes(plistlib.dumps(dict(info, LSMinimumSystemVersion=pin["macos_minimum"])))

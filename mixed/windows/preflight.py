@@ -19,7 +19,7 @@ import sys
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
-from mixed.desktop_artifact import verify_metadata
+from mixed.desktop_artifact import verify_bundle_payload, verify_metadata
 from mixed.build_desktop import SCREENS_BRIDGE_DEPS
 
 REQUIRED_ICON_SIZES = {16, 24, 32, 48, 64, 128, 256}
@@ -75,13 +75,55 @@ DESKTOP_TSX_BUNDLE_MARKERS = (
     "tsx-peer",
 )
 
-DESKTOP_TSX_SOURCES = (
-    "App.tsx",
+SHARED_TSX_SOURCES = (
+    "native.d.ts",
     "Settings.tsx",
     "SettingsPageView.tsx",
     "TextEditor.tsx",
     "Vpn.tsx",
     "settingsTheme.ts",
+)
+
+DESKTOP_TSX_SOURCES = ("App.tsx", *SHARED_TSX_SOURCES)
+SCREENS_TSX_SOURCES = (
+    *SHARED_TSX_SOURCES,
+    "Lab.tsx",
+    "Recordings.tsx",
+    "Search.tsx",
+    "Sports.tsx",
+    "Updates.tsx",
+    "Backup.tsx",
+    "GuideInspect.tsx",
+    "GuideRepair.tsx",
+    "GuideSources.tsx",
+    "LibraryPanel.tsx",
+    "MissingFavorites.tsx",
+    "Playlists.tsx",
+    "Wizard.tsx",
+    "CustomGroups.tsx",
+    "PickerChrome.tsx",
+    "RemoteEditor.tsx",
+    "Menu.tsx",
+    "Rail.tsx",
+    "GuideHeader.tsx",
+    "Favorites.tsx",
+    "Organization.tsx",
+    "Chooser.tsx",
+    "DeviceSync.tsx",
+    "Confirmation.tsx",
+    "EditorButton.tsx",
+    "CastPairing.tsx",
+    "GameCheck.tsx",
+    "Multiview.tsx",
+    "Notifications.tsx",
+    "ToastBubble.tsx",
+    "Parental.tsx",
+    "PlayBar.tsx",
+    "PlayerPanels.tsx",
+    "PlayerStatus.tsx",
+    "Recovery.tsx",
+    "Vod.tsx",
+    "VodBrowse.tsx",
 )
 
 _HEX64 = set("0123456789abcdef")
@@ -560,13 +602,10 @@ def inspect_stage(
                 for marker in DESKTOP_TSX_BUNDLE_MARKERS:
                     if marker not in bundle_text:
                         errors.append(f"compiled desktop bundle.js missing required marker {marker!r}")
-                if screens:
-                    markers = {
-                        marker: any(f"{quote}{marker}{quote}" in bundle_text for quote in ('"', "'", "`"))
-                        for marker in ("tsx-root-mixed-screens-v1", "tsx-root-mixed-ui-v1")
-                    }
-                    if not markers["tsx-root-mixed-screens-v1"] or markers["tsx-root-mixed-ui-v1"]:
-                        errors.append("compiled bundle must contain only the mixed-screens root marker")
+                try:
+                    verify_bundle_payload(bundle_text, screens=screens, subject="Windows")
+                except ValueError as exc:
+                    errors.append(str(exc))
                 if bundle_bytes not in exe_bytes:
                     errors.append("Patina.exe does not contain the compiled TSX bundle bytes")
                 if tsx_source_dir is not None:
@@ -574,19 +613,7 @@ def inspect_stage(
                         errors.append(f"tsx source directory does not exist: {tsx_source_dir}")
                     else:
                         bundle_mtime = bundle_path.stat().st_mtime
-                        sources = DESKTOP_TSX_SOURCES
-                        if screens:
-                            sources += (
-                                "Lab.tsx", "Recordings.tsx", "Search.tsx", "Sports.tsx", "Updates.tsx",
-                                "Backup.tsx", "GuideInspect.tsx", "GuideRepair.tsx", "GuideSources.tsx",
-                                "LibraryPanel.tsx", "Playlists.tsx", "Wizard.tsx", "CustomGroups.tsx",
-                                "PickerChrome.tsx", "RemoteEditor.tsx", "Menu.tsx", "Rail.tsx",
-                                "GuideHeader.tsx", "Favorites.tsx", "Organization.tsx", "Chooser.tsx",
-                                "DeviceSync.tsx", "Confirmation.tsx", "EditorButton.tsx",
-                                "CastPairing.tsx", "GameCheck.tsx", "Multiview.tsx", "Notifications.tsx",
-                                "Parental.tsx", "PlayBar.tsx", "PlayerPanels.tsx", "Vod.tsx",
-                                "MissingFavorites.tsx", "ToastBubble.tsx", "VodBrowse.tsx", "PlayerStatus.tsx", "Recovery.tsx",
-                            )
+                        sources = SCREENS_TSX_SOURCES if screens else DESKTOP_TSX_SOURCES
                         for src_name in sources:
                             src_path = tsx_source_dir / src_name
                             if not src_path.is_file():

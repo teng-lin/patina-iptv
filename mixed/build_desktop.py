@@ -7,7 +7,6 @@ import mmap
 import os
 from pathlib import Path
 import platform
-import re
 import shutil
 import subprocess
 import sys
@@ -16,8 +15,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 NSH = ROOT.parent / "nsh-patina"
 try:
+    from mixed.desktop_artifact import SCREENS_REQUIRED_RENDERERS as SCREENS_REQUIRED_RENDERERS, verify_bundle_payload
     from mixed.mobile_library import MOBILE_SLOT_BRIDGE_DEPS
 except ImportError:
+    from desktop_artifact import SCREENS_REQUIRED_RENDERERS as SCREENS_REQUIRED_RENDERERS, verify_bundle_payload
     from mobile_library import MOBILE_SLOT_BRIDGE_DEPS
 
 PROFILES = ("debug", "release")
@@ -38,12 +39,6 @@ SCREENS_BRIDGE_DEPS = (
     *MOBILE_SLOT_BRIDGE_DEPS,
     *DESKTOP_ONLY_BRIDGE_DEPS,
 )
-# The bridge remains compiled even when these optional Lab renderers are
-# omitted. Packaged Screens must mount both visual implementations.
-SCREENS_REQUIRED_RENDERERS = {
-    "renderPlayerStatus": "tsx-player-status",
-    "renderStartupRecovery": "tsx-startup-recovery",
-}
 SETTINGS_ONLY_EXCLUDED_DEPS = (
     *SCREENS_BRIDGE_DEPS,
     "/screens/recordings_view/model/pilot.rs",
@@ -211,16 +206,8 @@ def publish(stage, output, profile="debug", screens=False, entry=None):
                 )
 
     bundle = (stage / "bundle.js").read_bytes()
-    if screens:
-        source = bundle.decode("utf-8")
-        for prop, marker in SCREENS_REQUIRED_RENDERERS.items():
-            # Match a compiled JSX property, not an incidental module symbol.
-            key = rf"""(?:{prop}|"{prop}"|'{prop}')"""
-            binding = re.search(rf"(?<![\w$]){key}\s*:\s*([^,}}\s]+)", source)
-            if not binding or binding[1] in ("undefined", "null", "void", "false", "!1", "0"):
-                raise ValueError(f"Missing screens renderer binding: {prop}")
-            if not any(f"{quote}{marker}{quote}" in source for quote in ('"', "'", "`")):
-                raise ValueError(f"Missing screens renderer marker: {marker}")
+    if not bundle:
+        raise ValueError("Desktop executable lacks the requested bundle")
 
     # Concurrent Cargo builds can replace the artifact before we copy it.
     # Validate the copy, then publish with a same-filesystem rename.
@@ -228,9 +215,10 @@ def publish(stage, output, profile="debug", screens=False, entry=None):
     shutil.copy2(binary, candidate)
     with candidate.open("rb") as executable:
         with mmap.mmap(executable.fileno(), 0, access=mmap.ACCESS_READ) as image:
-            if not bundle or image.find(bundle) == -1:
+            if image.find(bundle) == -1:
                 raise ValueError("Desktop executable lacks the requested bundle")
             binary_sha256 = hashlib.sha256(image).hexdigest()
+    verify_bundle_payload(bundle.decode("utf-8"), screens=screens, subject="desktop")
     manifest = {
         "profile": profile,
         "entry": resolved_entry,

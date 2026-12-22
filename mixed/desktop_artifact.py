@@ -1,10 +1,136 @@
-"""Shared checks for opt-in desktop builder manifests."""
+"""Shared checks for opt-in desktop builder manifests and compiled TSX bundles."""
 import hashlib
 import json
+import re
 
 
 SETTINGS_ENTRY = "mixed/App.tsx"
 SCREENS_ENTRY = "mixed/Lab.tsx"
+
+SETTINGS_PROFILE = "tsx-root-mixed-ui-v1"
+SCREENS_PROFILE = "tsx-root-mixed-screens-v1"
+
+REQUIRED_LIBRARY_RENDERERS = (
+    ("renderBackup", "tsx-backup"),
+    ("renderGuideInspect", "tsx-guide-inspect"),
+    ("renderMissingFavoritesBanner", "tsx-missing-favorites-banner"),
+    ("renderGuideRepair", "tsx-guide-repair"),
+    ("renderPlaylists", "tsx-playlists"),
+    ("renderPlaylistsModal", "tsx-playlists-modal"),
+    ("renderWizard", "tsx-wizard"),
+)
+
+REQUIRED_SCREENS_ONLY_RENDERERS = (
+    ("renderPlayerStatus", "tsx-player-status"),
+    ("renderStartupRecovery", "tsx-startup-recovery"),
+)
+
+REQUIRED_SCREENS_RENDERERS = (
+    *REQUIRED_LIBRARY_RENDERERS,
+    *REQUIRED_SCREENS_ONLY_RENDERERS,
+)
+
+SCREENS_REQUIRED_RENDERERS = dict(REQUIRED_SCREENS_RENDERERS)
+
+STALE_LIBRARY_SLOT_PROPS = (
+    "guideInspect",
+    "missingFavoritesBanner",
+    "guideRepair",
+    "playlists",
+    "playlistsModal",
+)
+
+_NULLISH_VALUE = re.compile(
+    r"^(?:undefined|null|void\b|false|!1|0|\"\"|''|``|\(\s*\)\s*=>\s*(?:null|undefined|void\b))(?![\w$])"
+)
+
+
+
+def _has_quoted_literal(text, literal):
+    return any(f"{quote}{literal}{quote}" in text for quote in ('"', "'", "`"))
+
+
+def _has_identifier(text, name):
+    return re.search(rf"(?<![-\w]){re.escape(name)}(?![-\w])", text) is not None
+
+
+def _is_nullish_expr(expr):
+    cleaned = expr.strip()
+    while cleaned.startswith("(") and not cleaned.startswith("()"):
+        cleaned = cleaned[1:].lstrip()
+    return _NULLISH_VALUE.match(cleaned) is not None
+
+
+def _is_nullish_return_body(body):
+    cleaned = body.strip()
+    if cleaned in ("", ";"):
+        return True
+    returned = re.match(r"return(?![\w$])", cleaned)
+    return returned is not None and _is_nullish_expr(cleaned[returned.end():])
+
+
+def _renderer_binding(text, prop) -> bool | None:
+    """Verify compiled JSX property binding (`prop: fn`, `get prop(){...}`, or `{prop}`),
+    returning None for an absent property and False for a nullish binding."""
+    key = rf"""(?:{re.escape(prop)}|"{re.escape(prop)}"|'{re.escape(prop)}')"""
+    found_valid = None
+
+    # 1. Key-value property bindings: `prop: expr` / `"prop": expr` / `'prop': expr`
+    for match in re.finditer(rf"(?<![\w$]){key}\s*:\s*([^,}}]+)", text):
+        if _is_nullish_expr(match.group(1)):
+            return False
+        found_valid = True
+
+    # 2. Solid/NSH JSX getter bindings: `get prop() { return ... }`
+    for match in re.finditer(rf"\bget\s+{key}\s*\(\s*\)\s*\{{([^}}]*)\}}", text):
+        if _is_nullish_return_body(match.group(1)):
+            return False
+        found_valid = True
+
+    # 3. ES6 object shorthand property: `{ renderBackup, ... }` / `{ ..., renderBackup }`
+    if not found_valid and re.search(rf"[{{\,]\s*{re.escape(prop)}\s*[\,}}]", text):
+        found_valid = True
+
+    return found_valid
+
+
+def verify_bundle_payload(text, *, screens=False, subject="desktop"):
+    """Validate compiled desktop TSX payload against the shared profile and
+    9-prop required-renderer contract matching crates/iptv-app/desktop_bundle.rs."""
+    expected, unexpected = (
+        (SCREENS_PROFILE, SETTINGS_PROFILE) if screens else (SETTINGS_PROFILE, SCREENS_PROFILE)
+    )
+    if not _has_quoted_literal(text, expected) or _has_quoted_literal(text, unexpected):
+        raise ValueError(
+            f"{subject} UI bundle must contain profile {expected!r} and exclude {unexpected!r}"
+        )
+
+    if screens:
+        for prop, marker in REQUIRED_SCREENS_RENDERERS:
+            if not _renderer_binding(text, prop):
+                raise ValueError(f"Missing screens renderer binding: {prop}")
+            if not _has_quoted_literal(text, marker):
+                raise ValueError(f"Missing screens renderer marker: {marker} ({prop})")
+        for stale in STALE_LIBRARY_SLOT_PROPS:
+            if _renderer_binding(text, stale) is not None:
+                raise ValueError(
+                    f"{subject} screens bundle contains stale Library slot prop {stale!r}"
+                )
+    else:
+        for prop, marker in REQUIRED_LIBRARY_RENDERERS:
+            if _has_identifier(text, prop) or _has_quoted_literal(text, marker):
+                raise ValueError(
+                    f"{subject} Settings-only bundle must not contain Library renderer {prop!r} ({marker!r})"
+                )
+        for prop, marker in REQUIRED_SCREENS_ONLY_RENDERERS:
+            if _has_identifier(text, prop) or _has_quoted_literal(text, marker):
+                raise ValueError(
+                    f"{subject} Settings-only bundle must not contain screens renderer {prop!r} ({marker!r})"
+                )
+
+
+def verify_bundle_file(path, *, screens=False, subject="desktop"):
+    verify_bundle_payload(path.read_text(encoding="utf-8"), screens=screens, subject=subject)
 
 
 def verify_metadata(manifest, binary_name, *, screens=False):

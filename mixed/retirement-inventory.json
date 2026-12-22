@@ -22,6 +22,8 @@
       "entry_paths": [
         "crates/iptv-app/src/main.rs",
         "tools/ci/package-linux.sh",
+        "tools/ci/linux-release-host.py",
+        ".github/workflows/package-check.yml",
         ".github/workflows/release.yml",
         ".github/workflows/unsigned-candidate.yml"
       ],
@@ -29,6 +31,10 @@
         {
           "path": "crates/iptv-app/src/main.rs",
           "substring": "platform::AppSource::Rust(platform::Root::of::<iptv_app::App>())"
+        },
+        {
+          "path": ".github/workflows/unsigned-candidate.yml",
+          "substring": "PATINA_LINUX_RENDERER: rust"
         }
       ],
       "settings_renderer": "rust-native",
@@ -38,8 +44,8 @@
       "retirement_ready": false,
       "evidence_paths": [],
       "blocking_evidence": [
-        "Default Linux cargo run and release packaging still boot AppSource::Rust without patina_embedded_ui",
-        "No release-packaged Linux embedded TSX artifact with installer/updater verification"
+        "Default Linux cargo run, unsigned-candidate.yml (PATINA_LINUX_RENDERER=rust), and release.yml still ship AppSource::Rust without patina_embedded_ui",
+        "Opt-in Linux mixed-screens CI packaging (package-check.yml linux_screens=true, run 50960502307) and offline isolated-namespace .deb downgrade/upgrade checks (beta.6 to beta.5 and beta.7) exist, but release-signed packages, live online updater, physical IME, assistive technology, and live VPN runtime checks remain unverified"
       ]
     },
     {
@@ -58,6 +64,10 @@
         {
           "path": "crates/iptv-app/build.rs",
           "substring": "cargo:rustc-cfg=patina_embedded_ui"
+        },
+        {
+          "path": "crates/iptv-app/build.rs",
+          "substring": "cargo:rustc-cfg=patina_linux_release_host"
         }
       ],
       "settings_renderer": "tsx-embedded",
@@ -68,10 +78,13 @@
       "evidence_paths": [
         "mixed/build_desktop.py",
         "mixed/parity.py",
-        "mixed/check-bundles.sh"
+        "mixed/check-bundles.sh",
+        "mixed/linux/package_check.py",
+        "mixed/linux/rollback_check.py",
+        "mixed/linux/interaction_check.py"
       ],
       "blocking_evidence": [
-        "Local debug binary only; no release-signed Linux package",
+        "Opt-in Linux mixed-screens CI packaging (package-check.yml run 50960502307) and offline isolated-namespace .deb rollback/upgrade checks (beta.6 to beta.5 and beta.7) passed, but no release-signed Linux package or live online updater cutover is verified",
         "Physical IME, assistive technology, and live VPN connection runtime checks remain unverified"
       ]
     },
@@ -107,6 +120,7 @@
       "kind": "pilot-build",
       "entry_paths": [
         "mixed/build_desktop.py",
+        "mixed/macos/package.py",
         "crates/iptv-app/build.rs"
       ],
       "marker_checks": [
@@ -121,10 +135,11 @@
       "runtime_status": "tsx-headless-only",
       "retirement_ready": false,
       "evidence_paths": [
-        "mixed/build_desktop.py"
+        "mixed/build_desktop.py",
+        "mixed/macos/package_test.py"
       ],
       "blocking_evidence": [
-        "No CI verification of macOS embedded TSX compilation or packaged .app bundle",
+        "No CI verification of macOS embedded TSX compilation or signed/notarized .app bundle",
         "No release-host verification for VoiceOver, IME or multiple windows"
       ]
     },
@@ -141,6 +156,10 @@
         {
           "path": "crates/iptv-app/src/main.rs",
           "substring": "#[cfg(windows)]"
+        },
+        {
+          "path": ".github/workflows/windows-package-check.yml",
+          "substring": "ui_mode:"
         }
       ],
       "settings_renderer": "rust-native",
@@ -150,8 +169,8 @@
       "retirement_ready": false,
       "evidence_paths": [],
       "blocking_evidence": [
-        "Windows build and packaging scripts build standard Rust App without mixed-ui/PATINA_COMPILED_UI",
-        "No Windows embedded TSX installer artifact or runtime verification"
+        "Default Windows builds (UI_MODE=native, windows.yml, release.yml) still ship Rust App; opt-in workflow_dispatch ui_mode=mixed-screens passed in windows-package-check.yml run 50962057240 (w49/winbase57, release patina.exe + Inno Setup 7.1.1 + synthetic first-launch/WM_CLOSE)",
+        "No signed release.yml Windows embedded TSX installer, upgrade/rollback, explicit DLL load probe (libmpv/ANGLE/iptv_tunnel), physical IME, or Narrator/NVDA runtime verification"
       ]
     },
     {
@@ -159,25 +178,32 @@
       "kind": "pilot-build",
       "entry_paths": [
         "mixed/build_desktop.py",
+        "mixed/windows/preflight.py",
+        ".github/workflows/windows-package-check.yml",
         "crates/iptv-app/build.rs"
       ],
       "marker_checks": [
         {
           "path": "crates/iptv-app/build.rs",
           "substring": "Ok(\"linux\" | \"macos\" | \"windows\")"
+        },
+        {
+          "path": ".github/workflows/windows-package-check.yml",
+          "substring": "- mixed-screens"
         }
       ],
       "settings_renderer": "tsx-embedded",
-      "compile_status": "tsx-unverified",
-      "artifact_status": "tsx-unverified",
-      "runtime_status": "tsx-unverified",
+      "compile_status": "tsx-verified",
+      "artifact_status": "tsx-debug-only",
+      "runtime_status": "tsx-headless-only",
       "retirement_ready": false,
       "evidence_paths": [
-        "mixed/build_desktop.py"
+        "mixed/build_desktop.py",
+        "mixed/windows/preflight_test.py"
       ],
       "blocking_evidence": [
-        "No Windows CI compile check for embedded TSX binary",
-        "No Windows runtime, screen-reader, or IME verification"
+        "Opt-in workflow_dispatch ui_mode=mixed-screens passed in run 50962057240 (w49/winbase57, SHA 8c1383874, win25-vs2026: release patina.exe, Inno Setup 7.1.1 with iptv_tunnel/libEGL/libGLESv2/libmpv-2 DLLs, preflight.json + native-negative.json, synthetic startup + WM_CLOSE exit 0), but is not enabled on default/PR CI or signed release.yml",
+        "Explicit DLL load probe (libmpv/ANGLE/iptv_tunnel), Inno Setup upgrade/uninstall/rollback, physical IME composition, and Narrator/NVDA screen-reader runtime checks remain unverified"
       ]
     },
     {
@@ -211,8 +237,11 @@
       "kind": "pilot-build",
       "entry_paths": [
         "mixed/android/nsh.json",
+        "mixed/android/screens/nsh.json",
         "mixed/android/App.tsx",
         "mixed/android/bridge/src/lib.rs",
+        "mixed/android/build_host_apk.py",
+        "mixed/android/vpn_check.py",
         "crates/iptv-app/build.rs"
       ],
       "marker_checks": [
@@ -232,11 +261,13 @@
       "retirement_ready": false,
       "evidence_paths": [
         "mixed/android/build_android.py",
-        "mixed/android/build_android_test.py"
+        "mixed/android/build_android_test.py",
+        "mixed/android/build_host_apk_test.py",
+        "mixed/android/vpn_check_test.py"
       ],
       "blocking_evidence": [
-        "Only an ARM64 development APK has been inspected",
-        "No physical tablet runtime or shipping package verification"
+        "Only development ARM64 APK and portable script checks have been verified; no Play Store or directRelease APK qualification",
+        "No physical Android tablet/TV runtime verification (touch/IME/rotation) and UpdatesPilot surface-0 wiring remains unmounted on Android Screens"
       ]
     },
     {
@@ -245,7 +276,11 @@
       "entry_paths": [
         "tools/ci/package-ios.sh",
         ".github/workflows/ios.yml",
-        "tools/check-ios-simulator-entitlements.sh"
+        "tools/ci/package-ios.sh",
+        "tools/check-ios-simulator-entitlements.sh",
+        "mixed/ios/build_ios.py",
+        "mixed/ios/preflight.py",
+        "mixed/ios/runner/Cargo.toml"
       ],
       "marker_checks": [
         {
@@ -260,8 +295,8 @@
       "retirement_ready": false,
       "evidence_paths": [],
       "blocking_evidence": [
-        "iOS/iPadOS host does not support patina_embedded_ui",
-        "Requires Rust Settings renderer until iOS TSX embedding and device QA exist"
+        "Shipping iOS/iPadOS host still boots Rust native without patina_embedded_ui (opt-in simulator runner exists in mixed/ios/build_ios.py)",
+        "Requires Rust Settings renderer until signed iOS/iPadOS IPA/TestFlight embedding, VoiceOver/IME, and device QA exist"
       ]
     },
     {

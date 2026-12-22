@@ -64,6 +64,30 @@ class SettingsRetirementGateTests(unittest.TestCase):
             errors = retirement.verify(root, INVENTORY_PATH)
             self.assertTrue(any("mixed/new-platform/nsh.json" in e for e in errors), errors)
 
+    def test_nested_mixed_host_manifest_requires_inventory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._stage_minimal_repo(Path(tmp))
+            manifest = root / "mixed" / "new-platform" / "screens" / "nsh.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text("{}", encoding="utf-8")
+            errors = retirement.verify(root, INVENTORY_PATH)
+            self.assertTrue(
+                any("mixed/new-platform/screens/nsh.json" in e for e in errors),
+                errors,
+            )
+
+    def test_ci_packaging_script_requires_inventory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._stage_minimal_repo(Path(tmp))
+            script = root / "tools" / "ci" / "package-newos.sh"
+            script.parent.mkdir(parents=True, exist_ok=True)
+            script.write_text("#!/bin/sh\n", encoding="utf-8")
+            errors = retirement.verify(root, INVENTORY_PATH)
+            self.assertTrue(
+                any("tools/ci/package-newos.sh" in e for e in errors),
+                errors,
+            )
+
     def test_native_host_cannot_claim_tsx_evidence(self) -> None:
         def relabel(data):
             host = next(e for e in data["entries"] if e["id"] == "android-host")

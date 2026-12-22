@@ -12,10 +12,29 @@ import build_desktop
 from build_desktop import build_plan, publish, resolve_options, resolve_profile
 
 
+SETTINGS_BUNDLE = b'const profile = "tsx-root-mixed-ui-v1";'
 SCREENS_BUNDLE = (
+    b'const profile = "tsx-root-mixed-screens-v1";'
+    b'const backupFn = () => View({testID:"tsx-backup"});'
+    b'const inspectFn = () => View({testID:"tsx-guide-inspect"});'
+    b'const missingFavFn = () => View({testID:"tsx-missing-favorites-banner"});'
+    b'const repairFn = () => View({testID:"tsx-guide-repair"});'
+    b'const playlistsFn = () => View({testID:"tsx-playlists"});'
+    b'const playlistsModalFn = () => View({testID:"tsx-playlists-modal"});'
+    b'const wizardFn = () => View({testID:"tsx-wizard"});'
     b'const status = () => View({testID:"tsx-player-status"});'
     b'const recovery = () => View({testID:"tsx-startup-recovery"});'
-    b'MixedRoot({renderPlayerStatus:status,renderStartupRecovery:recovery});'
+    b'MixedRoot({'
+    b'renderBackup:backupFn,'
+    b'renderGuideInspect:inspectFn,'
+    b'renderMissingFavoritesBanner:missingFavFn,'
+    b'renderGuideRepair:repairFn,'
+    b'renderPlaylists:playlistsFn,'
+    b'renderPlaylistsModal:playlistsModalFn,'
+    b'renderWizard:wizardFn,'
+    b'renderPlayerStatus:status,'
+    b'renderStartupRecovery:recovery'
+    b'});'
 )
 
 
@@ -30,8 +49,8 @@ class DesktopArtifact(unittest.TestCase):
         self.output.write_bytes(b"known good")
         self.binary = self.root / "debug" / "iptv-app.exe"
         self.binary.parent.mkdir()
-        self.binary.write_bytes(b"header:expected script:footer")
-        (self.stage / "bundle.js").write_bytes(b"expected script")
+        self.binary.write_bytes(b"header:" + SETTINGS_BUNDLE + b":footer")
+        (self.stage / "bundle.js").write_bytes(SETTINGS_BUNDLE)
         self.dep = self.binary.with_suffix(".d")
         self.dep.write_text(
             " ".join(f"C:\\src\\screens\\settings_view\\{part}.rs"
@@ -116,7 +135,7 @@ class DesktopArtifact(unittest.TestCase):
         release_dir = self.root / "cargo" / "release"
         release_dir.mkdir(parents=True)
         release_bin = release_dir / "iptv-app"
-        release_bin.write_bytes(b"header:expected script:footer")
+        release_bin.write_bytes(b"header:" + SETTINGS_BUNDLE + b":footer")
         release_bin.with_suffix(".d").write_text(self.dep.read_text())
         self.artifact["executable"] = str(release_bin)
         self.artifact["profile"] = {
@@ -157,7 +176,7 @@ class DesktopArtifact(unittest.TestCase):
         debug_dir = self.root / "cargo" / "debug"
         debug_dir.mkdir(parents=True)
         debug_bin = debug_dir / "iptv-app"
-        debug_bin.write_bytes(b"header:expected script:footer")
+        debug_bin.write_bytes(b"header:" + SETTINGS_BUNDLE + b":footer")
         debug_bin.with_suffix(".d").write_text(self.dep.read_text())
         self.artifact["executable"] = str(debug_bin)
         self.artifact["profile"] = {"opt_level": "3", "debug_assertions": False, "test": False}
@@ -170,7 +189,7 @@ class DesktopArtifact(unittest.TestCase):
         release_dir = self.root / "cargo" / "release"
         release_dir.mkdir(parents=True)
         release_bin = release_dir / "iptv-app"
-        release_bin.write_bytes(b"header:expected script:footer")
+        release_bin.write_bytes(b"header:" + SETTINGS_BUNDLE + b":footer")
         release_bin.with_suffix(".d").write_text(self.dep.read_text())
         self.artifact["executable"] = str(release_bin)
         self.artifact["profile"] = {"opt_level": "3", "debug_assertions": False, "test": True}
@@ -192,7 +211,7 @@ class DesktopArtifact(unittest.TestCase):
                 "debug_assertions": profile == "debug",
                 "test": False,
             }
-            (self.stage / "bundle.js").write_bytes(b"expected script")
+            (self.stage / "bundle.js").write_bytes(SETTINGS_BUNDLE)
             (self.stage / "build.jsonl").write_text(json.dumps(self.artifact))
             self.assertEqual(publish(self.stage, self.output, profile)["profile"], profile)
 
@@ -200,7 +219,7 @@ class DesktopArtifact(unittest.TestCase):
         release_dir = self.root / "cargo" / "release"
         release_dir.mkdir(parents=True)
         release_bin = release_dir / "iptv-app"
-        release_bin.write_bytes(b"header:expected script:footer")
+        release_bin.write_bytes(b"header:" + SETTINGS_BUNDLE + b":footer")
         release_bin.with_suffix(".d").write_text(self.dep.read_text())
         self.artifact["executable"] = str(release_bin)
         self.artifact["profile"] = {"opt_level": "3", "debug_assertions": False, "test": False}
@@ -319,6 +338,13 @@ class DesktopArtifact(unittest.TestCase):
         previous_bundle.write_bytes(b"known good bundle")
         previous_manifest.write_bytes(b"known good manifest")
         for prop, binding, marker in (
+            (b"renderBackup", b"backupFn", b"tsx-backup"),
+            (b"renderGuideInspect", b"inspectFn", b"tsx-guide-inspect"),
+            (b"renderMissingFavoritesBanner", b"missingFavFn", b"tsx-missing-favorites-banner"),
+            (b"renderGuideRepair", b"repairFn", b"tsx-guide-repair"),
+            (b"renderPlaylists", b"playlistsFn", b"tsx-playlists"),
+            (b"renderPlaylistsModal", b"playlistsModalFn", b"tsx-playlists-modal"),
+            (b"renderWizard", b"wizardFn", b"tsx-wizard"),
             (b"renderPlayerStatus", b"status", b"tsx-player-status"),
             (b"renderStartupRecovery", b"recovery", b"tsx-startup-recovery"),
         ):
@@ -328,6 +354,9 @@ class DesktopArtifact(unittest.TestCase):
                 (prop, SCREENS_BUNDLE.replace(assignment, prop + b":undefined")),
                 (prop, SCREENS_BUNDLE.replace(assignment, prop + b":null")),
                 (prop, SCREENS_BUNDLE.replace(assignment, prop + b":void 0")),
+                (prop, SCREENS_BUNDLE.replace(assignment, prop + b":(void 0)")),
+                (prop, SCREENS_BUNDLE.replace(assignment, prop + b":()=>null")),
+                (prop, b"const shadow={" + assignment + b"};" + SCREENS_BUNDLE.replace(assignment, prop + b":undefined")),
                 (marker, SCREENS_BUNDLE.replace(marker, marker + b"-other")),
             ):
                 with self.subTest(missing=missing, script=script):
@@ -338,6 +367,39 @@ class DesktopArtifact(unittest.TestCase):
                     self.assertEqual(self.output.read_bytes(), b"known good")
                     self.assertEqual(previous_bundle.read_bytes(), b"known good bundle")
                     self.assertEqual(previous_manifest.read_bytes(), b"known good manifest")
+
+    def test_publish_rejects_profile_drift_and_settings_leakage(self):
+        self.dep.write_text(self._screens_deps())
+        self.artifact["features"] = ["mixed-ui", "mixed-screens"]
+        (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
+        for drifted in (
+            SCREENS_BUNDLE.replace(b"tsx-root-mixed-screens-v1", b"unmarked"),
+            SCREENS_BUNDLE + b' "tsx-root-mixed-ui-v1";',
+        ):
+            with self.subTest(drifted=drifted[:48]):
+                (self.stage / "bundle.js").write_bytes(drifted)
+                self.binary.write_bytes(b"header:" + drifted + b":footer")
+                with self.assertRaisesRegex(ValueError, "profile"):
+                    publish(self.stage, self.output, screens=True, entry="mixed/Lab.tsx")
+                self.assertEqual(self.output.read_bytes(), b"known good")
+
+        self.dep.write_text(
+            " ".join(f"C:\\src\\screens\\settings_view\\{part}.rs"
+                     for part in ("mixed", "device", "model\\contract"))
+        )
+        self.artifact["features"] = ["mixed-ui"]
+        (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
+        for leaked, expected_err in (
+            (SETTINGS_BUNDLE + b' renderBackup; "tsx-backup";', "must not contain Library renderer"),
+            (SETTINGS_BUNDLE + b' renderPlayerStatus:fn; "tsx-player-status";', "must not contain screens renderer"),
+            (b'const p = "unmarked";', "profile"),
+        ):
+            with self.subTest(leaked=leaked):
+                (self.stage / "bundle.js").write_bytes(leaked)
+                self.binary.write_bytes(b"header:" + leaked + b":footer")
+                with self.assertRaisesRegex(ValueError, expected_err):
+                    publish(self.stage, self.output, screens=False, entry="mixed/App.tsx")
+                self.assertEqual(self.output.read_bytes(), b"known good")
 
     def test_required_renderer_registry_matches_lab_sources(self):
         lab = (build_desktop.ROOT / build_desktop.SCREENS_ENTRY).read_text()
@@ -437,7 +499,7 @@ class DesktopPublication(unittest.TestCase):
         self.manifest = self.directory / "artifact.json"
         self.bundle = self.directory / "bundle.js"
         self.builds = 0
-        self.bundle_bytes = b"synthetic Settings bundle"
+        self.bundle_bytes = SETTINGS_BUNDLE
         for patch in (
             mock.patch.object(build_desktop, "ROOT", self.root),
             mock.patch.object(build_desktop.platform, "system", return_value="Linux"),
@@ -506,7 +568,7 @@ class DesktopPublication(unittest.TestCase):
         self.assert_coherent()
         original_replace = Path.replace
         previous_bundle = self.bundle.read_bytes()
-        self.bundle_bytes = b"updated synthetic Settings bundle"
+        self.bundle_bytes = SETTINGS_BUNDLE + b" /* updated */"
 
         def fail_bundle(path, target):
             if target == self.bundle:

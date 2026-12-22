@@ -15,15 +15,16 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from mixed.desktop_artifact import (  # noqa: E402
-    sha256_file, verify_metadata, verify_release_inputs,
+    SCREENS_PROFILE, SETTINGS_PROFILE, sha256_file, verify_bundle_payload,
+    verify_metadata, verify_release_inputs,
 )
 
 MODES = ("rust", "mixed-screens")
 PACKAGE_FORMATS = ("deb", "rpm", "pacman", "appimage")
 PACKAGE_STAMP = "patina-package"
 MARKER = "patina-renderer.json"
-SCREENS_MARKER = b"tsx-root-mixed-screens-v1"
-SETTINGS_MARKER = b"tsx-root-mixed-ui-v1"
+SCREENS_MARKER = SCREENS_PROFILE.encode()
+SETTINGS_MARKER = SETTINGS_PROFILE.encode()
 RELEASE_MARKER = b"patina-linux-release-host-v1"
 
 
@@ -96,11 +97,12 @@ def verify_image(binary, mode, bundle=None):
                     raise ValueError("Native rollback contains an embedded UI profile marker")
             elif (
                 not bundle or image.find(bundle) == -1
-                or image.find(SCREENS_MARKER) == -1
                 or image.find(RELEASE_MARKER) == -1
                 or image.find(SETTINGS_MARKER) != -1
             ):
                 raise ValueError("Linux candidate lacks the exact embedded screens bundle or packaged host marker")
+            else:
+                verify_bundle_payload(bundle.decode("utf-8"), screens=True, subject="Linux")
 
 
 def write_marker(directory, mode, name, bundle_sha=None):

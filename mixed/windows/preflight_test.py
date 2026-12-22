@@ -13,6 +13,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -24,10 +25,24 @@ import preflight
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REAL_ICO = REPO_ROOT / "crates/iptv-app/icon.ico"
 
+from mixed.desktop_artifact import REQUIRED_SCREENS_RENDERERS
+
 VALID_DESKTOP_BUNDLE = (
     b'/* synthetic desktop bundle */ '
     b'nativeModule("patina/desktop"); SettingsBridge.frame(0); '
-    b'MixedRoot({ renderSettings: () => ["tsx-settings", "tsx-peer"] });'
+    b'MixedRoot({ profile: "tsx-root-mixed-ui-v1", '
+    b'renderSettings: () => ["tsx-settings", "tsx-peer"] });'
+)
+
+VALID_SCREENS_BUNDLE = (
+    b'/* synthetic screens bundle */ '
+    b'nativeModule("patina/desktop"); SettingsBridge.frame(0); '
+    b'MixedRoot({ profile: "tsx-root-mixed-screens-v1", '
+    b'renderSettings: () => ["tsx-settings", "tsx-peer"], '
+    + ", ".join(
+        f'{prop}: () => "{marker}"' for prop, marker in REQUIRED_SCREENS_RENDERERS
+    ).encode("utf-8")
+    + b" });"
 )
 
 
@@ -281,7 +296,7 @@ class WindowsPreflightTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            compiled = VALID_DESKTOP_BUNDLE + b' "tsx-root-mixed-screens-v1";'
+            compiled = VALID_SCREENS_BUNDLE
             stage, pin, bundle, dep = self._build_synthetic_stage(root, bundle_bytes=compiled)
             assert dep is not None
             original = dep.read_text()
@@ -310,9 +325,21 @@ class WindowsPreflightTests(unittest.TestCase):
             for source in (REPO_ROOT / "mixed").glob("*.ts*"):
                 if source.is_file():
                     shutil.copy2(source, source_copy / source.name)
+            # Lab is a separate entry. Updating App.tsx cannot stale its bundle.
+            (source_copy / "App.tsx").unlink()
+            self.assertEqual(inspect(release_artifact_path=manifest, tsx_source_dir=source_copy), [])
             for name in (
-                "LibraryPanel.tsx", "PickerChrome.tsx", "GuideHeader.tsx", "PlayBar.tsx", "Vod.tsx",
-                "MissingFavorites.tsx", "ToastBubble.tsx", "VodBrowse.tsx", "PlayerStatus.tsx", "Recovery.tsx",
+                "LibraryPanel.tsx",
+                "PickerChrome.tsx",
+                "GuideHeader.tsx",
+                "PlayBar.tsx",
+                "Vod.tsx",
+                "MissingFavorites.tsx",
+                "PlayerStatus.tsx",
+                "Recovery.tsx",
+                "ToastBubble.tsx",
+                "VodBrowse.tsx",
+                "native.d.ts",
             ):
                 with self.subTest(missing_source=name):
                     (source_copy / name).unlink()
@@ -332,12 +359,38 @@ class WindowsPreflightTests(unittest.TestCase):
             manifest.write_text(json.dumps(release))
             assert bundle is not None
             bundle.write_bytes(compiled + b' "tsx-root-mixed-ui-v1";')
-            self.assertTrue(any("root marker" in e for e in inspect(release_artifact_path=manifest)))
+            self.assertTrue(any("profile" in e for e in inspect(release_artifact_path=manifest)))
+            # Missing required typed renderer or reintroduced stale slot prop must fail closed.
+            bundle.write_bytes(compiled.replace(b"renderStartupRecovery", b"renderOther"))
+            self.assertTrue(any("renderStartupRecovery" in e for e in inspect(release_artifact_path=manifest)))
+            bundle.write_bytes(compiled + b" const x = { guideInspect: 1 };")
+            self.assertTrue(any("stale Library slot prop" in e for e in inspect(release_artifact_path=manifest)))
             bundle.write_bytes(compiled)
             dep.write_text(original)
             self.assertTrue(any("screens bridge" in e for e in inspect(release_artifact_path=manifest)))
             self.assertIn("Rust-native/rollback Patina.exe still embeds TSX bundle bytes",
                 preflight.inspect_stage(stage, pin, REAL_ICO, bundle_path=bundle, dep_info_path=dep))
+
+    def test_screens_tsx_sources_cover_all_transitive_lab_imports(self) -> None:
+        mixed_dir = REPO_ROOT / "mixed"
+        seen: set[str] = set()
+        stack = ["Lab.tsx"]
+        while stack:
+            cur = stack.pop()
+            if cur in seen:
+                continue
+            path = mixed_dir / cur
+            if not path.is_file():
+                continue
+            seen.add(cur)
+            for mod in re.findall(r'from\s+"\.\/([^"]+)"', path.read_text(encoding="utf-8")):
+                for ext in (".tsx", ".ts", ".d.ts"):
+                    cand = mod + ext
+                    if (mixed_dir / cand).is_file():
+                        stack.append(cand)
+                        break
+        missing = sorted(seen - set(preflight.SCREENS_TSX_SOURCES))
+        self.assertEqual(missing, [], f"Lab.tsx transitive imports missing from SCREENS_TSX_SOURCES: {missing}")
 
     def test_negative_control_missing_angle_dll_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

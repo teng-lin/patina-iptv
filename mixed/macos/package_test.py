@@ -30,7 +30,7 @@ class PackageInputs(unittest.TestCase):
         self.binary = artifacts / "patina"
         self.bundle = artifacts / "bundle.js"
         self.manifest_path = artifacts / "artifact.json"
-        self.bundle_bytes = b"synthetic Settings script"
+        self.bundle_bytes = b'const p = "tsx-root-mixed-ui-v1"; /* synthetic Settings script */'
         self.binary_bytes = b"synthetic executable: " + self.bundle_bytes
         self.binary.write_bytes(self.binary_bytes)
         self.bundle.write_bytes(self.bundle_bytes)
@@ -158,12 +158,32 @@ class PackageInputs(unittest.TestCase):
         fields = {"entry": "mixed/Lab.tsx", "features": ["mixed-ui", "mixed-screens"]}
         self.write_manifest(**(fields | changes))
 
+    def valid_screens_bundle(self):
+        parts = [b'const p = "tsx-root-mixed-screens-v1"; MixedRoot({']
+        bindings = []
+        markers = []
+        for prop, marker in package.REQUIRED_SCREENS_RENDERERS:
+            bindings.append(f"{prop}: fn".encode("utf-8"))
+            markers.append(f'"{marker}"'.encode("utf-8"))
+        parts.append(b", ".join(bindings) + b"}); [" + b", ".join(markers) + b"];")
+        return b" ".join(parts)
+
+    def write_valid_screens_inputs(self):
+        bundle = self.valid_screens_bundle()
+        binary = b"synthetic executable: " + bundle
+        self.bundle.write_bytes(bundle)
+        self.binary.write_bytes(binary)
+        self.write_screens_manifest(
+            bundle_sha256=hashlib.sha256(bundle).hexdigest(),
+            binary_sha256=hashlib.sha256(binary).hexdigest(),
+        )
+
     def test_release_tiers_use_distinct_identities_and_default_outputs(self):
         self.write_screens_manifest()
         self.assert_release_rejected("Settings-only")
         self.write_manifest()
         self.release()
-        screens_bundle = b"synthetic Screens script"
+        screens_bundle = self.valid_screens_bundle()
         screens_binary = b"synthetic executable: " + screens_bundle
         self.bundle.write_bytes(screens_bundle)
         self.binary.write_bytes(screens_binary)
@@ -315,7 +335,7 @@ class PackageInputs(unittest.TestCase):
             (Path(__file__).resolve().parents[2] / "crates/iptv-app/nsh.json").read_text(encoding="utf-8")
         )
         (self.root / "source/nsh.json").write_text(json.dumps(real_config), encoding="utf-8")
-        self.write_screens_manifest()
+        self.write_valid_screens_inputs()
         self.release("--screens")
 
         screens = self.output.with_name("Patina Screens Pilot.app")
@@ -387,7 +407,7 @@ class PackageInputs(unittest.TestCase):
         self.assertEqual(error.exception.code, 2)
         self.assertIn("--archive requires --profile release", stderr.getvalue())
 
-        self.write_screens_manifest()
+        self.write_valid_screens_inputs()
         corrupt_archive = False
 
         def fake_run(*args, **_):
@@ -477,7 +497,7 @@ class PackageInputs(unittest.TestCase):
         self.bundle_macos.assert_not_called()
 
     def test_failed_archive_publish_cleans_up_output(self):
-        self.write_screens_manifest()
+        self.write_valid_screens_inputs()
         archive = self.root / "target/mixed-macos/release.zip"
 
         def fake_run(*args, **_):
@@ -582,6 +602,64 @@ class PackageInputs(unittest.TestCase):
         extracted_link = extract_root / app.name / "Contents/Frameworks/libmpv.dylib"
         self.assertTrue(extracted_link.is_symlink())
         self.assertEqual(os.readlink(extracted_link), "libmpv.2.dylib")
+    def test_screens_release_rejects_omitted_nullish_profile_drift_or_stale_slots(self):
+        base = self.valid_screens_bundle()
+        for prop, marker in package.REQUIRED_SCREENS_RENDERERS:
+            for mutated in (
+                base.replace(f"{prop}: fn".encode("utf-8"), b"unused: fn"),
+                base.replace(f"{prop}: fn".encode("utf-8"), f"{prop}: undefined".encode("utf-8")),
+                base.replace(f"{prop}: fn".encode("utf-8"), f"{prop}: (void 0)".encode("utf-8")),
+                base.replace(marker.encode("utf-8"), b""),
+            ):
+                with self.subTest(prop=prop, mutated=mutated[:60]):
+                    binary = b"synthetic executable: " + mutated
+                    self.bundle.write_bytes(mutated)
+                    self.binary.write_bytes(binary)
+                    self.write_screens_manifest(
+                        bundle_sha256=hashlib.sha256(mutated).hexdigest(),
+                        binary_sha256=hashlib.sha256(binary).hexdigest(),
+                    )
+                    self.assert_release_rejected(prop, "--screens")
+        for drifted in (
+            base.replace(b"tsx-root-mixed-screens-v1", b"unmarked"),
+            base + b' "tsx-root-mixed-ui-v1";',
+        ):
+            with self.subTest(drifted=drifted[:60]):
+                binary = b"synthetic executable: " + drifted
+                self.bundle.write_bytes(drifted)
+                self.binary.write_bytes(binary)
+                self.write_screens_manifest(
+                    bundle_sha256=hashlib.sha256(drifted).hexdigest(),
+                    binary_sha256=hashlib.sha256(binary).hexdigest(),
+                )
+                self.assert_release_rejected("profile", "--screens")
+        for stale in package.STALE_LIBRARY_SLOT_PROPS:
+            with self.subTest(stale=stale):
+                mutated = base + f" get {stale}(){{}}".encode("utf-8")
+                binary = b"synthetic executable: " + mutated
+                self.bundle.write_bytes(mutated)
+                self.binary.write_bytes(binary)
+                self.write_screens_manifest(
+                    bundle_sha256=hashlib.sha256(mutated).hexdigest(),
+                    binary_sha256=hashlib.sha256(binary).hexdigest(),
+                )
+                self.assert_release_rejected("stale Library slot prop", "--screens")
+
+    def test_settings_release_rejects_leaked_library_or_screens_renderer_before_archiving(self):
+        for suffix, expected in (
+            (b' renderBackup; "tsx-backup";', "must not contain Library renderer"),
+            (b' renderPlayerStatus: fn; "tsx-player-status";', "must not contain screens renderer"),
+        ):
+            with self.subTest(suffix=suffix):
+                leaked = self.bundle_bytes + suffix
+                binary = b"synthetic executable: " + leaked
+                self.bundle.write_bytes(leaked)
+                self.binary.write_bytes(binary)
+                self.write_manifest(
+                    bundle_sha256=hashlib.sha256(leaked).hexdigest(),
+                    binary_sha256=hashlib.sha256(binary).hexdigest(),
+                )
+                self.assert_release_rejected(expected)
 
 
 if __name__ == "__main__":
