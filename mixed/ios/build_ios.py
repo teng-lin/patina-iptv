@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
     MOBILE_CONTENT_MARKERS,
     DESKTOP_NAVIGATION_MARKERS, EDITOR_PEER_MARKERS, EDITOR_RENDERER_PROPS, EDITOR_TSX, LIBRARY_PEER_MARKERS,
-    LIBRARY_TSX, NAVIGATION_TSX, PLAYBACK_PEER_MARKERS, PLAYBACK_TSX, slot_bundle_problems,
+    LIBRARY_TSX, NAVIGATION_TSX, PLAYBACK_PEER_MARKERS, PLAYBACK_TSX, RECOVERY_TSX, slot_bundle_problems,
 )
 
 
@@ -35,7 +35,7 @@ SHARED_TSX = (
 )
 SCREENS_TSX = (
     "MobileScreens.tsx", "Search.tsx", "Sports.tsx", "Recordings.tsx", "VodBrowse.tsx",
-    *LIBRARY_TSX, *EDITOR_TSX, *PLAYBACK_TSX, *NAVIGATION_TSX,
+    *LIBRARY_TSX, *EDITOR_TSX, *PLAYBACK_TSX, *NAVIGATION_TSX, *RECOVERY_TSX,
 )
 SCREENS_MARKERS = (
     "SearchPilot", "RecordingsPilot", "SportsPilot", "tsx-search-title",

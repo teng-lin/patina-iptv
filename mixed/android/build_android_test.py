@@ -5,7 +5,10 @@ import tempfile
 import unittest
 
 import build_android as mod
-from mixed.mobile_library import DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_PILOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS
+from mixed.mobile_library import (
+    DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_PILOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS,
+    RECOVERY_BRIDGE_MARKERS, RECOVERY_IDS, RECOVERY_MARKERS, RECOVERY_SOURCE_TOKENS,
+)
 
 
 def write_valid_fixture(root: Path):
@@ -162,6 +165,17 @@ class AndroidMixedChecksTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "bundle.nshc"):
                 mod.check_bundle_stage(stage)
 
+    def test_settings_only_bundle_rejects_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, _, _, stage, _, _, _ = write_valid_fixture(Path(tmp))
+            bundle = stage / "bundle.js"
+            original = bundle.read_text(encoding="utf-8")
+            for marker in RECOVERY_MARKERS:
+                with self.subTest(marker=marker):
+                    bundle.write_text(f'{original} "{marker}";', encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, f"unexpected {marker}"):
+                        mod.check_bundle_stage(stage)
+
     def test_negative_rejects_experimental_lab_dependencies(self):
         for lab_only in mod.SETTINGS_ONLY_EXCLUDED_DEPS:
             with tempfile.TemporaryDirectory() as tmp:
@@ -179,14 +193,16 @@ class AndroidMixedChecksTest(unittest.TestCase):
         screens_tsx.write_text(
             'import { mount, nativeModule, View } from "nsh";\n'
             'import { recordingsChrome } from "./Recordings";\n'
+            'import { Confirmation } from "./Confirmation";\n'
+            'import { startupRecoveryChrome } from "./Recovery";\n'
             'import { Sports, sportsFrame } from "./Sports";\n'
             'import { vodBrowseText } from "./VodBrowse";\n'
             'import { searchChromeRenderers } from "./Search";\n'
             'import { editorFor } from "./TextEditor";\n'
             'import { SettingsBridge, Settings, Pages } from "./Settings";\n'
-            'const { MixedRoot, SearchPilot } = nativeModule<typeof import("./native")>("patina/desktop");\n'
-            'const [sportsMain, main] = await Promise.all([\n'
-            '  sportsFrame(0), SettingsBridge.frame(0),\n'
+            'const { MixedRoot, SearchPilot, DialogPilot } = nativeModule<typeof import("./native")>("patina/desktop");\n'
+            'const [sportsMain, main, recoveryDialog] = await Promise.all([\n'
+            '  sportsFrame(0), SettingsBridge.frame(0), DialogPilot.recoveryFrame(),\n'
             + "".join(f"  {pilot}.frame(0),\n" for pilot in mod.LIBRARY_FRAME_PILOTS)
             + "".join(f"  {call},\n" for call in (*mod.EDITOR_FRAME_CALLS, *mod.PLAYBACK_FRAME_CALLS, *mod.NAVIGATION_FRAME_CALLS))
             + ']);\n'
@@ -200,6 +216,8 @@ class AndroidMixedChecksTest(unittest.TestCase):
             + "".join(f'      {slot}={{<View testID="{marker}" />}}\n'
                       for slot, marker in mod.MOBILE_VIEW_SLOTS.items())
             + "".join(f"      {prop}\n" for prop in mod.LIBRARY_RENDERER_PROPS)
+            + '      recoveryDialog={<View>{() => Confirmation(recoveryDialog(), DialogPilot.sendRecovery)}</View>}\n'
+            '      renderStartupRecovery={startupRecoveryChrome}\n'
             + '      renderGuideAssignTitle={guide.title}\n'
             '      renderGuideAssignActions={guide.actions}\n'
             '      renderChannelPickerTitle={channel.title}\n'
@@ -229,7 +247,8 @@ class AndroidMixedChecksTest(unittest.TestCase):
             f'{mod.ANDROID_EXIT_PROP}; "{mod.ANDROID_EXIT_MARKER}"; '
             + "; ".join((
                 *MOBILE_PILOTS,
-                *(json.dumps(id_) for id_ in mod.MOBILE_SLOTS.values()),
+                *RECOVERY_BRIDGE_MARKERS,
+                *(json.dumps(id_) for id_ in (*mod.MOBILE_SLOTS.values(), *RECOVERY_IDS)),
                 *(json.dumps(marker) for marker in mod.MOBILE_CONTENT_MARKERS),
             )),
             encoding="utf-8",
@@ -239,15 +258,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             + " "
             + " ".join(
                 f"/repo/crates/iptv-app/src{p}"
-                for p in (
-                    "/shell/mixed/search.rs",
-                    "/shell/mixed/recordings.rs",
-                    "/shell/mixed/sports.rs",
-                    "/screens/search_view/model.rs",
-                    "/screens/recordings_view/model.rs",
-                    "/screens/sports_view/model.rs",
-                    *mod.MOBILE_SLOT_BRIDGE_DEPS,
-                )
+                for p in mod.SCREENS_BRIDGE_DEPS
             )
             + "\n",
             encoding="utf-8",
@@ -417,6 +428,16 @@ class AndroidMixedChecksTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         mod.check_app_entry(screens, manifest, shipping, screens=True)
 
+    def test_screens_entry_requires_recovery_wiring(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            screens, manifest, shipping, _, _, _, _ = self._write_screens_fixture(Path(tmp))
+            source = screens.read_text(encoding="utf-8")
+            for token in RECOVERY_SOURCE_TOKENS:
+                with self.subTest(token=token):
+                    screens.write_text(source.replace(token, ""), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "missing"):
+                        mod.check_app_entry(screens, manifest, shipping, screens=True)
+
     def test_negative_screens_bundle_rejects_missing_screen_or_desktop_leak(self):
         with tempfile.TemporaryDirectory() as tmp:
             _, _, _, stage, _, _, _ = self._write_screens_fixture(Path(tmp))
@@ -425,6 +446,12 @@ class AndroidMixedChecksTest(unittest.TestCase):
             bundle.write_text(original.replace("SportsPilot", ""), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "SportsPilot"):
                 mod.check_bundle_stage(stage, screens=True)
+
+            for marker in RECOVERY_MARKERS:
+                with self.subTest(marker=marker):
+                    bundle.write_text(original.replace(marker, ""), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, f"missing {marker}"):
+                        mod.check_bundle_stage(stage, screens=True)
 
             for marker in (*mod.MOBILE_SLOTS.values(), *mod.MOBILE_CONTENT_MARKERS):
                 with self.subTest(marker=marker):
@@ -666,12 +693,10 @@ class AndroidMixedChecksTest(unittest.TestCase):
             bundle = stage / "bundle.js"
             orig = bundle.read_text(encoding="utf-8")
             for desktop_only in (
-                "DialogPilot",
                 "UpdatesPilot",
                 "updatesNotes",
                 "leaveItems",
                 "quitDialog",
-                "recoveryDialog",
                 "peerGuideHeader",
                 "peerFavorites",
                 "peerOrganization",

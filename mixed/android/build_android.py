@@ -18,7 +18,7 @@ from mixed.mobile_library import (
     EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, EDITOR_RENDERER_PROPS, LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS,
     LIBRARY_RENDERER_PROPS, MOBILE_SLOT_BRIDGE_DEPS, LIBRARY_VIEW_SLOTS, MOBILE_VIEW_SLOTS,
     DESKTOP_NAVIGATION_MARKERS, MOBILE_MARKERS, MOBILE_SLOTS, NAVIGATION_FRAME_CALLS,
-    PLAYBACK_FRAME_CALLS, PLAYBACK_PEER_MARKERS, slot_bundle_problems,
+    PLAYBACK_FRAME_CALLS, PLAYBACK_PEER_MARKERS, RECOVERY_SOURCE_TOKENS, slot_bundle_problems,
 )
 
 ANDROID_DIR = ROOT / "mixed/android"
@@ -40,6 +40,8 @@ SCREENS_BRIDGE_DEPS = (
     "/screens/search_view/model.rs",
     "/screens/recordings_view/model.rs",
     "/screens/sports_view/model.rs",
+    "/shell/mixed/recovery.rs",
+    "/shell/mixed/confirmation.rs",
     *MOBILE_SLOT_BRIDGE_DEPS,
 )
 SETTINGS_ONLY_EXCLUDED_DEPS = (
@@ -51,6 +53,8 @@ SETTINGS_ONLY_EXCLUDED_DEPS = (
     "/screens/recordings_view/model/pilot.rs",
     "/screens/sports_view/model.rs",
     "/screens/sports_view/model/pilot.rs",
+    "/shell/mixed/recovery.rs",
+    "/shell/mixed/confirmation.rs",
     *MOBILE_SLOT_BRIDGE_DEPS,
 )
 
@@ -176,6 +180,7 @@ def check_app_entry(
             *EDITOR_FRAME_CALLS,
             *PLAYBACK_FRAME_CALLS,
             *NAVIGATION_FRAME_CALLS,
+            *RECOVERY_SOURCE_TOKENS,
             *(f"{slot}=" for slot in MOBILE_VIEW_SLOTS),
             *(f"{prop}=" for prop in EDITOR_RENDERER_PROPS),
         )

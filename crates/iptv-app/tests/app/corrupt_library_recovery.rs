@@ -168,7 +168,32 @@ fn wrong_key_shows_credential_store_retry_and_never_offers_start_fresh() {
 
     // Pressing Retry re-runs startup, reports that the library still cannot open,
     // and continues to withhold Start fresh and Restore backup.
+    let pending = iptv_runtime::boundary_delay::hold_next("startup_library", "present");
     step(app.press("id:store-recovery-retry"));
+    step(
+        app.wait_outside("retry result held before presentation", WAIT, || {
+            pending.is_entered()
+        }),
+    );
+    if mixed {
+        step(app.wait_until(
+            "retry is busy and recovery actions are disabled",
+            WAIT,
+            |screen| {
+                screen
+                    .accessibility_state("id:tsx-startup-recovery >> id:store-recovery-retry")
+                    .is_ok_and(|state| state.busy && state.disabled)
+                    && screen
+                        .accessibility_state("id:store-recovery-details-button")
+                        .is_ok_and(|state| state.disabled)
+            },
+        ));
+    } else {
+        step(app.wait_for("text:Checking library…"));
+    }
+    assert_eq!(fs::read(&db_path).unwrap(), intact_bytes);
+    assert!(!root.join("recovered").exists());
+    pending.release();
     let failed_retry = if mixed {
         "id:tsx-startup-recovery >> text:Patina still can’t open your library."
     } else {

@@ -432,3 +432,38 @@ python3 mixed/recovery-probe.py "$recovery_dir/Recovery.tsx"
 "$cli" build "$recovery_dir/Lab.tsx" -o "$recovery_dir/replay"
 PATINA_STALE_RECOVERY_PROBE=1 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$recovery_dir/replay/bundle.js" \
     "$bin" --exact "$recovery"
+
+# Exercise both mobile entry points with the same omission and stale-command probes.
+for platform in ipad android; do
+    entry=ios
+    if [ "$platform" = android ]; then
+        entry=android
+    fi
+    mobile_dir="$recovery_dir/$entry"
+    mkdir -p "$mobile_dir"
+    cp "mixed/$entry/Screens.tsx" "$mobile_dir/"
+    "$cli" build "$mobile_dir/Screens.tsx" -o "$mobile_dir/replay"
+    IPTV_TEST_PLATFORM="$platform" PATINA_STALE_RECOVERY_PROBE=1 PATINA_LAB_SLOTS=1 \
+        PATINA_MIXED_BUNDLE="$mobile_dir/replay/bundle.js" "$bin" --exact "$recovery"
+done
+cp mixed/Recovery.tsx "$recovery_dir/"
+sed '/renderStartupRecovery={startupRecoveryChrome}/d; /recoveryDialog={<View>/d' \
+    mixed/MobileScreens.tsx >"$recovery_dir/MobileScreens.tsx"
+for platform in ipad android; do
+    entry=ios
+    if [ "$platform" = android ]; then
+        entry=android
+    fi
+    mobile_dir="$recovery_dir/$entry"
+    "$cli" build "$mobile_dir/Screens.tsx" -o "$mobile_dir/no-startup-recovery"
+    if IPTV_TEST_PLATFORM="$platform" PATINA_LAB_SLOTS=1 \
+        PATINA_MIXED_BUNDLE="$mobile_dir/no-startup-recovery/bundle.js" \
+        "$bin" --exact "$recovery" >"$mobile_dir/no-startup-recovery.log" 2>&1; then
+        echo "Missing mobile startup recovery renderer escaped detection ($platform)" >&2
+        exit 1
+    fi
+    grep -Fq 'id:tsx-startup-recovery >> id:store-recovery-retry` showing never happened' \
+        "$mobile_dir/no-startup-recovery.log"
+    IPTV_TEST_PLATFORM="$platform" PATINA_MIXED_BUNDLE="$mobile_dir/no-startup-recovery/bundle.js" \
+        "$bin" --exact "$recovery"
+done
