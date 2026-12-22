@@ -1,5 +1,9 @@
 //! Run the actual UI with a fresh, generated library. Never opens the user's profile.
-//! cargo run -p iptv-app --features test-support --example library_preview -- /tmp/new-profile
+//! cargo run -p iptv-app --features test-support,mixed-ui --example library_preview -- /tmp/new-profile
+#[cfg(target_os = "linux")]
+#[path = "support/preview_source.rs"]
+mod preview_source;
+
 #[cfg(target_os = "linux")]
 fn main() {
     use iptv_providers::{HttpResponse, Secret, SecretUrl, model::*};
@@ -130,8 +134,15 @@ fn main() {
     env_logger::init();
     use nsh_platform_linux as platform;
     platform::set_components(iptv_app::components);
+    let source = match preview_source::app_source(|| platform::Root::of::<iptv_app::App>()) {
+        Ok(source) => source,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+    };
     platform::run_app(
-        platform::AppSource::Rust(platform::Root::of::<iptv_app::App>()),
+        source,
         platform::AppOptions {
             title: "Patina · Generated library preview".into(),
             app_id: "com.hantekllc.patina.librarypreview".into(),
