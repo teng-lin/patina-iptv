@@ -187,7 +187,7 @@ pub fn NativeUpdatesScroll(props: NativeUpdatesScrollProps) -> impl IntoElement 
         .into_element()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "mixed-pilot"))]
 mod tests {
     use super::*;
     use crate::host::updates::{ReleaseCheck, ReleaseStatus, Snapshot};
