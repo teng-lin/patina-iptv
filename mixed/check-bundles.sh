@@ -126,26 +126,131 @@ grep -Fq 'disabled: true' "$dir/SettingsPageView.tsx"
 PATINA_MIXED_BUNDLE="$dir/dim-tabs/bundle.js" "$bin" --exact \
     desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import
 
-# Removing a migrated library slot must fail its Lab workflow at the mounted
-# control, even though Rust can complete the same operation (run.sh exercises
-# the native and Settings-only bundle controls). Keep the other slots intact.
+# Removing a migrated library slot must fail its mounted Lab and mobile
+# workflows at the TSX control. Keep the other slots intact in each control.
 library_dir="$dir/library-slots"
-mkdir -p "$library_dir"
+mkdir -p "$library_dir/ios"
 cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$library_dir/"
+cp mixed/ios/Screens.tsx "$library_dir/ios/"
+library_fallbacks=()
 while IFS='|' read -r slot workflow selector; do
-    sed "/^[[:space:]]*$slot={/d" mixed/Lab.tsx >"$library_dir/no-$slot.tsx"
-    "$cli" build "$library_dir/no-$slot.tsx" -o "$library_dir/no-$slot"
-    if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$library_dir/no-$slot/bundle.js" \
-        "$bin" --exact "$workflow" >"$library_dir/no-$slot.log" 2>&1; then
-        echo "Missing $slot escaped mounted workflow verification" >&2
-        exit 1
+    if [ "$slot" = renderGuideInspect ]; then
+        library_fallbacks+=(foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse)
+    else
+        library_fallbacks+=("$workflow")
     fi
-    grep -Fq "\`$selector\` showing never happened" "$library_dir/no-$slot.log"
+    sed "/^[[:space:]]*$slot={/d" mixed/Lab.tsx >"$library_dir/Lab.tsx"
+    sed -E \
+        -e "/^[[:space:]]*$slot=\{\$/,/^[[:space:]]*\}\$/d" \
+        -e "/^[[:space:]]*$slot=\{.+\}$/d" \
+        mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
+    for entry in Lab.tsx ios/Screens.tsx; do
+        omitted="$library_dir/no-$slot-$(basename "$entry" .tsx)"
+        "$cli" build "$library_dir/$entry" -o "$omitted"
+        if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+            "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
+            echo "Missing $slot escaped $entry mounted workflow verification" >&2
+            exit 1
+        fi
+        grep -Fq "\`$selector\` showing never happened" "$omitted.log"
+    done
 done <<'LIBRARY_SLOTS'
 backup|backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library|id:tsx-backup >> id:restore-review >> id:backup-schedule
+playlists|desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet|id:tsx-playlists >> id:playlists-pilot-header
+playlistsModal|desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet|id:tsx-playlists >> id:playlists-pilot-header
 wizard|desktop_workflows::wizard_entry_add_back_and_cancellation|id:tsx-wizard >> id:wizard-welcome
 guideRepair|foundation_repair::inspected_candidate_applies_verifies_and_undoes_during_uninterrupted_viewer_playback|id:guide-repair-screen >> id:tsx-guide-repair >> id:guide-repair-pilot-panel
-guideInspect|foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount|id:guide-inspection-screen >> id:tsx-guide-inspect >> id:guide-inspect-title
+renderGuideInspect|foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount|id:guide-inspection-screen >> id:tsx-guide-inspect >> id:guide-inspect-title
 guideSources|foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal|id:app-ui >> id:guide-sources-screen >> id:tsx-guide-sources >> id:guide-sources-title
 guideSourcesModal|foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal|id:app-ui >> id:guide-sources-screen >> id:tsx-guide-sources >> id:guide-sources-title
 LIBRARY_SLOTS
+
+# The mobile entry is also valid with its optional library slots omitted.
+# Run the same journeys with the native control assertions enabled.
+sed -E '/^[[:space:]]*(backup|guideRepair|guideSources|guideSourcesModal|playlists|playlistsModal|wizard)=\{$/,/^[[:space:]]*\}$/d; /renderGuideInspect=/d' \
+    mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
+"$cli" build "$library_dir/ios/Screens.tsx" -o "$library_dir/native-library"
+env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$library_dir/native-library/bundle.js" \
+    "$bin" --exact "${library_fallbacks[@]}" --test-threads=1
+
+# Both mobile wrappers use the same ordinary editor slots. A missing action
+# slot must send the picker back to its complete native title and actions.
+editor_dir="$dir/editor-slots"
+mkdir -p "$editor_dir/ios" "$editor_dir/android"
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$editor_dir/"
+cp mixed/ios/Screens.tsx "$editor_dir/ios/"
+cp mixed/android/Screens.tsx "$editor_dir/android/"
+while IFS='|' read -r slot workflow selector; do
+    sed "/^[[:space:]]*$slot={/d" \
+        mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
+    for platform in ipad android; do
+        entry=ios/Screens.tsx
+        if [ "$platform" = android ]; then entry=android/Screens.tsx; fi
+        omitted="$editor_dir/no-$slot-$platform"
+        "$cli" build "$editor_dir/$entry" -o "$omitted"
+        if IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+            PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+            "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
+            echo "Missing $slot escaped $platform mounted workflow verification" >&2
+            exit 1
+        fi
+        grep -Fq "\`$selector\` showing never happened" "$omitted.log"
+        env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+            PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
+    done
+done <<'EDITOR_SLOTS'
+guideAssignActions|cov_sources_assign::choosing_a_channels_guide_data|id:tsx-guide-assign-actions >> role:option[Showing every guide channel]
+channelPickerActions|multiview_menu::changing_picker_group_or_query_reveals_selection_after_touch_scrolling|id:tsx-channel-picker-actions >> role:button[Clear]
+customGroups|personalization_groups::custom_groups_filter_select_copy_move_rename_delete_and_restore_focus|id:custom-groups-screen >> id:tsx-custom-groups >> role:button[New group]
+remoteEditor|keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once|id:tsx-remote-editor
+EDITOR_SLOTS
+
+# Dropping a typed renderer must select the complete native implementation.
+# Use the same bundle for the failed TSX selector and the native journey.
+while IFS='|' read -r slot workflow selector; do
+    sed "/^[[:space:]]*$slot={/d" mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
+    for entry in ios android; do
+        omitted="$editor_dir/no-$slot-$entry"
+        "$cli" build "$editor_dir/$entry/Screens.tsx" -o "$omitted"
+        if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+            "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
+            echo "Missing $slot escaped $entry mounted workflow verification" >&2
+            exit 1
+        fi
+        grep -Fq "\`$selector\` showing never happened" "$omitted.log"
+        env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
+    done
+done <<'RENDERERS'
+renderGuideInspect|foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse|id:app-ui >> id:guide-inspection-screen >> id:guide-inspect-pilot-header >> id:guide-inspect-title
+renderSearchControls|search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer|id:search-screen >> id:tsx-search-clear
+RENDERERS
+
+# Use the same tablet journey to prove each navigation slot is exercised.
+navigation=tablet_journey::tablet_welcome_rail_and_menu_route_through_the_primary_surface
+playlist_navigation=combined_playlists::guide_playlist_checkbox_keeps_a_second_press_during_the_first_save
+while IFS='|' read -r slot workflow control; do
+    sed "/^[[:space:]]*$slot={/d" mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
+    omitted="$editor_dir/no-navigation-$slot"
+    "$cli" build "$editor_dir/ios/Screens.tsx" -o "$omitted"
+    if IPTV_TEST_PLATFORM=ipad PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+        "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
+        echo "Missing $slot escaped mounted mobile navigation verification" >&2
+        exit 1
+    fi
+    grep -Fq "\`$control\` showing never happened" "$omitted.log"
+done <<NAVIGATION_SLOTS
+rail|$navigation|id:navigation-rail >> id:tsx-navigation-rail >> role:tab[Search]
+menu|$navigation|id:menu-panel >> id:tsx-menu >> text:Add to favorites
+playlistMenu|$playlist_navigation|id:menu-panel >> id:tsx-playlist-menu >> role:checkbox[Alpha]
+NAVIGATION_SLOTS
+
+# The mobile bundle still routes Welcome and typed Search with native navigation.
+sed -E '/^[[:space:]]*(rail|menu|playlistMenu)=\{/d' mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
+for platform in ipad android; do
+    entry=ios/Screens.tsx
+    if [ "$platform" = android ]; then entry=android/Screens.tsx; fi
+    fallback="$editor_dir/native-navigation-$platform"
+    "$cli" build "$editor_dir/$entry" -o "$fallback"
+    env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" \
+        PATINA_MIXED_BUNDLE="$fallback/bundle.js" "$bin" --exact --test-threads=1 "$navigation" "$playlist_navigation"
+done

@@ -4,6 +4,7 @@
 pub(crate) mod app;
 pub(crate) mod back;
 pub(crate) mod chooser;
+pub(crate) mod confirmation;
 pub(crate) mod desktop;
 pub(crate) mod exit_confirmation;
 pub(crate) mod input;

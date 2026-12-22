@@ -34,3 +34,11 @@ done
 # own executable, built from the source Cargo.lock. Audit that graph for its target.
 cargo deny --locked --exclude-dev --manifest-path crates/iptv-app/Cargo.toml \
   --target x86_64-pc-windows-msvc --config deny.toml "${deny_checks[@]}"
+
+# The Linux embedded release candidate links the actual app binary with the
+# explicit production feature graph, in addition to the generated native runner
+# used to prepare its package metadata and notices.
+if [[ ${2:-} == --linux-mixed-screens ]]; then
+  cargo deny --locked --exclude-dev --manifest-path crates/iptv-app/Cargo.toml \
+    --features mixed-screens --target x86_64-unknown-linux-gnu --config deny.toml "${deny_checks[@]}"
+fi

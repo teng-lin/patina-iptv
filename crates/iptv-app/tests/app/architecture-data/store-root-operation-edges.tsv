@@ -1,4 +1,7 @@
 guide/fav_editor.rs	stores::favorites_editor::FavoritesEditorStore
+guide/fav_editor.rs	stores::favorites_editor::Interaction
+guide/fav_editor/model.rs	stores::favorites_editor::FavoritesEditorStore
+guide/fav_editor/model.rs	stores::favorites_editor::Interaction
 guide/grid.rs	stores::guide::GuideCommand
 guide/grid.rs	stores::guide::GuideStore
 guide/grid/cell.rs	stores::guide::GuideCommand
@@ -14,6 +17,7 @@ guide/guide_clock.rs	root::guide::GuideCommand
 guide/guide_clock.rs	root::guide::command
 guide/guide_clock.rs	root::guide::focus_now
 guide/header.rs	stores::guide::GuideStore
+guide/header/model.rs	stores::guide::GuideStore
 guide/lists.rs	root::channels_list::set_state
 guide/lists.rs	root::channels_list::state
 guide/lists.rs	root::channels_list::state_untracked
@@ -91,6 +95,13 @@ library_ui/custom_groups.rs	stores::custom_groups::ControlFact
 library_ui/custom_groups.rs	stores::custom_groups::CustomGroupsStatus
 library_ui/custom_groups.rs	stores::custom_groups::CustomGroupsStore
 library_ui/custom_groups.rs	stores::custom_groups::CustomGroupsSummary
+library_ui/custom_groups.rs	stores::custom_groups::CustomGroupsView
+library_ui/custom_groups.rs	stores::custom_groups::OrdinaryAction
+library_ui/custom_groups.rs	stores::custom_groups::OrdinaryControls
+library_ui/custom_groups/pilot.rs	stores::custom_groups::CustomGroupsStore
+library_ui/custom_groups/pilot.rs	stores::custom_groups::CustomGroupsView
+library_ui/custom_groups/pilot.rs	stores::custom_groups::OrdinaryAction
+library_ui/custom_groups/pilot.rs	stores::custom_groups::OrdinaryControls
 library_ui/device_sync.rs	stores::device_sync::DeviceSyncStore
 library_ui/device_sync.rs	stores::device_sync::SendCode
 library_ui/device_sync.rs	stores::device_sync::SyncCamera
@@ -101,12 +112,18 @@ library_ui/device_sync.rs	stores::device_sync::SyncFocus
 library_ui/device_sync.rs	stores::device_sync::SyncNotice
 library_ui/device_sync.rs	stores::device_sync::SyncRole
 library_ui/device_sync.rs	stores::device_sync::SyncStage
+library_ui/device_sync/model.rs	stores::device_sync::DeviceSyncStore
+library_ui/device_sync/model.rs	stores::device_sync::SyncFailure
+library_ui/device_sync/model.rs	stores::device_sync::SyncFocus
+library_ui/device_sync/model.rs	stores::device_sync::SyncRole
+library_ui/device_sync/model.rs	stores::device_sync::SyncStage
 library_ui/epg_sources_view.rs	stores::epg_sources::EpgSourcesStore
 library_ui/epg_sources_view.rs	stores::epg_sources::GuideStatusFact
 library_ui/epg_sources_view/model.rs	stores::epg_sources::EpgSourcesStore
 library_ui/guide_assign_view.rs	stores::guide_assign::GuideAssignStore
 library_ui/guide_assign_view.rs	stores::guide_assign::NowFact
 library_ui/guide_assign_view.rs	stores::guide_assign::RowFact
+library_ui/guide_assign_view/mixed.rs	stores::guide_assign::GuideAssignStore
 library_ui/guide_inspect_view.rs	stores::guide_inspect::GuideInspectStore
 library_ui/guide_inspect_view/model.rs	stores::guide_inspect::GuideInspectStore
 library_ui/guide_repair_view.rs	stores::guide_repair::GuideRepairStore
@@ -114,6 +131,9 @@ library_ui/guide_repair_view/model.rs	stores::guide_repair::GuideRepairStore
 library_ui/organization_view.rs	stores::organization::OrganizationStore
 library_ui/organization_view.rs	stores::organization::block_reading
 library_ui/organization_view.rs	stores::organization::is_contents_hidden
+library_ui/organization_view/mixed.rs	stores::organization::OrganizationStore
+library_ui/organization_view/mixed.rs	stores::organization::block_reading
+library_ui/organization_view/mixed.rs	stores::organization::is_contents_hidden
 library_ui/playlists_view.rs	stores::playlists::PlaylistsStore
 library_ui/playlists_view/details_card.rs	stores::playlists::PlaylistsStore
 library_ui/playlists_view/model.rs	stores::playlists::PlaylistsStore
@@ -288,6 +308,8 @@ playback/multiview/pointer.rs	root::play_bar::shown
 playback/multiview/pointer.rs	root::play_bar::used
 playback/multiview_picker.rs	stores::multiview::MultiviewStore
 playback/multiview_picker.rs	stores::multiview::PickerCommand
+playback/multiview_picker/mixed.rs	stores::multiview::MultiviewStore
+playback/multiview_picker/mixed.rs	stores::multiview::PickerCommand
 playback/multiview_view.rs	stores::multiview::MultiviewStore
 playback/multiview_view.rs	stores::multiview::State
 playback/multiview_view.rs	stores::multiview::SurfaceStatusFact
@@ -1527,6 +1549,11 @@ shell/back.rs	stores::window::WindowSet.organization
 shell/back.rs	stores::window::WindowSet.parental
 shell/back.rs	stores::window::WindowSet.regular
 shell/chooser.rs	stores::chooser::ChooserStore
+shell/chooser/model.rs	stores::chooser::ChooserRow
+shell/chooser/model.rs	stores::chooser::ChooserStore
+shell/chooser/model.rs	stores::chooser::PresentedPick
+shell/chooser/model.rs	stores::chooser::RowKey
+shell/confirmation.rs	stores::chrome::ChromeStore
 shell/desktop.rs	root::settings_screen::open
 shell/desktop.rs	stores::window::WindowSet
 shell/desktop.rs	stores::window::WindowSet.regular
@@ -1615,6 +1642,7 @@ shell/input/modal_actions.rs	root::channels_list::key
 shell/input/modal_actions.rs	root::menu::key_description
 shell/input/modal_actions.rs	root::menu::key_menu
 shell/input/modal_actions.rs	root::multiview::picker_key
+shell/input/modal_actions.rs	root::player::surface
 shell/input/modal_actions.rs	root::rate_match::key
 shell/input/modal_actions.rs	root::search::key
 shell/input/modal_actions.rs	root::settings_screen::key

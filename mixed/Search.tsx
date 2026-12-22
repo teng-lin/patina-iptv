@@ -104,12 +104,12 @@ export function SearchResultsChrome(frame: SearchHeaderFrame, send: Send) {
   );
 }
 
-export function searchChrome(frame: () => SearchHeaderFrame, send: Send) {
+export function searchChromeRenderers(send: Send) {
   return {
-    title: <View testID="tsx-search-title">{() => SearchTitle(frame())}</View>,
-    controls: <View>{() => SearchControls(frame(), send)}</View>,
-    hint: <View testID="tsx-search-hint">{() => SearchHint(frame())}</View>,
-    history: <View testID="tsx-search-history">{() => SearchHistoryHeading(frame())}</View>,
-    results: <View>{() => SearchResultsChrome(frame(), send)}</View>,
+    title: (frame: SearchHeaderFrame) => <View testID="tsx-search-title">{SearchTitle(frame)}</View>,
+    controls: (frame: SearchHeaderFrame) => <View>{SearchControls(frame, send)}</View>,
+    hint: (frame: SearchHeaderFrame) => <View testID="tsx-search-hint">{SearchHint(frame)}</View>,
+    history: (frame: SearchHeaderFrame) => <View testID="tsx-search-history">{SearchHistoryHeading(frame)}</View>,
+    results: (frame: SearchHeaderFrame) => <View>{SearchResultsChrome(frame, send)}</View>,
   };
 }

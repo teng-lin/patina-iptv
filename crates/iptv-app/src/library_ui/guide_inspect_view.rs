@@ -255,11 +255,86 @@ fn interactive_body(
         )
 }
 
-pub(crate) fn layer(
+fn native_chrome(store: GuideInspectStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
+    view()
+        .gap(move || size.px(12.0))
+        .child(ui_kit::header_kit(
+            kit,
+            touch,
+            size,
+            move || tr("Inspect guide coverage"),
+            move || store.close(),
+        ))
+        .child(ui_kit::caption(size, move || {
+            store
+                .read_screen(|s| {
+                    format!(
+                        "{} — {}",
+                        time_label(store, s.window.from),
+                        time_label(store, s.window.to)
+                    )
+                })
+                .unwrap_or_default()
+        }))
+        .child(ui_kit::body(size, move || {
+            tr("Program coverage does not verify channel identity")
+        }))
+        .child(when(
+            move || store.read_screen(|s| s.busy).unwrap_or(false),
+            move || ui_kit::body(size, move || tr("Loading…")),
+        ))
+        .child(when(
+            move || store.read_screen(|s| s.error.is_some()).unwrap_or(false),
+            move || {
+                ui_kit::body(size, move || {
+                    store
+                        .read_screen(|s| s.error.clone().map(inspection_error_text))
+                        .flatten()
+                        .unwrap_or_default()
+                })
+                .text_color(rgb(ui_kit::ERROR))
+            },
+        ))
+        .child(when(
+            move || {
+                store
+                    .read_screen(|s| s.mode == Mode::Candidates && !s.current.is_empty())
+                    .unwrap_or(false)
+            },
+            move || {
+                ui_kit::caption(size, move || {
+                    store
+                        .read_screen(|s| {
+                            format!(
+                                "{}: {}",
+                                tr("Current"),
+                                s.current
+                                    .iter()
+                                    .map(|p| p.title.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(" · ")
+                            )
+                        })
+                        .unwrap_or_default()
+                })
+            },
+        ))
+        .child(when(
+            move || {
+                store
+                    .read_screen(|s| s.mode == Mode::Samples && s.samples.is_empty())
+                    .unwrap_or(false)
+            },
+            move || ui_kit::body(size, move || tr("No programs in this interval")),
+        ))
+}
+
+fn inspection_layer<E: IntoElement>(
     store: GuideInspectStore,
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
+    chrome: impl Fn(Scale) -> E + 'static,
 ) -> impl IntoElement {
     let size = Scale::new();
     when(
@@ -268,106 +343,60 @@ pub(crate) fn layer(
             ui_kit::screen_kit(kit, size)
                 .test_id("guide-inspection-screen")
                 .accessibility_elements_hidden(covered)
-                .child(ui_kit::header_kit(
-                    kit,
-                    touch,
-                    size,
-                    move || tr("Inspect guide coverage"),
-                    move || store.close(),
-                ))
-                .child(ui_kit::caption(size, move || {
-                    store
-                        .read_screen(|s| {
-                            format!(
-                                "{} — {}",
-                                time_label(store, s.window.from),
-                                time_label(store, s.window.to)
-                            )
-                        })
-                        .unwrap_or_default()
-                }))
-                .child(ui_kit::body(size, move || {
-                    tr("Program coverage does not verify channel identity")
-                }))
-                .child(when(
-                    move || store.read_screen(|s| s.busy).unwrap_or(false),
-                    move || ui_kit::body(size, move || tr("Loading…")),
-                ))
-                .child(when(
-                    move || store.read_screen(|s| s.error.is_some()).unwrap_or(false),
-                    move || {
-                        ui_kit::body(size, move || {
-                            store
-                                .read_screen(|s| s.error.clone().map(inspection_error_text))
-                                .flatten()
-                                .unwrap_or_default()
-                        })
-                        .text_color(rgb(ui_kit::ERROR))
-                    },
-                ))
-                .child(when(
-                    move || {
-                        store
-                            .read_screen(|s| s.mode == Mode::Candidates && !s.current.is_empty())
-                            .unwrap_or(false)
-                    },
-                    move || {
-                        ui_kit::caption(size, move || {
-                            store
-                                .read_screen(|s| {
-                                    format!(
-                                        "{}: {}",
-                                        tr("Current"),
-                                        s.current
-                                            .iter()
-                                            .map(|p| p.title.as_str())
-                                            .collect::<Vec<_>>()
-                                            .join(" · ")
-                                    )
-                                })
-                                .unwrap_or_default()
-                        })
-                    },
-                ))
-                .child(when(
-                    move || {
-                        store
-                            .read_screen(|s| s.mode == Mode::Samples && s.samples.is_empty())
-                            .unwrap_or(false)
-                    },
-                    move || ui_kit::body(size, move || tr("No programs in this interval")),
-                ))
+                .child(chrome(size))
                 .child(interactive_body(store, kit, touch, size))
         },
     )
 }
 
-#[cfg(feature = "mixed-screens")]
-pub(crate) fn mixed_layer(
-    slot: Option<Prop<Option<Slot>>>,
-    bind: impl Fn(model::Model) + Copy + 'static,
+pub(crate) fn layer(
     store: GuideInspectStore,
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    if let Some(slot) = slot {
-        let size = Scale::new();
-        return when(
-            move || slot.get().is_some() && store.is_open(),
+    inspection_layer(store, kit, touch, covered, move |size| {
+        native_chrome(store, kit, touch, size)
+    })
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) type GuideInspectRenderer = Prop<Option<Renderer<model::pilot::GuideInspectFrame>>>;
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn mixed_layer(
+    render: Option<GuideInspectRenderer>,
+    bind: impl Fn(model::Model) -> Memo<model::pilot::GuideInspectFrame> + Copy + 'static,
+    store: GuideInspectStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> AnyElement {
+    let Some(render) = render else {
+        return layer(store, kit, touch, covered).into_element();
+    };
+    inspection_layer(store, kit, touch, covered, move |size| {
+        // A renderer change only replaces the chrome. The native body keeps
+        // its window owner and its editor and list keep their element refs.
+        when(
+            move || render.get().is_some(),
             move || {
-                let covered_memo = computed(covered);
-                let back_controls = computed(move || kit.back_controls());
-                bind(model::Model::mount(store, covered_memo, back_controls));
-                ui_kit::screen_kit(kit, size)
-                    .test_id("guide-inspection-screen")
-                    .accessibility_elements_hidden(covered)
-                    .child(slot.place(|s| s))
-                    .child(interactive_body(store, kit, touch, size))
+                let frame = bind(model::Model::mount(
+                    store,
+                    computed(covered),
+                    computed(move || kit.back_controls()),
+                ));
+                dynamic(move || {
+                    let render = render.get()?;
+                    let frame = frame.get();
+                    frame.open.then(|| {
+                        let key = format!("{}:{}", frame.surface, frame.mount);
+                        render.render(key, frame)
+                    })
+                })
             },
         )
-        .otherwise(move || layer(store, kit, touch, covered))
-        .into_element();
-    }
-    layer(store, kit, touch, covered).into_element()
+        .otherwise(move || native_chrome(store, kit, touch, size))
+    })
+    .into_element()
 }

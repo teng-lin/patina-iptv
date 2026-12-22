@@ -54,6 +54,7 @@ python3 tools/ci/test-mpvkit-notices.py
 python3 tools/ci/test-macos-source-notices.py
 python3 tools/ci/test-macos-dmg.py
 python3 tools/ci/test-linux-native-notices.py
+python3 tools/ci/test-linux-release-host.py
 python3 tools/ci/test-desktop-vpn-packaging.py
 python3 tools/ci/test-crypto-native-notices.py
 python3 hosts/tizen-nsh/test_sections.py
