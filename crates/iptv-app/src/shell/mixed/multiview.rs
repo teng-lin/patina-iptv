@@ -68,11 +68,11 @@ impl Panel for mixed_controls::Model {
     }
 
     fn frame(projection: &Self::Projection, stamp: Stamp) -> Snapshot {
-        Snapshot {
-            mount: stamp.mount,
-            version: stamp.version,
-            projection: projection.clone(),
-        }
+        Snapshot::new(stamp.mount, stamp.version, projection)
+    }
+
+    fn paint(self, frame: &mut Snapshot) {
+        frame.paint(self.store);
     }
 }
 

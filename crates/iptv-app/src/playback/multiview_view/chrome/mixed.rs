@@ -1,5 +1,7 @@
 //! Projection for the controls inside the Rust-owned grid chrome.
 
+use std::ops::Range;
+
 use super::*;
 
 pub(crate) type ControlRenderer = Prop<Option<Renderer<MultiviewControlsFrame>>>;
@@ -38,7 +40,7 @@ enum Action {
     Add,
     Exit,
     Listen(usize),
-    ToggleSize(usize),
+    Size { index: usize, enlarged: bool },
     Remove(usize),
 }
 
@@ -49,34 +51,48 @@ impl Action {
             Self::Add => (hooks.add)(),
             Self::Exit => (hooks.exit)(),
             Self::Listen(index) => (hooks.listen)(index),
-            Self::ToggleSize(index) => (hooks.toggle_enlarge)(index),
+            Self::Size { index, .. } => (hooks.toggle_enlarge)(index),
             Self::Remove(index) => (hooks.remove)(index),
         }
     }
-}
 
-#[derive(Clone, Default, PartialEq)]
-pub(crate) struct Projection {
-    tiles: Vec<(u32, usize, usize)>,
-    active: usize,
-    toolbar: Vec<MultiviewControlButton>,
-    tile_buttons: Vec<Vec<MultiviewControlButton>>,
-    actions: Vec<Action>,
-    limit: String,
-    hint: String,
-}
-
-impl Projection {
-    fn button(
-        &mut self,
-        id: &str,
-        label: String,
-        text: String,
-        icon: Option<Icon>,
-        action: Action,
-    ) -> MultiviewControlButton {
-        let code = self.actions.len() as u32;
-        self.actions.push(action);
+    fn paint(self, code: usize, names: &[String]) -> MultiviewControlButton {
+        let (id, label, text, icon) = match self {
+            Self::Add => {
+                let label = tr("Add screen");
+                (
+                    "multiview-add",
+                    label.to_owned(),
+                    format!("+  {label}"),
+                    None,
+                )
+            }
+            Self::Exit => {
+                let label = tr("Exit multiview");
+                ("multiview-exit", label.to_owned(), label.to_owned(), None)
+            }
+            Self::Listen(index) => (
+                "multiview-listen",
+                format!("{}: {}", tr("Listen to this"), names[index]),
+                String::new(),
+                Some(Icon::Volume),
+            ),
+            Self::Size { index, enlarged } => {
+                let (label, icon) = size_action(enlarged);
+                (
+                    "multiview-size",
+                    format!("{label}: {}", names[index]),
+                    String::new(),
+                    Some(icon),
+                )
+            }
+            Self::Remove(index) => (
+                "multiview-remove",
+                format!("{}: {}", tr("Remove screen"), names[index]),
+                String::new(),
+                Some(Icon::Close),
+            ),
+        };
         MultiviewControlButton {
             id: id.into(),
             label,
@@ -84,10 +100,22 @@ impl Projection {
             icon: icon.map_or_else(String::new, |icon| {
                 icons::markup(icon).replace("currentColor", "#ffffff")
             }),
-            action: code,
+            action: code as u32,
         }
     }
+}
 
+// This equality defines command validity. Captions are read only in paint.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Projection {
+    tiles: Vec<(u32, usize, usize)>,
+    active: usize,
+    toolbar: Range<usize>,
+    tile_buttons: Vec<Range<usize>>,
+    actions: Vec<Action>,
+}
+
+impl Projection {
     pub(crate) fn resolve(&self, action: usize) -> Option<impl FnOnce(Model) -> bool + use<>> {
         let action = *self.actions.get(action)?;
         Some(move |model: Model| {
@@ -99,9 +127,7 @@ impl Projection {
 
 impl Model {
     pub(crate) fn visible(self) -> bool {
-        self.renderer.get().is_some()
-            && self.store.is_open()
-            && !(self.store.hooks().any_overlay_open)()
+        self.renderer.get().is_some() && self.store.is_open() && !self.store.covered()
     }
 
     pub(crate) fn project(self) -> Projection {
@@ -118,59 +144,30 @@ impl Model {
             active: state.active_index(),
             ..Projection::default()
         };
-        if hint_shown(store) {
-            projection.hint = hint_label().into();
-        }
         if !(store.hooks().chrome_shows)() {
             return projection;
         }
 
-        if let Some(limit) = device_limit(&state) {
-            projection.limit = limit;
-        } else {
-            let label = tr("Add screen").to_owned();
-            let button = projection.button(
-                "multiview-add",
-                label.clone(),
-                format!("+  {label}"),
-                None,
-                Action::Add,
-            );
-            projection.toolbar.push(button);
+        if state.can_add() {
+            projection.actions.push(Action::Add);
         }
-        let label = tr("Exit multiview").to_owned();
-        let exit = projection.button("multiview-exit", label.clone(), label, None, Action::Exit);
-        projection.toolbar.push(exit);
+        projection.actions.push(Action::Exit);
+        projection.toolbar = 0..projection.actions.len();
 
         if state.tiles().len() > 1 {
             for (index, tile) in state.tiles().iter().enumerate() {
-                let name = tile_name(store, tile.channel);
-                let mut buttons = Vec::new();
+                let start = projection.actions.len();
                 if !heard_alone(store, tile.id()) {
-                    buttons.push(projection.button(
-                        "multiview-listen",
-                        format!("{}: {name}", tr("Listen to this")),
-                        String::new(),
-                        Some(Icon::Volume),
-                        Action::Listen(index),
-                    ));
+                    projection.actions.push(Action::Listen(index));
                 }
-                let (size_label, icon) = size_action(state.enlarged() == Some(index));
-                buttons.push(projection.button(
-                    "multiview-size",
-                    format!("{size_label}: {name}"),
-                    String::new(),
-                    Some(icon),
-                    Action::ToggleSize(index),
-                ));
-                buttons.push(projection.button(
-                    "multiview-remove",
-                    format!("{}: {name}", tr("Remove screen")),
-                    String::new(),
-                    Some(Icon::Close),
-                    Action::Remove(index),
-                ));
-                projection.tile_buttons.push(buttons);
+                projection.actions.push(Action::Size {
+                    index,
+                    enlarged: state.enlarged() == Some(index),
+                });
+                projection.actions.push(Action::Remove(index));
+                projection
+                    .tile_buttons
+                    .push(start..projection.actions.len());
             }
         }
         projection
@@ -179,26 +176,66 @@ impl Model {
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Snapshot {
-    pub(crate) mount: u32,
-    pub(crate) version: u32,
-    pub(crate) projection: Projection,
+    mount: u32,
+    version: u32,
+    projection: Projection,
+    buttons: Vec<MultiviewControlButton>,
+    limit: String,
+    hint: String,
 }
 
 impl Snapshot {
+    pub(crate) fn new(mount: u32, version: u32, projection: &Projection) -> Self {
+        Self {
+            mount,
+            version,
+            projection: projection.clone(),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn paint(&mut self, store: MultiviewStore) {
+        let commands = &self.projection;
+        if hint_shown(store) {
+            self.hint = hint_label().to_owned();
+        }
+        if commands.toolbar.is_empty() {
+            return;
+        }
+        self.limit = with_state(store, device_limit)
+            .flatten()
+            .unwrap_or_default();
+        let names: Vec<_> = if commands.tile_buttons.is_empty() {
+            Vec::new()
+        } else {
+            commands
+                .tiles
+                .iter()
+                .map(|&(_, _, channel)| tile_name(store, channel))
+                .collect()
+        };
+        self.buttons = commands
+            .actions
+            .iter()
+            .enumerate()
+            .map(|(code, action)| action.paint(code, &names))
+            .collect();
+    }
+
     fn part(&self, part: Part, kit: Kit) -> Option<MultiviewControlsFrame> {
         let values = &self.projection;
         let (buttons, limit, hint, size) = match part {
             Part::Toolbar if !values.toolbar.is_empty() => (
-                values.toolbar.clone(),
-                values.limit.clone(),
+                self.buttons[values.toolbar.clone()].to_vec(),
+                self.limit.clone(),
                 String::new(),
                 0.0,
             ),
-            Part::Hint if !values.hint.is_empty() => {
-                (Vec::new(), String::new(), values.hint.clone(), 0.0)
+            Part::Hint if !self.hint.is_empty() => {
+                (Vec::new(), String::new(), self.hint.clone(), 0.0)
             }
             Part::Tile(index) => (
-                values.tile_buttons.get(index)?.clone(),
+                self.buttons[values.tile_buttons.get(index)?.clone()].to_vec(),
                 String::new(),
                 String::new(),
                 target(),

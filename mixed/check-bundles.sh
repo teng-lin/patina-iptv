@@ -142,10 +142,15 @@ import { multiviewControlsProbe } from "./test-fixtures/MultiviewControlsProbe";
 ' -e 's/renderMultiviewControls={MultiviewControls}/renderMultiviewControls={multiviewControlsProbe}/' \
     mixed/Lab.tsx >"$dir/multiview-controls-probe.tsx"
 "$cli" build "$dir/multiview-controls-probe.tsx" -o "$dir/multiview-controls-probe"
-controls_workflow=multiview_heard::mixed_multiview_controls_reject_rapid_and_retired_actions
-check_workflows "$bin" "$controls_workflow"
+controls_workflows=(
+    multiview_heard::mixed_multiview_controls_reject_rapid_and_retired_actions
+    multiview_heard::mixed_multiview_exit_survives_a_channel_label_refresh
+    multiview_heard::multiview_exit_stays_available_beside_an_update_notice
+)
+check_workflows "$bin" "${controls_workflows[@]}"
 PATINA_LAB_SLOTS=1 PATINA_MULTIVIEW_CONTROLS_PROBE=1 PATINA_SCREENS_GATE_TEST=present \
-    PATINA_MIXED_BUNDLE="$dir/multiview-controls-probe/bundle.js" "$bin" --exact "$controls_workflow"
+    PATINA_MIXED_BUNDLE="$dir/multiview-controls-probe/bundle.js" \
+    "$bin" --exact "${controls_workflows[@]}" --test-threads=1
 
 # A mounted choice outside the scroll viewport is unusable by keyboard.
 sed 's/node.reveal({ vertical, animated: false });/\/\/ Deliberately omit scrolling./' \

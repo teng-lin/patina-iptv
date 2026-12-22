@@ -165,7 +165,7 @@ pub(crate) enum SurfaceStatusFact {
 pub(crate) struct MultiviewHooks {
     pub(crate) data_version: Rc<dyn Fn() -> u64>,
     pub(crate) guide_data: Rc<dyn Fn() -> u64>,
-    pub(crate) any_overlay_open: Rc<dyn Fn() -> bool>,
+    pub(crate) covered: Rc<dyn Fn() -> bool>,
     /// The sound owner's state (untracked), and taking over what a step
     /// changed in it: the tiles ask it, the rule is its.
     pub(crate) heard: Rc<dyn Fn() -> Heard<Player>>,
@@ -270,6 +270,11 @@ impl MultiviewStore {
     pub(crate) fn is_open(&self) -> bool {
         self.session
             .with(|m| m.as_ref().is_some_and(|m| m.detour().is_none()))
+    }
+
+    pub(crate) fn covered(&self) -> bool {
+        let covered = self.hooks.with(|hooks| hooks.covered.clone());
+        covered()
     }
 
     pub(crate) fn detour(&self) -> bool {
@@ -922,7 +927,7 @@ mod tests {
         MultiviewHooks {
             data_version: Rc::new(|| 0),
             guide_data: Rc::new(|| 0),
-            any_overlay_open: Rc::new(|| false),
+            covered: Rc::new(|| false),
             heard: Rc::new(|| Heard::new(Player::Main)),
             set_heard: Rc::new(|_| {}),
             window_plays: Rc::new(|_| false),

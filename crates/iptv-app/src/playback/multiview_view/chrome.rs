@@ -70,14 +70,6 @@ pub(super) enum Part {
 }
 
 impl Mounted {
-    fn exposed(self, _store: MultiviewStore) -> bool {
-        #[cfg(feature = "mixed-screens")]
-        if let Some(parts) = self.parts {
-            return parts.renderer.get().is_none() || !(_store.hooks().any_overlay_open)();
-        }
-        true
-    }
-
     fn body(self, _part: Part, _kit: Kit, native: impl Fn() -> AnyElement + 'static) -> AnyElement {
         #[cfg(feature = "mixed-screens")]
         if let Some(parts) = self.parts {
@@ -113,7 +105,7 @@ fn panel(kit: Kit) -> Rgba {
 pub fn toolbar(store: MultiviewStore, kit: Kit, mixed: Mounted) -> impl IntoElement {
     let hooks = store.hooks();
     let chrome_shows = hooks.chrome_shows.clone();
-    let shown = computed(move || chrome_shows() && mixed.exposed(store));
+    let shown = computed(move || chrome_shows() && !store.covered());
     let limit = move || with_state(store, device_limit).flatten();
     let add_hook = hooks.add.clone();
     let exit_hook = hooks.exit.clone();
@@ -259,7 +251,7 @@ pub fn tile_buttons(
     let hooks = store.hooks();
     let chrome_shows = hooks.chrome_shows.clone();
     let several = move || with_state(store, |m| m.tiles().len() > 1).unwrap_or(false);
-    let shown = computed(move || chrome_shows() && several() && mixed.exposed(store));
+    let shown = computed(move || chrome_shows() && several() && !store.covered());
     let name = move || {
         with_state(store, |m| {
             m.tiles().get(index).map(|t| tile_name(store, t.channel))
@@ -370,7 +362,7 @@ fn hint_shown(store: MultiviewStore) -> bool {
 /// The keys' hint at the top center, until the first key or the deadline.
 pub fn hint(store: MultiviewStore, kit: Kit, mixed: Mounted) -> impl IntoElement {
     when(
-        move || hint_shown(store) && mixed.exposed(store),
+        move || hint_shown(store) && !store.covered(),
         move || {
             view()
                 .absolute()

@@ -4,6 +4,7 @@ import { MultiviewControls } from "../Multiview";
 
 const { MultiviewPilot } = nativeModule<typeof import("../native")>("patina/desktop");
 let saved: (() => Promise<boolean>) | undefined;
+let savedExit: (() => Promise<boolean>) | undefined;
 const result = signal("");
 
 export function multiviewControlsProbe(frame: MultiviewControlsFrame) {
@@ -31,6 +32,14 @@ export function multiviewControlsProbe(frame: MultiviewControlsFrame) {
       result.set(`add-exit-${first}-${second}`);
     }}><Text>Add then exit</Text></View> : null}
     {exit ? <>
+      <View testID="capture-multiview-exit" onPress={() => {
+        savedExit = command(exit.action);
+        result.set("captured-exit");
+      }}><Text>Capture exit</Text></View>
+      <View testID="replay-multiview-exit" onPress={async () => {
+        if (!savedExit) throw new Error("Capture the Exit command first");
+        result.set(`exit-replay-${await savedExit()}`);
+      }}><Text>Replay exit</Text></View>
       <View testID="replay-multiview-remove" onPress={async () => {
         if (!saved) throw new Error("Capture a tile command first");
         result.set(`remove-replay-${await saved()}`);
