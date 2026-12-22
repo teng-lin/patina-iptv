@@ -12,6 +12,7 @@ use crate::kit::fonts::LIST_ITEM;
 use crate::kit::i18n::tr;
 use crate::kit::layout::PREVIEW_MARGIN;
 use crate::kit::navigation_rail as nav_rail;
+use crate::kit::play_signal::ReturnTarget;
 use crate::kit::ui_kit::{self, TOUCH};
 use crate::stores::sports::{HubHint, Pane, SportsControl};
 use crate::theme::{FOCUSED_CELL, RADIUS};
@@ -144,7 +145,7 @@ pub struct SportsFrame {
 pub(crate) struct SportsProjection {
     pub(crate) frame: SportsFrame,
     actions: Vec<Action>,
-    preview_identity: Option<String>,
+    preview_target: Option<ReturnTarget>,
     replay_shielded: bool,
 }
 
@@ -289,7 +290,7 @@ impl Model {
             return SportsProjection {
                 frame,
                 actions,
-                preview_identity: None,
+                preview_target: None,
                 replay_shielded: false,
             };
         }
@@ -343,26 +344,26 @@ impl Model {
         frame.ok_hint = super::super::header_ok_hint_text(&header);
         frame.fixture_status = super::super::fixture_stale_notice(store);
 
-        let mut preview_identity = None;
+        let mut preview_target = None;
         let (preview, rail) = self
             .wide
             .and_then(|wide| {
             wide.try_with(|chrome| {
                 let layout = (chrome.layout)();
                 let playing = (chrome.playing)();
-                let can_open = playing && !chrome.has_fixture;
+                let target = if playing && !chrome.has_fixture {
+                    (chrome.target)()
+                } else {
+                    None
+                };
+                let can_open = target.is_some();
+                preview_target = target;
+                let open_action =
+                    target.map_or(0, |target| register(Action::ReturnToPlayer(target)));
                 let live_label = if playing {
                     (chrome.label)()
                 } else {
                     String::new()
-                };
-                if can_open {
-                    preview_identity = Some(live_label.clone());
-                }
-                let open_action = if can_open {
-                    register(Action::ReturnToPlayer(live_label.clone()))
-                } else {
-                    0
                 };
                 let caption = if !playing {
                     String::new()
@@ -472,7 +473,7 @@ impl Model {
         SportsProjection {
             frame,
             actions,
-            preview_identity,
+            preview_target,
             replay_shielded,
         }
     }

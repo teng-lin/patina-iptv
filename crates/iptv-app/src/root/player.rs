@@ -200,6 +200,22 @@ pub(crate) fn can_return(owner: Owner) -> bool {
         || crate::root::cast::store(owner).is_some_and(|cast| cast.interrupted())
 }
 
+/// The underlying playback target for a preview return action on `owner`'s
+/// surface (`0` on main, `1..SURFACES` on secondary windows).
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn return_target(owner: Owner) -> Option<crate::kit::play_signal::ReturnTarget> {
+    if has_active_playback(owner) {
+        let stream = try_player(owner)?.stream(surface(owner).unwrap_or(0));
+        return Some(crate::kit::play_signal::ReturnTarget::Stream {
+            session: stream.health.try_get()?.session(),
+            token: stream.token.try_get()?,
+        });
+    }
+    crate::root::cast::store(owner)
+        .is_some_and(|cast| cast.interrupted())
+        .then_some(crate::kit::play_signal::ReturnTarget::InterruptedCast)
+}
+
 pub(crate) fn facts(owner: Owner) -> Option<PlaybackFacts> {
     store(owner).map(|s| s.facts())
 }
