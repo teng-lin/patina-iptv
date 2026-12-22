@@ -15,6 +15,9 @@ assert source.count(anchor) == 1
 source = source.replace(anchor, """
 let captured: PlayerPanelCommand | undefined;
 let capturedActions = "";
+const actionStates = (panel: PlayerPanelFrame) =>
+  JSON.stringify(panel.actions.map(({ action, label, description, disabled }) =>
+    ({ action, label, description, disabled })));
 
 """ + anchor)
 anchor = "  if (panel.actions.length === 0) return null;"
@@ -25,7 +28,7 @@ source = source.replace(anchor, anchor + """
     const more = panel.actions.find((item) => item.label === "More controls");
     if (!more) throw new Error("Expected More controls in the info panel");
     captured = { surface: panel.surface, mount: panel.mount, version: panel.version, action: more.action };
-    capturedActions = JSON.stringify(panel.actions);
+    capturedActions = actionStates(panel);
     outcome.set("saved");
   };
   const replay = async () => {
@@ -33,7 +36,7 @@ source = source.replace(anchor, anchor + """
     const accepted = await PlayerPanelsPilot.send(captured);
     outcome.set(accepted ? "unexpected-acceptance"
       : captured.mount !== panel.mount ? "stale-mount"
-      : captured.version !== panel.version && capturedActions === JSON.stringify(panel.actions)
+      : captured.version !== panel.version && capturedActions === actionStates(panel)
         ? "stale-version" : "unexpected-rejection");
   };
 """)

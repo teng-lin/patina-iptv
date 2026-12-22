@@ -2820,6 +2820,79 @@ fn mixed_player_info_actions_follow_focus_and_reject_retired_sessions() {
 
 #[cfg(feature = "mixed-pilot")]
 #[test]
+fn secondary_info_panel_commands_follow_its_own_player() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none()
+        || std::env::var_os("PATINA_PLAYER_PANELS_PROBE").is_none()
+    {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_with(
+        home,
+        |settings| {
+            crate::browse_fixture::bind_ok_to_info_card(settings);
+            settings
+                .set("guide.after_choosing", Setting::choice("stay"))
+                .unwrap();
+            settings.set("guide.switch_delay", Setting::ms(0)).unwrap();
+        },
+        3,
+        0,
+    );
+    let app = &mut fixture.app;
+    let seen = &fixture.seen;
+    play_then_guide(app, seen, 1);
+    open_in_new_window(app, 6, 1);
+    let initial = seen.wait(
+        app,
+        "Desk 06 plays in its window",
+        Duration::from_secs(5),
+        |s| surface_stream(s, 1).ends_with("/6.m3u8"),
+    );
+    step(app.set_environment("a TV", |e| e.idiom = Idiom::Tv));
+    step(app.press_key("enter"));
+
+    let panel = "id:auxiliary-player-1 >> id:tsx-player-panel";
+    let more = format!("{panel} >> role:button[More controls]");
+    let save = format!("{panel} >> id:player-panel-save");
+    let replay = format!("{panel} >> id:player-panel-replay");
+    let saved = format!("{panel} >> id:player-panel-saved");
+    let controls = "id:auxiliary-player-1 >> id:player-controls >> text:Picture size · Normal";
+    step(app.wait_for(&more));
+    step(app.press(&save));
+    step(app.wait_for(&saved));
+
+    step(app.press_key("up"));
+    let peer_retune = seen.wait(
+        app,
+        "Desk 07 replaces the peer source",
+        Duration::from_secs(5),
+        |s| surface_stream(s, 1).ends_with("/7.m3u8"),
+    );
+    assert_eq!(initial.player(1), peer_retune.player(1));
+    assert!(main_stream(&peer_retune).ends_with("/1.m3u8"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:player-card >> text:/Desk 07$/"));
+    step(app.press(&replay));
+    step(app.wait_for(&format!("{panel} >> id:player-panel-stale-version")));
+
+    step(app.press(&save));
+    step(app.wait_for(&saved));
+    step(app.press("id:app-ui >> id:guide-ui >> text:Desk 03"));
+    let main_retune = seen.wait(
+        app,
+        "Desk 03 replaces the main source",
+        Duration::from_secs(5),
+        |s| main_stream(s).ends_with("/3.m3u8"),
+    );
+    assert_eq!(peer_retune.player(1), main_retune.player(1));
+    assert!(surface_stream(&main_retune, 1).ends_with("/7.m3u8"));
+    step(app.wait_for(&saved));
+    step(app.press(&replay));
+    step(app.wait_for(controls));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
 fn mixed_draft_survives_peer_change_and_commits_to_disk() {
     if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
         return;
