@@ -4880,14 +4880,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "patina-android-mixed"
-version = "0.1.0"
-dependencies = [
- "iptv-app",
- "nsh-core",
-]
-
-[[package]]
 name = "patina-android-mixed-screens"
 version = "0.1.0"
 dependencies = [
