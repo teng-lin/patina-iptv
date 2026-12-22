@@ -178,15 +178,6 @@ class AndroidMixedChecksTest(unittest.TestCase):
             mod.ROOT / "crates/iptv-app/nsh.json",
             shared_mobile_tsx=mod.ROOT / mod.MOBILE_SCREENS_SHARED,
         )
-        # Explicit screens=True stays accepted.
-        mod.check_bridge_manifest(plan["bridge_cargo"], screens=True)
-        mod.check_app_entry(
-            mod.ANDROID_DIR / "Screens.tsx",
-            mod.SCREENS_DIR / "nsh.json",
-            mod.ROOT / "crates/iptv-app/nsh.json",
-            screens=True,
-            shared_mobile_tsx=mod.ROOT / mod.MOBILE_SCREENS_SHARED,
-        )
 
     def test_cli_and_build_plan_default_to_screens_and_accept_flag(self):
         default_args = mod.parse_args([])
@@ -199,8 +190,6 @@ class AndroidMixedChecksTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             default_plan = mod.resolve_build_plan(root=root)
-            screens_plan = mod.resolve_build_plan(screens=True, root=root)
-            self.assertEqual(default_plan, screens_plan)
             self.assertEqual(default_plan["entry"], "mixed/android/Screens.tsx")
             self.assertEqual(default_plan["nsh_entry"], "mixed/android/screens/Screens.tsx")
             self.assertEqual(default_plan["manifest"], root / "mixed/android/screens/nsh.json")
@@ -209,6 +198,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             self.assertEqual(default_plan["target_dir"], root / "target/mixed-android-screens")
 
     def test_retired_settings_only_mode_is_rejected(self):
+        self.assertFalse(hasattr(mod, "_require_screens"))
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             screens_tsx, manifest, shipping, stage, runner_lib, _, jsonl = write_valid_screens_fixture(root)
@@ -218,18 +208,32 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 '[dependencies]\niptv-app = { path = "...", features = ["mixed-screens"] }\n',
                 encoding="utf-8",
             )
-            with self.assertRaisesRegex(ValueError, "retired"):
-                mod.resolve_build_plan(screens=False, root=root)
-            with self.assertRaisesRegex(ValueError, "retired"):
-                mod.check_bridge_manifest(bridge, screens=False)
-            with self.assertRaisesRegex(ValueError, "retired"):
-                mod.check_app_entry(screens_tsx, manifest, shipping, screens=False)
-            with self.assertRaisesRegex(ValueError, "retired"):
-                mod.check_bundle_stage(stage, screens=False)
-            with self.assertRaisesRegex(ValueError, "retired"):
-                mod.check_generated_android_runner(runner_lib, screens=False)
-            with self.assertRaisesRegex(ValueError, "retired"):
-                mod.check_cargo_artifacts(jsonl, screens=False)
+            for value in (False, True):
+                with self.subTest(obsolete_screens_arg=value):
+                    with self.assertRaises(TypeError):
+                        mod.resolve_build_plan(value, root=root)
+                    with self.assertRaises(TypeError):
+                        mod.resolve_build_plan(screens=value, root=root)
+                    with self.assertRaises(TypeError):
+                        mod.check_bridge_manifest(bridge, value)
+                    with self.assertRaises(TypeError):
+                        mod.check_bridge_manifest(bridge, screens=value)
+                    with self.assertRaises(TypeError):
+                        mod.check_app_entry(screens_tsx, manifest, shipping, value)
+                    with self.assertRaises(TypeError):
+                        mod.check_app_entry(screens_tsx, manifest, shipping, screens=value)
+                    with self.assertRaises(TypeError):
+                        mod.check_bundle_stage(stage, value)
+                    with self.assertRaises(TypeError):
+                        mod.check_bundle_stage(stage, screens=value)
+                    with self.assertRaises(TypeError):
+                        mod.check_generated_android_runner(runner_lib, value)
+                    with self.assertRaises(TypeError):
+                        mod.check_generated_android_runner(runner_lib, screens=value)
+                    with self.assertRaises(TypeError):
+                        mod.check_cargo_artifacts(jsonl, value)
+                    with self.assertRaises(TypeError):
+                        mod.check_cargo_artifacts(jsonl, screens=value)
 
     def test_valid_screens_fixture_passes_all_verifiers(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -238,10 +242,6 @@ class AndroidMixedChecksTest(unittest.TestCase):
             mod.check_bundle_stage(stage)
             mod.check_generated_android_runner(runner_lib)
             mod.check_cargo_artifacts(jsonl)
-            mod.check_app_entry(screens_tsx, manifest, shipping, screens=True)
-            mod.check_bundle_stage(stage, screens=True)
-            mod.check_generated_android_runner(runner_lib, screens=True)
-            mod.check_cargo_artifacts(jsonl, screens=True)
 
     def test_negative_rejects_root_in_mixed_manifest_and_non_app_shipping_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:

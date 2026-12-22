@@ -48,17 +48,11 @@ SCREENS_BRIDGE_DEPS = (
 )
 
 
-def _require_screens(screens: bool) -> None:
-    if not screens:
-        raise ValueError("Android Settings-only build path is retired; only Screens is supported")
-
-
 def git(*args):
     return subprocess.check_output(["git", *args], cwd=NSH, text=True).strip()
 
 
-def resolve_build_plan(screens: bool = True, target_dir: Path | None = None, root: Path = ROOT):
-    _require_screens(screens)
+def resolve_build_plan(*, target_dir: Path | None = None, root: Path = ROOT):
     default_dir = root / "target/mixed-android-screens"
     resolved_dir = (target_dir or default_dir).resolve()
     app_dir = root / "mixed/android/screens"
@@ -72,8 +66,7 @@ def resolve_build_plan(screens: bool = True, target_dir: Path | None = None, roo
     }
 
 
-def check_bridge_manifest(bridge_cargo: Path, screens: bool = True):
-    _require_screens(screens)
+def check_bridge_manifest(bridge_cargo: Path):
     data = tomllib.loads(bridge_cargo.read_text(encoding="utf-8"))
     dep = data.get("dependencies", {}).get("iptv-app")
     if not isinstance(dep, dict):
@@ -90,10 +83,9 @@ def check_app_entry(
     app_tsx: Path,
     manifest_json: Path,
     shipping_manifest_json: Path,
-    screens: bool = True,
+    *,
     shared_mobile_tsx: Path | None = None,
 ):
-    _require_screens(screens)
     source = app_tsx.read_text(encoding="utf-8")
     if shared_mobile_tsx is not None:
         combined = source + "\n" + shared_mobile_tsx.read_text(encoding="utf-8")
@@ -170,8 +162,7 @@ def check_app_entry(
         raise ValueError("Default shipping crates/iptv-app/nsh.json must keep root='App'")
 
 
-def check_bundle_stage(stage: Path, screens: bool = True):
-    _require_screens(screens)
+def check_bundle_stage(stage: Path):
     for name in ("app.json", "bundle.js", "bundle.nshc"):
         path = stage / name
         if not path.is_file() or path.stat().st_size == 0:
@@ -192,8 +183,7 @@ def check_bundle_stage(stage: Path, screens: bool = True):
         raise ValueError("Unexpected Android mobile slots: " + ", ".join(problems))
 
 
-def check_generated_android_runner(runner_lib_rs: Path, screens: bool = True):
-    _require_screens(screens)
+def check_generated_android_runner(runner_lib_rs: Path):
     source = runner_lib_rs.read_text(encoding="utf-8")
     for required in (
         "nsh::ui_sets!(",
@@ -221,8 +211,7 @@ def find_dep_info(artifact_path: Path) -> Path:
     raise ValueError(f"Unable to locate .d dep-info beside {artifact_path}")
 
 
-def check_cargo_artifacts(jsonl_path: Path, *, screens: bool = True):
-    _require_screens(screens)
+def check_cargo_artifacts(jsonl_path: Path):
     iptv_app = None
     nsh_android = None
     runner = None
