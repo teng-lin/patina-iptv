@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """PR selection and aggregate failures use the same explicit validation plan."""
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import importlib.util
 import io
 from pathlib import Path
@@ -163,10 +163,51 @@ class FakeGitHub:
         raise OSError("synthetic HTTP 404")
 
 
+def with_job_step(jobs, name, step):
+    return [dict(job, steps=[*job.get("steps", []), step]) if job["name"] == name else job for job in jobs]
+
+
+def with_job_conclusion(jobs, name, conclusion):
+    return [dict(job, conclusion=conclusion) if job["name"] == name else job for job in jobs]
+
+
+def without_jobs(jobs, *names):
+    excluded = set(names)
+    return [job for job in jobs if job["name"] not in excluded]
+
+
+def package_platforms(plan):
+    return [entry["platform"] for entry in plan["package_matrix"]["include"]]
+
+
+def temp_dir(case):
+    directory = tempfile.TemporaryDirectory()
+    case.addCleanup(directory.cleanup)
+    return Path(directory.name)
+
+
+def run_gate_cli(plan, needs, extra_env=None, patches=()):
+    with tempfile.TemporaryDirectory() as temp:
+        summary, output = Path(temp) / "summary", Path(temp) / "output"
+        output.touch()
+        env = {"PLAN": v.json.dumps(plan), "NEEDS": v.json.dumps(needs),
+               "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(output), **(extra_env or {})}
+        stderr, stdout = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
+                v.sys, "argv", ["validation-plan.py", "gate"]), redirect_stderr(stderr), redirect_stdout(stdout):
+            if patches:
+                with ExitStack() as stack:
+                    for ctx in patches:
+                        stack.enter_context(ctx)
+                    rc = v.main()
+            else:
+                rc = v.main()
+        return rc, output.read_text(), summary.read_text(), stderr.getvalue()
+
+
 def waived_jobs():
     """The run's jobs when its gate passed by waiving a macOS host job that never got a runner."""
-    step = {"name": v.WAIVER_STEP, "conclusion": "success"}
-    return [dict(job, steps=[*job.get("steps", []), step]) if job["name"] == "validation" else job for job in pr_jobs()]
+    return with_job_step(pr_jobs(), "validation", {"name": v.WAIVER_STEP, "conclusion": "success"})
 
 
 class PullRequestReuse(unittest.TestCase):
@@ -196,9 +237,8 @@ class PullRequestReuse(unittest.TestCase):
         self.github.jobs[900, 1] = waived_jobs()
         self.assertIsNone(self.find())
         # The recording step skipped (no waiver) leaves the run reusable.
-        skipped = [dict(job, steps=[*job.get("steps", []), {"name": v.WAIVER_STEP, "conclusion": "skipped"}])
-                   if job["name"] == "validation" else job for job in pr_jobs()]
-        self.github.jobs[900, 1] = skipped
+        self.github.jobs[900, 1] = with_job_step(
+            pr_jobs(), "validation", {"name": v.WAIVER_STEP, "conclusion": "skipped"})
         self.assertIsNotNone(self.find())
 
     def test_tree_mismatch_or_untested_merge_never_qualifies(self):
@@ -221,13 +261,12 @@ class PullRequestReuse(unittest.TestCase):
         self.assertIsNone(self.find())
 
     def test_draft_failed_gate_fork_or_other_workflow_never_qualifies(self):
-        def failed(name):
-            return [dict(job, conclusion="failure") if job["name"] == name else job for job in pr_jobs()]
         cases = {
-            "draft run fails its own gate": {"attempt": pr_run(conclusion="failure"), "jobs": failed("validation")},
-            "failed gate despite a green run": {"jobs": failed("validation")},
-            "failed change detection": {"jobs": failed("plan")},
-            "missing helpers": {"jobs": [job for job in pr_jobs() if job["name"] != "helpers"]},
+            "draft run fails its own gate": {"attempt": pr_run(conclusion="failure"),
+                                             "jobs": with_job_conclusion(pr_jobs(), "validation", "failure")},
+            "failed gate despite a green run": {"jobs": with_job_conclusion(pr_jobs(), "validation", "failure")},
+            "failed change detection": {"jobs": with_job_conclusion(pr_jobs(), "plan", "failure")},
+            "missing helpers": {"jobs": without_jobs(pr_jobs(), "helpers")},
             "fork head": {"attempt": pr_run(head_repository={"full_name": "example/fork"})},
             "other repository": {"attempt": pr_run(repository={"full_name": "example/other"})},
             "push event": {"attempt": pr_run(event="push")},
@@ -341,6 +380,13 @@ HEAVY = ("host", "windows", "android", "packages", "windows-package", "coverage"
 class IncrementalRepository:
     """A synthetic Git repository: master and one PR branch, driven by tests."""
 
+    @classmethod
+    def empty(cls, directory):
+        repo = cls.__new__(cls)
+        repo.root = Path(directory)
+        repo.git("init", "-q", "-b", "master")
+        return repo
+
     def __init__(self, directory):
         self.root = Path(directory)
         self.git("init", "-q", "-b", "master")
@@ -417,9 +463,7 @@ class IncrementalGitHub:
 
 class IncrementalPlan(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.repo = IncrementalRepository(directory.name)
+        self.repo = IncrementalRepository(temp_dir(self))
         self.github = IncrementalGitHub(self.repo.ready_head)
         self.stderr = io.StringIO()
 
@@ -494,13 +538,11 @@ class IncrementalPlan(unittest.TestCase):
         self.assert_whole_pr("No earlier ready run qualified")
 
     def test_a_draft_or_otherwise_unqualified_earlier_run_plans_the_whole_pr(self):
-        def failed(name):
-            return [dict(job, conclusion="failure") if job["name"] == name else job for job in pr_jobs()]
         run = self.github.runs[0]
         cases = {
-            "draft run fails its own gate": ({}, failed("validation")),
-            "failed change detection": ({}, failed("plan")),
-            "missing helpers": ({}, [job for job in pr_jobs() if job["name"] != "helpers"]),
+            "draft run fails its own gate": ({}, with_job_conclusion(pr_jobs(), "validation", "failure")),
+            "failed change detection": ({}, with_job_conclusion(pr_jobs(), "plan", "failure")),
+            "missing helpers": ({}, without_jobs(pr_jobs(), "helpers")),
             "fork head": ({"head_repository": {"full_name": "example/fork"}}, None),
             "other workflow": ({"path": ".github/workflows/ci.yml"}, None),
             "other pull request": ({"pull_requests": [{"number": 8}]}, None),
@@ -659,9 +701,7 @@ class DraftReadyReuse(unittest.TestCase):
     APP = "crates/iptv-app/src/ready.rs"
 
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.repo = IncrementalRepository(directory.name)
+        self.repo = IncrementalRepository(temp_dir(self))
         self.github = DraftGitHub(self.repo.ready_head)
         self.stderr = io.StringIO()
         self.slept = []
@@ -940,31 +980,33 @@ class DraftReadyReuse(unittest.TestCase):
 
 
 class EmbeddedMarkdownScanner(unittest.TestCase):
-    def test_literal_raw_and_deleted_markdown_inputs(self):
+    @staticmethod
+    def scan_source(text):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "source.rs"
-            source.write_text('include_str ! ("deleted.md"); include_bytes! {r#"bytes.MD"#}; include_str!["square.md"]; include_str!("other.sql");')
-            self.assertEqual(list(markdown_includes(source)), [(Path(directory) / name).resolve()
-                                                              for name in ("deleted.md", "bytes.MD", "square.md")])
+            source.write_text(text)
+            return Path(directory), list(markdown_includes(source))
+
+    def test_literal_raw_and_deleted_markdown_inputs(self):
+        directory, found = self.scan_source(
+            'include_str ! ("deleted.md"); include_bytes! {r#"bytes.MD"#}; '
+            'include_str!["square.md"]; include_str!("other.sql");')
+        self.assertEqual(found, [(directory / name).resolve() for name in ("deleted.md", "bytes.MD", "square.md")])
 
     def test_comments_are_rust_trivia_and_commented_macros_are_ignored(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / "source.rs"
-            source.write_text("let quote = '\"'; "
-                              'include_str /* nested /* comment */ end */ ! ("help.md"); '
-                              'include_bytes! /* comment */ ["bytes.md"]; '
-                              'include_str! // comment\n {"line.md"}; '
-                              '// include_str!("ignored.md");\n'
-                              '/* include_str!("also-ignored.md"); */')
-            self.assertEqual([path.name for path in markdown_includes(source)], ["help.md", "bytes.md", "line.md"])
+        _, found = self.scan_source(
+            "let quote = '\"'; "
+            'include_str /* nested /* comment */ end */ ! ("help.md"); '
+            'include_bytes! /* comment */ ["bytes.md"]; '
+            'include_str! // comment\n {"line.md"}; '
+            '// include_str!("ignored.md");\n'
+            '/* include_str!("also-ignored.md"); */')
+        self.assertEqual([path.name for path in found], ["help.md", "bytes.md", "line.md"])
 
     def test_unknown_computed_paths_fail_instead_of_hiding_consumers(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / "source.rs"
-            for expression in ('include_str!(DOC)', 'include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/help.md"))'):
-                source.write_text(expression)
-                with self.assertRaisesRegex(AssertionError, "computed include path needs scanner support"):
-                    list(markdown_includes(source))
+        for expression in ('include_str!(DOC)', 'include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/help.md"))'):
+            with self.assertRaisesRegex(AssertionError, "computed include path needs scanner support"):
+                self.scan_source(expression)
 
 
 class Selection(unittest.TestCase):
@@ -1110,113 +1152,56 @@ class Selection(unittest.TestCase):
             with self.subTest(unrelated=unrelated):
                 self.assertFalse(v.select([unrelated])["mixed_qualify"], unrelated)
 
+    def assert_lanes(self, plan, *, expected_true=(), expected_false=(), platforms=None, msg=None):
+        if platforms is not None:
+            self.assertEqual(package_platforms(plan), list(platforms), msg)
+        for lane in expected_true:
+            self.assertTrue(plan[lane], (msg, lane) if msg else lane)
+        for lane in expected_false:
+            self.assertFalse(plan[lane], (msg, lane) if msg else lane)
+
     def test_shipped_tsx_packaging_and_android_screens_lock_select_exact_consumers(self):
-        # 1. Shared TSX/TS inputs ship on both desktop (Linux/macOS/Windows) and mobile (Android/iOS).
-        for path in ("mixed/Vpn.tsx", "mixed/VodBrowse.tsx", "mixed/settingsTheme.ts",
-                     "mixed/native.d.ts", "mixed/tsconfig.json"):
-            with self.subTest(shared=path):
-                plan = v.select([path])
-                self.assertEqual([e["platform"] for e in plan["package_matrix"]["include"]], ["linux", "macos"], path)
-                self.assertTrue(plan["packages"], path)
-                self.assertTrue(plan["windows-package"], path)
-                self.assertTrue(plan["android"], path)
-                self.assertTrue(plan["smoke"], path)
-                self.assertTrue(plan["ios"], path)
-                self.assertTrue(plan["mixed_qualify"], path)
+        groups = (
+            ("shared", ("mixed/Vpn.tsx", "mixed/VodBrowse.tsx", "mixed/settingsTheme.ts",
+                        "mixed/native.d.ts", "mixed/tsconfig.json"),
+             ("packages", "windows-package", "android", "smoke", "ios", "mixed_qualify"), (), ("linux", "macos")),
+            ("desktop", ("mixed/Lab.tsx", "mixed/build_desktop.py",
+                         "mixed/desktop_artifact.py", "mixed/check-features.py"),
+             ("windows-package",), ("android", "smoke", "ios"), ("linux", "macos")),
+            ("linux", ("mixed/linux/package_check.py",), (), ("windows-package", "android", "smoke", "ios"), ("linux",)),
+            ("macos", ("mixed/macos/package.py",), (), ("windows-package", "android", "smoke", "ios"), ("macos",)),
+            ("windows", ("mixed/windows/preflight.py",), ("windows-package",), ("packages", "android", "smoke", "ios"), None),
+            ("mobile", ("mixed/MobileScreens.tsx", "mixed/mobile_library.py"),
+             ("android", "smoke", "ios"), ("packages", "windows-package"), None),
+            ("android", ("mixed/android/screens/Screens.tsx", "mixed/android/screens/nsh.json",
+                         "mixed/android/screens/bridge/Cargo.toml", "mixed/android/Cargo.lock",
+                         "mixed/android/build_android.py", "tools/ci/android-screens.Cargo.lock"),
+             ("android", "smoke"), ("packages", "windows-package", "ios"), None),
+            ("ios", ("mixed/ios/Screens.tsx", "mixed/ios/build_ios.py", "mixed/ios/runner/Cargo.toml",
+                     "mixed/ios/release-runner/src/main.rs"),
+             ("ios",), ("packages", "windows-package", "android", "smoke"), None),
+            ("doc", ("mixed/README.md", "mixed/rollout.md", "mixed/linux/README.md", "mixed/ios/README.md"),
+             ("mixed_qualify",), ("host", "packages", "windows-package", "android", "smoke", "ios"), None),
+            ("helper", ("mixed/build_desktop_test.py", "mixed/android/build_android_test.py",
+                        "mixed/ios/build_ios_test.py", "mixed/linux/package_check_test.py",
+                        "mixed/qualify.py", "mixed/retirement-inventory.json"),
+             ("host", "mixed_qualify"), ("packages", "windows-package", "android", "smoke", "ios"), None),
+        )
+        for group, paths, expected_true, expected_false, platforms in groups:
+            for path in paths:
+                with self.subTest(group=group, path=path):
+                    plan = v.select([path])
+                    self.assert_lanes(plan, expected_true=expected_true, expected_false=expected_false,
+                                      platforms=platforms, msg=path)
+                    if group == "android" and path.endswith(".lock"):
+                        self.assertTrue(plan["advisories"], path)
 
-        # 2. Desktop-only TSX and shared desktop packaging stay off mobile lanes.
-        for path in ("mixed/Lab.tsx", "mixed/build_desktop.py",
-                     "mixed/desktop_artifact.py", "mixed/check-features.py"):
-            with self.subTest(desktop=path):
-                plan = v.select([path])
-                self.assertEqual([e["platform"] for e in plan["package_matrix"]["include"]], ["linux", "macos"], path)
-                self.assertTrue(plan["windows-package"], path)
-                self.assertFalse(plan["android"], path)
-                self.assertFalse(plan["smoke"], path)
-                self.assertFalse(plan["ios"], path)
-
-        # 3. Platform-specific desktop packaging selects only its own platform.
-        linux_plan = v.select(["mixed/linux/package_check.py"])
-        self.assertEqual([e["platform"] for e in linux_plan["package_matrix"]["include"]], ["linux"])
-        self.assertFalse(linux_plan["windows-package"])
-        self.assertFalse(linux_plan["android"])
-        self.assertFalse(linux_plan["smoke"])
-        self.assertFalse(linux_plan["ios"])
-
-        macos_plan = v.select(["mixed/macos/package.py"])
-        self.assertEqual([e["platform"] for e in macos_plan["package_matrix"]["include"]], ["macos"])
-        self.assertFalse(macos_plan["windows-package"])
-        self.assertFalse(macos_plan["android"])
-        self.assertFalse(macos_plan["smoke"])
-        self.assertFalse(macos_plan["ios"])
-
-        win_plan = v.select(["mixed/windows/preflight.py"])
-        self.assertTrue(win_plan["windows-package"])
-        self.assertFalse(win_plan["packages"])
-        self.assertFalse(win_plan["android"])
-        self.assertFalse(win_plan["smoke"])
-        self.assertFalse(win_plan["ios"])
-
-        # 4. Mobile-shared TSX/packaging selects Android + smoke + iOS, not desktop installers.
-        for path in ("mixed/MobileScreens.tsx", "mixed/mobile_library.py"):
-            with self.subTest(mobile=path):
-                plan = v.select([path])
-                self.assertTrue(plan["android"], path)
-                self.assertTrue(plan["smoke"], path)
-                self.assertTrue(plan["ios"], path)
-                self.assertFalse(plan["packages"], path)
-                self.assertFalse(plan["windows-package"], path)
-
-        # 5. Android-specific TSX/bridge/packaging and android-screens.Cargo.lock select Android + smoke only.
-        for path in ("mixed/android/screens/Screens.tsx", "mixed/android/screens/nsh.json",
-                     "mixed/android/screens/bridge/Cargo.toml", "mixed/android/Cargo.lock",
-                     "mixed/android/build_android.py", "tools/ci/android-screens.Cargo.lock"):
-            with self.subTest(android=path):
-                plan = v.select([path])
-                self.assertTrue(plan["android"], path)
-                self.assertTrue(plan["smoke"], path)
-                self.assertFalse(plan["packages"], path)
-                self.assertFalse(plan["windows-package"], path)
-                self.assertFalse(plan["ios"], path)
-                if path.endswith(".lock"):
-                    self.assertTrue(plan["advisories"], path)
-
-        # 6. iOS-specific TSX/packaging selects iOS only.
-        for path in ("mixed/ios/Screens.tsx", "mixed/ios/build_ios.py", "mixed/ios/runner/Cargo.toml",
-                     "mixed/ios/release-runner/src/main.rs"):
-            with self.subTest(ios=path):
-                plan = v.select([path])
-                self.assertTrue(plan["ios"], path)
-                self.assertFalse(plan["packages"], path)
-                self.assertFalse(plan["windows-package"], path)
-                self.assertFalse(plan["android"], path)
-                self.assertFalse(plan["smoke"], path)
-
-        # 7. Doc-only and test-only / non-shipped mixed mutations stay lightweight.
-        for doc in ("mixed/README.md", "mixed/rollout.md", "mixed/linux/README.md", "mixed/ios/README.md"):
-            with self.subTest(doc=doc):
-                plan = v.select([doc])
-                self.assertTrue(plan["mixed_qualify"], doc)
-                for lane in ("host", "packages", "windows-package", "android", "smoke", "ios"):
-                    self.assertFalse(plan[lane], (doc, lane))
-        for helper in ("mixed/build_desktop_test.py", "mixed/android/build_android_test.py",
-                       "mixed/ios/build_ios_test.py", "mixed/linux/package_check_test.py",
-                       "mixed/qualify.py", "mixed/retirement-inventory.json"):
-            with self.subTest(helper=helper):
-                plan = v.select([helper])
-                self.assertTrue(plan["host"], helper)
-                self.assertTrue(plan["mixed_qualify"], helper)
-                for lane in ("packages", "windows-package", "android", "smoke", "ios"):
-                    self.assertFalse(plan[lane], (helper, lane))
-
-        # 8. Version bump files include android-screens.Cargo.lock and mixed/android/screens/nsh.json.
+        # Version bump files include android-screens.Cargo.lock and mixed/android/screens/nsh.json.
         self.assertIn("tools/ci/android-screens.Cargo.lock", v.VERSION_FILES)
         self.assertIn("mixed/android/screens/nsh.json", v.VERSION_FILES)
         bump_plan = v.select(["Cargo.toml", "tools/ci/android-screens.Cargo.lock", "mixed/android/screens/nsh.json"],
                              version_only=True)
-        self.assertTrue(bump_plan["version_only"])
-        self.assertTrue(bump_plan["host"])
-        self.assertFalse(bump_plan["smoke"])
+        self.assert_lanes(bump_plan, expected_true=("version_only", "host"), expected_false=("smoke",))
 
     def assert_embedded_markdown_classified(self, root):
         found = set()
@@ -1250,7 +1235,7 @@ class Selection(unittest.TestCase):
             self.assertFalse(plan["android_package"], path)
             self.assertTrue(plan["windows-package"], path)
         plan = v.select(["tools/ci/verify-macos-dmg.py"])
-        self.assertEqual([entry["platform"] for entry in plan["package_matrix"]["include"]], ["macos"])
+        self.assertEqual(package_platforms(plan), ["macos"])
 
     def test_pure_core_keeps_correctness_production_and_android_compile(self):
         plan = v.select(["crates/iptv-core/src/guide.rs"])
@@ -1375,7 +1360,7 @@ class Selection(unittest.TestCase):
         self.assertTrue(images)
         for image in images:
             path = image.relative_to(v.ROOT).as_posix()
-            self.assertEqual([entry["platform"] for entry in v.select([path])["package_matrix"]["include"]], ["linux"], path)
+            self.assertEqual(package_platforms(v.select([path])), ["linux"], path)
 
     def test_parser_changes_select_related_targets(self):
         self.assertEqual(v.fuzz_targets(["crates/iptv-providers/src/m3u/parser.rs"]), ["catchup", "gzip", "m3u"])
@@ -1403,49 +1388,38 @@ class Selection(unittest.TestCase):
         self.assertTrue(v.select(["hosts/android/app/build.gradle.kts"])["android"])
 
     def test_linux_icon_selects_linux_packaging(self):
-        plan = v.select(["crates/iptv-app/icon-linux.png"])
-        self.assertEqual([entry["platform"] for entry in plan["package_matrix"]["include"]], ["linux"])
+        self.assertEqual(package_platforms(v.select(["crates/iptv-app/icon-linux.png"])), ["linux"])
 
     def test_nsh_packager_revision_selects_its_desktop_consumers(self):
         plan = v.select(["nsh.rev"])
-        self.assertEqual([entry["platform"] for entry in plan["package_matrix"]["include"]], ["linux", "macos"])
-        self.assertFalse(plan["windows-package"])
-        self.assertTrue(plan["windows"])
+        self.assert_lanes(plan, expected_true=("windows",), expected_false=("windows-package",),
+                          platforms=("linux", "macos"))
 
     def test_mobile_packaging_scripts_do_not_select_desktop_installers(self):
         for path in ("tools/ci/package-android.sh", "tools/ci/package-ios.sh"):
-            plan = v.select([path])
-            self.assertFalse(plan["packages"], path)
-            self.assertFalse(plan["windows-package"], path)
+            self.assert_lanes(v.select([path]), expected_false=("packages", "windows-package"), msg=path)
 
     def test_version_stamping_changes_exercise_all_package_consumers(self):
-        plan = v.select(["tools/ci/version.py"])
-        self.assertTrue(plan["windows-package"])
-        self.assertTrue(plan["packages"])
-        self.assertEqual([entry["platform"] for entry in plan["package_matrix"]["include"]], ["linux", "macos"])
+        self.assert_lanes(v.select(["tools/ci/version.py"]),
+                          expected_true=("windows-package", "packages"), platforms=("linux", "macos"))
 
     def test_windows_resource_changes_exercise_compilation_and_installer(self):
         for path in ("crates/iptv-app/windows.rc", "crates/iptv-app/icon.ico"):
             with self.subTest(path=path):
-                plan = v.select([path])
-                self.assertTrue(plan["windows"])
-                self.assertTrue(plan["windows-package"])
+                self.assert_lanes(v.select([path]), expected_true=("windows", "windows-package"))
 
     def test_installer_definition_and_compiler_setup_exercise_windows_packaging(self):
         for path in ("tools/ci/windows-installer.iss", "tools/ci/setup-inno.ps1"):
             with self.subTest(path=path):
-                plan = v.select([path])
-                self.assertTrue(plan["windows-package"])
-                self.assertFalse(plan["packages"])
-                self.assertFalse(plan["android_package"])
+                self.assert_lanes(v.select([path]), expected_true=("windows-package",),
+                                  expected_false=("packages", "android_package"))
+
     def test_platform_specific_package_changes_do_not_build_the_other_installer(self):
         for path, platform in (("tools/ci/package-linux.sh", "linux"), ("tools/package-macos.sh", "macos")):
-            plan = v.select(["Cargo.lock", path])
-            self.assertEqual([entry["platform"] for entry in plan["package_matrix"]["include"]], [platform])
-            self.assertFalse(plan["windows-package"], path)
-        plan = v.select(["Cargo.lock", "tools/package-windows.ps1"])
-        self.assertTrue(plan["windows-package"])
-        self.assertFalse(plan["packages"])
+            self.assert_lanes(v.select(["Cargo.lock", path]),
+                              expected_false=("windows-package",), platforms=(platform,), msg=path)
+        self.assert_lanes(v.select(["Cargo.lock", "tools/package-windows.ps1"]),
+                          expected_true=("windows-package",), expected_false=("packages",))
 
 
 
@@ -1543,14 +1517,9 @@ class Aggregate(unittest.TestCase):
         needs = self.successful_needs(draft)
         for result in ("success", "failure"):
             needs["helpers"]["result"] = result
-            with tempfile.TemporaryDirectory() as temp:
-                output = Path(temp) / "output"
-                output.touch()
-                env = {"PLAN": v.json.dumps(draft), "NEEDS": v.json.dumps(needs), "GITHUB_OUTPUT": str(output)}
-                with mock.patch.dict(os.environ, env, clear=True), mock.patch("sys.argv", ["plan", "gate"]):
-                    with redirect_stderr(io.StringIO()):
-                        self.assertTrue(v.main())
-                self.assertEqual(output.read_text(), "draft_only=true\n" if result == "success" else "")
+            rc, output, _, _ = run_gate_cli(draft, needs)
+            self.assertTrue(rc)
+            self.assertEqual(output, "draft_only=true\n" if result == "success" else "")
 
     def test_drafts_keep_reusable_mac_and_explicit_ios_checks(self):
         core = v.select(["crates/iptv-core/src/guide.rs"], draft=True)
@@ -1610,17 +1579,9 @@ class Aggregate(unittest.TestCase):
         release = v.select([], "release")
         needs = self.successful_needs(release)
         needs["coverage"]["result"] = "failure"
-        with tempfile.TemporaryDirectory() as temp:
-            summary = Path(temp) / "summary.md"
-            env = {
-                "PLAN": v.json.dumps(release),
-                "NEEDS": v.json.dumps(needs),
-                "GITHUB_STEP_SUMMARY": str(summary),
-            }
-            with mock.patch.dict(os.environ, env, clear=True), mock.patch("sys.argv", ["plan", "gate"]):
-                with redirect_stderr(io.StringIO()):
-                    self.assertFalse(v.main())
-            self.assertIn("advisory coverage: failure (non-blocking)", summary.read_text())
+        rc, _, summary, _ = run_gate_cli(release, needs)
+        self.assertFalse(rc)
+        self.assertIn("advisory coverage: failure (non-blocking)", summary)
         with self.assertRaises(ValueError):
             v.select([], draft="true")
         for plan in ({**self.plan, "draft": "yes"}, {**self.plan, "deferred": ["host"]},
@@ -1939,11 +1900,7 @@ def bumped(text, old="0.1.4", new="0.1.5"):
 
 class VersionBump(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.repo = IncrementalRepository.__new__(IncrementalRepository)
-        self.repo.root = Path(directory.name)
-        self.repo.git("init", "-q", "-b", "master")
+        self.repo = IncrementalRepository.empty(temp_dir(self))
         self.base = self.repo.commit(VERSION_REPOSITORY, "base")
 
     def bump(self, **overrides):
@@ -2090,11 +2047,7 @@ class MasterGitHub(FakeGitHub):
 
 class ScopedMaster(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.repo = IncrementalRepository.__new__(IncrementalRepository)
-        self.repo.root = Path(directory.name)
-        self.repo.git("init", "-q", "-b", "master")
+        self.repo = IncrementalRepository.empty(temp_dir(self))
         self.released = self.repo.commit(VERSION_REPOSITORY, "release 0.1.4")
         self.repo.git("tag", "v0.1.4")
         self.validated = self.repo.commit({"docs/ci.md": "# CI\n"}, "validated")
@@ -2284,14 +2237,21 @@ class UnacquiredMacOSGate(unittest.TestCase):
             return [[]]
         return fetch
 
+    @staticmethod
+    def job(job_id, name, label, *, status="completed", conclusion="cancelled", steps=(), check_run_id=None):
+        entry = {"id": job_id, "name": name, "status": status, "conclusion": conclusion, "labels": [label]}
+        if steps is not None:
+            entry["steps"] = list(steps)
+        if check_run_id is not None:
+            entry["check_run_url"] = f"https://api.github.com/repos/teng-lin/patina-iptv/check-runs/{check_run_id}"
+        return entry
+
     def test_unacquired_macos_runner_only_names_cause_at_front_of_gate_errors(self):
         jobs = [
-            {"id": 1, "name": "host / host-tests (ubuntu-24.04, core)", "status": "completed",
-             "conclusion": "success", "labels": ["ubuntu-24.04"], "steps": [{"name": "Run"}]},
-            {"id": 2, "name": "host / host-tests (macos-15)", "status": "completed",
-             "conclusion": "cancelled", "labels": ["macos-15"], "steps": [],
-             "check_run_url": "https://api.github.com/repos/teng-lin/patina-iptv/check-runs/42"},
-            {"id": 3, "name": "validation", "status": "in_progress", "conclusion": None, "labels": ["ubuntu-24.04"]},
+            self.job(1, "host / host-tests (ubuntu-24.04, core)", "ubuntu-24.04",
+                     conclusion="success", steps=[{"name": "Run"}]),
+            self.job(2, "host / host-tests (macos-15)", "macos-15", check_run_id=42),
+            self.job(3, "validation", "ubuntu-24.04", status="in_progress", conclusion=None, steps=None),
         ]
         annotations = {42: [{"annotation_level": "failure", "message": v.RUNNER_UNAVAILABLE}]}
         errors = v.diagnose_gate_failure(["selected host: cancelled"], self.ENV, self.client(jobs, annotations))
@@ -2299,29 +2259,19 @@ class UnacquiredMacOSGate(unittest.TestCase):
         self.assertEqual(errors[1:], ["selected host: cancelled"])
 
     def test_real_failure_or_non_macos_cancellation_is_not_classified_as_unacquired_macos(self):
+        unacquired = {42: [{"annotation_level": "failure", "message": v.RUNNER_UNAVAILABLE}]}
+        mac = self.job(2, "host / host-tests (macos-15)", "macos-15", check_run_id=42)
         cases = {
             "linux also failed": ([
-                {"id": 1, "name": "host / host-tests (ubuntu-24.04, core)", "status": "completed",
-                 "conclusion": "failure", "labels": ["ubuntu-24.04"], "steps": [{"name": "Run"}]},
-                {"id": 2, "name": "host / host-tests (macos-15)", "status": "completed",
-                 "conclusion": "cancelled", "labels": ["macos-15"], "steps": [],
-                 "check_run_url": "https://api.github.com/repos/teng-lin/patina-iptv/check-runs/42"},
-            ], {42: [{"annotation_level": "failure", "message": v.RUNNER_UNAVAILABLE}]}),
-            "macos ran steps": ([
-                {"id": 2, "name": "host / host-tests (macos-15)", "status": "completed",
-                 "conclusion": "cancelled", "labels": ["macos-15"], "steps": [{"name": "Checkout"}],
-                 "check_run_url": "https://api.github.com/repos/teng-lin/patina-iptv/check-runs/42"},
-            ], {42: [{"annotation_level": "failure", "message": v.RUNNER_UNAVAILABLE}]}),
-            "different annotation": ([
-                {"id": 2, "name": "host / host-tests (macos-15)", "status": "completed",
-                 "conclusion": "cancelled", "labels": ["macos-15"], "steps": [],
-                 "check_run_url": "https://api.github.com/repos/teng-lin/patina-iptv/check-runs/42"},
-            ], {42: [{"annotation_level": "failure", "message": "Canceled by user"}]}),
-            "linux unacquired": ([
-                {"id": 1, "name": "host / host-tests (ubuntu-24.04, core)", "status": "completed",
-                 "conclusion": "cancelled", "labels": ["ubuntu-24.04"], "steps": [],
-                 "check_run_url": "https://api.github.com/repos/teng-lin/patina-iptv/check-runs/42"},
-            ], {42: [{"annotation_level": "failure", "message": v.RUNNER_UNAVAILABLE}]}),
+                self.job(1, "host / host-tests (ubuntu-24.04, core)", "ubuntu-24.04",
+                         conclusion="failure", steps=[{"name": "Run"}]),
+                mac,
+            ], unacquired),
+            "macos ran steps": ([self.job(2, "host / host-tests (macos-15)", "macos-15",
+                                          steps=[{"name": "Checkout"}], check_run_id=42)], unacquired),
+            "different annotation": ([mac], {42: [{"annotation_level": "failure", "message": "Canceled by user"}]}),
+            "linux unacquired": ([self.job(1, "host / host-tests (ubuntu-24.04, core)", "ubuntu-24.04",
+                                           check_run_id=42)], unacquired),
         }
         for name, (jobs, annotations) in cases.items():
             with self.subTest(name):
@@ -2453,20 +2403,14 @@ class WaiveUnacquiredMacOSHost(unittest.TestCase):
         needs = Aggregate.successful_needs(plan)
         needs["host"]["result"] = "failure"
         del needs[plan["macos_host"]]["outputs"]["macos-host-verified"]
-        with tempfile.TemporaryDirectory() as temp:
-            summary, output = Path(temp) / "summary", Path(temp) / "output"
-            output.touch()
-            env = {"PLAN": v.json.dumps(plan), "NEEDS": v.json.dumps(needs), "GITHUB_STEP_SUMMARY": str(summary),
-                   "GITHUB_OUTPUT": str(output), **self.ENV}
-            # The job lookup is covered above; here the gate command is driven from its environment.
-            with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
-                    v, "lookup_unacquired_macos_jobs", return_value=[self.MAC]), mock.patch.object(
-                    v.sys, "argv", ["validation-plan.py", "gate"]), redirect_stderr(io.StringIO()) as stderr, \
-                    redirect_stdout(io.StringIO()):
-                self.assertEqual(v.main(), 0)
-            self.assertIn("macOS runner not acquired for host / host-tests (macos-15)", summary.read_text())
-            self.assertIn("macos_waived=true", output.read_text())
-            self.assertIn("not acquired", stderr.getvalue())
+        # The job lookup is covered above; here the gate command is driven from its environment.
+        rc, output, summary, stderr = run_gate_cli(
+            plan, needs, extra_env=self.ENV,
+            patches=(mock.patch.object(v, "lookup_unacquired_macos_jobs", return_value=[self.MAC]),))
+        self.assertEqual(rc, 0)
+        self.assertIn("macOS runner not acquired for host / host-tests (macos-15)", summary)
+        self.assertIn("macos_waived=true", output)
+        self.assertIn("not acquired", stderr)
 
 
 if __name__ == "__main__":
