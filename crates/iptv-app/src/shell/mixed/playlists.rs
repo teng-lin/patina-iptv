@@ -350,4 +350,230 @@ mod tests {
 
         owner.dispose();
     }
+
+    #[test]
+    fn playlists_pilot_redacts_path_embedded_tokens_in_actions_and_details_frames() {
+        use crate::stores::playlists::PlaylistsPort;
+        use iptv_epg::FeedId;
+        use iptv_library::GuideSource;
+        use iptv_providers::SecretUrl;
+        use iptv_providers::model::{M3uSourceConfig, Source, SourceConfig};
+
+        struct DetailsPort {
+            inner: FakePlaylistsPort,
+            detail: Source,
+        }
+
+        impl PlaylistsPort for DetailsPort {
+            fn load(&self) -> Vec<iptv_library::Playlist> {
+                self.inner.load()
+            }
+            fn now_unix(&self) -> i64 {
+                self.inner.now_unix()
+            }
+            fn local_offset_minutes(&self, unix: i64) -> i32 {
+                self.inner.local_offset_minutes(unix)
+            }
+            fn playlist_files_available(&self) -> bool {
+                self.inner.playlist_files_available()
+            }
+            fn parental_settings_blocked(&self) -> bool {
+                self.inner.parental_settings_blocked()
+            }
+            fn on_demand_enabled(&self, id: SourceId) -> bool {
+                self.inner.on_demand_enabled(id)
+            }
+            fn toggle_on_demand(&self, id: SourceId) {
+                self.inner.toggle_on_demand(id);
+            }
+            fn playlist_sort_label(&self) -> String {
+                self.inner.playlist_sort_label()
+            }
+            fn next_playlist_after_deletion(&self, id: SourceId) -> Option<String> {
+                self.inner.next_playlist_after_deletion(id)
+            }
+            fn switch_all(&self) {
+                self.inner.switch_all();
+            }
+            fn switch_to(&self, id: SourceId) {
+                self.inner.switch_to(id);
+            }
+            fn refresh(&self, id: SourceId) {
+                self.inner.refresh(id);
+            }
+            fn refresh_all(&self) {
+                self.inner.refresh_all();
+            }
+            fn choose_file(&self, id: SourceId) -> crate::stores::ports::BoxFuture<()> {
+                self.inner.choose_file(id)
+            }
+            fn update_policy(
+                &self,
+                id: SourceId,
+                edit: iptv_presentation::library::playlists::PolicyEdit,
+            ) -> crate::stores::ports::BoxFuture<
+                Result<(), crate::stores::playlists::PlaylistSaveError>,
+            > {
+                self.inner.update_policy(id, edit)
+            }
+            fn rename(
+                &self,
+                id: SourceId,
+                name: String,
+            ) -> crate::stores::ports::BoxFuture<
+                Result<(), crate::stores::playlists::PlaylistSaveError>,
+            > {
+                self.inner.rename(id, name)
+            }
+            fn delete(
+                &self,
+                id: SourceId,
+            ) -> crate::stores::ports::BoxFuture<
+                Result<(), crate::stores::playlists::PlaylistSaveError>,
+            > {
+                self.inner.delete(id)
+            }
+            fn source_details(&self, _id: SourceId) -> Option<Source> {
+                Some(self.detail.clone())
+            }
+            fn try_details(&self, id: SourceId, source: Source) {
+                self.inner.try_details(id, source);
+            }
+            fn set_user_agent(&self, id: SourceId, agent: Option<String>) {
+                self.inner.set_user_agent(id, agent);
+            }
+            fn group_order_label(&self, id: SourceId) -> String {
+                self.inner.group_order_label(id)
+            }
+            fn notify_save_error(
+                &self,
+                error: crate::stores::playlists::PlaylistSaveError,
+                changes_library: bool,
+            ) {
+                self.inner.notify_save_error(error, changes_library);
+            }
+        }
+
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let state = Rc::new(FakePlaylistsState::default());
+        let mut p = sample_playlist(1, "Synthetic");
+        p.guides.push(GuideSource {
+            feed: FeedId(42),
+            provider_index: None,
+            url: SecretUrl::new(
+                "https://acct:s3cr3t@guide.example.test/api/pathTok88/epg.xml?api_key=privKey1#frag",
+            ),
+            name: None,
+            enabled: true,
+            shift_minutes: 0,
+        });
+        state.playlists.borrow_mut().push(p);
+        let detail = Source {
+            name: "Synthetic".to_owned(),
+            config: SourceConfig::M3u(M3uSourceConfig {
+                location: SecretUrl::new(
+                    "https://user:pass@m3u.example.test/get/myuser/mypass/list.m3u?token=tok999",
+                ),
+                user_agent: None,
+                referrer: None,
+                origin: None,
+            }),
+        };
+
+        let (owner, store) = create_root(|| {
+            let store = PlaylistsStore::new(
+                DetailsPort {
+                    inner: FakePlaylistsPort {
+                        state: Rc::clone(&state),
+                    },
+                    detail,
+                },
+                ReadyTasks,
+                NoKeyboard,
+                PlaylistsHooks {
+                    request_settings_access: Rc::new(|done| done()),
+                    settings_guarded: Rc::new(|done| done()),
+                    picks_files: Rc::new(|| true),
+                    wizard_is_open: Rc::new(|| false),
+                    open_add_wizard: Rc::new(|| {}),
+                    open_custom_groups: Rc::new(|_| {}),
+                    open_epg_sources: Rc::new(|_| {}),
+                    open_organization: Rc::new(|_| {}),
+                    open_playlist_order: Rc::new(|_| {}),
+                    return_to_browse: Rc::new(|| {}),
+                },
+            );
+            let kit = Kit::new(
+                ThemeFacts::new(signal(crate::theme::Theme::default())),
+                InputFacts::new(signal(crate::Input::Pointer)),
+            );
+            bind(0, Model::mount(store, kit, || false), TouchHook::new(|| {}));
+            store
+        });
+
+        store.sync_library(LibrarySync {
+            shown: Some(SourceId(1)),
+            all: false,
+            activity: BTreeMap::new(),
+        });
+        store.open();
+        store.tap(Item::Playlist(SourceId(1)));
+        let actions = current_frame(0);
+        assert_eq!(actions.sheet_kind, "actions");
+        assert!(
+            actions
+                .sheet_detail
+                .contains("https://guide.example.test/•••")
+        );
+        let actions_debug = format!("{actions:?}");
+        for forbidden in [
+            "acct",
+            "s3cr3t",
+            "pathTok88",
+            "epg.xml",
+            "api_key",
+            "privKey1",
+            "frag",
+        ] {
+            assert!(
+                !actions_debug.contains(forbidden),
+                "PlaylistsFrame actions leaked {forbidden:?}: {actions_debug}"
+            );
+        }
+
+        let details_act = actions
+            .sheet_actions
+            .iter()
+            .find(|a| a.title == "Playlist link")
+            .expect("Playlist link action")
+            .action;
+        dispatch(PlaylistsCommand {
+            surface: actions.surface,
+            mount: actions.mount,
+            version: actions.version,
+            action: details_act,
+        });
+        let details = current_frame(0);
+        assert_eq!(details.sheet_kind, "details");
+        assert!(
+            details
+                .sheet_fields
+                .iter()
+                .any(|f| f.value == "https://m3u.example.test/•••"),
+            "expected minimized origin in Details field, got {:?}",
+            details.sheet_fields
+        );
+        let details_debug = format!("{details:?}");
+        for forbidden in [
+            "user", "pass", "myuser", "mypass", "list.m3u", "token", "tok999",
+        ] {
+            assert!(
+                !details_debug.contains(forbidden),
+                "PlaylistsFrame details leaked {forbidden:?}: {details_debug}"
+            );
+        }
+
+        owner.dispose();
+    }
 }

@@ -104,6 +104,26 @@ mod tests {
             !initial.rows[0].title.contains('/') && !initial.rows[0].title.contains("secret-dir"),
             "raw filesystem path must never leak to JS"
         );
+
+        // Windows backslash-delimited paths must also be sanitized on Unix hosts, and `..` rejected.
+        assert_eq!(
+            crate::library_ui::backup::model::sanitize_backup_filename(
+                r"C:\Users\private\secret-dir\library.patina"
+            ),
+            Some("library.patina".to_owned())
+        );
+        assert_eq!(
+            crate::library_ui::backup::model::sanitize_backup_filename(r"C:\Users\private\.."),
+            None
+        );
+        assert_eq!(
+            crate::library_ui::backup::model::sanitize_backup_filename("."),
+            None
+        );
+        assert_eq!(
+            crate::library_ui::backup::model::sanitize_backup_filename(""),
+            None
+        );
         assert_eq!(initial.actions.len(), 2);
         // Safe default focus is Cancel before the user moves to Schedule restore.
         assert!(!initial.actions[0].focused);

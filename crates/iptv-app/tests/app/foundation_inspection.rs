@@ -493,13 +493,18 @@ fn mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal() {
     t.wait("id:tsx-guide-sources >> id:guide-sources-hint", 5);
     t.wait("id:tsx-guide-sources >> id:guide-sources-close", 5);
 
-    // Tapping a native source row opens the TSX Actions modal with masked URL.
+    // Tapping a native source row opens the TSX Actions modal with minimized URL (no path/query leakage).
     t.press("id:guide-data-list >> text:1.  Synthetic guide");
     t.wait("id:tsx-guide-sources-modal >> id:guide-source-actions", 5);
-    t.wait("id:tsx-guide-sources-modal >> text:/token=•••/", 5);
+    t.wait(
+        "id:tsx-guide-sources-modal >> text:/127\\.0\\.0\\.1:\\d+\\/•••/",
+        5,
+    );
     assert!(
-        !t.shows("id:tsx-guide-sources-modal >> text:/secret-query-tok/"),
-        "TSX modal must never leak raw query token"
+        !t.shows("id:tsx-guide-sources-modal >> text:/secret-query-tok/")
+            && !t.shows("id:tsx-guide-sources-modal >> text:/guide\\.xml/")
+            && !t.shows("id:tsx-guide-sources-modal >> text:/token=/"),
+        "TSX modal must never leak URL path or query parameters"
     );
     t.gone("id:tsx-guide-sources >> id:guide-sources-close", 5);
 

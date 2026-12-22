@@ -117,7 +117,7 @@ mod tests {
                 feed: FeedId(feed),
                 provider_index: None,
                 url: SecretUrl::new(
-                    "https://acct:s3cr3t@provider.example.test/epg.xml?token=private999",
+                    "https://acct:s3cr3t@provider.example.test/api/pathTok77/epg.xml?token=private999#frag",
                 ),
                 name: name.map(str::to_owned),
                 enabled: true,
@@ -210,12 +210,24 @@ mod tests {
         assert_eq!(modal_frame.close, 0, "modal must fence header Close");
         assert_eq!(modal_frame.modal_kind, "actions");
         assert_eq!(modal_frame.modal_title, "Masked Guide");
-        assert!(modal_frame.modal_subtitle.contains("token=•••"));
+        assert!(
+            modal_frame
+                .modal_subtitle
+                .contains("https://provider.example.test/•••")
+        );
         let serialized = format!("{modal_frame:?}");
-        for forbidden in ["acct", "s3cr3t", "private999"] {
+        for forbidden in [
+            "acct",
+            "s3cr3t",
+            "pathTok77",
+            "epg.xml",
+            "token",
+            "private999",
+            "frag",
+        ] {
             assert!(
                 !serialized.contains(forbidden),
-                "GuideSourcesFrame leaked credential fragment: {forbidden}"
+                "GuideSourcesFrame leaked URL path/credential fragment {forbidden:?}: {serialized}"
             );
         }
 
@@ -318,6 +330,45 @@ mod tests {
         assert!(!h.store.is_open());
 
         h.dispose();
+
+        // Unnamed source in Actions and Confirm modals must never leak path tokens into modal_title/body.
+        let unnamed = Harness::open(0, vec![secret_line(11, None)]);
+        unnamed.store.tap_item(Item::Source(FeedId(11)));
+        let unnamed_actions = current_frame(0);
+        assert_eq!(
+            unnamed_actions.modal_title,
+            "https://provider.example.test/•••"
+        );
+        let remove_act = unnamed_actions
+            .actions
+            .iter()
+            .find(|a| a.destructive)
+            .expect("Remove action")
+            .action;
+        dispatch(GuideSourcesCommand {
+            surface: unnamed_actions.surface,
+            mount: unnamed_actions.mount,
+            version: unnamed_actions.version,
+            action: remove_act,
+        });
+        let confirm = current_frame(0);
+        assert_eq!(confirm.modal_kind, "confirm");
+        let serialized_confirm = format!("{confirm:?}");
+        for forbidden in [
+            "acct",
+            "s3cr3t",
+            "pathTok77",
+            "epg.xml",
+            "token",
+            "private999",
+            "frag",
+        ] {
+            assert!(
+                !serialized_confirm.contains(forbidden),
+                "GuideSourcesFrame confirm leaked {forbidden:?}: {serialized_confirm}"
+            );
+        }
+        unnamed.dispose();
     }
 
     #[test]
