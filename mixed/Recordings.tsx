@@ -72,6 +72,42 @@ export function Recordings(panel: RecordingsFrame) {
       selected: item.selected,
     });
 
+  if (panel.confirm) {
+    const confirm = panel.confirm;
+    return (
+      <View
+        testID="recording-delete-confirmation"
+        style={{
+          width: 460,
+          maxWidth: "100%",
+          backgroundColor: "#141D26",
+          borderRadius: 12,
+          borderWidth: 1,
+          borderColor: "#243240",
+          padding: 20,
+          gap: 12,
+        }}
+      >
+        <Text style={{ fontSize: 18, color: "#E8EDF0" }}>{confirm.title}</Text>
+        {confirm.recordingTitle ? (
+          <Text style={{ fontSize: 15, color: "#CBD5E1" }}>{confirm.recordingTitle}</Text>
+        ) : null}
+        {confirm.playingWarning ? (
+          <Text style={{ fontSize: 14, color: "#94A3B8" }}>{confirm.playingWarning}</Text>
+        ) : null}
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 12 }}>
+          {button("recording-delete-cancel", confirm.cancelLabel, confirm.cancelAction, {
+            selected: !confirm.confirmSelected,
+          })}
+          {button("recording-delete-confirm", confirm.confirmLabel, confirm.confirmAction, {
+            destructive: true,
+            selected: confirm.confirmSelected,
+          })}
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View
       testID="recordings-pilot-header"

@@ -4,7 +4,7 @@
 //! versioned display frames and typed action indices.
 
 use iptv_core::recording::JobId;
-use iptv_presentation::recording::RecordingAction;
+use iptv_presentation::recording::{DeleteChoice, RecordingAction};
 use nsh_core::prelude::Memo;
 
 use crate::stores::recordings::RecordingsStore;
@@ -16,6 +16,8 @@ pub(crate) mod pilot;
 pub(crate) enum Action {
     Close,
     Row(JobId, RecordingAction),
+    CancelDelete(DeleteChoice),
+    ConfirmDelete(DeleteChoice),
 }
 
 #[derive(Clone, Copy)]
@@ -30,15 +32,22 @@ impl Model {
     }
 
     pub(crate) fn visible(self) -> bool {
-        self.store.is_open()
-            && !self.covered.get()
-            && self.store.read_screen(|s| s.delete_choice().is_none())
+        self.store.is_open() && !self.covered.get()
     }
 
     pub(crate) fn apply(self, action: Action) {
         match action {
             Action::Close => self.store.close(),
             Action::Row(id, action) => self.store.perform(id, action),
+            Action::CancelDelete(choice) => {
+                if self
+                    .store
+                    .read_screen(|s| s.delete_choice() == Some(choice))
+                {
+                    self.store.back();
+                }
+            }
+            Action::ConfirmDelete(choice) => self.store.confirm_delete(choice),
         }
     }
 }

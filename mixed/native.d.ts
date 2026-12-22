@@ -689,6 +689,17 @@ export interface RecordingsCommand {
   action: number;
 }
 
+export interface RecordingsDeleteConfirm {
+  title: string;
+  recordingTitle: string;
+  playingWarning: string;
+  cancelLabel: string;
+  confirmLabel: string;
+  cancelAction: number;
+  confirmAction: number;
+  confirmSelected: boolean;
+}
+
 export interface RecordingsFrame {
   surface: number;
   mount: number;
@@ -703,6 +714,7 @@ export interface RecordingsFrame {
   focusedStatus: string;
   focusedBusy: boolean;
   actions: (RecordingsActionItem)[];
+  confirm?: RecordingsDeleteConfirm | null;
 }
 
 export interface RemoteEditorCommand {

@@ -332,30 +332,47 @@ pub(crate) fn mixed_layer(
             move || {
                 let confirming =
                     computed(move || store.read_screen(|s| s.delete_choice().is_some()));
+                let frame = bind(model::Model::mount(store, computed(covered)));
+                let render_chrome = move || {
+                    dynamic(move || {
+                        let render = render.get()?;
+                        let frame = frame.get();
+                        // Keep the native list outside the keyed chrome.
+                        frame.open.then(|| {
+                            let key = format!("{}:{}", frame.surface, frame.mount);
+                            render.render(key, frame)
+                        })
+                    })
+                };
                 view()
                     .absolute()
                     .inset_0()
                     .test_id("recordings-screen")
                     .accessibility_elements_hidden(covered)
                     .child(
-                        when(
-                            move || !confirming.get(),
-                            move || {
-                                let frame = bind(model::Model::mount(store, computed(covered)));
+                        view()
+                            .flex_1()
+                            .pt_safe_area()
+                            .pb_safe_area()
+                            .bg(rgb(style::WINDOW))
+                            .child(
+                                view().flex_shrink_0().child(when(
+                                    move || !confirming.get(),
+                                    render_chrome,
+                                )),
+                            )
+                            .child(
                                 view()
                                     .flex_1()
-                                    .pt_safe_area()
-                                    .pb_safe_area()
-                                    .bg(rgb(style::WINDOW))
-                                    .child(dynamic(move || {
-                                        let render = render.get()?;
-                                        let frame = frame.get();
-                                        // Keep the native list outside the keyed chrome.
-                                        frame.open.then(|| {
-                                            let key = format!("{}:{}", frame.surface, frame.mount);
-                                            render.render(key, frame)
-                                        })
-                                    }))
+                                    .min_h(px(0.0))
+                                    .accessibility_elements_hidden(move || confirming.get())
+                                    .pointer_events(move || {
+                                        if confirming.get() {
+                                            PointerEvents::None
+                                        } else {
+                                            PointerEvents::Auto
+                                        }
+                                    })
                                     .child(rows::now_playing(store, touch, size))
                                     .child(when(
                                         move || store.read_screen(|s| !s.retired.is_empty()),
@@ -366,18 +383,22 @@ pub(crate) fn mixed_layer(
                                         ui_kit::caption(size, requirements(store))
                                             .px(move || size.px(24.0))
                                             .py(move || size.px(16.0)),
-                                    )
-                            },
-                        )
-                        .otherwise(move || {
-                            // Use the native confirmation and library backdrop. Dropping
-                            // the TSX mount retires its commands until the dialog closes.
-                            library(store, kit, touch, size)
-                                .accessibility_elements_hidden(true)
-                                .pointer_events(PointerEvents::None)
-                        }),
+                                    ),
+                            ),
                     )
-                    .child(rows::delete_confirmation(store, kit, touch, size))
+                    .child(when(
+                        move || confirming.get(),
+                        move || {
+                            view()
+                                .absolute()
+                                .inset_0()
+                                .justify_center()
+                                .items_center()
+                                .p(move || size.px(24.0))
+                                .bg(crate::tint(0x000000, 0xA6))
+                                .child(render_chrome())
+                        },
+                    ))
             },
         )
         .otherwise(move || layer(store, kit, touch, covered))
