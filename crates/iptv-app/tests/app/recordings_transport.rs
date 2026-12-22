@@ -668,6 +668,9 @@ fn back_returns_to_the_library_and_delete_handles_the_playing_file_after_consent
     assert_eq!(iptv_app::player_opens(0), opens);
     step(app.press("label:/^Delete recording · Generated saved program/"));
     step(app.wait_for("id:recording-delete-confirmation"));
+    step(app.wait_for(
+        "id:recording-delete-confirmation >> text:Deleting this recording will stop its playback.",
+    ));
     step(app.press("id:recording-delete-confirmation >> text:Cancel"));
     step(app.wait_for_gone("id:recording-delete-confirmation", Duration::from_secs(2)));
     props.never("recording source changed", |state| {

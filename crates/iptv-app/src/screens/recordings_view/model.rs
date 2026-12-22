@@ -4,7 +4,8 @@
 //! versioned display frames and typed action indices.
 
 use iptv_core::recording::JobId;
-use iptv_presentation::recording::{DeleteChoice, RecordingAction};
+use iptv_presentation::recording::RecordingAction;
+use nsh_core::prelude::Memo;
 
 use crate::stores::recordings::RecordingsStore;
 
@@ -15,37 +16,29 @@ pub(crate) mod pilot;
 pub(crate) enum Action {
     Close,
     Row(JobId, RecordingAction),
-    ConfirmDelete(DeleteChoice),
-    CancelDelete(DeleteChoice),
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct Model {
     pub(super) store: RecordingsStore,
+    covered: Memo<bool>,
 }
 
 impl Model {
-    pub(crate) fn mount(store: RecordingsStore) -> Self {
-        Self { store }
+    pub(crate) fn mount(store: RecordingsStore, covered: Memo<bool>) -> Self {
+        Self { store, covered }
     }
 
     pub(crate) fn visible(self) -> bool {
         self.store.is_open()
+            && !self.covered.get()
+            && self.store.read_screen(|s| s.delete_choice().is_none())
     }
 
     pub(crate) fn apply(self, action: Action) {
         match action {
             Action::Close => self.store.close(),
-            Action::Row(id, action) => self.store.row_action(id, action),
-            Action::ConfirmDelete(choice) => self.store.confirm_delete(choice),
-            Action::CancelDelete(choice) => {
-                if self
-                    .store
-                    .read_screen(|s| s.delete_choice() == Some(choice))
-                {
-                    self.store.back();
-                }
-            }
+            Action::Row(id, action) => self.store.perform(id, action),
         }
     }
 }
@@ -61,7 +54,7 @@ mod test_support {
 
     use iptv_core::recording::{Job, JobId, Request, Status};
     use nsh_core::element::create_root;
-    use nsh_core::prelude::Owner;
+    use nsh_core::prelude::{Owner, Signal, computed, signal};
 
     use super::Model;
     use crate::stores::fakes::recordings::{FakeRecordingsPort, FakeRecordingsState};
@@ -89,6 +82,7 @@ mod test_support {
         pub(crate) owner: Owner,
         pub(crate) model: Model,
         state: Rc<FakeRecordingsState>,
+        covered: Signal<bool>,
     }
 
     impl RecordingsHarness {
@@ -96,9 +90,9 @@ mod test_support {
             let state = Rc::new(FakeRecordingsState::default());
             *state.jobs.borrow_mut() = jobs;
             let state_for_root = Rc::clone(&state);
-            let (owner, store) = create_root(move || {
+            let (owner, (model, covered)) = create_root(move || {
                 let played = Rc::clone(&state_for_root);
-                RecordingsStore::new(
+                let store = RecordingsStore::new(
                     FakeRecordingsPort {
                         state: Rc::clone(&state_for_root),
                     },
@@ -121,13 +115,19 @@ mod test_support {
                         now_minute: Rc::new(|| 100),
                         close_description: Rc::new(|| {}),
                     },
+                );
+                let covered = signal(false);
+                (
+                    Model::mount(store, computed(move || covered.get())),
+                    covered,
                 )
             });
-            store.open();
+            model.store.open();
             Self {
                 owner,
-                model: Model::mount(store),
+                model,
                 state,
+                covered,
             }
         }
 
@@ -162,6 +162,19 @@ mod test_support {
             self.model
                 .store
                 .read_screen(|s| s.delete_choice().is_some())
+        }
+
+        pub(crate) fn set_covered(&self, covered: bool) {
+            self.covered.set(covered);
+        }
+
+        pub(crate) fn cancel_confirmation(&self) {
+            self.model.store.back();
+        }
+
+        pub(crate) fn confirm_delete(&self) {
+            let choice = self.model.store.read_screen(|s| s.delete_choice()).unwrap();
+            self.model.store.confirm_delete(choice);
         }
 
         pub(crate) fn visible_count(&self) -> usize {

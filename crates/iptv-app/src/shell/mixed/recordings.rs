@@ -94,7 +94,6 @@ mod tests {
         assert_eq!(initial.total, 1);
         assert_eq!(initial.active, 1);
         assert_eq!(initial.focused_title, "Match Live");
-        assert!(!initial.confirming_delete);
         let stop_action = initial
             .actions
             .iter()
@@ -175,17 +174,27 @@ mod tests {
             "Delete must wait for confirmation"
         );
 
-        let confirming = current_frame(0);
-        assert!(confirming.confirming_delete);
-        assert!(confirming.version > replaced.version);
-
-        // Canceling confirmation keeps the recording intact.
+        // While the native confirmation owns input, no TSX controls are live.
+        assert!(!current_frame(0).open);
+        let before_stale = touches.get();
         dispatch(RecordingsCommand {
-            surface: confirming.surface,
-            mount: confirming.mount,
-            version: confirming.version,
-            action: confirming.confirm_cancel,
+            surface: replaced.surface,
+            mount: replaced.mount,
+            version: replaced.version,
+            action: replaced.close,
         });
+        dispatch(RecordingsCommand {
+            surface: replaced.surface,
+            mount: replaced.mount,
+            version: replaced.version,
+            action: delete_action,
+        });
+        assert!(harness.has_delete_confirmation());
+        assert!(harness.is_open());
+        assert_eq!(touches.get(), before_stale);
+
+        // Native Cancel restores the library without deleting the job.
+        harness.cancel_confirmation();
         assert!(!harness.has_delete_confirmation());
         assert_eq!(harness.visible_count(), 1);
 
@@ -204,14 +213,9 @@ mod tests {
             version: after_cancel.version,
             action: delete_again,
         });
-        let confirming_again = current_frame(0);
-        assert!(confirming_again.confirming_delete);
-        dispatch(RecordingsCommand {
-            surface: confirming_again.surface,
-            mount: confirming_again.mount,
-            version: confirming_again.version,
-            action: confirming_again.confirm_delete,
-        });
+        assert!(harness.has_delete_confirmation());
+        assert!(!current_frame(0).open);
+        harness.confirm_delete();
         assert!(!harness.has_delete_confirmation());
         assert_eq!(harness.visible_count(), 0);
         assert!(harness.calls().iter().any(|c| c == "delete_recording(2)"));
@@ -329,9 +333,40 @@ mod tests {
             assert_eq!(touches[surface].get(), 0);
         }
 
-        // Each command is live on its own surface, including after peers close.
-        for (surface, h) in harnesses.into_iter().enumerate() {
+        // A covered panel rejects its controls without affecting another surface.
+        for (surface, h) in harnesses.iter().enumerate() {
             let frame = &frames[surface];
+            h.set_covered(true);
+            dispatch(RecordingsCommand {
+                surface: frame.surface,
+                mount: frame.mount,
+                version: frame.version,
+                action: frame.close,
+            });
+            assert!(h.is_open());
+            assert_eq!(touches[surface].get(), 0);
+            assert!(!current_frame(surface).open);
+            for peer in 0..surfaces {
+                if peer != surface {
+                    assert!(current_frame(peer).open);
+                }
+            }
+            h.set_covered(false);
+            let fresh = current_frame(surface);
+            assert!(fresh.version > frame.version);
+            dispatch(RecordingsCommand {
+                surface: frame.surface,
+                mount: frame.mount,
+                version: frame.version,
+                action: frame.close,
+            });
+            assert!(h.is_open());
+            assert_eq!(touches[surface].get(), 0);
+        }
+
+        // Each fresh command is live on its own surface, including after peers close.
+        for (surface, h) in harnesses.into_iter().enumerate() {
+            let frame = current_frame(surface);
             dispatch(RecordingsCommand {
                 surface: frame.surface,
                 mount: frame.mount,

@@ -314,27 +314,46 @@ pub(crate) fn mixed_layer(
         return when(
             move || slot.get().is_some() && store.is_open(),
             move || {
-                bind(model::Model::mount(store));
+                let confirming =
+                    computed(move || store.read_screen(|s| s.delete_choice().is_some()));
                 view()
                     .absolute()
                     .inset_0()
                     .test_id("recordings-screen")
                     .accessibility_elements_hidden(covered)
-                    .pt_safe_area()
-                    .pb_safe_area()
-                    .bg(rgb(style::WINDOW))
-                    .child(slot.place(|s| s))
-                    .child(rows::now_playing(store, touch, size))
-                    .child(when(
-                        move || store.read_screen(|s| !s.retired.is_empty()),
-                        move || retired_schedules(store, size),
-                    ))
-                    .child(recording_list(store, kit, touch, size))
                     .child(
-                        ui_kit::caption(size, requirements(store))
-                            .px(move || size.px(24.0))
-                            .py(move || size.px(16.0)),
+                        when(
+                            move || !confirming.get(),
+                            move || {
+                                bind(model::Model::mount(store, computed(covered)));
+                                view()
+                                    .flex_1()
+                                    .pt_safe_area()
+                                    .pb_safe_area()
+                                    .bg(rgb(style::WINDOW))
+                                    .child(slot.place(|s| s))
+                                    .child(rows::now_playing(store, touch, size))
+                                    .child(when(
+                                        move || store.read_screen(|s| !s.retired.is_empty()),
+                                        move || retired_schedules(store, size),
+                                    ))
+                                    .child(recording_list(store, kit, touch, size))
+                                    .child(
+                                        ui_kit::caption(size, requirements(store))
+                                            .px(move || size.px(24.0))
+                                            .py(move || size.px(16.0)),
+                                    )
+                            },
+                        )
+                        .otherwise(move || {
+                            // Use the native confirmation and library backdrop. Dropping
+                            // the TSX mount retires its commands until the dialog closes.
+                            library(store, kit, touch, size)
+                                .accessibility_elements_hidden(true)
+                                .pointer_events(PointerEvents::None)
+                        }),
                     )
+                    .child(rows::delete_confirmation(store, kit, touch, size))
             },
         )
         .otherwise(move || layer(store, kit, touch, covered))

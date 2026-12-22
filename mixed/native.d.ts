@@ -96,11 +96,6 @@ export interface RecordingsFrame {
   focusedStatus: string;
   focusedBusy: boolean;
   actions: (RecordingsActionItem)[];
-  confirmingDelete: boolean;
-  confirmTitle: string;
-  confirmMessage: string;
-  confirmDelete: number;
-  confirmCancel: number;
 }
 
 export interface SearchChoice {

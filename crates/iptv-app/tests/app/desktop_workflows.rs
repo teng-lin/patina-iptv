@@ -2814,19 +2814,98 @@ fn recordings_controls_follow_the_reused_surface_and_close_only_their_own_window
         return;
     }
     let Some(home) = isolated!() else { return };
-    let mut fixture = start_without_recordings(home);
+    let mut fixture = start_with(home, |_| {}, 3, 2);
+    let database = fixture._home.data_dir().join("iptv.sqlite");
     let app = &mut fixture.app;
     for surface in 1..iptv_core::multiview::MAX_SURFACES {
         step(app.press_key("mod+n"));
         step(app.wait_for(&format!("id:auxiliary-player-{surface} >> id:guide-ui")));
     }
     let controls = |id| format!("id:auxiliary-player-{id} >> id:recordings-close");
-    for id in [2, 3] {
+    open_window_rail_item(app, "id:app-ui", "Recordings");
+    step(app.wait_for("id:app-ui >> id:tsx-recordings >> id:recordings-close"));
+    for id in [1, 2, 3] {
         open_window_rail_item(app, &format!("id:auxiliary-player-{id}"), "Recordings");
         step(app.wait_for(&controls(id)));
     }
+    // Open the TSX action menu for a specific synthetic job, cancel its schedule,
+    // then request deletion through the same mounted controls.
+    let peer = "id:auxiliary-player-3 >> id:recordings-screen";
+    let more = format!("{peer} >> role:button[/^More options for Generated recording 02/]");
+    let header = format!("{peer} >> id:recordings-pilot-header");
+    let dialog = format!("{peer} >> id:recording-delete-confirmation");
+    step(app.press(&more));
+    step(app.press(&format!("{header} >> role:button[Cancel recording]")));
+    step(app.wait_for(&format!(
+        "{peer} >> label:/^Delete recording · Generated recording 02/"
+    )));
+    step(app.press(&more));
+    step(app.press(&format!("{header} >> role:button[Delete recording]")));
+    step(app.wait_until(
+        "delete confirmation is mounted",
+        Duration::from_secs(5),
+        |screen| {
+            screen.matches(&dialog).unwrap()
+                || screen
+                    .matches(&format!("{peer} >> id:recordings-pilot-confirm"))
+                    .unwrap()
+        },
+    ));
+    assert!(
+        app.screen().matches(&dialog).unwrap(),
+        "confirmation must use the native modal"
+    );
+    assert!(
+        app.screen()
+            .accessibility(Some(&format!("{peer} >> id:recording-job >> nth=0")))
+            .unwrap()
+            .is_none()
+    );
+    assert!(!app.screen().matches(&controls(3)).unwrap());
+    assert!(app.screen().matches(&controls(1)).unwrap());
+    // Keyboard Select initially chooses Cancel, as in the native renderer.
+    step(app.press_key("enter"));
+    step(app.wait_for_gone(&dialog, Duration::from_secs(5)));
+    step(app.wait_for(&header));
+    step(app.wait_for(&format!(
+        "{peer} >> label:/^Delete recording · Generated recording 02/"
+    )));
+    assert!(
+        crate::isolated::open_database(&database)
+            .unwrap()
+            .recording_job(iptv_core::recording::JobId(891))
+            .unwrap()
+            .is_some()
+    );
+    step(app.press(&format!(
+        "{peer} >> label:/^Delete recording · Generated recording 02/"
+    )));
+    step(app.wait_for(&dialog));
+    step(app.press(&format!("{dialog} >> role:button[Delete recording]")));
+    step(app.wait_for_gone(&dialog, Duration::from_secs(5)));
+    step(app.wait_outside(
+        "only the confirmed recording is deleted",
+        Duration::from_secs(10),
+        || {
+            let store = crate::isolated::open_database(&database).unwrap();
+            store
+                .recording_job(iptv_core::recording::JobId(891))
+                .unwrap()
+                .is_none()
+                && store
+                    .recording_job(iptv_core::recording::JobId(890))
+                    .unwrap()
+                    .is_some()
+        },
+    ));
+    step(app.wait_for_gone(
+        &format!("{peer} >> label:/^Delete recording · Generated recording 02/"),
+        Duration::from_secs(5),
+    ));
     step(app.press_window_close("player-window-2"));
     step(app.wait_for_gone("id:auxiliary-player-2", Duration::from_secs(5)));
+    step(app.press("id:app-ui >> id:recordings-close"));
+    step(app.wait_for_gone("id:app-ui >> id:recordings-screen", Duration::from_secs(5)));
     step(app.press("id:app-ui >> text:All channels"));
     step(app.press_key("mod+n"));
     step(app.wait_for("id:auxiliary-player-4 >> id:guide-ui"));
@@ -2838,8 +2917,17 @@ fn recordings_controls_follow_the_reused_surface_and_close_only_their_own_window
         "id:auxiliary-player-4 >> id:recordings-screen",
         Duration::from_secs(5),
     ));
+    assert!(app.screen().matches(&controls(3)).unwrap());
     step(app.press(&controls(3)));
-    step(app.wait_for("id:auxiliary-player-3 >> id:guide-ui"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-3 >> id:recordings-screen",
+        Duration::from_secs(5),
+    ));
+    step(app.press(&controls(1)));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-1 >> id:recordings-screen",
+        Duration::from_secs(5),
+    ));
 }
 
 #[cfg(feature = "mixed-pilot")]

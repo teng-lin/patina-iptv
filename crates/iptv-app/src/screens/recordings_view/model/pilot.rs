@@ -1,7 +1,7 @@
 //! Versioned display data for the Recordings mixed-pilot control bar.
 //!
-//! Action indices are scoped to a single projection; `JobId` and `DeleteChoice`
-//! stay private on the Rust side.
+//! Action indices are scoped to one projection; `JobId` stays private on the Rust side.
+//! Delete confirmation uses the native dialog.
 
 use iptv_core::recording::Status;
 use nsh_core::prelude::*;
@@ -47,11 +47,6 @@ pub struct RecordingsFrame {
     pub focused_status: String,
     pub focused_busy: bool,
     pub actions: Vec<RecordingsActionItem>,
-    pub confirming_delete: bool,
-    pub confirm_title: String,
-    pub confirm_message: String,
-    pub confirm_delete: u32,
-    pub confirm_cancel: u32,
 }
 
 impl Model {
@@ -67,7 +62,7 @@ impl Model {
         };
 
         let close = register(Action::Close);
-        let (total, active, error, focused, delete_choice, actions_open) = store.read_screen(|s| {
+        let (total, active, error, focused, actions_open) = store.read_screen(|s| {
             let total = s.visible().count() as u32;
             let active = s
                 .visible()
@@ -79,8 +74,7 @@ impl Model {
                 .map(|message| translated_reason(message).to_owned())
                 .unwrap_or_default();
             let focused = s.focused().map(|job| (job.clone(), s.row_busy(job.id)));
-            let delete_choice = s.delete_choice();
-            (total, active, error, focused, delete_choice, s.actions)
+            (total, active, error, focused, s.actions)
         });
 
         let status_summary = if active > 0 {
@@ -103,22 +97,11 @@ impl Model {
             ..RecordingsFrame::default()
         };
 
-        if let Some(choice) = delete_choice {
-            frame.confirming_delete = true;
-            frame.confirm_title = tr("Delete this recording permanently?").to_owned();
-            frame.confirm_message = focused
-                .as_ref()
-                .map(|(job, _)| job.request.title.clone())
-                .unwrap_or_default();
-            frame.confirm_delete = register(Action::ConfirmDelete(choice));
-            frame.confirm_cancel = register(Action::CancelDelete(choice));
-        }
-
         if let Some((job, busy)) = focused {
             frame.focused_title = job.request.title.clone();
             frame.focused_status = status(store, &job).to_owned();
             frame.focused_busy = busy;
-            if actions_open && !frame.confirming_delete {
+            if actions_open {
                 for recording_action in store.actions_for(&job) {
                     let action_id = register(Action::Row(job.id, recording_action));
                     let destructive = matches!(

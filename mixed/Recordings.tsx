@@ -75,21 +75,7 @@ export function Recordings(panel: RecordingsFrame) {
         </Text>
       ) : null}
 
-      {panel.confirmingDelete ? (
-        <View
-          testID="recordings-pilot-confirm"
-          style={{ gap: 8, padding: 12, backgroundColor: "#1B2631", borderRadius: 8 }}
-        >
-          <Text style={{ fontSize: 16, color: "#E8EDF0" }}>{panel.confirmTitle}</Text>
-          <Text style={{ fontSize: 15, color: "#B5C4D2" }}>{panel.confirmMessage}</Text>
-          <View style={{ flexDirection: "row", gap: 10 }}>
-            {button("recordings-confirm-cancel", "Cancel", panel.confirmCancel)}
-            {button("recordings-confirm-delete", "Delete recording", panel.confirmDelete, {
-              destructive: true,
-            })}
-          </View>
-        </View>
-      ) : panel.focusedTitle ? (
+      {panel.focusedTitle ? (
         <View testID="recordings-pilot-focused" style={{ gap: 8 }}>
           <Text style={{ fontSize: 16, color: "#E8EDF0" }}>
             {panel.focusedTitle} · {panel.focusedStatus}
