@@ -16,7 +16,7 @@ from mixed.mobile_library import (
     DESKTOP_NAVIGATION_MARKERS, EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, EDITOR_RENDERER_PROPS,
     LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS, LIBRARY_RENDERER_PROP, LIBRARY_VIEW_SLOTS,
     MOBILE_MARKERS, MOBILE_SLOT_BRIDGE_DEPS, MOBILE_SLOTS, MOBILE_VIEW_SLOTS,
-    NAVIGATION_FRAME_CALLS, slot_bundle_problems,
+    NAVIGATION_FRAME_CALLS, NAVIGATION_RENDERER_PROPS, slot_bundle_problems,
 )
 
 ANDROID_DIR = ROOT / "mixed/android"
@@ -136,6 +136,8 @@ def check_app_entry(
             "PickerChrome.guideFrame(", "PickerChrome.channelFrame(",
             "guideAssignTitle=", "guideAssignActions=",
             "channelPickerTitle=", "channelPickerActions=",
+            "MenuPilot.menuFrame(", "MenuPilot.playlistMenuFrame(", "MenuPilot.descriptionFrame(",
+            "menu=", "playlistMenu=", "description=", "renderDescription=",
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
         required_tokens = (
@@ -149,6 +151,7 @@ def check_app_entry(
             "sportsFrame(0)",
             "SearchPilot.send",
             "searchChromeRenderers",
+            "menuChromeRenderers",
             "pickerChromeRenderers",
             "MixedRoot",
             "tsx-settings",
@@ -165,7 +168,7 @@ def check_app_entry(
             *EDITOR_FRAME_CALLS,
             *NAVIGATION_FRAME_CALLS,
             *(f"{slot}=" for slot in MOBILE_VIEW_SLOTS),
-            *(f"{prop}=" for prop in EDITOR_RENDERER_PROPS),
+            *(f"{prop}=" for prop in (*EDITOR_RENDERER_PROPS, *NAVIGATION_RENDERER_PROPS)),
         )
         label = "Android screens entry"
         checked_source = combined
@@ -186,6 +189,16 @@ def check_app_entry(
             "RecordingsPilot.frame(",
             "guideInspect=",
             "GuideInspectPilot.frame(",
+            "MenuPilot.menuFrame(",
+            "MenuPilot.playlistMenuFrame(",
+            "MenuPilot.descriptionFrame(",
+            "menu=",
+            "playlistMenu=",
+            "description=",
+            "renderMenu=",
+            "renderPlaylistMenu=",
+            "renderDescription=",
+            "menuChromeRenderers",
             "searchTitle=",
             "searchControls=",
             "searchHint=",
@@ -262,6 +275,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "renderSearchHistory",
             "renderSearchResults",
             *EDITOR_RENDERER_PROPS,
+            *NAVIGATION_RENDERER_PROPS,
         )
         forbidden_tokens = (
             "nsh/desktop",
@@ -270,6 +284,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "peerSearch",
             "NativeGuideGrid",
             "NativeChannelList",
+            "renderDescription",
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
     else:
@@ -291,6 +306,8 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "SearchPilot",
             "renderSearchTitle",
             *EDITOR_RENDERER_PROPS,
+            *NAVIGATION_RENDERER_PROPS,
+            "renderDescription",
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
     for required in required_tokens:

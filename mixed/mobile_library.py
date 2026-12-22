@@ -46,11 +46,12 @@ EDITOR_PEER_MARKERS = ("guideAssignPeer", "channelPickerPeer")
 NAVIGATION_TSX = ("Menu.tsx", "Rail.tsx")
 NAVIGATION_PILOTS = ("MenuPilot", "RailPilot")
 NAVIGATION_SLOTS = {
-    "menu": "tsx-menu",
-    "playlistMenu": "tsx-playlist-menu",
+    "renderMenu": "tsx-menu",
+    "renderPlaylistMenu": "tsx-playlist-menu",
     "rail": "tsx-navigation-rail",
 }
-NAVIGATION_FRAME_CALLS = ("railFrame(0)", "MenuPilot.menuFrame(0)", "MenuPilot.playlistMenuFrame(0)")
+NAVIGATION_RENDERER_PROPS = ("renderMenu", "renderPlaylistMenu")
+NAVIGATION_FRAME_CALLS = ("railFrame(0)",)
 DESKTOP_NAVIGATION_MARKERS = (
     "peerMenu", "peerPlaylistMenu", "peerDescription", "peerRail",
     "leaveItems", "quitDialog", "recoveryDialog", "tsx-root",
@@ -59,7 +60,9 @@ MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS, **NAVIGATION_SLOTS}
 LIBRARY_VIEW_SLOTS = {slot: marker for slot, marker in LIBRARY_SLOTS.items() if slot != "renderGuideInspect"}
 MOBILE_VIEW_SLOTS = {
     slot: marker for slot, marker in MOBILE_SLOTS.items()
-    if slot != "renderGuideInspect" and slot not in EDITOR_RENDERER_PROPS
+    if slot != "renderGuideInspect"
+    and slot not in EDITOR_RENDERER_PROPS
+    and slot not in NAVIGATION_RENDERER_PROPS
 }
 LIBRARY_RENDERER_PROP = "renderGuideInspect={guideInspectChrome}"
 LIBRARY_FRAME_PILOTS = tuple(pilot for pilot in LIBRARY_PILOTS if pilot != "GuideInspectPilot")

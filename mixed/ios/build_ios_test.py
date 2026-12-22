@@ -131,6 +131,7 @@ class ArtifactIdentity(unittest.TestCase):
             "renderSearchHistory; renderSearchResults; "
             "renderGuideAssignTitle; renderGuideAssignActions; "
             "renderChannelPickerTitle; renderChannelPickerActions; "
+            "renderMenu; renderPlaylistMenu; "
             + "; ".join((*MOBILE_PILOTS, *(f"`{id_}`" for id_ in MOBILE_SLOTS.values())))
         )
         with tempfile.TemporaryDirectory() as scratch:
@@ -146,7 +147,7 @@ class ArtifactIdentity(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unexpected SearchPilot"):
                 build_ios.check_bundle(bundle)
             for token in (
-                "nsh/desktop", "peerSettings", "NativeGuideGrid", "UpdatesPilot",
+                "nsh/desktop", "peerSettings", "NativeGuideGrid", "UpdatesPilot", "renderDescription",
                 "peerGuideInspect", "peerGuideSources", "guideAssignPeer", "channelPickerPeer",
                 *DESKTOP_NAVIGATION_MARKERS,
             ):

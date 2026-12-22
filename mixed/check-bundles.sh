@@ -239,12 +239,12 @@ while IFS='|' read -r slot workflow control; do
     grep -Fq "\`$control\` showing never happened" "$omitted.log"
 done <<NAVIGATION_SLOTS
 rail|$navigation|id:navigation-rail >> id:tsx-navigation-rail >> role:tab[Search]
-menu|$navigation|id:menu-panel >> id:tsx-menu >> text:Add to favorites
-playlistMenu|$playlist_navigation|id:menu-panel >> id:tsx-playlist-menu >> role:checkbox[Alpha]
+renderMenu|$navigation|id:menu-panel >> id:tsx-menu >> text:Add to favorites
+renderPlaylistMenu|$playlist_navigation|id:menu-panel >> id:tsx-playlist-menu >> role:checkbox[Alpha]
 NAVIGATION_SLOTS
 
 # The mobile bundle still routes Welcome and typed Search with native navigation.
-sed -E '/^[[:space:]]*(rail|menu|playlistMenu)=\{/d' mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
+sed -E '/^[[:space:]]*(rail|renderMenu|renderPlaylistMenu)=\{/d' mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
 for platform in ipad android; do
     entry=ios/Screens.tsx
     if [ "$platform" = android ]; then entry=android/Screens.tsx; fi
@@ -253,3 +253,16 @@ for platform in ipad android; do
     env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" \
         PATINA_MIXED_BUNDLE="$fallback/bundle.js" "$bin" --exact --test-threads=1 "$navigation" "$playlist_navigation"
 done
+
+# Omitting desktop renderDescription must fail mounted Lab assertions and fall back cleanly.
+sed '/^[[:space:]]*renderDescription={/d' mixed/Lab.tsx >"$editor_dir/Lab.tsx"
+"$cli" build "$editor_dir/Lab.tsx" -o "$editor_dir/no-description"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$editor_dir/no-description/bundle.js" \
+    "$bin" --exact recordings::upcoming_guide_menu_and_search_open_the_same_airing_details \
+    >"$editor_dir/no-description.log" 2>&1; then
+    echo "Missing renderDescription escaped desktop Lab verification" >&2
+    exit 1
+fi
+grep -Fq '`id:description-layer >> id:tsx-description-card` showing never happened' "$editor_dir/no-description.log"
+env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$editor_dir/no-description/bundle.js" \
+    "$bin" --exact recordings::upcoming_guide_menu_and_search_open_the_same_airing_details
