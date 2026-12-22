@@ -45,15 +45,17 @@ def copy_checked(source, destination):
     return digest
 
 
-def prepare(binary, archive, work, *, screens=False):
+def prepare(binary, archive, work, *, screens=True):
+    if not screens:
+        raise ValueError("Standalone Settings-only mode is retired; use Screens")
     builder = work / "builder"
     builder.mkdir()
     for name in (binary.name, "artifact.json", "bundle.js"):
         copy_checked(binary.parent / name, builder / name)
     staged = builder / binary.name
     bundle = builder / "bundle.js"
-    package_check.verify_release_inputs(staged, staged, bundle, screens=screens)
-    package_check.verify_embedded_binary(staged, bundle)
+    package_check.verify_release_inputs(staged, staged, bundle, screens=True)
+    package_check.verify_embedded_binary(staged, bundle, screens=True)
     digest = copy_checked(archive, work / "package.tar.gz")
     with tarfile.open(work / "package.tar.gz", "r:gz") as package:
         package.extractall(work / "extract", filter="data")
@@ -357,7 +359,11 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path)
     parser.add_argument("--archive", type=Path)
-    parser.add_argument("--screens", action="store_true", help="Check a mixed-screens archive")
+    parser.add_argument(
+        "--screens",
+        action="store_true",
+        help="Accepted for CLI compatibility; staged archives always verify mixed-screens.",
+    )
     parser.add_argument("--rollback", action="store_true", help="Build and exercise the native fallback")
     parser.add_argument("--mixed-deb", type=Path, help="Pinned mixed-screens .deb payload")
     parser.add_argument("--mixed-deb-sha256", help="Expected full SHA-256 of --mixed-deb")
@@ -403,7 +409,7 @@ def main(argv=None):
                 native_version=args.native_version,
             )
         else:
-            prepare(args.binary.resolve(), args.archive.resolve(), work, screens=args.screens)
+            prepare(args.binary.resolve(), args.archive.resolve(), work, screens=True)
             if args.rollback:
                 prepare_rollback(work)
         settings = work / "home/.local/share/iptv-rs/settings.json"

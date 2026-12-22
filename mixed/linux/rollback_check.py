@@ -33,7 +33,10 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import package_check  # noqa: E402
-from mixed.desktop_artifact import SCREENS_PROFILE, SETTINGS_PROFILE  # noqa: E402
+from mixed.desktop_artifact import SCREENS_PROFILE  # noqa: E402
+
+# Retired Settings-only profile marker; native rollback binaries must reject both.
+RETIRED_SETTINGS_PROFILE = "tsx-root-mixed-ui-v1"
 
 ROOT = Path(__file__).resolve().parents[2]
 MIN_SQLITE_PAGE_BYTES = 4096
@@ -134,7 +137,7 @@ def verify_native_binary(binary: Path, bundle: Path) -> list[str]:
                 raise ValueError(
                     "Native rollback binary unexpectedly embeds compiled TSX bundle.js"
                 )
-            for profile in (SETTINGS_PROFILE, SCREENS_PROFILE):
+            for profile in (RETIRED_SETTINGS_PROFILE, SCREENS_PROFILE):
                 if image.find(profile.encode("utf-8")) != -1:
                     raise ValueError(
                         f"Native rollback binary unexpectedly embeds TSX profile {profile!r}"
@@ -334,20 +337,18 @@ def prepare_binaries(
     native_binary: Path,
     nsh_cli: Path,
     *,
-    screens: bool = False,
+    screens: bool = True,
 ) -> tuple[Path, Path, Path]:
-    """Build the expected TSX bundle and verify both mixed and native binaries."""
+    """Build the Screens TSX bundle and verify both mixed-screens and native binaries."""
+    if not screens:
+        raise ValueError("Standalone Settings-only mode is retired; use Screens")
     tsx_dir = work / "tsx"
     tsx_dir.mkdir(parents=True, exist_ok=True)
-    entry = package_check.SCREENS_ENTRY if screens else package_check.SETTINGS_ENTRY
-    bundle = package_check.build_tsx_bundle(nsh_cli, tsx_dir, entry=entry)
+    bundle = package_check.build_tsx_bundle(nsh_cli, tsx_dir, entry=package_check.SCREENS_ENTRY)
 
     verified_mixed = work / "verified-mixed-patina"
-    if screens:
-        package_check.snapshot_release_binary(mixed_binary, bundle, verified_mixed, screens=True)
-    else:
-        shutil.copy2(mixed_binary, verified_mixed)
-    package_check.verify_embedded_binary(verified_mixed, bundle, screens=screens)
+    package_check.snapshot_release_binary(mixed_binary, bundle, verified_mixed, screens=True)
+    package_check.verify_embedded_binary(verified_mixed, bundle, screens=True)
 
     # The installed native candidate can be replaced by an updater between
     # verification and packaging. Stage only the private copy we inspected.
@@ -368,7 +369,7 @@ def main() -> int:
     parser.add_argument(
         "--screens",
         action="store_true",
-        help="Verify the opt-in release mixed/Lab.tsx screens binary and sibling artifact.json.",
+        help="Accepted for CLI compatibility; release mixed/Lab.tsx screens binary is always verified.",
     )
     parser.add_argument(
         "--native-binary",
@@ -404,10 +405,8 @@ def main() -> int:
         env_mixed = os.environ.get("PATINA_LINUX_MIXED_BINARY")
         if env_mixed:
             args.mixed_binary = Path(env_mixed)
-        elif args.screens:
-            args.mixed_binary = ROOT / "target/mixed-desktop-screens-release/patina"
         else:
-            args.mixed_binary = ROOT / "target/mixed-desktop/patina"
+            args.mixed_binary = ROOT / "target/mixed-desktop-screens-release/patina"
 
     def run_in(work: Path) -> int:
         verified_mixed, verified_native, _bundle = prepare_binaries(
@@ -415,14 +414,10 @@ def main() -> int:
             args.mixed_binary,
             args.native_binary,
             args.nsh_cli,
-            screens=args.screens,
+            screens=True,
         )
 
-        mixed_archive = work / (
-            "Patina-mixed-screens-release-linux-x86_64.tar.gz"
-            if args.screens
-            else "Patina-mixed-linux-x86_64.tar.gz"
-        )
+        mixed_archive = work / "Patina-mixed-screens-release-linux-x86_64.tar.gz"
         native_archive = work / "Patina-native-linux-x86_64.tar.gz"
         package_check.stage_package(verified_mixed, args.mpv_lib, work / "stage-mixed", mixed_archive)
         package_check.stage_package(verified_native, args.mpv_lib, work / "stage-native", native_archive)

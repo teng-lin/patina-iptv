@@ -26,7 +26,6 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from mixed.desktop_artifact import (
     SCREENS_ENTRY,
-    SETTINGS_ENTRY,
     sha256_file,
     verify_bundle_file,
     verify_release_inputs,
@@ -38,7 +37,7 @@ APP_ID = "com.hantekllc.iptvrs"
 DESKTOP_TEMPLATE = """[Desktop Entry]
 Type=Application
 Name=Patina
-Comment=Patina IPTV player (mixed Settings pilot)
+Comment=Patina IPTV player (mixed Screens pilot)
 Exec=patina
 Icon=com.hantekllc.iptvrs
 Terminal=false
@@ -116,34 +115,38 @@ fi
 """
 
 
-def build_tsx_bundle(nsh_cli: Path, stage: Path, entry: str = SETTINGS_ENTRY) -> Path:
-    if entry not in (SETTINGS_ENTRY, SCREENS_ENTRY):
-        raise ValueError(f"Unsupported desktop entry: {entry!r}")
+def build_tsx_bundle(nsh_cli: Path, stage: Path, entry: str = SCREENS_ENTRY) -> Path:
+    if entry != SCREENS_ENTRY:
+        raise ValueError(f"Unsupported desktop entry (Settings-only is retired): {entry!r}")
     subprocess.run([str(nsh_cli), "check", entry], cwd=ROOT, check=True)
     subprocess.run([str(nsh_cli), "build", entry, "-o", str(stage)], cwd=ROOT, check=True)
     bundle = stage / "bundle.js"
     if not bundle.is_file() or bundle.stat().st_size == 0:
         raise ValueError("nsh build did not produce a non-empty bundle.js")
-    verify_bundle_file(bundle, screens=entry == SCREENS_ENTRY, subject="Linux")
+    verify_bundle_file(bundle, screens=True, subject="Linux")
     return bundle
 
 
 def snapshot_release_binary(
-    binary: Path, bundle: Path, snapshot: Path, *, screens: bool = False
+    binary: Path, bundle: Path, snapshot: Path, *, screens: bool = True
 ) -> Path:
     """Check builder evidence against a private copy of the exact input bytes."""
+    if not screens:
+        raise ValueError("Standalone Settings-only mode is retired; use Screens")
     # The builder can replace the published executable while verification runs.
     # Verify the private copy and use that same copy for the package.
     shutil.copy2(binary, snapshot)
-    verify_release_inputs(binary, snapshot, bundle, screens=screens)
-    verify_bundle_file(bundle, screens=screens, subject="Linux")
+    verify_release_inputs(binary, snapshot, bundle, screens=True)
+    verify_bundle_file(bundle, screens=True, subject="Linux")
     return snapshot
 
 
 def verify_embedded_binary(
-    binary: Path, bundle: Path, *, screens: bool | None = None
+    binary: Path, bundle: Path, *, screens: bool | None = True
 ) -> list[str]:
     """Verify ELF executable embeds the exact bundle and leaks no build RUNPATH."""
+    if screens is False:
+        raise ValueError("Standalone Settings-only mode is retired; use Screens")
     if not binary.is_file():
         raise ValueError(f"Missing binary: {binary}")
     bundle_bytes = bundle.read_bytes()
@@ -153,8 +156,8 @@ def verify_embedded_binary(
         with mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as image:
             if not bundle_bytes or image.find(bundle_bytes) == -1:
                 raise ValueError("Executable does not embed the compiled TSX bundle")
-    if screens is not None:
-        verify_bundle_file(bundle, screens=screens, subject="Linux")
+    if screens is True:
+        verify_bundle_file(bundle, screens=True, subject="Linux")
     dyn = subprocess.check_output(["readelf", "-d", str(binary)], text=True)
     needed = re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", dyn)
     for required in ("libmpv.so.2", "libgtk-4.so.1", "libdbus-1.so.3"):
@@ -352,7 +355,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--screens", action="store_true",
-        help="Verify the opt-in mixed/Lab.tsx release artifact built with mixed-screens.",
+        help="Accepted for CLI compatibility; mixed/Lab.tsx (mixed-screens) is always verified.",
     )
     parser.add_argument(
         "--mpv-lib",
@@ -375,25 +378,26 @@ def main() -> int:
     parser.add_argument("--run-ms", type=int, default=3500, help="Post-startup isolated launch dwell time in ms.")
     parser.add_argument("--skip-launch", action="store_true", help="Verify package/extract only.")
     args = parser.parse_args()
-    if args.screens and args.profile != "release":
-        parser.error("--screens requires --profile release")
     if args.profile == "release" and args.binary is None:
         parser.error("--profile release requires explicit --binary")
     if args.binary is None:
-        args.binary = Path(os.environ.get("PATINA_LINUX_MIXED_BINARY", ROOT / "target/mixed-desktop/patina"))
+        args.binary = Path(
+            os.environ.get("PATINA_LINUX_MIXED_BINARY", ROOT / "target/mixed-desktop-screens/patina")
+        )
     if not args.skip_launch and args.run_ms <= 0:
         parser.error("--run-ms must be positive")
 
-    entry = SCREENS_ENTRY if args.screens else SETTINGS_ENTRY
+    entry = SCREENS_ENTRY
 
     def run_in(work: Path) -> int:
         tsx_dir = work / "tsx"
         stage_dir = work / "stage"
         extract_dir = work / "extract"
-        archive_name = "Patina-mixed-linux-x86_64.tar.gz"
-        if args.profile == "release":
-            mode = "mixed-screens" if args.screens else "mixed"
-            archive_name = f"Patina-{mode}-release-linux-x86_64.tar.gz"
+        archive_name = (
+            "Patina-mixed-screens-release-linux-x86_64.tar.gz"
+            if args.profile == "release"
+            else "Patina-mixed-screens-linux-x86_64.tar.gz"
+        )
         archive_path = work / archive_name
         tsx_dir.mkdir(parents=True, exist_ok=True)
         extract_dir.mkdir(parents=True, exist_ok=True)
@@ -401,8 +405,8 @@ def main() -> int:
         bundle = build_tsx_bundle(args.nsh_cli, tsx_dir, entry)
         binary = args.binary
         if args.profile == "release":
-            binary = snapshot_release_binary(binary, bundle, work / "release-input", screens=args.screens)
-        needed = verify_embedded_binary(binary, bundle, screens=args.screens)
+            binary = snapshot_release_binary(binary, bundle, work / "release-input", screens=True)
+        needed = verify_embedded_binary(binary, bundle, screens=True)
         stage_package(binary, args.mpv_lib, stage_dir, archive_path)
         archive_bytes = archive_path.stat().st_size
 
@@ -410,7 +414,7 @@ def main() -> int:
             tar.extractall(extract_dir, filter="data")
 
         if args.profile == "release":
-            verify_embedded_binary(extract_dir / "opt/patina/patina", bundle, screens=args.screens)
+            verify_embedded_binary(extract_dir / "opt/patina/patina", bundle, screens=True)
         extracted = verify_extracted_package(extract_dir)
         if args.profile == "release":
             print("VERIFIED_PROFILE=release")

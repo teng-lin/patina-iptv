@@ -1,63 +1,29 @@
-# Opt-in Linux Packaging Check (Mixed Settings Pilot)
+# Opt-in Linux Packaging Check (Mixed Screens Pilot)
 
 Local-only verification for staging, archiving, extracting, and launching the
-opt-in embedded Settings Linux binary (`target/mixed-desktop/patina`) without
-modifying `tools/ci/package-linux.sh` or default shipping packages.
+opt-in embedded Screens Linux binary (`target/mixed-desktop-screens/patina`)
+without modifying `tools/ci/package-linux.sh` or default shipping packages.
+Standalone Settings-only (`mixed/App.tsx`) mode is retired; `--screens` remains
+accepted for CLI compatibility.
 
 ## Usage
 
 ```sh
 NSH_CLI="$HOME/src/nsh-patina/target/release/nsh" \
 PATINA_MPV_LIB="$HOME/src/patina-iptv/target/mpv-runtime-linux/lib" \
-python3 mixed/linux/package_check.py --binary target/mixed-desktop/patina
+python3 mixed/linux/package_check.py --binary target/mixed-desktop-screens/patina
 ```
-
-## Opt-in release profile
-
-Build the Settings-only release artifact with the desktop builder:
-
-```sh
-python3 mixed/build_desktop.py --profile release
-```
-
-Verify the published release executable explicitly:
-
-```sh
-NSH_CLI="$HOME/src/nsh-patina/target/release/nsh" \
-PATINA_MPV_LIB="$HOME/src/patina-iptv/target/mpv-runtime-linux/lib" \
-python3 mixed/linux/package_check.py --profile release \
-  --binary target/mixed-desktop-release/patina \
-  --work-dir target/mixed-linux-release-check --skip-launch
-```
-
-The release check requires the builder's sibling `artifact.json` with
-`profile: release`, a nonzero Cargo optimization level, disabled debug
-assertions, the Settings-only `mixed-ui` feature set without `mixed-screens`,
-`mixed-pilot` or `test-support`, the executable filename, and SHA-256 digests of
-the executable and bundle. New builder manifests identify `entry: mixed/App.tsx`.
-Older Settings-only manifests that omit the entry field are supported.
-Keep the binary and manifest together when copying the artifact. The checker
-compiles the current Settings bundle, verifies both digests against the
-builder evidence, and packages a private verified copy of the executable.
-Missing or stale evidence fails the check before archiving.
-
-Each release invocation with `--work-dir` creates a fresh run directory and
-reports `VERIFIED_PROFILE=release`, `VERIFIED_ENTRY` and `ARCHIVE_PATH` on
-successful extraction and dependency verification. The archive is named
-`Patina-mixed-release-linux-x86_64.tar.gz`. Without `--work-dir`, temporary
-files are removed when the check ends. Omit `--skip-launch` for the isolated
-launch check. The original debug command and native rollback rehearsal
-remain available as before.
 
 ## Opt-in screen release artifact
 
-Build the desktop screen artifact with the screen-enabled builder:
+Build the desktop Screens release artifact with the desktop builder:
 
 ```sh
 python3 mixed/build_desktop.py --profile release --screens
 ```
 
-Verify that release artifact with the explicit screen option and binary path:
+Verify that release artifact explicitly (`--screens` is accepted for
+compatibility):
 
 ```sh
 NSH_CLI="$HOME/src/nsh-patina/target/release/nsh" \
@@ -67,16 +33,19 @@ python3 mixed/linux/package_check.py --profile release --screens \
   --work-dir target/mixed-linux-screens-release-check --skip-launch
 ```
 
-Screen verification compiles `mixed/Lab.tsx` and requires a matching release
-manifest containing `entry: mixed/Lab.tsx`, both `mixed-ui` and
-`mixed-screens`, with `mixed-pilot` and `test-support` excluded. The manifest
-binds the exact executable and compiled bundle through their SHA-256 digests.
-The archive is named `Patina-mixed-screens-release-linux-x86_64.tar.gz`;
-successful verification reports `VERIFIED_ENTRY=mixed/Lab.tsx`.
-The same pinned-runtime, ELF, extraction and isolated startup checks apply.
-Omit `--skip-launch` to run the isolated startup check. Interactive screen
-behavior, focus and accessibility require their own runtime verification.
-The screen option requires `--profile release` and an explicit `--binary`.
+Screen verification compiles `mixed/Lab.tsx` and requires the builder's sibling
+`artifact.json` containing `profile: release`, a nonzero Cargo optimization
+level, disabled debug assertions, `entry: mixed/Lab.tsx`, and both `mixed-ui`
+and `mixed-screens`, with `mixed-pilot` and `test-support` excluded. The
+manifest binds the exact executable and compiled bundle through their SHA-256
+digests. Each release invocation with `--work-dir` creates a fresh run
+directory and reports `VERIFIED_PROFILE=release`, `VERIFIED_ENTRY=mixed/Lab.tsx`
+and `ARCHIVE_PATH`. The archive is named
+`Patina-mixed-screens-release-linux-x86_64.tar.gz`. The same pinned-runtime,
+ELF, extraction and isolated startup checks apply. Omit `--skip-launch` to run
+the isolated startup check. Interactive screen behavior, focus and accessibility
+require their own runtime verification. `--profile release` requires an explicit
+`--binary`.
 
 Run negative-control unit tests:
 
@@ -89,31 +58,21 @@ python3 -m unittest mixed/linux/package_check_test.py mixed/linux/rollback_check
 ```sh
 NSH_CLI="$HOME/src/nsh-patina/target/release/nsh" \
 PATINA_MPV_LIB="$HOME/src/patina-iptv/target/mpv-runtime-linux/lib" \
-python3 mixed/linux/rollback_check.py \
-  --mixed-binary target/mixed-desktop/patina \
-  --native-binary target/debug/iptv-app
-```
-
-For the opt-in release screens binary (`mixed/Lab.tsx` with sibling
-`artifact.json`), pass `--screens`:
-
-```sh
-NSH_CLI="$HOME/src/nsh-patina/target/release/nsh" \
-PATINA_MPV_LIB="$HOME/src/patina-iptv/target/mpv-runtime-linux/lib" \
 python3 mixed/linux/rollback_check.py --screens \
   --mixed-binary target/mixed-desktop-screens-release/patina \
   --native-binary <native-patina-binary>
 ```
 
 Packages both binaries into separate relocatable tarballs, extracts both into
-fresh roots, and launches TSX first then native Rust second against one shared
-disposable synthetic profile (admissible seeded `settings.json`, private `Xvfb`,
-private `dbus-run-session`, disposable `gnome-keyring-daemon`). With `--screens`,
-the checker compiles `mixed/Lab.tsx`, verifies the release `artifact.json`
-metadata and binary/bundle SHA-256 digests against a private snapshot, and
-verifies that `--native-binary` embeds neither TSX variant (`tsx-root-mixed-ui-v1`
-nor `tsx-root-mixed-screens-v1`). Both modes check only startup/store-open logs
-and post-launch artifact presence.
+fresh roots, and launches Screens TSX first then native Rust second against one
+shared disposable synthetic profile (admissible seeded `settings.json`, private
+`Xvfb`, private `dbus-run-session`, disposable `gnome-keyring-daemon`). The
+checker compiles `mixed/Lab.tsx`, verifies the release `artifact.json` metadata
+and binary/bundle SHA-256 digests against a private snapshot, and verifies that
+`--native-binary` embeds neither TSX variant (`tsx-root-mixed-ui-v1` nor
+`tsx-root-mixed-screens-v1`). `--screens` is accepted for CLI compatibility.
+This smoke check verifies only startup/store-open logs and post-launch artifact
+presence.
 
 **Not verified by this smoke check**: playlist import, forward or native
 renderer settings edits, persisted settings readback, post-edit native restart,
@@ -138,15 +97,15 @@ script never emits positive rollout evidence.
 
 ## Opt-in packaged Settings interaction (Linux)
 
-Use a previously built Settings-only optimized release artifact and its existing
+Use a previously built Screens optimized release artifact and its existing
 package archive. Keep the sibling builder manifest and bundle with the binary.
 The checker copies and verifies the input bytes, requires the extracted binary
 to match the builder exactly, and rechecks the pinned packaged mpv dependency.
 
 ```sh
-python3 mixed/linux/interaction_check.py \
-  --binary target/mixed-desktop-release/patina \
-  --archive target/mixed-linux-release-check/release-XXXX/Patina-mixed-release-linux-x86_64.tar.gz
+python3 mixed/linux/interaction_check.py --screens \
+  --binary target/mixed-desktop-screens-release/patina \
+  --archive target/mixed-linux-screens-release-check/release-XXXX/Patina-mixed-screens-release-linux-x86_64.tar.gz
 ```
 
 This local check requires bubblewrap with user/network/PID namespace support,
@@ -203,10 +162,11 @@ physical input, and signed update discovery need separate checks.
 
 ### Edit and restart after reverting to native Settings
 
-Use `--screens` for the multi-screen archive, or omit it for Settings only.
-Add `--rollback` to build the native release binary from this checkout,
-package it with the same pinned mpv library, and exercise both renderers in
-one private profile. This mode requires Cargo and the native build inputs.
+`--screens` is accepted for CLI compatibility (staged archives always verify
+`mixed-screens`). Add `--rollback` to build the native release binary from this
+checkout, package it with the same pinned mpv library, and exercise both
+renderers in one private profile. This mode requires Cargo and the native build
+inputs.
 
 ```sh
 python3 mixed/linux/interaction_check.py --screens --rollback \
