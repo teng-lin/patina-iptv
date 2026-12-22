@@ -380,7 +380,15 @@
       "marker_checks": [
         {
           "path": "crates/iptv-app/examples/library_preview.rs",
-          "substring": "Root::of::<iptv_app::App>()"
+          "substring": "preview_source::app_source(platform::Root::of::<iptv_app::App>)"
+        },
+        {
+          "path": "crates/iptv-app/examples/guide_window_preview.rs",
+          "substring": "preview_source::app_source(platform::Root::of::<iptv_app::App>)"
+        },
+        {
+          "path": "crates/iptv-app/examples/support/preview_source.rs",
+          "substring": "platform::AppSource::Rust(fallback())"
         }
       ],
       "settings_renderer": "rust-native",
@@ -390,7 +398,7 @@
       "retirement_ready": false,
       "evidence_paths": [],
       "blocking_evidence": [
-        "Preview examples and tools/ui-shot.py render Rust AppSource::Rust"
+        "Whole-app previews still support native rollback. Single-page Settings fixtures still render the Rust layer."
       ]
     },
     {
