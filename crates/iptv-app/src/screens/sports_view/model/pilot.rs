@@ -8,14 +8,15 @@ use iptv_presentation::sports::{GroupKey, Scores};
 use nsh_core::{element::ImageSrc, prelude::*};
 
 use super::{Action, Model};
-use crate::kit::fonts::LIST_ITEM;
+use crate::kit::fonts::{HEADER_TIMES, HEADER_TITLE, LIST_ITEM, SANS};
 use crate::kit::i18n::tr;
 use crate::kit::layout::PREVIEW_MARGIN;
+use crate::kit::list_rows::Mark;
 use crate::kit::navigation_rail as nav_rail;
 use crate::kit::play_signal::ReturnTarget;
-use crate::kit::ui_kit::{self, TOUCH};
+use crate::kit::ui_kit::{self, DialogButton, DialogFrame, TOUCH};
 use crate::stores::sports::{HubHint, Pane, SportsControl};
-use crate::theme::{FOCUSED_CELL, RADIUS};
+use crate::theme::{BRIGHT_TEXT, FOCUSED_CELL, RADIUS, TEXT_SECONDARY_ALPHA};
 use crate::tint;
 
 #[derive(Clone, Debug, PartialEq, JsObject)]
@@ -160,6 +161,8 @@ pub struct SportsFrame {
     pub groups: Vec<SportsItem>,
     pub controls: Vec<SportsItem>,
     pub events: Vec<SportsItem>,
+    pub dialog: Option<DialogFrame>,
+    pub dialog_watch: bool,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -229,6 +232,53 @@ impl Model {
             actions.push(action);
             u32::try_from(actions.len()).expect("sports action count fits in u32")
         };
+        if let Some(prompt) = super::super::dialog::Prompt::read(store) {
+            let watch = prompt.watch();
+            let (size, button_height) = self
+                .wide
+                .expect("a Sports dialog uses the window renderer")
+                .with(|wide| (wide.size, wide.dialog_height.get().unwrap_or_default()));
+            let buttons = (0..if watch { 3 } else { 2 })
+                .map(|index| {
+                    register(Action::Dialog(prompt.question.clone(), index));
+                    let focused = prompt.focused == index;
+                    let mark = Mark::of(focused, true);
+                    DialogButton {
+                        label: prompt.label(store, index),
+                        background: css(mark.bg()),
+                        color: css(mark.text()),
+                        focused,
+                        ..Default::default()
+                    }
+                })
+                .collect();
+            return SportsProjection {
+                frame: SportsFrame {
+                    dialog_watch: watch,
+                    dialog: Some(DialogFrame {
+                        body: prompt.message().to_owned(),
+                        title: prompt.title,
+                        font_family: SANS.to_owned(),
+                        title_size: size.text_px(HEADER_TITLE).0,
+                        title_color: css(rgb(BRIGHT_TEXT)),
+                        title_medium: true,
+                        body_size: size.text_px(HEADER_TIMES).0,
+                        body_color: css(tint(super::super::WHITE, TEXT_SECONDARY_ALPHA)),
+                        button_size: size.text_px(LIST_ITEM).0,
+                        button_height,
+                        button_padding: size.of(12.0),
+                        button_radius: RADIUS,
+                        gap: size.of(if watch { 8.0 } else { 10.0 }),
+                        action_gap: size.of(8.0),
+                        buttons,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                actions,
+                ..Default::default()
+            };
+        }
 
         let focus = store.focus();
         let agenda = self.agenda.get();

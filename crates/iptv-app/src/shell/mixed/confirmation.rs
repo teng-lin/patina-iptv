@@ -2,43 +2,16 @@
 
 use super::session::{Panel, Sessions, Stamp};
 use crate::kit::facts::{Kit, TouchHook};
-use crate::kit::{fonts, list_rows::Mark, scale::Scale, ui_kit};
+use crate::kit::{
+    fonts,
+    list_rows::Mark,
+    scale::Scale,
+    ui_kit::{self, DialogButton, DialogFrame},
+};
 use crate::shell::confirmation::{Kind, MountedConfirmation, ResetContext};
 use crate::shell::desktop::quit_confirm::Choice as QuitChoice;
 use iptv_presentation::library_recovery::ConfirmChoice;
 use nsh_core::prelude::*;
-
-#[derive(Clone, Debug, Default, PartialEq, JsObject)]
-pub struct DialogButton {
-    pub id: String,
-    pub label: String,
-    pub background: String,
-    pub color: String,
-    pub focused: bool,
-    pub disabled: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, JsObject)]
-pub struct DialogFrame {
-    pub mount: u32,
-    pub version: u32,
-    pub title: String,
-    pub body: String,
-    pub font_family: String,
-    pub title_size: f32,
-    pub title_color: String,
-    pub title_medium: bool,
-    pub body_size: f32,
-    pub body_color: String,
-    pub button_size: f32,
-    pub button_height: f32,
-    pub button_padding: f32,
-    pub button_radius: f32,
-    pub gap: f32,
-    pub action_gap: f32,
-    pub action_top: f32,
-    pub buttons: Vec<DialogButton>,
-}
 
 #[derive(Clone, PartialEq)]
 struct Projection<A> {

@@ -836,7 +836,7 @@ fn fixture_browsing_starts_enabled_and_back_returns_to_setup() {
         viewport: Size::new(px(390.0), px(760.0)),
         ..EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>())
     };
-    let mut app = Headless::start_controlled(config).unwrap();
+    let mut app = Headless::start_controlled(crate::headless::settings_config(config)).unwrap();
     step(app.wait_for("id:wizard-welcome-add"));
     crate::device_signals::report(&mut app, "phone", true, false);
     step(app.wait_for("id:wizard-welcome-sports"));
@@ -902,11 +902,18 @@ fn fixture_browsing_starts_enabled_and_back_returns_to_setup() {
 
     step(app.press("id:settings-content >> role:button[Close]"));
     step(app.wait_for_gone("id:settings-screen", Duration::from_secs(3)));
-    let cancel = "id:sports-fixture-consent >> role:button[Cancel]";
-    step(app.press(cancel));
+    let dialog = if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        "id:sports-fixture-consent >> id:tsx-confirmation"
+    } else {
+        "id:sports-fixture-consent"
+    };
+    let cancel = format!("{dialog} >> role:button[Cancel]");
+    step(app.wait_for(&cancel));
+    assert!(app.screen().accessibility_state(&cancel).unwrap().selected);
+    step(app.press(&cancel));
     step(app.wait_for("id:wizard-welcome-sports"));
     step(app.press("id:wizard-welcome-sports"));
-    step(app.press("id:sports-fixture-consent >> role:button[Enable fixture data]"));
+    step(app.press(&format!("{dialog} >> role:button[Enable fixture data]")));
     wait_text(&mut app, "sports-agenda-watch-state", schedule_only);
 }
 

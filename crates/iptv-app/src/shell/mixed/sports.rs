@@ -128,6 +128,178 @@ mod tests {
     }
 
     #[test]
+    fn identical_sports_questions_reject_retired_replies_on_the_same_mount() {
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
+        use crate::kit::layout::GuideHeader;
+        use crate::kit::scale::Scale;
+        use crate::screens::sports_view::model::WideChrome;
+        use crate::stores::sports::{Choice, PlaybackIntent};
+        use iptv_core::{
+            live::Identity,
+            sports::{WatchOption, WatchStatus},
+        };
+        use iptv_nav::Action as Key;
+
+        #[component]
+        fn Probe() -> impl IntoElement {
+            crate::kit::viewport::provide(Size::new(px(1280.0), px(800.0)));
+            let plays = Rc::new(Cell::new(None));
+            let played = Rc::clone(&plays);
+            let saves = Rc::new(Cell::new(0));
+            let saved = Rc::clone(&saves);
+            let touches = Rc::new(Cell::new(0));
+            let touched = Rc::clone(&touches);
+            let store = SportsStore::new(
+                Hooks {
+                    play: Rc::new(move |_, intent, _| played.set(Some(intent))),
+                    fixture_consent: Rc::new(move || {
+                        saved.set(saved.get() + 1);
+                        true
+                    }),
+                    ..Hooks::default()
+                },
+                SurfacesStore::new(),
+                NOW,
+                interval(-3_600, 7_200),
+                interval(-3_600, 21_600),
+            );
+            store.show(false);
+            store.configure_fixtures(true, false);
+            let game = event("generated-match", "Northport", "Lake City", Some([88, 84]));
+            store.publish(Some(Snapshot {
+                options: vec![Choice {
+                    option: WatchOption {
+                        event: game.key.clone(),
+                        channel: Identity {
+                            source: 1,
+                            incarnation: "generated-lineup".into(),
+                            channel: "generated-channel".into(),
+                        },
+                        airing: game.interval.unwrap(),
+                        revision: "generated-revision".into(),
+                        name: "Generated channel".into(),
+                        status: WatchStatus::Confirmed,
+                    },
+                    source: "Generated lineup".into(),
+                    in_schedule: true,
+                    start_over: true,
+                    plays: 0,
+                    number: None,
+                    listing: None,
+                }],
+                events: vec![game.clone()],
+                ..Snapshot::default()
+            }));
+            let kit = Kit::new(
+                ThemeFacts::new(signal(crate::theme::Theme::default())),
+                InputFacts::new(signal(crate::Input::Keys)),
+            );
+            let size = Scale::new();
+            let model = Model::mount_wide(
+                store,
+                computed(|| false),
+                computed(|| true),
+                WideChrome {
+                    kit,
+                    size,
+                    layout: Rc::new(move || GuideHeader::side_by_side(size)),
+                    playing: Rc::new(|| false),
+                    target: Rc::new(|| None),
+                    label: Rc::new(String::new),
+                    has_fixture: false,
+                    dialog_height: computed(|| Some(44.0)),
+                },
+            );
+            let frame = bind(
+                1,
+                model,
+                TouchHook::new(move || touched.set(touched.get() + 1)),
+            );
+            let send = |snapshot: &SportsFrame, action| {
+                dispatch(SportsCommand {
+                    surface: snapshot.surface,
+                    mount: snapshot.mount,
+                    version: snapshot.version,
+                    action,
+                })
+            };
+
+            let ask_watch = || {
+                assert!(store.focus_event(None, &game.key));
+                store.key(Key::Select);
+            };
+            ask_watch();
+            let watch = frame.get_untracked();
+            let body = watch.dialog.as_ref().expect("the late-join question");
+            assert_eq!(watch.surface, 1);
+            assert_eq!(body.title, "Northport – Lake City");
+            assert!(body.buttons[1].focused);
+            assert!(
+                watch.events.is_empty(),
+                "a dialog publishes no background events"
+            );
+            batch(|| {
+                store.back();
+                ask_watch();
+            });
+            let replacement = frame.get_untracked();
+            assert_eq!(replacement.mount, watch.mount);
+            assert_eq!(replacement.dialog, watch.dialog);
+            assert_ne!(replacement.version, watch.version);
+            for action in 1..=3 {
+                assert!(!send(&watch, action));
+            }
+            assert_eq!(plays.get(), None);
+            assert_eq!(touches.get(), 0);
+            assert_eq!(frame.get_untracked().version, replacement.version);
+            store.key(Key::MoveLeft);
+            let focused = frame.get_untracked();
+            assert!(focused.dialog.as_ref().unwrap().buttons[0].focused);
+            assert!(send(&focused, 1));
+            assert_eq!(plays.get(), Some(PlaybackIntent::StartOver));
+
+            store.explore();
+            let consent = frame.get_untracked();
+            assert!(consent.dialog.as_ref().unwrap().buttons[0].focused);
+            let retired = model.project();
+            batch(|| {
+                store.back();
+                store.explore();
+            });
+            let replacement = frame.get_untracked();
+            assert_eq!(replacement.mount, consent.mount);
+            assert_eq!(replacement.dialog, consent.dialog);
+            assert_ne!(replacement.version, consent.version);
+            for action in 1..=2 {
+                assert!(!send(&consent, action));
+                assert!(
+                    !retired.resolve(action).unwrap()(model),
+                    "the owner also rejects it"
+                );
+            }
+            assert_eq!(saves.get(), 0);
+            assert_eq!(touches.get(), 1);
+            assert_eq!(frame.get_untracked().version, replacement.version);
+            assert!(send(&replacement, 1));
+            assert!(!store.is_open());
+
+            store.explore();
+            let current = frame.get_untracked();
+            assert!(send(&current, 2));
+            assert_eq!(saves.get(), 1);
+            assert!(store.fixtures().enabled);
+            assert!(frame.get_untracked().dialog.is_none());
+            view().child(text("checked Sports dialog replies"))
+        }
+
+        let mut app = crate::test_support::headless::Headless::start_controlled(
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<Probe>()),
+        )
+        .unwrap();
+        app.wait_for("text:checked Sports dialog replies").unwrap();
+    }
+
+    #[test]
     fn removed_group_options_are_rejected_by_the_session_and_live_model() {
         #[component]
         fn Probe() -> impl IntoElement {
@@ -854,6 +1026,7 @@ mod tests {
                         target: Rc::new(move || playing_target.get()),
                         label: Rc::new(move || playing_label.get()),
                         has_fixture: false,
+                        dialog_height: computed(|| None),
                     },
                 );
                 bind(

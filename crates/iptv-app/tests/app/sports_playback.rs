@@ -1146,17 +1146,29 @@ fn play_late_join_choice(test: &str, replay: bool) {
     step(app.press_key("enter"));
     let phase = if replay { "independent" } else { "live" };
     let preparation = iptv_runtime::boundary_delay::hold_next("source_preparation", phase);
-    if replay {
-        step(app.press("id:sports-start-over >> role:button[Start from beginning]"));
+    let choices = if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        "id:sports-dialog >> id:tsx-confirmation >> id:sports-start-over"
     } else {
-        let watch_live = "id:sports-start-over >> role:button[Watch live]";
-        step(app.wait_for(watch_live));
-        assert!(
-            app.screen()
-                .accessibility_state(watch_live)
-                .unwrap()
-                .selected
-        );
+        "id:sports-start-over"
+    };
+    let watch_live = format!("{choices} >> role:button[Watch live]");
+    let replay_button = format!("{choices} >> role:button[Start from beginning]");
+    step(app.wait_for(&watch_live));
+    assert!(
+        app.screen()
+            .accessibility_state(&watch_live)
+            .unwrap()
+            .selected
+    );
+    if replay {
+        step(app.press_key("left"));
+        step(app.wait_until("replay choice is selected", WAIT, |screen| {
+            screen
+                .accessibility_state(&replay_button)
+                .is_ok_and(|button| button.selected)
+        }));
+        step(app.press(&replay_button));
+    } else {
         step(app.press_key("enter"));
     }
     step(app.run_for(DELAY));
