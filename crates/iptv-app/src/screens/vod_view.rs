@@ -743,15 +743,30 @@ fn layer_with_details(
             when(
                 move || store.chrome().in_browser,
                 move || {
-                    let controls = bind_browse.map(|bind| bind(size, covered_memo));
-                    browser::screen(
-                        store,
-                        kit,
-                        touch,
-                        size,
-                        covered,
-                        browse_copy::BrowseCopy::new(browse_renderer, controls),
+                    when(
+                        move || browse_renderer.is_some_and(|r| r.get().is_some()),
+                        move || {
+                            let controls = bind_browse.map(|bind| bind(size, covered_memo));
+                            browser::screen(
+                                store,
+                                kit,
+                                touch,
+                                size,
+                                covered,
+                                browse_copy::BrowseCopy::new(browse_renderer, controls),
+                            )
+                        },
                     )
+                    .otherwise(move || {
+                        browser::screen(
+                            store,
+                            kit,
+                            touch,
+                            size,
+                            covered,
+                            browse_copy::BrowseCopy::new(None, None),
+                        )
+                    })
                 },
             )
             .otherwise(move || {
@@ -1146,5 +1161,94 @@ mod tests {
             text_of(&app, "vod-pilot-plot").as_deref(),
             Some("Updated synthetic plot.")
         );
+    }
+
+    #[derive(Clone, PartialEq, Props)]
+    struct BrowseFallbackHostProps {
+        attach_renderer: bool,
+    }
+
+    #[component]
+    fn BrowseFallbackHost(props: BrowseFallbackHostProps) -> impl IntoElement {
+        let kit = test_kit();
+        let touch = TouchHook::new(|| {});
+        let store = make_store(vec![test_card("m-browse", "Browse Film", "Plot.")]);
+        store.back();
+        let binds = signal(0usize);
+        let renderer_sig = signal(None::<Renderer<super::VodBrowseFrame>>);
+        let renderer_prop = Prop::bind(move || renderer_sig.get());
+        let browse_renderer = props.attach_renderer.then_some(renderer_prop);
+        view()
+            .flex_1()
+            .child(mixed_layer(
+                None,
+                browse_renderer,
+                move |model: model::Model| crate::mixed::bind_vod(0, model, touch),
+                move |model: super::BrowseModel| {
+                    binds.update(|n| *n += 1);
+                    crate::mixed::bind_vod_browse(0, model, touch)
+                },
+                store,
+                kit,
+                touch,
+                || false,
+            ))
+            .child(
+                view()
+                    .absolute()
+                    .bottom(px(10.0))
+                    .right(px(10.0))
+                    .w(px(120.0))
+                    .h(px(40.0))
+                    .test_id("test-toggle-browse-renderer")
+                    .role(AccessibilityRole::Button)
+                    .label("Toggle browse renderer")
+                    .on_press(move || {
+                        if renderer_sig.get_untracked().is_some() {
+                            renderer_sig.set(None);
+                        } else {
+                            renderer_sig.set(Some(Renderer::new(
+                                |_frame: &super::VodBrowseFrame| {
+                                    view().test_id("test-tsx-browse-attached").into_element()
+                                },
+                            )));
+                        }
+                    }),
+            )
+            .child(
+                text(move || format!("browse-binds:{}", binds.get())).test_id("test-browse-binds"),
+            )
+    }
+
+    #[test]
+    fn browse_native_fallback_does_not_bind_session_and_renderer_reattach_rotates_mount() {
+        // 1. Native fallback (browse_renderer = None): must NOT bind Sessions::<BrowseModel>.
+        let root_none =
+            nsh_core::element::Root::new::<BrowseFallbackHost>(|| BrowseFallbackHostProps {
+                attach_renderer: false,
+            });
+        let mut app_none = crate::test_support::headless::Headless::start_controlled(
+            nsh_engine::EngineConfig::new(root_none),
+        )
+        .unwrap();
+        app_none.wait_for("text:browse-binds:0").unwrap();
+
+        // 2. Reactive attach -> detach -> reattach on the same in_browser session:
+        //    must stay unbound while None, bind once on attach, dispose on detach, and
+        //    rebind (rotating mount) on reattach.
+        let root_toggle =
+            nsh_core::element::Root::new::<BrowseFallbackHost>(|| BrowseFallbackHostProps {
+                attach_renderer: true,
+            });
+        let mut app_toggle = crate::test_support::headless::Headless::start_controlled(
+            nsh_engine::EngineConfig::new(root_toggle),
+        )
+        .unwrap();
+        app_toggle.wait_for("text:browse-binds:0").unwrap();
+        app_toggle.press("id:test-toggle-browse-renderer").unwrap();
+        app_toggle.wait_for("text:browse-binds:1").unwrap();
+        app_toggle.press("id:test-toggle-browse-renderer").unwrap();
+        app_toggle.press("id:test-toggle-browse-renderer").unwrap();
+        app_toggle.wait_for("text:browse-binds:2").unwrap();
     }
 }
