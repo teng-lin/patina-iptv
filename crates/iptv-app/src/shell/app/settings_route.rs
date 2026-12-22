@@ -23,41 +23,36 @@ fn settings_route(surface: usize, embedded: bool) -> Memo<SettingsRoute> {
     computed(move || resolve_route(surface, embedded))
 }
 
-fn input_blocked_with_policy(
+// A missing Settings screen is modal. A missing VPN banner only owns
+// navigation between its buttons and activation. Preserve other player keys.
+pub(super) fn intercept_unavailable(
     surface: usize,
     embedded: bool,
     store: &crate::stores::settings_screen::SettingsStore,
+    action: iptv_nav::Action,
 ) -> bool {
-    if untracked(|| resolve_route(surface, embedded)) != SettingsRoute::Unavailable {
+    use iptv_nav::Action;
+    if !embedded {
         return false;
     }
-    if store.is_open() {
-        !settings_view::is_native_device_dialog(store)
-    } else {
-        store.vpn_overlay().1.is_some()
-    }
-}
-
-pub(super) fn input_blocked(
-    surface: usize,
-    store: &crate::stores::settings_screen::SettingsStore,
-) -> bool {
-    input_blocked_with_policy(surface, cfg!(patina_embedded_ui), store)
-}
-
-#[cfg(test)]
-fn back_with_policy(
-    surface: usize,
-    embedded: bool,
-    store: &crate::stores::settings_screen::SettingsStore,
-) -> bool {
-    if input_blocked_with_policy(surface, embedded, store) {
-        if store.is_open() {
+    untracked(|| {
+        if resolve_route(surface, embedded) != SettingsRoute::Unavailable {
+            return false;
+        }
+        if !store.is_open() {
+            return matches!(
+                action,
+                Action::MoveLeft | Action::MoveRight | Action::Select
+            ) && store.vpn_overlay().1.is_some();
+        }
+        if settings_view::is_native_device_dialog(store) {
+            return false;
+        }
+        if action == Action::Back {
             store.close();
         }
-        return true;
-    }
-    store.back()
+        true
+    })
 }
 
 fn mixed_settings_layer_with_policy(
@@ -364,7 +359,12 @@ mod tests {
                                 text_ok.set(format!(
                                     "ok0={}:blocked2={}",
                                     crate::mixed::forward_text_ok(0),
-                                    input_blocked_with_policy(2, true, &embedded_store)
+                                    intercept_unavailable(
+                                        2,
+                                        true,
+                                        &embedded_store,
+                                        iptv_nav::Action::Select
+                                    )
                                 ));
                             }),
                         ))
@@ -513,7 +513,7 @@ mod tests {
                     "open={}:dialog={}:blocked={}",
                     store.is_open(),
                     settings_view::is_native_device_dialog(&store),
-                    input_blocked_with_policy(0, true, &store),
+                    intercept_unavailable(0, true, &store, iptv_nav::Action::Select),
                 ));
             };
             let btn =
@@ -545,7 +545,9 @@ mod tests {
                         .child(btn(
                             "btn-back",
                             Box::new(move || {
-                                back_with_policy(0, true, &store);
+                                if !intercept_unavailable(0, true, &store, iptv_nav::Action::Back) {
+                                    store.back();
+                                }
                                 update_probe();
                             }),
                         ))
@@ -679,11 +681,14 @@ mod tests {
             let touch = TouchHook::new(|| {});
 
             let update_probe = move || {
+                for action in [iptv_nav::Action::Back, iptv_nav::Action::ShowMenu] {
+                    assert!(!intercept_unavailable(0, true, &store, action));
+                }
                 probe.set(format!(
                     "open={}:vpn_banner={}:blocked={}",
                     store.is_open(),
                     store.vpn_overlay().1.is_some(),
-                    input_blocked_with_policy(0, true, &store),
+                    intercept_unavailable(0, true, &store, iptv_nav::Action::Select),
                 ));
             };
             let btn =

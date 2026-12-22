@@ -45,13 +45,18 @@ fn settings_screen_shell(
         .into_element()
 }
 
+// The standalone VPN banner is not a modal screen. Leave the Guide and
+// player visible and keep their pointer targets reachable.
 fn settings_layer_alert(covered: impl Fn() -> bool + Copy + 'static) -> AnyElement {
     view()
         .absolute()
-        .inset_0()
+        .left(px(20.0))
+        .right(px(20.0))
+        .bottom(px(24.0))
+        .pointer_events(PointerEvents::None)
         .test_id("settings-layer")
         .accessibility_elements_hidden(covered)
-        .child(crate::kit::missing_renderer(covered))
+        .child(crate::kit::renderer_alert(covered).py(px(12.0)))
         .into_element()
 }
 

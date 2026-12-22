@@ -48,9 +48,15 @@ pub(crate) fn missing_renderer(
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> nsh_core::prelude::AnyElement {
     use nsh_core::prelude::*;
+    renderer_alert(covered).absolute().inset_0().into_element()
+}
+
+#[cfg(feature = "mixed-ui")]
+pub(crate) fn renderer_alert(
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> nsh_core::prelude::View {
+    use nsh_core::prelude::*;
     view()
-        .absolute()
-        .inset_0()
         .accessibility_elements_hidden(covered)
         .test_id("renderer-unavailable")
         .role(AccessibilityRole::Alert)
@@ -66,5 +72,4 @@ pub(crate) fn missing_renderer(
             .max_w(percentage(100.0))
             .number_of_lines(0),
         )
-        .into_element()
 }

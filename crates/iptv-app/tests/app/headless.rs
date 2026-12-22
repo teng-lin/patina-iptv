@@ -950,7 +950,8 @@ fn wait_for_settings_control(
         .screen()
         .accessibility(Some(selector))?
         .ok_or_else(|| format!("{selector} is hidden from accessibility"))?;
-    if node.role.map(|r| r.js_name()) != Some(role) || node.name.split(" · ").next() != Some(label) {
+    if node.role.map(|r| r.js_name()) != Some(role) || node.name.split(" · ").next() != Some(label)
+    {
         return Err(format!(
             "{selector}: expected {role} {label:?}, found {:?} {:?}",
             node.role, node.name

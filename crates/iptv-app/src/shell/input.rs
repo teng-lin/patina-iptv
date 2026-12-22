@@ -189,7 +189,7 @@ fn owner_for(ui: Owner, key: Option<RemoteKey>) -> InputOwner {
                 .map(|list| InputOwner::ChannelList(list.pane))
                 .unwrap_or(InputOwner::Overlay(overlay))
         } else if overlay == Overlay::Settings
-            && !crate::shell::app::settings_input_blocked(ui)
+            && !crate::shell::app::intercept_unavailable_settings(ui, iptv_nav::Action::Select)
             && let Some((id, control)) = crate::root::settings_screen::focused_playlist(ui)
         {
             InputOwner::SettingsPlaylist(id, control)

@@ -2342,32 +2342,26 @@ mod window_test {
     }
 }
 
-/// Whether Settings keyboard/remote input on `ui`'s surface is gated because
-/// an embedded Settings surface is currently showing the missing-renderer alert.
-pub(crate) fn settings_input_blocked(ui: Owner) -> bool {
+/// Consume only actions owned by unavailable Settings controls.
+pub(crate) fn intercept_unavailable_settings(ui: Owner, action: iptv_nav::Action) -> bool {
     #[cfg(feature = "mixed-ui")]
     {
         ui.run(crate::stores::window::WindowSet::lookup)
-            .regular(|main| settings_route::input_blocked(main.player.surface(), &main.settings))
+            .regular(|main| {
+                settings_route::intercept_unavailable(
+                    main.player.surface(),
+                    cfg!(patina_embedded_ui),
+                    &main.settings,
+                    action,
+                )
+            })
             .unwrap_or(false)
     }
     #[cfg(not(feature = "mixed-ui"))]
     {
-        let _ = ui;
+        let _ = (ui, action);
         false
     }
-}
-
-/// Closes Settings immediately when its embedded renderer is unavailable so
-/// Back/Escape always exits safely even if a hidden sub-editor was open.
-pub(crate) fn close_blocked_settings(ui: Owner) -> bool {
-    if settings_input_blocked(ui) {
-        if crate::root::settings_screen::is_open(ui) {
-            crate::root::settings_screen::close(ui);
-        }
-        return true;
-    }
-    false
 }
 
 #[cfg(feature = "mixed-ui")]
