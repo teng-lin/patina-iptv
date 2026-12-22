@@ -16,18 +16,13 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from mixed.desktop_artifact import sha256_file, verify_release_inputs
-from mixed.mobile_library import LIBRARY_RENDERER_MARKERS, LIBRARY_SLOTS
-
-REQUIRED_LIBRARY_RENDERERS = tuple(
-    (prop, LIBRARY_SLOTS[prop]) for prop in LIBRARY_RENDERER_MARKERS
-)
-STALE_LIBRARY_SLOT_PROPS = (
-    "guideInspect",
-    "missingFavoritesBanner",
-    "guideRepair",
-    "playlists",
-    "playlistsModal",
+from mixed.desktop_artifact import (
+    REQUIRED_LIBRARY_RENDERERS,
+    REQUIRED_SCREENS_RENDERERS,
+    STALE_LIBRARY_SLOT_PROPS,
+    sha256_file,
+    verify_bundle_file,
+    verify_release_inputs,
 )
 
 APP_SOURCE = ROOT / "crates/iptv-app"
@@ -60,30 +55,9 @@ def expect_bundle(binary, source):
 
 def verify_library_bundle(bundle_path, *, screens):
     """Fail before packaging when a macOS release bundle omits required typed
-    Library slots, carries stale pre-renderer Library props, or leaks Library
-    renderers into a Settings-only archive."""
-    text = bundle_path.read_text(encoding="utf-8")
-    if screens:
-        for prop, marker in REQUIRED_LIBRARY_RENDERERS:
-            has_prop = re.search(rf"(?<![-\w]){re.escape(prop)}(?![-\w])", text) is not None
-            has_marker = any(f"{quote}{marker}{quote}" in text for quote in ('"', "'", "`"))
-            if not has_prop or not has_marker:
-                raise ValueError(
-                    f"macOS screens bundle is missing required typed Library renderer {prop!r} ({marker!r})"
-                )
-        for stale in STALE_LIBRARY_SLOT_PROPS:
-            if re.search(rf"(?<![-\w]){re.escape(stale)}(?![-\w])", text):
-                raise ValueError(
-                    f"macOS screens bundle contains stale Library slot prop {stale!r}"
-                )
-    else:
-        for prop, marker in REQUIRED_LIBRARY_RENDERERS:
-            has_prop = re.search(rf"(?<![-\w]){re.escape(prop)}(?![-\w])", text) is not None
-            has_marker = any(f"{quote}{marker}{quote}" in text for quote in ('"', "'", "`"))
-            if has_prop or has_marker:
-                raise ValueError(
-                    f"macOS Settings-only bundle must not contain Library renderer {prop!r} ({marker!r})"
-                )
+    renderers, has profile drift, carries stale pre-renderer Library props, or
+    leaks screens/Library renderers into a Settings-only archive."""
+    verify_bundle_file(bundle_path, screens=screens, subject="macOS")
 
 
 def make_icon(source, destination, scratch):
