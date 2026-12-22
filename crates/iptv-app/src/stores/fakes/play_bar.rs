@@ -91,7 +91,7 @@ pub(crate) fn hooks() -> PlayBarHooks {
         stream_fps: Rc::new(|| 0.0),
         seek_elapsed: Rc::new(|| None),
         seek_span: Rc::new(|| None),
-        seek_to: Rc::new(|_, _| {}),
+        seek_to: Rc::new(|_| None),
         seek_timeline: Rc::new(|_| {}),
         guide_data: Rc::new(|| 0),
         focus_now: Rc::new(|| 0),

@@ -364,6 +364,16 @@ impl Stream {
             publication.accepts(self.health.with(|health| health.session()), None)
         })
     }
+
+    /// Unreactive `(session, token)` identity of the stream currently hosted on
+    /// this surface; changes immediately when replacement starts or a new
+    /// stream opens.
+    pub(crate) fn identity_untracked(self) -> (u64, u64) {
+        (
+            self.health.with_untracked(|h| h.session()),
+            self.token.get_untracked(),
+        )
+    }
     pub(crate) fn accepts_native(self, token: Option<u64>) -> bool {
         untracked(|| {
             let Some(publication) = self.publication.try_get() else {
@@ -3036,7 +3046,7 @@ mod admitted_start_tests {
             let native_player = player::try_player(owner).unwrap();
             observations.borrow_mut().push(StartState {
                 phase,
-                seek: player::seek_target_untracked(owner),
+                seek: player::seek_draft_untracked(owner).map(|draft| draft.target),
                 playing: player::playing_untracked(owner),
                 paused: player::paused_untracked(owner),
                 playback: player::playback_untracked(owner),
@@ -3220,7 +3230,9 @@ mod admitted_start_tests {
             provide_context(observed.clone());
             player.command(PlayerCommand::SetPlaying(Some(0)));
             player.command(PlayerCommand::SetPaused(true));
-            player.command(PlayerCommand::SetSeekTarget(Some(5)));
+            player.command(PlayerCommand::SetSeekDraft(Some(
+                crate::kit::play_signal::SeekDraft::new(5, None),
+            )));
             player.command(PlayerCommand::SetPlayback(old_kind));
             let source = PlaySource::new("https://example.test/on-demand.ts");
             if from_vod {
