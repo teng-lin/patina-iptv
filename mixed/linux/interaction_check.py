@@ -14,6 +14,7 @@ import tempfile
 
 import package_check
 import rollback_check
+from mixed.desktop_artifact import SCREENS_PROFILE, SETTINGS_PROFILE
 
 BUS_CONFIG = """<busconfig>
 <type>session</type><listen>unix:tmpdir=/tmp</listen><auth>EXTERNAL</auth>
@@ -29,8 +30,8 @@ SETTINGS = {
     },
     "playlists": {}, "groups": {},
 }
-SCREENS_MARKER = b"tsx-root-mixed-screens-v1"
-SETTINGS_MARKER = b"tsx-root-mixed-ui-v1"
+SCREENS_MARKER = SCREENS_PROFILE.encode()
+SETTINGS_MARKER = SETTINGS_PROFILE.encode()
 RELEASE_MARKER = b"patina-linux-release-host-v1"
 HEX_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 EXEC_LINE = re.compile(r'^exec "\./([^/"]+)" "\$@"$')

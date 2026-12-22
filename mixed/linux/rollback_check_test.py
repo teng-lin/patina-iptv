@@ -21,7 +21,7 @@ READELF_OK = (
     " 0x0000000000000001 (NEEDED) Shared library: [libdbus-1.so.3]\n"
 )
 
-RETIRED_SETTINGS_PROFILE = rollback_check.RETIRED_SETTINGS_PROFILE
+RETIRED_SETTINGS_PROFILE = rollback_check.SETTINGS_PROFILE
 SETTINGS_BUNDLE = f'/* synthetic settings */ "{RETIRED_SETTINGS_PROFILE}";'.encode("utf-8")
 SCREENS_BUNDLE = (
     f'/* synthetic screens */ "{SCREENS_PROFILE}"; '

@@ -373,7 +373,7 @@ class ReleasePackageCheck(unittest.TestCase):
                 argv = ["package_check.py", *extra, "--work-dir", str(self.root / "debug"), "--skip-launch"]
                 with (
                     mock.patch("sys.argv", argv),
-                    mock.patch.dict("os.environ", {"PATINA_LINUX_MIXED_BINARY": str(self.binary)}),
+                    mock.patch.dict("os.environ", {"PATINA_LINUX_MIXED_BINARY": str(self.binary)}, clear=True),
                     mock.patch.object(package_check, "build_tsx_bundle", return_value=self.bundle) as build,
                     mock.patch.object(package_check, "verify_embedded_binary", return_value=[]) as verify,
                     mock.patch.object(package_check, "stage_package") as stage,

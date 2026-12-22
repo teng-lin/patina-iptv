@@ -33,10 +33,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import package_check  # noqa: E402
-from mixed.desktop_artifact import SCREENS_PROFILE  # noqa: E402
-
-# Retired Settings-only profile marker; native rollback binaries must reject both.
-RETIRED_SETTINGS_PROFILE = "tsx-root-mixed-ui-v1"
+from mixed.desktop_artifact import SCREENS_PROFILE, SETTINGS_PROFILE  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 MIN_SQLITE_PAGE_BYTES = 4096
@@ -137,7 +134,7 @@ def verify_native_binary(binary: Path, bundle: Path) -> list[str]:
                 raise ValueError(
                     "Native rollback binary unexpectedly embeds compiled TSX bundle.js"
                 )
-            for profile in (RETIRED_SETTINGS_PROFILE, SCREENS_PROFILE):
+            for profile in (SETTINGS_PROFILE, SCREENS_PROFILE):
                 if image.find(profile.encode("utf-8")) != -1:
                     raise ValueError(
                         f"Native rollback binary unexpectedly embeds TSX profile {profile!r}"

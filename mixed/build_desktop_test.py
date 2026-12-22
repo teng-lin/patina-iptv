@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 import build_desktop
-from build_desktop import build_plan, publish, resolve_options, resolve_profile
+from build_desktop import build_plan, publish, resolve_options
 import desktop_artifact
 
 
@@ -135,13 +135,13 @@ class DesktopArtifact(unittest.TestCase):
         self.assertEqual(actual, expected)
 
     def test_profile_selection_preserves_debug_default_and_allows_release_opt_in(self):
-        self.assertEqual(resolve_profile([], {}), "debug")
-        self.assertEqual(resolve_profile(["--release"], {}), "release")
-        self.assertEqual(resolve_profile(["--profile", "release"], {}), "release")
-        self.assertEqual(resolve_profile(["--profile", "debug"], {"PATINA_MIXED_PROFILE": "release"}), "debug")
-        self.assertEqual(resolve_profile([], {"PATINA_MIXED_PROFILE": "release"}), "release")
+        self.assertEqual(resolve_options([], {}), "debug")
+        self.assertEqual(resolve_options(["--release"], {}), "release")
+        self.assertEqual(resolve_options(["--profile", "release"], {}), "release")
+        self.assertEqual(resolve_options(["--profile", "debug"], {"PATINA_MIXED_PROFILE": "release"}), "debug")
+        self.assertEqual(resolve_options([], {"PATINA_MIXED_PROFILE": "release"}), "release")
         with self.assertRaisesRegex(ValueError, "Unsupported profile"):
-            resolve_profile([], {"PATINA_MIXED_PROFILE": "nightly"})
+            resolve_options([], {"PATINA_MIXED_PROFILE": "nightly"})
 
     def test_build_plan_separates_debug_and_release_outputs_and_flags(self):
         debug = build_plan("Linux", "x86_64", "debug", root=self.root)
@@ -431,9 +431,9 @@ class DesktopArtifact(unittest.TestCase):
         desktop_artifact.verify_bundle_payload(screens_text)
         desktop_artifact.verify_bundle_file(bundle_path)
 
-        with self.assertRaisesRegex(ValueError, "retired"):
+        with self.assertRaisesRegex(TypeError, "screens"):
             desktop_artifact.verify_bundle_payload(settings_text, screens=False)
-        with self.assertRaisesRegex(ValueError, "retired"):
+        with self.assertRaisesRegex(TypeError, "screens"):
             desktop_artifact.verify_bundle_file(bundle_path, screens=False)
         with self.assertRaisesRegex(ValueError, "profile"):
             desktop_artifact.verify_bundle_payload(settings_text)
@@ -449,7 +449,7 @@ class DesktopArtifact(unittest.TestCase):
             "bundle_sha256": hashlib.sha256(SCREENS_BUNDLE).hexdigest(),
         }
         desktop_artifact.verify_metadata(valid_manifest, "patina")
-        with self.assertRaisesRegex(ValueError, "retired"):
+        with self.assertRaisesRegex(TypeError, "screens"):
             desktop_artifact.verify_metadata(valid_manifest, "patina", screens=False)
 
         for stale_manifest, expected_err in (
@@ -467,7 +467,7 @@ class DesktopArtifact(unittest.TestCase):
         (self.root / "artifact.json").write_text(json.dumps(valid_manifest), encoding="utf-8")
         desktop_artifact.verify_release_inputs(staged_bin, staged_bin, bundle_path)
         desktop_artifact.candidate_evidence(self.root, "patina", subject="desktop")
-        with self.assertRaisesRegex(ValueError, "retired"):
+        with self.assertRaisesRegex(TypeError, "screens"):
             desktop_artifact.verify_release_inputs(
                 staged_bin, staged_bin, bundle_path, screens=False
             )

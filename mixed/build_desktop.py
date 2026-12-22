@@ -78,10 +78,6 @@ def resolve_options(argv=None, env=None):
     return profile
 
 
-def resolve_profile(argv=None, env=None):
-    return resolve_options(argv, env)
-
-
 def build_plan(host, machine, profile="debug", root=ROOT):
     if profile not in PROFILES:
         raise ValueError(f"Unsupported profile: {profile!r} (expected one of {PROFILES})")
