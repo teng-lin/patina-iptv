@@ -607,12 +607,14 @@ fn perform(notice: Notice) {
 }
 
 fn show(surface: usize, text: Message, action: Option<Action>) -> Option<Dismissal> {
-    announce_for_accessibility(untracked(|| text()));
     // A closing window still owns its registered slot. Fall back to the
     // main window only once the slot has been unregistered.
-    let notice = notice_of(surface)
-        .or_else(|| notice_of(0))
-        .filter(|notice| notice.owner.is_live())?;
+    let notice = notice_of(surface).or_else(|| notice_of(0));
+    if notice.is_some_and(|notice| !notice.owner.is_live()) {
+        return None;
+    }
+    announce_for_accessibility(untracked(|| text()));
+    let notice = notice?;
     let duration = if action.is_some() {
         ACTION_FOR
     } else {
