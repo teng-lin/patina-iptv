@@ -1,13 +1,13 @@
 # Patina desktop TSX
 
-The desktop entry in `App.tsx` replaces the general Settings renderer on all four window surfaces. Other screens use their native implementations. The separate `Lab.tsx` entry exercises partial Sports, Search, Recordings and native slot experiments. Normal Cargo launches and release packages still use the Rust root.
+The desktop entry in `App.tsx` replaces the general Settings renderer on all four window surfaces. Other screens use their native implementations. The separate `Lab.tsx` entry mounts additional screen controls alongside native views. Normal Cargo launches and release packages still use the Rust root.
 
 ## Choosing a desktop build
 
 | Command | Entry and feature | Scope |
 | --- | --- | --- |
 | `./mixed/build-desktop.sh` | `App.tsx` with `mixed-ui` | Settings only |
-| `./mixed/build-desktop.sh --screens` | `Lab.tsx` with `mixed-screens` | Settings, Search and Recordings controls on four surfaces, plus experimental Sports and Updates content |
+| `./mixed/build-desktop.sh --screens` | `Lab.tsx` with `mixed-screens` | Settings, Search and Recordings controls on four surfaces, plus Sports, Updates and library controls |
 | `./mixed/run.sh 1` | Both entries with `mixed-pilot` | Headless tests and generated type checks with fixture support |
 
 Use `--release` with either desktop build command for the optimized profile.
@@ -129,6 +129,21 @@ The main window and first peer each have a TSX slot. Additional peers, missing S
 The main and first peer Settings slots use shared TSX page and editor layouts. Rust provides localized labels, choices and enabled state. VPN linking and the blocked banner use the same command registry. Pairing by phone and QR scanning stay native. Rust owns validation, persistence, window creation and playback.
 
 The two-window workflow checks independent navigation and saved preferences. A separate workflow edits transparency, changes another setting from a peer, and checks the committed value on disk. This covers a numeric draft. Free-text IME interaction, VPN pointer routing and accessibility with real assistive technology still need device testing.
+
+## Library controls in the desktop Screens build
+
+The `Lab.tsx` entry mounts each panel in its owning window. A missing slot uses the native view. Secondary windows retain native controls for features that currently provide only a primary slot.
+
+| Screen | TSX controls | Windows |
+| --- | --- | --- |
+| Setup | Welcome and playlist type selection | Primary |
+| Backup | Restore review and actions | Primary |
+| Playlists | Header and action sheets | Primary |
+| Guide Inspect | Status, summary and navigation | All four |
+| Guide Sources | Header, actions and confirmation sheets | All four |
+| Guide Repair | Preview and verification summaries, repair actions | Primary |
+
+Rust keeps the virtualized lists, credential fields, authorization and worker lifecycle. A panel can send an action only for its active projection. Covering a panel or replacing its underlying data must invalidate actions that no longer apply. For example, a repair preview can become stale even when its visible summary still looks the same.
 
 ## Wave 22 baseline
 

@@ -24,6 +24,8 @@ pub(crate) struct FakeGuideRepairState {
     pub(crate) channel: RefCell<Option<ChannelInfo>>,
     /// The replies of the steps; `None` fails each with an invalid request.
     pub(crate) preview: RefCell<Option<model::Result<model::Preview>>>,
+    pub(crate) page: RefCell<Option<model::Result<model::Preview>>>,
+    pub(crate) page_requests: RefCell<Vec<(usize, usize)>>,
     pub(crate) applied: RefCell<Option<model::Result<model::Outcome>>>,
     pub(crate) verified: RefCell<Option<model::Result<model::Verification>>>,
     pub(crate) undone: RefCell<Option<model::Result<model::Outcome>>>,
@@ -41,6 +43,8 @@ impl Default for FakeGuideRepairState {
             recent: RefCell::new(Vec::new()),
             channel: RefCell::new(None),
             preview: RefCell::new(None),
+            page: RefCell::new(None),
+            page_requests: RefCell::new(Vec::new()),
             applied: RefCell::new(None),
             verified: RefCell::new(None),
             undone: RefCell::new(None),
@@ -158,15 +162,23 @@ impl GuideRepairPort for FakeGuideRepairPort {
         &self,
         id: &str,
         _digest: [u8; 32],
-        _mapping: usize,
-        _indirect: usize,
+        mapping: usize,
+        indirect: usize,
         _limit: usize,
     ) -> model::Result<model::Preview> {
         self.state
             .calls
             .borrow_mut()
             .push(format!("plan_page({id})"));
-        Err(model::Error::InvalidRequest)
+        self.state
+            .page_requests
+            .borrow_mut()
+            .push((mapping, indirect));
+        self.state
+            .page
+            .borrow()
+            .clone()
+            .unwrap_or(Err(model::Error::InvalidRequest))
     }
     fn cancel_operation(&self, id: &str) -> model::Result<()> {
         self.state

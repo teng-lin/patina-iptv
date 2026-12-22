@@ -301,12 +301,23 @@ fn restore_from_welcome(root: &std::path::Path) {
     let exposure = Exposure::default();
     let observed = exposure.clone();
     app.observe(move |_, batch| observed.record(batch));
-    step(app.wait_for("id:wizard-welcome"));
+    let welcome = if lab_slots() {
+        "id:tsx-wizard >> id:wizard-welcome"
+    } else {
+        "id:wizard-welcome"
+    };
+    step(app.wait_for(welcome));
+    assert_eq!(
+        app.screen()
+            .matches("id:tsx-wizard >> id:wizard-welcome")
+            .unwrap(),
+        lab_slots()
+    );
     step(app.on_pick_paths(vec![
         std::env::var_os("IPTV_BACKUP_ARCHIVE").unwrap().into(),
     ]));
-    step(app.press("id:wizard-welcome-restore"));
-    step(app.wait_for("id:restore-review"));
+    step(app.press(&format!("{welcome} >> id:wizard-welcome-restore")));
+    restore_review_mounted(&mut app);
     step(app.wait_for("text:generated.patinabackup"));
     exposure.shown(&app, "wizard-layer", false);
     exposure.shown(&app, "restore-review", true);
@@ -331,12 +342,18 @@ fn restore_from_welcome(root: &std::path::Path) {
     step(app.back());
     step(app.wait_for_gone("id:restore-review", Duration::from_secs(3)));
     exposure.shown(&app, "wizard-layer", true);
+    step(app.wait_for(welcome));
     assert!(!root.with_extension("restore-pending").exists());
 
     step(app.set_viewport(Size::new(px(400.), px(700.))));
-    step(app.press("id:wizard-welcome-restore"));
-    step(app.wait_for("id:restore-review"));
-    step(app.press(&message("Schedule restore")));
+    step(app.press(&format!("{welcome} >> id:wizard-welcome-restore")));
+    restore_review_mounted(&mut app);
+    let schedule = if lab_slots() {
+        "id:tsx-backup >> id:restore-review >> id:backup-schedule".to_owned()
+    } else {
+        message("Schedule restore")
+    };
+    step(app.press(&schedule));
     step(app.wait_for_within(
         &message("Restore scheduled. Close and reopen Patina to apply it"),
         Duration::from_secs(20),
@@ -434,12 +451,32 @@ fn message(source: &str) -> String {
     }
 }
 
+fn lab_slots() -> bool {
+    cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some()
+}
+
+/// The review ID is shared by both renderers. Require the actual panel and
+/// actionable children on every opening in the Lab journey.
+fn restore_review_mounted(app: &mut Headless) {
+    if lab_slots() {
+        step(app.wait_for("id:tsx-backup >> id:restore-review >> id:backup-schedule"));
+        step(app.wait_for("id:tsx-backup >> id:restore-review >> id:backup-cancel"));
+    } else {
+        step(app.wait_for("id:restore-review >> id:restore-warning"));
+        assert!(
+            !app.screen()
+                .matches("id:tsx-backup >> id:restore-review")
+                .unwrap()
+        );
+    }
+}
+
 fn review(app: &mut Headless) {
     step(app.press(&message("Restore a backup")));
     step(app.wait_for("id:settings-editor"));
     step(app.press_key("down"));
     step(app.press_key("enter"));
-    step(app.wait_for("id:restore-review"));
+    restore_review_mounted(app);
     step(app.wait_for("text:generated.patinabackup"));
     step(app.wait_for(&message("When you reopen Patina, this backup replaces any current playlists, settings, favorites, groups, and watch history.")));
 }
@@ -463,11 +500,18 @@ fn start_app() -> Headless {
 }
 
 fn start_app_at(viewport: Size<Points>) -> Headless {
-    Headless::start_controlled(EngineConfig {
+    let config = EngineConfig {
         viewport,
         ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap()
+    };
+    #[cfg(feature = "mixed-pilot")]
+    let config = {
+        let mut config = config;
+        let mounted = crate::headless::mount_mixed_bundle(&mut config);
+        assert!(!lab_slots() || mounted, "Lab requires PATINA_MIXED_BUNDLE");
+        config
+    };
+    Headless::start_controlled(config).unwrap()
 }
 
 /// Opens Settings on its first page (General) from the guide.
