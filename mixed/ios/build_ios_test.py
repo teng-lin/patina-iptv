@@ -21,7 +21,14 @@ from mixed.mobile_library import (
 
 
 class ArtifactIdentity(unittest.TestCase):
-    def cargo_records(self, runner_manifest):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.scratch = Path(temporary.name)
+        self.manifest = (self.scratch / "Cargo.toml").resolve()
+
+    def cargo_records(self, runner_manifest=None):
+        runner_manifest = self.manifest if runner_manifest is None else runner_manifest
         manifests = {
             build_ios.ROOT / "crates/iptv-app/Cargo.toml": "mixed-screens",
             build_ios.NSH / "crates/nsh-ios-app/Cargo.toml": "js",
@@ -48,64 +55,56 @@ class ArtifactIdentity(unittest.TestCase):
         }]
 
     def test_requires_native_broker_and_ios_js(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            manifest = (Path(scratch) / "Cargo.toml").resolve()
-            records = self.cargo_records(manifest)
-            self.assertEqual(
-                build_ios.checked_runner(records, manifest), manifest.parent / build_ios.RUNNER
-            )
-            records[0]["features"].append("test-support")
-            with self.assertRaisesRegex(ValueError, "test-support"):
-                build_ios.checked_runner(records, manifest)
-            records[0]["features"].remove("test-support")
-            records[2]["features"] = ["svg"]
-            with self.assertRaisesRegex(ValueError, "nsh-platform-ios"):
-                build_ios.checked_runner(records, manifest)
+        records = self.cargo_records()
+        self.assertEqual(
+            build_ios.checked_runner(records, self.manifest), self.manifest.parent / build_ios.RUNNER
+        )
+        records[0]["features"].append("test-support")
+        with self.assertRaisesRegex(ValueError, "test-support"):
+            build_ios.checked_runner(records, self.manifest)
+        records[0]["features"].remove("test-support")
+        records[2]["features"] = ["svg"]
+        with self.assertRaisesRegex(ValueError, "nsh-platform-ios"):
+            build_ios.checked_runner(records, self.manifest)
 
     def test_transitive_fixture_features_and_harness_are_rejected(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            manifest = (Path(scratch) / "Cargo.toml").resolve()
-            for crate, features in (
-                ("iptv-runtime", ["native", "test-pin-cost"]),
-                ("iptv-import", ["work-ledger"]),
-                ("iptv-store-sqlite", ["test-support"]),
-                ("iptv-test-headless", []),
-                ("nsh-testing", ["agent"]),
-            ):
-                with self.subTest(crate=crate, features=features):
-                    records = self.cargo_records(manifest)
-                    records.insert(-1, {
-                        "reason": "compiler-artifact",
-                        "manifest_path": str(build_ios.ROOT / "crates" / crate / "Cargo.toml"),
-                        "features": features,
-                        "target": {"kind": ["lib"], "name": crate.replace("-", "_")},
-                        "executable": None,
-                    })
-                    with self.assertRaisesRegex(ValueError, crate):
-                        build_ios.checked_runner(records, manifest)
+        for crate, features in (
+            ("iptv-runtime", ["native", "test-pin-cost"]),
+            ("iptv-import", ["work-ledger"]),
+            ("iptv-store-sqlite", ["test-support"]),
+            ("iptv-test-headless", []),
+            ("nsh-testing", ["agent"]),
+        ):
+            with self.subTest(crate=crate, features=features):
+                records = self.cargo_records()
+                records.insert(-1, {
+                    "reason": "compiler-artifact",
+                    "manifest_path": str(build_ios.ROOT / "crates" / crate / "Cargo.toml"),
+                    "features": features,
+                    "target": {"kind": ["lib"], "name": crate.replace("-", "_")},
+                    "executable": None,
+                })
+                with self.assertRaisesRegex(ValueError, crate):
+                    build_ios.checked_runner(records, self.manifest)
 
     def test_requires_full_screens_without_pilot_or_runner_features(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            manifest = (Path(scratch) / "Cargo.toml").resolve()
-            records = self.cargo_records(manifest)
-            records[0]["features"].clear()
-            with self.assertRaisesRegex(ValueError, "Unexpected features for iptv-app"):
-                build_ios.checked_runner(records, manifest)
-            records[0]["features"] = ["mixed-screens", "mixed-pilot"]
-            with self.assertRaisesRegex(ValueError, "mixed-pilot"):
-                build_ios.checked_runner(records, manifest)
-            records[0]["features"] = ["mixed-screens"]
-            records[-1]["features"] = ["screens"]
-            with self.assertRaisesRegex(ValueError, "Unexpected simulator runner features"):
-                build_ios.checked_runner(records, manifest)
+        records = self.cargo_records()
+        records[0]["features"].clear()
+        with self.assertRaisesRegex(ValueError, "Unexpected features for iptv-app"):
+            build_ios.checked_runner(records, self.manifest)
+        records[0]["features"] = ["mixed-screens", "mixed-pilot"]
+        with self.assertRaisesRegex(ValueError, "mixed-pilot"):
+            build_ios.checked_runner(records, self.manifest)
+        records[0]["features"] = ["mixed-screens"]
+        records[-1]["features"] = ["screens"]
+        with self.assertRaisesRegex(ValueError, "Unexpected simulator runner features"):
+            build_ios.checked_runner(records, self.manifest)
 
     def test_requires_the_dev_simulator_profile(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            manifest = (Path(scratch) / "Cargo.toml").resolve()
-            records = self.cargo_records(manifest)
-            records[-1]["profile"]["opt_level"] = "3"
-            with self.assertRaisesRegex(ValueError, "simulator dev profile"):
-                build_ios.checked_runner(records, manifest)
+        records = self.cargo_records()
+        records[-1]["profile"]["opt_level"] = "3"
+        with self.assertRaisesRegex(ValueError, "simulator dev profile"):
+            build_ios.checked_runner(records, self.manifest)
 
     def test_mobile_screens_bundle_checks_required_and_forbidden_bindings(self):
         settings = 'nativeModule("patina/desktop").SettingsBridge; primarySettingsOnly; renderSettings; "tsx-settings";'
@@ -129,104 +128,86 @@ class ArtifactIdentity(unittest.TestCase):
                 *(f"`{marker}`" for marker in MOBILE_CONTENT_MARKERS),
             )) + ";({" + ",".join(f"{prop}:renderer" for prop, _ in SHARED_SCREENS_RENDERERS) + "});"
         )
-        with tempfile.TemporaryDirectory() as scratch:
-            bundle = Path(scratch)
-            js = bundle / "bundle.js"
-            (bundle / "bundle.nshc").write_bytes(b"synthetic bytecode")
-            js.write_text(settings)
-            with self.assertRaisesRegex(ValueError, "missing SearchPilot"):
+        bundle = self.scratch / "bundle"
+        bundle.mkdir()
+        js = bundle / "bundle.js"
+        (bundle / "bundle.nshc").write_bytes(b"synthetic bytecode")
+
+        def assert_rejected(content, pattern):
+            js.write_text(content)
+            with self.assertRaisesRegex(ValueError, pattern):
                 build_ios.check_bundle(bundle)
-            js.write_text(screens)
-            build_ios.check_bundle(bundle)
-            for original, changed, expected in (
-                ("renderRecordings:recordingsChrome", "renderRecordings:undefined", "renderRecordings"),
-                ('"recording-delete-confirmation"', '"recording-delete-confirmation-placeholder"',
-                 "recording-delete-confirmation"),
-            ):
-                with self.subTest(changed=changed):
-                    self.assertIn(original, screens)
-                    js.write_text(screens.replace(original, changed))
-                    with self.assertRaisesRegex(ValueError, expected):
-                        build_ios.check_bundle(bundle)
-            # iOS can carry the shared exit-renderer prop without Android's visual marker.
-            js.write_text(screens + ";({playlistMenu:() => null,renderExitConfirmation:undefined});")
-            build_ios.check_bundle(bundle)
-            for token in (
-                ANDROID_EXIT_MARKER, *ANDROID_UPDATES_MARKERS, "nsh/desktop", "peerSettings", "NativeGuideGrid",
-                "peerGuideInspect", "peerGuideSources", "guideAssignPeer", "channelPickerPeer",
-                "peerPlayBar", "peerPlayerPanel", "peerToast",
-                *DESKTOP_NAVIGATION_MARKERS, *SPORTS_STALE_MARKERS,
-            ):
-                with self.subTest(token=token):
-                    js.write_text(f'{screens} "{token}";')
-                    with self.assertRaisesRegex(ValueError, token):
-                        build_ios.check_bundle(bundle)
-            js.write_text(screens.replace("primarySettingsOnly;", ""))
-            with self.assertRaisesRegex(ValueError, "missing primarySettingsOnly"):
-                build_ios.check_bundle(bundle)
-            for value in ("false", "!1", "0"):
-                with self.subTest(value=value):
-                    js.write_text(screens.replace("primarySettingsOnly;", f"({{primarySettingsOnly:{value}}});"))
-                    with self.assertRaisesRegex(ValueError, "primarySettingsOnly"):
-                        build_ios.check_bundle(bundle)
-            for marker in (*MOBILE_MARKERS, *MOBILE_CONTENT_MARKERS, "renderSports"):
-                with self.subTest(marker=marker):
-                    literal = f"`{marker}`" if marker in (*MOBILE_SLOTS.values(), *RECOVERY_IDS) else marker
-                    js.write_text(screens.replace(literal, ""))
-                    with self.assertRaisesRegex(ValueError, f"missing {marker}"):
-                        build_ios.check_bundle(bundle)
-            for prop, _ in SHARED_SCREENS_RENDERERS:
-                with self.subTest(binding=prop):
-                    js.write_text(screens.replace(f"{prop}:renderer", f"{prop}:undefined"))
-                    with self.assertRaisesRegex(ValueError, f"renderer binding: {prop}"):
-                        build_ios.check_bundle(bundle)
-            for control in ("missing-favorites-review", "missing-favorites-dismiss"):
-                with self.subTest(control=control):
-                    js.write_text(screens.replace(f'"{control}"', f'"{control}-placeholder"'))
-                    with self.assertRaisesRegex(ValueError, f"missing {control}"):
-                        build_ios.check_bundle(bundle)
-            for token in DESKTOP_PIP_MARKERS:
-                with self.subTest(desktop_pip=token):
-                    js.write_text(f'{screens} "{token}";')
-                    with self.assertRaisesRegex(ValueError, token):
-                        build_ios.check_bundle(bundle)
-            for prop in (
-                "guideHeaderDetails", "guideRulerLabel", "guideEmptyState",
-                "playerStatus", "startupRecovery",
-            ):
-                for binding in (f"get {prop}(){{return null}}", f"{prop}:null"):
-                    with self.subTest(prop=prop, binding=binding):
-                        js.write_text(screens + f";({{{binding}}});")
-                        with self.assertRaisesRegex(ValueError, f"stale renderer prop {prop}"):
-                            build_ios.check_bundle(bundle)
-            for stale in (
-                "get guideInspect(){}",
-                "get guideAssignTitle(){}",
-                "get channelPickerActions(){}",
-                "get guideRepair(){}",
-                "get playlists(){}",
-                "get playlistsModal(){}",
-                "get customGroups(){}",
-                "get remoteEditor(){}",
-                "get searchTitle(){}",
-                "guideInspect:ae",
-                "missingFavoritesBanner:ae",
-                "vodBrowse:ae",
-                "exitConfirmation:ae",
-                "vodDetail:ae",
-            ):
-                with self.subTest(stale=stale):
-                    js.write_text(f"{screens} {stale}")
-                    with self.assertRaisesRegex(ValueError, "stale renderer prop"):
-                        build_ios.check_bundle(bundle)
+
+        assert_rejected(settings, "missing SearchPilot")
+        js.write_text(screens)
+        build_ios.check_bundle(bundle)
+        for original, changed, expected in (
+            ("renderRecordings:recordingsChrome", "renderRecordings:undefined", "renderRecordings"),
+            ('"recording-delete-confirmation"', '"recording-delete-confirmation-placeholder"',
+             "recording-delete-confirmation"),
+        ):
+            with self.subTest(changed=changed):
+                self.assertIn(original, screens)
+                assert_rejected(screens.replace(original, changed), expected)
+        # iOS can carry the shared exit-renderer prop without Android's visual marker.
+        js.write_text(screens + ";({playlistMenu:() => null,renderExitConfirmation:undefined});")
+        build_ios.check_bundle(bundle)
+        for token in (
+            ANDROID_EXIT_MARKER, *ANDROID_UPDATES_MARKERS, "nsh/desktop", "peerSettings", "NativeGuideGrid",
+            "peerGuideInspect", "peerGuideSources", "guideAssignPeer", "channelPickerPeer",
+            "peerPlayBar", "peerPlayerPanel", "peerToast",
+            *DESKTOP_NAVIGATION_MARKERS, *SPORTS_STALE_MARKERS, *DESKTOP_PIP_MARKERS,
+        ):
+            with self.subTest(token=token):
+                assert_rejected(f'{screens} "{token}";', token)
+        assert_rejected(screens.replace("primarySettingsOnly;", ""), "missing primarySettingsOnly")
+        for value in ("false", "!1", "0"):
+            with self.subTest(value=value):
+                assert_rejected(
+                    screens.replace("primarySettingsOnly;", f"({{primarySettingsOnly:{value}}});"),
+                    "primarySettingsOnly",
+                )
+        for marker in (*MOBILE_MARKERS, *MOBILE_CONTENT_MARKERS, "renderSports"):
+            with self.subTest(marker=marker):
+                literal = f"`{marker}`" if marker in (*MOBILE_SLOTS.values(), *RECOVERY_IDS) else marker
+                assert_rejected(screens.replace(literal, ""), f"missing {marker}")
+        for prop, _ in SHARED_SCREENS_RENDERERS:
+            with self.subTest(binding=prop):
+                assert_rejected(screens.replace(f"{prop}:renderer", f"{prop}:undefined"), f"renderer binding: {prop}")
+        for control in ("missing-favorites-review", "missing-favorites-dismiss"):
+            with self.subTest(control=control):
+                assert_rejected(screens.replace(f'"{control}"', f'"{control}-placeholder"'), f"missing {control}")
+        for prop in (
+            "guideHeaderDetails", "guideRulerLabel", "guideEmptyState",
+            "playerStatus", "startupRecovery",
+        ):
+            for binding in (f"get {prop}(){{return null}}", f"{prop}:null"):
+                with self.subTest(prop=prop, binding=binding):
+                    assert_rejected(screens + f";({{{binding}}});", f"stale renderer prop {prop}")
+        for stale in (
+            "get guideInspect(){}",
+            "get guideAssignTitle(){}",
+            "get channelPickerActions(){}",
+            "get guideRepair(){}",
+            "get playlists(){}",
+            "get playlistsModal(){}",
+            "get customGroups(){}",
+            "get remoteEditor(){}",
+            "get searchTitle(){}",
+            "guideInspect:ae",
+            "missingFavoritesBanner:ae",
+            "vodBrowse:ae",
+            "exitConfirmation:ae",
+            "vodDetail:ae",
+        ):
+            with self.subTest(stale=stale):
+                assert_rejected(f"{screens} {stale}", "stale renderer prop")
 
     def test_requires_the_selected_runner_manifest(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            manifest = (Path(scratch) / "Cargo.toml").resolve()
-            records = self.cargo_records(manifest)
-            records[-1]["manifest_path"] = str(manifest.parent / "other/Cargo.toml")
-            with self.assertRaisesRegex(ValueError, "expected mixed simulator runner"):
-                build_ios.checked_runner(records, manifest)
+        records = self.cargo_records()
+        records[-1]["manifest_path"] = str(self.manifest.parent / "other/Cargo.toml")
+        with self.assertRaisesRegex(ValueError, "expected mixed simulator runner"):
+            build_ios.checked_runner(records, self.manifest)
 
     def test_rejects_changed_payload_and_bundle_id(self):
         app_id = "org.example.synthetic"
@@ -257,67 +238,67 @@ class ArtifactIdentity(unittest.TestCase):
 
 
 class PinnedCompiler(unittest.TestCase):
+    def pinned_repo(self, toolchain="synthetic-pinned"):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        scratch = Path(temporary.name)
+        root = scratch / "repo"
+        root.mkdir()
+        (root / "Cargo.lock").write_text("version = 4\n")
+        (root / "rust-toolchain.toml").write_text(f'[toolchain]\nchannel = "{toolchain}"\n')
+        return root, root / "target/mixed-ios", scratch / "mpvkit"
+
     def test_runner_uses_pinned_cargo_and_rustc_in_private_workspace(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            root = Path(scratch) / "repo"
-            root.mkdir()
-            build = root / "target/mixed-ios"
-            mpvkit = Path(scratch) / "mpvkit"
-            toolchain = "synthetic-pinned"
-            (root / "Cargo.lock").write_text("version = 4\n")
-            (root / "rust-toolchain.toml").write_text(f'[toolchain]\nchannel = "{toolchain}"\n')
+        toolchain = "synthetic-pinned"
+        root, build, mpvkit = self.pinned_repo(toolchain)
 
-            def pinned_executable(args):
-                self.assertEqual(args[:4], ["rustup", "which", "--toolchain", toolchain])
-                return f"/synthetic/pinned/{args[-1]}"
+        def pinned_executable(args):
+            self.assertEqual(args[:4], ["rustup", "which", "--toolchain", toolchain])
+            return f"/synthetic/pinned/{args[-1]}"
 
-            with (
-                mock.patch.object(build_ios, "ROOT", root),
-                mock.patch.object(build_ios, "BUILD", build),
-                mock.patch.object(build_ios, "output", side_effect=pinned_executable) as which,
-                mock.patch.object(build_ios, "run", return_value=subprocess.CompletedProcess(
-                    [], 0, stdout="iptv-app v0.1.0|mixed-screens\niptv-runtime v0.1.0|native\n"
-                )) as run,
-                mock.patch.object(build_ios, "checked_runner", return_value=build / "binary"),
-                mock.patch.dict(os.environ, {"RUSTC": "/synthetic/wrong/rustc", "PATINA_AIRPLAY_PROBE": "1"}),
-            ):
-                self.assertEqual(build_ios.build_runner(mpvkit), build / "binary")
-            which.assert_any_call(["rustup", "which", "--toolchain", toolchain, "cargo"])
-            which.assert_any_call(["rustup", "which", "--toolchain", toolchain, "rustc"])
-            self.assertEqual(run.call_count, 2)
-            for call in run.call_args_list:
-                self.assertEqual(call.args[0][0], "/synthetic/pinned/cargo")
-                self.assertEqual(call.kwargs["env"]["RUSTC"], "/synthetic/pinned/rustc")
-                self.assertEqual(call.kwargs["env"]["RUSTUP_TOOLCHAIN"], toolchain)
-                self.assertIn("--offline", call.args[0])
-                self.assertNotIn("PATINA_AIRPLAY_PROBE", call.kwargs["env"])
-            self.assertEqual(run.call_args_list[0].args[0][run.call_args_list[0].args[0].index("-e") + 1], "normal,features")
-            command = run.call_args_list[-1].args[0]
-            self.assertIn("--locked", command)
-            self.assertNotIn("--features", command)
-            self.assertEqual(command[command.index("--target-dir") + 1], build / "cargo")
+        with (
+            mock.patch.object(build_ios, "ROOT", root),
+            mock.patch.object(build_ios, "BUILD", build),
+            mock.patch.object(build_ios, "output", side_effect=pinned_executable) as which,
+            mock.patch.object(build_ios, "run", return_value=subprocess.CompletedProcess(
+                [], 0, stdout="iptv-app v0.1.0|mixed-screens\niptv-runtime v0.1.0|native\n"
+            )) as run,
+            mock.patch.object(build_ios, "checked_runner", return_value=build / "binary"),
+            mock.patch.dict(os.environ, {"RUSTC": "/synthetic/wrong/rustc", "PATINA_AIRPLAY_PROBE": "1"}),
+        ):
+            self.assertEqual(build_ios.build_runner(mpvkit), build / "binary")
+        which.assert_any_call(["rustup", "which", "--toolchain", toolchain, "cargo"])
+        which.assert_any_call(["rustup", "which", "--toolchain", toolchain, "rustc"])
+        self.assertEqual(run.call_count, 2)
+        for call in run.call_args_list:
+            self.assertEqual(call.args[0][0], "/synthetic/pinned/cargo")
+            self.assertEqual(call.kwargs["env"]["RUSTC"], "/synthetic/pinned/rustc")
+            self.assertEqual(call.kwargs["env"]["RUSTUP_TOOLCHAIN"], toolchain)
+            self.assertIn("--offline", call.args[0])
+            self.assertNotIn("PATINA_AIRPLAY_PROBE", call.kwargs["env"])
+        self.assertEqual(run.call_args_list[0].args[0][run.call_args_list[0].args[0].index("-e") + 1], "normal,features")
+        command = run.call_args_list[-1].args[0]
+        self.assertIn("--locked", command)
+        self.assertNotIn("--features", command)
+        self.assertEqual(command[command.index("--target-dir") + 1], build / "cargo")
 
     def test_transitive_feature_leak_stops_before_build(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            root = Path(scratch)
-            build = root / "target/mixed-ios"
-            (root / "Cargo.lock").write_text("version = 4\n")
-            (root / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "synthetic-pinned"\n')
-            graph = "iptv-app v0.1.0|mixed-screens\niptv-runtime v0.1.0|native,test-pin-cost\n"
-            with (
-                mock.patch.object(build_ios, "ROOT", root),
-                mock.patch.object(build_ios, "BUILD", build),
-                mock.patch.object(build_ios, "output", return_value="/synthetic/pinned/tool"),
-                mock.patch.object(build_ios, "run", return_value=subprocess.CompletedProcess(
-                    [], 0, stdout=graph,
-                )) as run,
-            ):
-                with self.assertRaisesRegex(ValueError, "iptv-runtime/test-pin-cost"):
-                    build_ios.build_runner(root / "mpvkit")
-                run.assert_called_once()
-                command = run.call_args.args[0]
-                self.assertEqual(command[1], "tree")
-                self.assertNotIn("--features", command)
+        root, build, mpvkit = self.pinned_repo()
+        graph = "iptv-app v0.1.0|mixed-screens\niptv-runtime v0.1.0|native,test-pin-cost\n"
+        with (
+            mock.patch.object(build_ios, "ROOT", root),
+            mock.patch.object(build_ios, "BUILD", build),
+            mock.patch.object(build_ios, "output", return_value="/synthetic/pinned/tool"),
+            mock.patch.object(build_ios, "run", return_value=subprocess.CompletedProcess(
+                [], 0, stdout=graph,
+            )) as run,
+        ):
+            with self.assertRaisesRegex(ValueError, "iptv-runtime/test-pin-cost"):
+                build_ios.build_runner(mpvkit)
+            run.assert_called_once()
+            command = run.call_args.args[0]
+            self.assertEqual(command[1], "tree")
+            self.assertNotIn("--features", command)
 
     def test_mobile_source_and_wrapper_reject_desktop_and_stale_slots(self):
         with tempfile.TemporaryDirectory() as scratch:

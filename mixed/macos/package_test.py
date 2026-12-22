@@ -99,6 +99,47 @@ class PackageInputs(unittest.TestCase):
         self.invoke("--profile", "release", "--binary", str(self.binary),
                     "--bundle", str(self.bundle), *options)
 
+    def assert_cli_error(self, message, *options, release=False):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            with self.assertRaises(SystemExit) as error:
+                if release:
+                    self.release(*options)
+                else:
+                    self.invoke(*options)
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn(message, stderr.getvalue())
+
+    def write_bundle_inputs(self, bundle_bytes, **changes):
+        binary_bytes = b"synthetic executable: " + bundle_bytes
+        self.bundle.write_bytes(bundle_bytes)
+        self.binary.write_bytes(binary_bytes)
+        self.write_manifest(
+            bundle_sha256=hashlib.sha256(bundle_bytes).hexdigest(),
+            binary_sha256=hashlib.sha256(binary_bytes).hexdigest(),
+            **changes,
+        )
+
+    def fake_ditto(self, *, corrupt_executable=lambda: False):
+        def run(*args, **_):
+            if args[:6] == ("ditto", "-c", "-k", "--norsrc", "--noextattr", "--keepParent"):
+                src_app, dst_zip = Path(args[6]), Path(args[7])
+                with zipfile.ZipFile(dst_zip, "w") as zf:
+                    for file in sorted(src_app.rglob("*")):
+                        if file.is_file():
+                            relative = file.relative_to(src_app)
+                            name = f"{src_app.name}/{relative}"
+                            if corrupt_executable() and relative == Path("Contents/MacOS") / package.EXE:
+                                zf.writestr(name, file.read_bytes() + b" altered executable")
+                            else:
+                                zf.write(file, arcname=name)
+            elif args[:3] == ("ditto", "-x", "-k"):
+                src_zip, dst_dir = Path(args[3]), Path(args[4])
+                with zipfile.ZipFile(src_zip, "r") as zf:
+                    zf.extractall(dst_dir)
+            return ""
+        return run
+
     def assert_release_rejected(self, message, *options):
         with self.assertRaisesRegex(ValueError, message):
             self.release(*options)
@@ -155,10 +196,6 @@ class PackageInputs(unittest.TestCase):
         self.write_manifest(profile="debug")
         self.assert_release_rejected("release artifact")
 
-    def write_screens_manifest(self, **changes):
-        fields = {"entry": "mixed/Lab.tsx", "features": ["mixed-screens"]}
-        self.write_manifest(**(fields | changes))
-
     def valid_screens_bundle(self):
         parts = [b'const p = "tsx-root-mixed-screens-v1"; MixedRoot({']
         bindings = []
@@ -170,26 +207,11 @@ class PackageInputs(unittest.TestCase):
         return b" ".join(parts)
 
     def write_valid_screens_inputs(self):
-        bundle = self.valid_screens_bundle()
-        binary = b"synthetic executable: " + bundle
-        self.bundle.write_bytes(bundle)
-        self.binary.write_bytes(binary)
-        self.write_screens_manifest(
-            bundle_sha256=hashlib.sha256(bundle).hexdigest(),
-            binary_sha256=hashlib.sha256(binary).hexdigest(),
-        )
+        self.write_bundle_inputs(self.valid_screens_bundle())
 
     def test_release_uses_screens_identity_and_rejects_legacy_settings(self):
         legacy_bundle = b'const p = "tsx-root-mixed-ui-v1"; /* retired Settings-only script */'
-        legacy_binary = b"synthetic executable: " + legacy_bundle
-        self.bundle.write_bytes(legacy_bundle)
-        self.binary.write_bytes(legacy_binary)
-        self.write_manifest(
-            entry="mixed/App.tsx",
-            features=["mixed-ui"],
-            bundle_sha256=hashlib.sha256(legacy_bundle).hexdigest(),
-            binary_sha256=hashlib.sha256(legacy_binary).hexdigest(),
-        )
+        self.write_bundle_inputs(legacy_bundle, entry="mixed/App.tsx", features=["mixed-ui"])
         self.assert_release_rejected("release artifact")
 
         self.write_valid_screens_inputs()
@@ -261,18 +283,13 @@ class PackageInputs(unittest.TestCase):
             ({"entry": None}, "release artifact entry"),
         ):
             with self.subTest(changes=changes):
-                self.write_screens_manifest(**changes)
+                self.write_manifest(**changes)
                 self.assert_release_rejected(message)
 
     def test_obsolete_screens_flag_is_rejected(self):
         for extra in (("--screens",), ("--profile", "release", "--screens")):
             with self.subTest(extra=extra):
-                stderr = io.StringIO()
-                with contextlib.redirect_stderr(stderr):
-                    with self.assertRaises(SystemExit) as error:
-                        self.invoke(*extra)
-                self.assertEqual(error.exception.code, 2)
-                self.assertIn("unrecognized arguments: --screens", stderr.getvalue())
+                self.assert_cli_error("unrecognized arguments: --screens", *extra)
 
     def test_release_rejects_wrong_screens_metadata(self):
         for changes in (
@@ -311,21 +328,15 @@ class PackageInputs(unittest.TestCase):
 
     def test_release_requires_both_explicit_inputs(self):
         for flag, path in (("--binary", self.binary), ("--bundle", self.bundle)):
-            with self.subTest(flag=flag), contextlib.redirect_stderr(io.StringIO()) as stderr:
-                with self.assertRaises(SystemExit) as error:
-                    self.invoke("--profile", "release", flag, str(path))
-                self.assertEqual(error.exception.code, 2)
-                self.assertIn("requires explicit --binary and --bundle", stderr.getvalue())
+            with self.subTest(flag=flag):
+                self.assert_cli_error(
+                    "requires explicit --binary and --bundle", "--profile", "release", flag, str(path)
+                )
 
     def test_release_cannot_claim_builder_evidence_for_an_existing_app(self):
         self.invoke()
         self.write_manifest()
-        with contextlib.redirect_stderr(io.StringIO()) as stderr:
-            with self.assertRaises(SystemExit) as error:
-                self.invoke("--profile", "release", "--binary", str(self.binary),
-                            "--bundle", str(self.bundle), "--verify-only")
-        self.assertEqual(error.exception.code, 2)
-        self.assertIn("cannot be used with --verify-only", stderr.getvalue())
+        self.assert_cli_error("cannot be used with --verify-only", "--verify-only", release=True)
         self.verify.assert_called_once()
 
     def test_real_app_metadata_is_propagated_and_rollback_constraints_enforced(self):
@@ -399,34 +410,11 @@ class PackageInputs(unittest.TestCase):
 
     def test_archive_requires_release_and_verifies_isolated_extract_and_rollback(self):
         archive = self.root / "target/mixed-macos/Patina-mixed-screens-release-macos-arm64.zip"
-        with contextlib.redirect_stderr(io.StringIO()) as stderr:
-            with self.assertRaises(SystemExit) as error:
-                self.invoke("--archive", str(archive))
-        self.assertEqual(error.exception.code, 2)
-        self.assertIn("--archive requires --profile release", stderr.getvalue())
+        self.assert_cli_error("--archive requires --profile release", "--archive", str(archive))
 
         self.write_valid_screens_inputs()
         corrupt_archive = False
-
-        def fake_run(*args, **_):
-            if args[:6] == ("ditto", "-c", "-k", "--norsrc", "--noextattr", "--keepParent"):
-                src_app, dst_zip = Path(args[6]), Path(args[7])
-                with zipfile.ZipFile(dst_zip, "w") as zf:
-                    for file in sorted(src_app.rglob("*")):
-                        if file.is_file():
-                            relative = file.relative_to(src_app)
-                            name = f"{src_app.name}/{relative}"
-                            if corrupt_archive and relative == Path("Contents/MacOS") / package.EXE:
-                                zf.writestr(name, file.read_bytes() + b" altered executable")
-                            else:
-                                zf.write(file, arcname=name)
-            elif args[:3] == ("ditto", "-x", "-k"):
-                src_zip, dst_dir = Path(args[3]), Path(args[4])
-                with zipfile.ZipFile(src_zip, "r") as zf:
-                    zf.extractall(dst_dir)
-            return ""
-
-        self.bundle_macos.side_effect = fake_run
+        self.bundle_macos.side_effect = self.fake_ditto(corrupt_executable=lambda: corrupt_archive)
         stdout = io.StringIO()
         with mock.patch(
             "sys.argv",
@@ -467,50 +455,31 @@ class PackageInputs(unittest.TestCase):
         self.assertFalse(tampered_out.exists())
 
     def test_archive_inside_output_is_rejected_before_staging(self):
-        with contextlib.redirect_stderr(io.StringIO()) as stderr:
-            with self.assertRaises(SystemExit):
-                self.release("--output", str(self.output), "--archive", str(self.output / "release.zip"))
-        self.assertIn("must not overlap", stderr.getvalue())
+        self.assert_cli_error(
+            "must not overlap", "--output", str(self.output), "--archive", str(self.output / "release.zip"),
+            release=True,
+        )
         self.bundle_macos.assert_not_called()
         self.assertFalse(self.output.exists())
 
     def test_output_inside_archive_is_rejected_before_staging(self):
         archive = self.root / "target/mixed-macos/release.zip"
-        with contextlib.redirect_stderr(io.StringIO()) as stderr:
-            with self.assertRaises(SystemExit) as error:
-                self.release("--output", str(archive / "Patina Screens Pilot.app"), "--archive", str(archive))
-        self.assertEqual(error.exception.code, 2)
-        self.assertIn("must not overlap", stderr.getvalue())
+        self.assert_cli_error(
+            "must not overlap", "--output", str(archive / "Patina Screens Pilot.app"), "--archive", str(archive),
+            release=True,
+        )
         self.bundle_macos.assert_not_called()
         self.assertFalse(archive.exists())
 
     def test_case_insensitive_shipping_app_name_collision_rejected(self):
         colliding = self.root / "target/mixed-macos/patina.app"
-        with contextlib.redirect_stderr(io.StringIO()) as stderr:
-            with self.assertRaises(SystemExit) as error:
-                self.release("--output", str(colliding))
-        self.assertEqual(error.exception.code, 2)
-        self.assertIn("Patina.app", stderr.getvalue())
+        self.assert_cli_error("Patina.app", "--output", str(colliding), release=True)
         self.bundle_macos.assert_not_called()
 
     def test_failed_archive_publish_cleans_up_output(self):
         self.write_valid_screens_inputs()
         archive = self.root / "target/mixed-macos/release.zip"
-
-        def fake_run(*args, **_):
-            if args[:6] == ("ditto", "-c", "-k", "--norsrc", "--noextattr", "--keepParent"):
-                src_app, dst_zip = Path(args[6]), Path(args[7])
-                with zipfile.ZipFile(dst_zip, "w") as zf:
-                    for file in sorted(src_app.rglob("*")):
-                        if file.is_file():
-                            zf.write(file, arcname=f"{src_app.name}/{file.relative_to(src_app)}")
-            elif args[:3] == ("ditto", "-x", "-k"):
-                src_zip, dst_dir = Path(args[3]), Path(args[4])
-                with zipfile.ZipFile(src_zip, "r") as zf:
-                    zf.extractall(dst_dir)
-            return ""
-
-        self.bundle_macos.side_effect = fake_run
+        self.bundle_macos.side_effect = self.fake_ditto()
         real_rename = Path.rename
 
         def fail_archive_rename(path_self, target):
@@ -609,13 +578,7 @@ class PackageInputs(unittest.TestCase):
                 base.replace(marker.encode("utf-8"), b""),
             ):
                 with self.subTest(prop=prop, mutated=mutated[:60]):
-                    binary = b"synthetic executable: " + mutated
-                    self.bundle.write_bytes(mutated)
-                    self.binary.write_bytes(binary)
-                    self.write_screens_manifest(
-                        bundle_sha256=hashlib.sha256(mutated).hexdigest(),
-                        binary_sha256=hashlib.sha256(binary).hexdigest(),
-                    )
+                    self.write_bundle_inputs(mutated)
                     self.assert_release_rejected(prop)
         for drifted in (
             base.replace(b"tsx-root-mixed-screens-v1", b"unmarked"),
@@ -623,24 +586,11 @@ class PackageInputs(unittest.TestCase):
             b'const p = "tsx-root-mixed-ui-v1";',
         ):
             with self.subTest(drifted=drifted[:60]):
-                binary = b"synthetic executable: " + drifted
-                self.bundle.write_bytes(drifted)
-                self.binary.write_bytes(binary)
-                self.write_screens_manifest(
-                    bundle_sha256=hashlib.sha256(drifted).hexdigest(),
-                    binary_sha256=hashlib.sha256(binary).hexdigest(),
-                )
+                self.write_bundle_inputs(drifted)
                 self.assert_release_rejected("profile")
         for stale in package.STALE_LIBRARY_SLOT_PROPS:
             with self.subTest(stale=stale):
-                mutated = base + f" get {stale}(){{}}".encode("utf-8")
-                binary = b"synthetic executable: " + mutated
-                self.bundle.write_bytes(mutated)
-                self.binary.write_bytes(binary)
-                self.write_screens_manifest(
-                    bundle_sha256=hashlib.sha256(mutated).hexdigest(),
-                    binary_sha256=hashlib.sha256(binary).hexdigest(),
-                )
+                self.write_bundle_inputs(base + f" get {stale}(){{}}".encode("utf-8"))
                 self.assert_release_rejected("stale Library slot prop")
 
 
