@@ -798,6 +798,192 @@ class WindowsPreflightTests(unittest.TestCase):
             errors = preflight.verify_contracts(fake_repo)
             self.assertTrue(any("PatinaMutex" in e for e in errors), errors)
 
+    def test_inspect_installed_binary_mixed_screens_rust_and_invalid_modes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            screens_exe = root / "Patina-screens.exe"
+            screens_bytes = b"MZ\x90\x00" + VALID_SCREENS_BUNDLE
+            screens_exe.write_bytes(screens_bytes)
+
+            manifest = root / "artifact.json"
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "profile": "release",
+                        "entry": "mixed/Lab.tsx",
+                        "opt_level": "3",
+                        "debug_assertions": False,
+                        "features": ["mixed-ui", "mixed-screens"],
+                        "binary": "patina.exe",
+                        "bundle_sha256": _sha(VALID_SCREENS_BUNDLE),
+                        "binary_sha256": _sha(screens_bytes),
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # Valid mixed-screens binary passes with and without artifact.json.
+            self.assertEqual(
+                preflight.inspect_installed_binary(screens_exe, "mixed-screens"),
+                [],
+            )
+            self.assertEqual(
+                preflight.inspect_installed_binary(
+                    screens_exe, "mixed-screens", release_artifact_path=manifest
+                ),
+                [],
+            )
+
+            # CLI exit code and JSON output for inspect-installed.
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = preflight.main(
+                    [
+                        "inspect-installed",
+                        str(screens_exe),
+                        "--renderer",
+                        "mixed-screens",
+                        "--release-artifact",
+                        str(manifest),
+                        "--json",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            payload = json.loads(buf.getvalue())
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["renderer"], "mixed-screens")
+
+            # Clean Rust-native binary passes rust mode and fails mixed-screens mode.
+            rust_exe = root / "Patina-rust.exe"
+            rust_exe.write_bytes(b"MZ\x90\x00native-only-binary")
+            self.assertEqual(preflight.inspect_installed_binary(rust_exe, "rust"), [])
+            screens_errors = preflight.inspect_installed_binary(rust_exe, "mixed-screens")
+            self.assertTrue(
+                any("missing profile marker 'tsx-root-mixed-screens-v1'" in e for e in screens_errors),
+                screens_errors,
+            )
+
+            # Embedded screens binary fails closed under rust fallback mode.
+            rust_leak = preflight.inspect_installed_binary(screens_exe, "rust")
+            self.assertTrue(
+                any("unexpectedly embeds a TSX UI profile marker" in e for e in rust_leak),
+                rust_leak,
+            )
+
+            # Settings-only binary fails closed under mixed-screens mode.
+            settings_exe = root / "Patina-settings.exe"
+            settings_exe.write_bytes(b"MZ\x90\x00" + VALID_DESKTOP_BUNDLE)
+            settings_errors = preflight.inspect_installed_binary(settings_exe, "mixed-screens")
+            self.assertTrue(
+                any("missing profile marker 'tsx-root-mixed-screens-v1'" in e for e in settings_errors),
+                settings_errors,
+            )
+            self.assertTrue(
+                any("Settings-only marker 'tsx-root-mixed-ui-v1'" in e for e in settings_errors),
+                settings_errors,
+            )
+
+            # SHA-256 drift against artifact.json fails closed.
+            tampered_exe = root / "Patina-tampered.exe"
+            tampered_exe.write_bytes(screens_bytes + b"drift")
+            tampered_errors = preflight.inspect_installed_binary(
+                tampered_exe, "mixed-screens", release_artifact_path=manifest
+            )
+            self.assertTrue(
+                any("SHA-256 does not match release artifact manifest" in e for e in tampered_errors),
+                tampered_errors,
+            )
+
+            # Invalid renderer values fail closed.
+            for bad in ("", "native", "mixed-ui", "RUST", "tsx"):
+                with self.subTest(renderer=bad):
+                    bad_errors = preflight.inspect_installed_binary(screens_exe, bad)
+                    self.assertTrue(
+                        any("PATINA_WINDOWS_RENDERER must be one of" in e for e in bad_errors),
+                        bad_errors,
+                    )
+
+            # Rust mode cannot accept --release-artifact.
+            artifact_conflict = preflight.inspect_installed_binary(
+                rust_exe, "rust", release_artifact_path=manifest
+            )
+            self.assertTrue(
+                any("cannot use --release-artifact" in e for e in artifact_conflict),
+                artifact_conflict,
+            )
+
+            # Test-support fixture marker fails closed even without --release-artifact
+            # (e.g. fresh signed release verification).
+            for mode, base_bytes in (("mixed-screens", screens_bytes), ("rust", b"MZ\x90\x00native")):
+                with self.subTest(fixture_mode=mode):
+                    fixture_exe = root / f"Patina-fixture-{mode}.exe"
+                    fixture_exe.write_bytes(base_bytes + b"\x00PATINA_TEST_FIXTURE\x00")
+                    fixture_errors = preflight.inspect_installed_binary(fixture_exe, mode)
+                    self.assertTrue(
+                        any("PATINA_TEST_FIXTURE" in e for e in fixture_errors),
+                        fixture_errors,
+                    )
+
+    def test_negative_control_rollback_stage_without_bundle_rejects_embedded_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stage, pin, _, _ = self._build_synthetic_stage(
+                Path(tmp), bundle_bytes=VALID_SCREENS_BUNDLE
+            )
+            errors = preflight.inspect_stage(stage, pin, REAL_ICO, expect_mixed_ui=False)
+            self.assertTrue(
+                any("still embeds a TSX UI profile marker" in e for e in errors),
+                errors,
+            )
+
+    def test_windows_release_scripts_wire_mixed_screens_default_and_rust_fallback(self) -> None:
+        pkg = (REPO_ROOT / "tools/package-windows.ps1").read_text(encoding="utf-8")
+        for needle in (
+            "$renderer = if (Test-Path Env:PATINA_WINDOWS_RENDERER) { $env:PATINA_WINDOWS_RENDERER } else { 'mixed-screens' }",
+            "if ($renderer -cnotin @('mixed-screens', 'rust'))",
+            "if (Test-Path Env:PATINA_COMPILED_UI)",
+            "if ($qualification -and $renderer -ceq 'rust')",
+            "Stale Windows installer for another version exists in dist:",
+            "Remove-Item -LiteralPath $targetInstaller -Force",
+            "Mixed-screens Windows packaging cannot use -SkipBuild",
+            "fetch-cli $env:NSH_CLI --platform Windows-X64",
+            "NSH CLI does not match nsh.rev",
+            '& python "$root/mixed/build_desktop.py" --release --screens',
+            "$exe = Join-Path $targetDir 'release/iptv-app.exe'",
+            "if ($screens) { $noticeArgs += '--screens' }",
+            "$PSNativeCommandUseErrorActionPreference = $previousNativeErrorPreference",
+            "inspect-installed (Join-Path $stage 'Patina.exe') --renderer rust",
+        ):
+            self.assertIn(needle, pkg)
+        # Early setup: Perl PATH, pinned mpv runtime, and NSH CLI pin check must precede build_desktop.py.
+        build_idx = pkg.index('& python "$root/mixed/build_desktop.py" --release --screens')
+        self.assertLess(pkg.index("C:/Strawberry/perl/bin/perl.exe"), build_idx)
+        self.assertLess(pkg.index('& "$PSScriptRoot/fetch-mpv-windows.ps1"'), build_idx)
+        self.assertLess(pkg.index("NSH CLI does not match nsh.rev"), build_idx)
+        # No wildcard deletions in dist/.
+        self.assertNotIn("Remove-Item -Path \"$root/dist", pkg)
+        self.assertNotIn("Remove-Item -LiteralPath $distDir", pkg)
+
+        chk = (REPO_ROOT / "tools/ci/check-windows-package.ps1").read_text(encoding="utf-8")
+        for needle in (
+            "[switch]$SignedInstaller",
+            "$renderer = if (Test-Path Env:PATINA_WINDOWS_RENDERER) { $env:PATINA_WINDOWS_RENDERER } else { 'mixed-screens' }",
+            "if ($renderer -cnotin @('mixed-screens', 'rust'))",
+            "if ($ScreensArtifact -and $renderer -ceq 'rust')",
+            "if ($SignedInstaller -and $ScreensArtifact)",
+            "if ($renderer -ceq 'mixed-screens' -and !$SignedInstaller)",
+            "Missing screens release manifest:",
+            "Screens release manifest must be a regular file.",
+            "'inspect-installed', (Join-Path $installed 'Patina.exe'), '--renderer', $renderer",
+            "if ($renderer -ceq 'mixed-screens')",
+        ):
+            self.assertIn(needle, chk)
+
+        handoff = (REPO_ROOT / "tools/ci/candidate-handoff.ps1").read_text(encoding="utf-8")
+        self.assertIn("$env:PATINA_WINDOWS_RENDERER = 'rust'", handoff)
+
+        win_wf = (REPO_ROOT / ".github/workflows/windows-package-check.yml").read_text(encoding="utf-8")
+        self.assertIn("if ($env:UI_MODE -eq 'native') { $env:PATINA_WINDOWS_RENDERER = 'rust' }", win_wf)
+
 
 if __name__ == "__main__":
     unittest.main()

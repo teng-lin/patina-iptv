@@ -1,6 +1,6 @@
 # Screens package defaults and rollback
 
-Linux packages select the embedded Screens renderer by default. The selection
+Linux and Windows packages select the embedded Screens renderer by default. The selection
 happens at build time. Plain Linux `cargo run` still starts the native app.
 An embedded default does not certify a release or permit deletion of fallback code.
 The rollout checker reports `hold-release` for an embedded target with missing
