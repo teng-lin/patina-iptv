@@ -496,6 +496,7 @@ impl StatusActionIdentity {
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Copy)]
 pub(crate) struct StatusModel {
+    surface: u32,
     store: PanelsStore,
     kit: Kit,
     status: Memo<Status>,
@@ -561,7 +562,10 @@ impl StatusModel {
         let text_color = css(rgb(WHITE));
         let secondary_color = css(tint(WHITE, TEXT_SECONDARY_ALPHA));
         let covered = (hooks.any_overlay_open)() || self.covered.get();
-        let retry_active = !covered && !(hooks.play_bar_captures)() && !self.store.captures_input();
+        let retry_active = stamp.mount != 0
+            && !covered
+            && !(hooks.play_bar_captures)()
+            && !self.store.captures_input();
         let retry_keys = (hooks.keys_shown)() && retry_active;
         let on_demand = (hooks.playing_kind)().is_on_demand();
 
@@ -634,7 +638,7 @@ impl StatusModel {
 
         PlayerStatusFrame {
             open: cast_visible || !matches!(current, Status::Hidden),
-            surface: stamp.surface,
+            surface: self.surface,
             mount: stamp.mount,
             version: stamp.version,
             compact,
@@ -677,6 +681,7 @@ pub(crate) type PlayerStatusRenderer = Prop<Option<Renderer<PlayerStatusFrame>>>
 #[cfg(feature = "mixed-screens")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn mixed_status(
+    surface: usize,
     render: Option<PlayerStatusRenderer>,
     bind: impl Fn(StatusModel) -> Memo<StatusActionStamp> + Copy + 'static,
     store: PanelsStore,
@@ -706,6 +711,7 @@ pub(crate) fn mixed_status(
     let rect_w = hooks.video_rect.clone();
     let rect_h = hooks.video_rect.clone();
     let model = StatusModel {
+        surface: surface as u32,
         store,
         kit,
         status: current_status,

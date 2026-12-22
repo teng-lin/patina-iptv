@@ -111,13 +111,14 @@ export function PlayerStatus(frame: PlayerStatusFrame) {
                 disabled: frame.actionDisabled,
               }}
               disabled={frame.actionDisabled}
-              onPress={() =>
+              onPress={() => {
+                if (frame.actionDisabled) return;
                 PlayerPanelsPilot.sendStatus({
                   surface: frame.surface,
                   mount: frame.mount,
                   version: frame.version,
-                })
-              }
+                });
+              }}
               style={{
                 marginTop: 6,
                 paddingHorizontal: 20,

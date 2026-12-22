@@ -1293,6 +1293,7 @@ fn ui_layers(
                             ))
                         });
                         player_panels::mixed_status(
+                            surface,
                             crate::mixed::player_status_renderer(),
                             move |model| crate::mixed::bind_player_status(surface, model, touch),
                             panels,

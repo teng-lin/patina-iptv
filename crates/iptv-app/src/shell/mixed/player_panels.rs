@@ -202,6 +202,7 @@ mod tests {
 
         // 1. Omitted renderer (`None`) on surface 0 renders native fallback.
         let native_view = mixed_status(
+            0,
             None,
             move |m| bind_status(0, m, touch),
             store,
@@ -215,6 +216,10 @@ mod tests {
 
         // 2. Mounted typed renderer on surface 1 (can be disposed via `mounted_tsx`).
         let render_prop = Prop::new(Some(Renderer::new(|f: &PlayerStatusFrame| {
+            assert_eq!(
+                f.surface, 1,
+                "peer surface key must never collapse to 0 while non-interactive"
+            );
             view()
                 .test_id("mounted-tsx-status")
                 .child(text(f.card_title.clone().unwrap_or_default()))
@@ -224,6 +229,7 @@ mod tests {
             move || mounted_tsx.get(),
             move || {
                 mixed_status(
+                    1,
                     Some(render_prop),
                     move |m| bind_status(1, m, touch),
                     store,
@@ -354,6 +360,191 @@ mod tests {
         // Omitted renderer on surface 0 keeps native fallback controls live.
         app.wait_for("id:cast-ended-status").unwrap();
         app.wait_for("id:player-retry").unwrap();
+    }
+
+    #[component]
+    fn PeerWindowsZeroMountHarness() -> impl IntoElement {
+        let main_health = signal(MainHealthFact::Waiting {
+            reason: iptv_presentation::playback_health::Waiting::Loading,
+            startup_channel: Some("Main Ch".into()),
+        });
+        let peer_health = signal(MainHealthFact::Waiting {
+            reason: iptv_presentation::playback_health::Waiting::Loading,
+            startup_channel: Some("Peer Ch".into()),
+        });
+        let main_retries = signal(0_u32);
+        let peer_retries = signal(0_u32);
+        let checked = signal(false);
+
+        let make_store = |health: Signal<MainHealthFact>, retries: Signal<u32>| {
+            let mut hooks = fake_hooks();
+            hooks.playing_channel = Rc::new(|| Some(0));
+            hooks.playing_kind = Rc::new(|| crate::PlayingKind::Live { channel: 0 });
+            hooks.main_health_status = Rc::new(move || health.get());
+            hooks.video_rect = Rc::new(|| (0.0, 0.0, 320.0, 180.0));
+            hooks.retry_playback = Rc::new(move || retries.update(|n| *n += 1));
+            PanelsStore::new(
+                FakePanelsPort {
+                    state: Rc::new(FakePanelsState::default()),
+                },
+                hooks,
+            )
+        };
+        let main_store = make_store(main_health, main_retries);
+        let peer_store = make_store(peer_health, peer_retries);
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Keys)),
+        );
+        let touch = TouchHook::new(|| {});
+
+        // One shared Renderer<PlayerStatusFrame> serving both windows simultaneously.
+        let shared_render = Prop::new(Some(Renderer::new(|f: &PlayerStatusFrame| {
+            let label = f
+                .waiting
+                .clone()
+                .or_else(|| f.card_title.clone())
+                .unwrap_or_default();
+            view()
+                .test_id(if f.surface == 0 {
+                    "peer-surface-0"
+                } else {
+                    "peer-surface-1"
+                })
+                .child(text(format!("s{}:{label}", f.surface)))
+                .into_element()
+        })));
+
+        let main_view = mixed_status(
+            0,
+            Some(shared_render),
+            move |m| bind_status(0, m, touch),
+            main_store,
+            kit,
+            touch,
+            computed(|| Some((1_u64, 1_u64))),
+            || false,
+            || false,
+            || 48.0,
+        );
+        let peer_view = mixed_status(
+            1,
+            Some(shared_render),
+            move |m| bind_status(1, m, touch),
+            peer_store,
+            kit,
+            touch,
+            computed(|| Some((10_u64, 10_u64))),
+            || false,
+            || false,
+            || 48.0,
+        );
+
+        view()
+            .w(px(640.0))
+            .h(px(360.0))
+            .child(main_view)
+            .child(peer_view)
+            .child(
+                view()
+                    .label("Fail peer and verify isolation")
+                    .w(px(240.0))
+                    .h(px(36.0))
+                    .on_press(move || {
+                        // Both surfaces are at mount == 0 while Waiting.
+                        assert_eq!(Sessions::<StatusModel>::frame(0).get_untracked().mount, 0);
+                        assert_eq!(Sessions::<StatusModel>::frame(1).get_untracked().mount, 0);
+
+                        // Fail only peer surface 1; surface 0 stays Waiting.
+                        peer_health.set(failed(ErrorKind::Network));
+                        let peer_stamp = Sessions::<StatusModel>::frame(1).get_untracked();
+                        assert_eq!(peer_stamp.surface, 1);
+                        assert_ne!(peer_stamp.mount, 0);
+
+                        // Dispatching on surface 0 with peer's stamp must be rejected.
+                        assert!(!send_status(StatusActionStamp {
+                            surface: 0,
+                            ..peer_stamp
+                        }));
+                        assert_eq!(main_retries.get_untracked(), 0);
+                        assert_eq!(peer_retries.get_untracked(), 0);
+
+                        // Dispatching on surface 1 invokes ONLY peer's retry.
+                        assert!(send_status(peer_stamp));
+                        assert_eq!(peer_retries.get_untracked(), 1);
+                        assert_eq!(main_retries.get_untracked(), 0);
+                        checked.set(true);
+                    }),
+            )
+            .child(when(move || checked.get(), || text("peers-isolated")))
+    }
+
+    #[test]
+    fn simultaneous_peer_windows_do_not_collide_at_zero_mount_and_dispatch_independently() {
+        let mut config = nsh_engine::EngineConfig::new(Root::of::<PeerWindowsZeroMountHarness>());
+        config.viewport = nsh_core::Size::new(px(640.0), px(360.0));
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        // Both windows render simultaneously at mount == 0 with distinct keys & surfaces.
+        app.wait_for("id:peer-surface-0").unwrap();
+        app.wait_for("id:peer-surface-1").unwrap();
+        app.wait_for("text:s0:Main Ch · Loading…").unwrap();
+        app.wait_for("text:s1:Peer Ch · Loading…").unwrap();
+
+        app.press("label:Fail peer and verify isolation").unwrap();
+        app.wait_for("text:peers-isolated").unwrap();
+    }
+
+    #[component]
+    fn OmittedRendererPropHarness() -> impl IntoElement {
+        let retries = signal(0_u32);
+        let mut hooks = fake_hooks();
+        hooks.playing_channel = Rc::new(|| Some(0));
+        hooks.playing_kind = Rc::new(|| crate::PlayingKind::Live { channel: 0 });
+        hooks.main_health_status = Rc::new(|| failed(ErrorKind::Network));
+        hooks.video_rect = Rc::new(|| (0.0, 0.0, 640.0, 360.0));
+        hooks.retry_playback = Rc::new(move || retries.update(|n| *n += 1));
+        let store = PanelsStore::new(
+            FakePanelsPort {
+                state: Rc::new(FakePanelsState::default()),
+            },
+            hooks,
+        );
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Pointer)),
+        );
+        let touch = TouchHook::new(|| {});
+
+        // MixedRoot mounted with render_player_status omitted (`Some(Prop::new(None))`).
+        let omitted_prop: Prop<Option<Renderer<PlayerStatusFrame>>> = Prop::new(None);
+        view()
+            .w(px(640.0))
+            .h(px(360.0))
+            .child(mixed_status(
+                0,
+                Some(omitted_prop),
+                move |m| bind_status(0, m, touch),
+                store,
+                kit,
+                touch,
+                computed(|| Some((1_u64, 1_u64))),
+                || false,
+                || true,
+                || 48.0,
+            ))
+            .child(text(move || format!("native-retries:{}", retries.get())))
+    }
+
+    #[test]
+    fn omitted_mixed_root_renderer_prop_falls_back_to_native_controls() {
+        let mut config = nsh_engine::EngineConfig::new(Root::of::<OmittedRendererPropHarness>());
+        config.viewport = nsh_core::Size::new(px(640.0), px(360.0));
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        app.wait_for("id:cast-ended-status").unwrap();
+        app.wait_for("id:player-retry").unwrap();
+        assert!(!app.screen().matches("id:tsx-player-status").unwrap());
+        app.press("id:player-retry").unwrap();
+        app.wait_for("text:native-retries:1").unwrap();
     }
 }
 
