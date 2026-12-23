@@ -19,7 +19,7 @@ fn installed() -> InstalledPackage {
         architecture: "arm64-v8a",
         format: Some("apk".into()),
         version: "9.8.6",
-        android_code: Some(100_800_699),
+        android_code: Some(191_301_399),
         minimum: json!({"androidApi": 30}),
     }
 }
@@ -60,7 +60,7 @@ fn respects_version_package_architecture_and_minimums() {
     let fixture = release();
     let select = |p| selection::select(&fixture, p, Channel::Stable).unwrap();
     let mut package = installed();
-    package.android_code = Some(100_800_899);
+    package.android_code = Some(191_301_799);
     assert_eq!(select(package), UpdateResult::NoCompatiblePackage);
     for update in [
         |p: &mut InstalledPackage| p.minimum = json!({"androidApi":25}),
@@ -420,11 +420,11 @@ fn beta_versions_precede_stable_and_are_rejected_on_stable_channel() {
     beta_manifest["packages"][0]["url"] = json!(
         "https://github.com/teng-lin/patina-iptv/releases/download/v9.9.0-beta.1/Patina-9.9.0-beta.1-android-tablet-tv.apk"
     );
-    beta_manifest["packages"][0]["versionCode"] = json!(109_900_001);
+    beta_manifest["packages"][0]["versionCode"] = json!(191_500_101);
 
     let earlier_alpha = InstalledPackage {
         version: "9.8.7-alpha.1",
-        android_code: Some(100_800_700),
+        android_code: Some(191_301_400),
         ..installed()
     };
     assert!(matches!(
@@ -433,7 +433,7 @@ fn beta_versions_precede_stable_and_are_rejected_on_stable_channel() {
     ));
     let alpha = || InstalledPackage {
         version: "9.9.0-alpha.1",
-        android_code: Some(109_900_000),
+        android_code: Some(191_500_000),
         ..installed()
     };
     for channel in [Channel::Stable, Channel::Beta] {
@@ -468,7 +468,7 @@ fn beta_versions_precede_stable_and_are_rejected_on_stable_channel() {
     // An installation on 9.9.0-beta.1 that switches back to Stable (9.8.7) is never downgraded.
     let mut on_beta = installed();
     on_beta.version = "9.9.0-beta.1";
-    on_beta.android_code = Some(109_900_001);
+    on_beta.android_code = Some(191_500_101);
     assert_eq!(
         selection::select(&release(), on_beta, Channel::Stable),
         Some(UpdateResult::Current)

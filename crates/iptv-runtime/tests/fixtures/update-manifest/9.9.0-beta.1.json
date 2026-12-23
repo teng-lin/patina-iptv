@@ -16,7 +16,7 @@
       "sha256": "b3cc0475bb78a5026098858e9889acf666d31062d513d303314eca31d36e72f2",
       "signing": "apk",
       "url": "https://github.com/teng-lin/patina-iptv/releases/download/v9.9.0-beta.1/Patina-9.9.0-beta.1-android-tablet-tv.apk",
-      "versionCode": 100900001
+      "versionCode": 191500101
     }
   ],
   "purpose": "patina-update-manifest",

@@ -611,7 +611,7 @@ async fn runtime_update_journey() {
         architecture: "arm64-v8a",
         format: Some("apk".into()),
         version: "9.8.6",
-        android_code: Some(100_800_699),
+        android_code: Some(191_301_399),
         minimum: json!({"androidApi": 30}),
     };
     let owner = make();
