@@ -60,7 +60,7 @@ import changelog_sections  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 CHANGELOG = "CHANGELOG.md"
-SEMVER = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-alpha\.1|-beta\.[1-9][0-9]*)?"
+SEMVER = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-alpha\.[1-9][0-9]*|-beta\.[1-9][0-9]*)?"
 RELEASE_BRANCH = re.compile(rf"release/v({SEMVER})")
 MERGE = re.compile(r"Merge pull request #([0-9]+) from (\S+)")
 SQUASH = re.compile(r".*\(#([0-9]+)\)")

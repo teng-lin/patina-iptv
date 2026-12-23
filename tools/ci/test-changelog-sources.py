@@ -580,6 +580,17 @@ class Guard(Fixture):
         self.assertIn("release/v1.1.0-beta.2 prepares 1.1.0-beta.2 but adds ## [1.1.0-beta.1]", errors)
         self.assertIn("release/v1.1.0-beta.2 prepares 1.1.0-beta.2, but the workspace version is 1.1.0-beta.1", errors)
 
+    def test_repeated_alpha_release_prep_is_scoped_to_the_exact_version_and_repository(self):
+        complete = changelog(COVERED + "<!-- skipped:\n#14 fork code\n-->\n", unreleased=None)
+        complete = complete.replace("1.1.0-beta.1", "1.1.0-alpha.2")
+        manifest = WORKSPACE["Cargo.toml"].replace("1.1.0-beta.1", "1.1.0-alpha.2")
+        self.pull_request("release/v1.1.0-alpha.2", {"CHANGELOG.md": complete, "Cargo.toml": manifest})
+        self.assertEqual(self.guard("release/v1.1.0-alpha.2"), [])
+        self.assertIn("Release note", self.guard("release/v1.1.0-alpha.2", same=False)[0])
+        self.assertIn("Release note", self.guard("release/v1.1.0-alpha.02")[0])
+        self.assertIn("release/v1.1.0-alpha.3 prepares 1.1.0-alpha.3 but adds ## [1.1.0-alpha.2]",
+                      self.guard("release/v1.1.0-alpha.3"))
+
     def test_fixing_released_notes_covers_the_tag_not_later_pull_requests(self):
         complete = changelog(COVERED + "<!-- skipped:\n#14 fork code\n-->\n", unreleased=None)
         self.repo.commit("Prepared notes", {"CHANGELOG.md": complete})
