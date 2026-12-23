@@ -163,6 +163,10 @@ export type Views = Readonly<{
  * Interactive controls and protective dialogs still take precedence.
  */
 export type GuideOptions = Readonly<{
+  /** Optional API 5 companion to views.guide. Mount once per active lease.
+   * Read in reactive bindings. Identity is stable until the projection changes.
+   * Replace press targets with each snapshot. Never route an old press by index. */
+  mountedGuide?: (read: () => Guide) => JSX.Element | null;
   guideLayout?: "backdrop";
   guideNavigation?: "shelf";
   guideReturn?: "direct";

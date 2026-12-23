@@ -4,7 +4,7 @@ Start with the [priority journeys](priority-journeys.md) and [default interactio
 
 38 areas · 230 concrete tasks
 
-Use this as a task bank for Cinema, UHF and a new plugin. The programmes, times and teams are fixtures. Numerical targets are provisional test conditions. Scheduled recording, cross-device progress, standings and individual events are examples of capability probes. A proposed task does not imply a shipped capability.
+Use this as a task bank for trusted experimental layouts and new plugins. The programmes, times and teams are fixtures. Numerical targets are provisional test conditions. Scheduled recording, cross-device progress, standings and individual events are examples of capability probes. A proposed task does not imply a shipped capability.
 
 Give the viewer only the situation and goal. Keep the expected outcome with the evaluator. Let the viewer decide how to get there. Start each design with the same data, progress, permissions, clock and viewport. Alternate which design goes first.
 

@@ -4,7 +4,7 @@ import { signal } from "nsh";
 import type { RailCommand, RailFrame } from "../../native";
 
 export const rail = signal({
-  surface: 0, mount: 1, version: 1, expanded: true, destination: 0, rows: [],
+  surface: 0, mount: 1, version: 1, expanded: true, canNavigate: true, destination: 0, rows: [],
   gap: 8, margin: 2, padding: 8, radius: 6, iconSize: 20, textSize: 16, fontFamily: "",
 } as RailFrame);
 

@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Create an offline API 5 guide starter without overwriting an existing path."""
+import argparse
+import json
+from pathlib import Path
+import shutil
+import os
+import subprocess
+
+from offline import compiler, executable
+
+HERE = Path(__file__).resolve().parent
+
+
+def sources(sdk):
+    if sdk.is_symlink():
+        raise ValueError("Use a real SDK directory, not a symbolic link.")
+    for name in ("nsh.json", "index.ts", "guide.ts", "targets.tsx", "ViewSDK.ts", "ScreenSDK.ts", "SurfaceSDK.ts"):
+        if (sdk / name).is_symlink():
+            raise ValueError(f"Replace SDK symlink {sdk / name} with a regular file.")
+        if not (sdk / name).is_file():
+            raise ValueError(f"Missing {sdk / name}. Pass --sdk pointing to the unpacked patina-sdk module.")
+    try:
+        manifest = json.loads((sdk / "nsh.json").read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise ValueError(f"Invalid {sdk / 'nsh.json'} ({exc})") from exc
+    if not isinstance(manifest, dict) or manifest.get("name") != "patina-sdk" or not isinstance(
+        manifest.get("exports"), dict
+    ) or manifest["exports"].get("patina-sdk") not in ("index.ts", "./index.ts"):
+        raise ValueError("Expected patina-sdk/nsh.json exporting patina-sdk from index.ts.")
+    if any(manifest.get(key) for key in ("dependencies", "modules", "rust", "targets", "platform")):
+        raise ValueError("Use the standalone TypeScript SDK without external dependencies or Rust.")
+    if not isinstance(manifest.get("version"), str) or not manifest["version"].strip():
+        raise ValueError("Missing module version in patina-sdk/nsh.json.")
+    for item in sdk.rglob("*"):
+        if item.is_symlink():
+            raise ValueError(f"Replace SDK symlink {item} with local source files.")
+        if item.is_dir():
+            continue
+        if not item.is_file() or not (
+            item == sdk / "nsh.json" or item.name == "LICENSE" or item.suffix in (".ts", ".tsx", ".md")
+        ):
+            raise ValueError(f"Unexpected SDK file {item}. Use the clean TypeScript module.")
+        yield item
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path, help="new project directory")
+    parser.add_argument("--sdk", type=Path, default=HERE / "patina-sdk", help="local patina-sdk directory")
+    parser.add_argument("--verify", action="store_true", help="run nsh check and tests on the trusted SDK")
+    args = parser.parse_args()
+    out, sdk = args.output.expanduser(), args.sdk.expanduser()
+    if out.exists() or out.is_symlink():
+        parser.error(f"{out} already exists. Choose a new directory.")
+    if not out.parent.is_dir():
+        parser.error(f"Create the parent directory {out.parent} first.")
+    if sdk.resolve() in out.resolve().parents or HERE / "starter" in out.resolve().parents:
+        parser.error("Choose a destination outside the SDK and starter directories.")
+    cli = executable() if args.verify else None
+    if cli:
+        os.environ["NSH_TSC"] = compiler()
+    try:
+        files = list(sources(sdk))
+        out.mkdir()
+        try:
+            for name in ("App.tsx", "App.test.tsx", "Plugin.tsx", "nsh.json", "README.md", "tsconfig.json"):
+                shutil.copyfile(HERE / "starter" / name, out / name)
+            for path in files:
+                dest = out / "patina-sdk" / path.relative_to(sdk)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, dest)
+        except BaseException:
+            shutil.rmtree(out)
+            raise
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
+    if cli:
+        for command in (["check", "App.tsx"], ["test", "App.test.tsx"]):
+            try:
+                subprocess.run([str(Path(cli).resolve()), *command], cwd=out, check=True, timeout=120)
+            except (OSError, subprocess.SubprocessError) as exc:
+                parser.error(f"Created {out}, but nsh {' '.join(command)} failed. Check SDK exports and NSH_RUNTIME, then retry there. {exc}")
+    print(f"Created {out}. Edit Plugin.tsx and see {out / 'README.md'} for the verification command.")
+
+
+if __name__ == "__main__":
+    main()

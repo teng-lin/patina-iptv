@@ -1,6 +1,6 @@
 import { liveSender } from "./slotCommands";
 import type { Destination } from "./DestinationSDK";
-import type { Views } from "./ViewSDK";
+import type { GuideOptions, Views } from "./ViewSDK";
 import { cleanup, signal, View, type JSX } from "nsh";
 import type { Screens, Palette } from "./ScreenSDK";
 import { PATINA_THEME } from "./settingsTheme";
@@ -17,6 +17,7 @@ type Installed = {
   screens: Renderers<Screens>;
   views: Renderers<Views>;
   extensions: readonly Destination[];
+  mountedGuide?: GuideOptions["mountedGuide"];
   backdrop?: boolean;
   shelf?: boolean;
   directReturn?: boolean;
@@ -60,6 +61,17 @@ export const palette: Palette = Object.freeze({
 export function destinations() {
   extensionRedraw();
   return installed.extensions;
+}
+
+// Called inside fullView, which tracks even same-function reinstallations.
+export function guideMount() {
+  const draw = installed.mountedGuide;
+  const registration = registrations.get("guide");
+  if (!draw || !registration) return;
+  let live = true;
+  const retire = () => { live = false; };
+  cleanup(retire);
+  return { draw, retire, current: () => live && registrations.get("guide") === registration };
 }
 
 export function guideBackdrop() {
@@ -129,6 +141,7 @@ function readPackage(module: unknown): Installed {
     api?: number;
     screens?: Screens;
     views?: Views;
+    mountedGuide?: GuideOptions["mountedGuide"];
     guideLayout?: string;
     guideNavigation?: string;
     guideReturn?: string;
@@ -139,6 +152,8 @@ function readPackage(module: unknown): Installed {
   if (item?.api === 4) next.screens = renderers(item.screens);
   if (item?.api === 5) {
     next.views = renderers(item.views);
+    if (next.views.guide && typeof item.mountedGuide === "function")
+      next.mountedGuide = item.mountedGuide;
     next.shelf = item.guideNavigation === "shelf";
     next.directReturn = item.guideReturn === "direct";
     next.backdrop = item.guideLayout === "backdrop";

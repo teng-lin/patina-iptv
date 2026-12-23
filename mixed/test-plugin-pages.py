@@ -20,7 +20,7 @@ MIXED = ROOT / "mixed"
 FIXTURE = Path("test-fixtures/plugin-pages")
 LOOKUP = 'nativeModule<typeof import("./native")>("patina/desktop")'
 STAND_IN = "(globalThis as any).patinaDesktop"
-CASES = 5
+CASES = 9
 
 
 class PluginPageTests(unittest.TestCase):
@@ -37,7 +37,7 @@ class PluginPageTests(unittest.TestCase):
             shutil.copytree(MIXED / FIXTURE, app / FIXTURE, ignore=shutil.ignore_patterns(".nsh"))
             for source in MIXED.glob("*.ts*"):
                 shutil.copy2(source, app)
-            for name in ("Destinations.tsx", "Rail.tsx"):
+            for name in ("Destinations.tsx", "Rail.tsx", "FullViews.tsx"):
                 self.replace(app / name, LOOKUP, STAND_IN)
             self.replace(app / "Destinations.tsx", "  Storage,\n", "")
             with (app / "Destinations.tsx").open("a", encoding="utf-8") as page:

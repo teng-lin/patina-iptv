@@ -1,6 +1,6 @@
-import { nativeModule, windowSize } from "nsh";
-import { action, fullView, palette, slotSender, guideBackdrop } from "./ScreenSlot";
-import type { Control } from "./ViewSDK";
+import { computed, nativeModule, untracked, windowSize } from "nsh";
+import { action, fullView, palette, slotSender, guideBackdrop, guideMount } from "./ScreenSlot";
+import type { Control, Guide } from "./ViewSDK";
 import type {
   GuideHeaderFrame,
   RailFrame,
@@ -229,13 +229,61 @@ export function libraryView(f: RecordingsFrame, dispatch: Send) {
   );
 }
 
+// A disposed accessor must never start reading another mount's frame.
+const inert = controls(() => {})("", 0);
+const retired: Guide = Object.freeze({
+  kind: "guide", keys: false, theme: palette, time: "", rows: Object.freeze([]),
+  next: Object.freeze({ title: "", timeSpan: "" }),
+  channel: "", title: "", description: "", timeSpan: "", source: "", emptyMessage: "",
+  emptyAction: inert, menu: inert, now: inert, groups: inert,
+  state: "empty", covered: true, columnsOpen: false, columnsWidth: 0,
+  preview: Object.freeze({ x: 0, y: 0, width: 0, height: 0, playing: false, focused: false }),
+});
+
 export function liveView(
-  f: GuideHeaderFrame,
-  dispatch: Send,
-  rail?: RailFrame,
+  frame: () => GuideHeaderFrame | undefined,
+  dispatch: (frame: GuideHeaderFrame, action: number) => void,
+  rail?: () => RailFrame,
   press?: (command: RailCommand) => void,
 ) {
-  const send = slotSender("guide", dispatch);
+  return fullView("guide", (draw) => {
+    const mount = guideMount();
+    if (mount) {
+      // Keep cleanup on the slot owner. A held command must still own the
+      // projection that offered it, even before a lazy memo has been read.
+      const projection = computed<Guide>(() => {
+        const f = frame();
+        if (!f) return retired;
+        const current = () => mount.current() && !snapshot.covered && untracked(projection) === snapshot;
+        const snapshot: Guide = guideSnapshot(f, action => {
+          if (current()) dispatch(f, action);
+        }, rail?.(), press && (command => { if (current()) press(command); }));
+        return snapshot;
+      });
+      const read = () => mount.current() ? projection() : retired;
+      // A synchronous initial read must not subscribe the outer slot.
+      try {
+        const content = untracked(() => mount.draw(read));
+        if (content) return content;
+      } catch {
+        // An optional mount may fail or decline. Retire it before the snapshot fallback.
+      }
+      mount.retire();
+    }
+    const f = frame();
+    if (!f) return null;
+    const send = slotSender("guide", action => dispatch(f, action));
+    const r = rail?.();
+    const navigate = r && press ? slotSender("guide", action => press({
+      surface: r.surface, mount: r.mount, version: r.version, action,
+    })) : undefined;
+    return draw(guideSnapshot(f, send, r, navigate && (command => navigate(command.action))));
+  });
+}
+
+function guideSnapshot(
+  f: GuideHeaderFrame, send: Send, rail?: RailFrame, press?: (command: RailCommand) => void,
+): Guide {
   const g = f.full;
   const backdrop = guideBackdrop() ? windowSize() : undefined;
   const control = controls(send);
@@ -243,13 +291,11 @@ export function liveView(
   // retire these shortcuts when the rendering guide slot goes away.
   const navigate = rail && press && rail.canNavigate && rail.mount &&
     rail.surface === f.surface && !rail.destination && !g.covered
-      ? slotSender("guide", action => press({
+      ? (action: number) => press({
           surface: rail.surface, mount: rail.mount, version: rail.version, action,
-        }))
+        })
       : undefined;
-  return fullView("guide", (draw) =>
-    draw(
-      Object.freeze({
+  return Object.freeze({
         kind: "guide",
         compact: g.timeline,
         toggleLayout: g.covered ? undefined : action(send, g.switchPage),
@@ -352,7 +398,5 @@ export function liveView(
               }),
           ),
         ),
-      }),
-    ),
-  );
+  });
 }

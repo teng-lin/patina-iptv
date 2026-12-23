@@ -1,0 +1,5 @@
+{
+  "name": "Guide starter",
+  "id": "local.guide.starter",
+  "dependencies": {"patina-sdk": {"path": "./patina-sdk"}}
+}

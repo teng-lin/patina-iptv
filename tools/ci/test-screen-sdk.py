@@ -40,11 +40,13 @@ class ScreenSdkGate(unittest.TestCase):
             with (patch.dict(os.environ, NSH="/pinned/nsh", IPTV_RS_MPV_LIB_DIR="/pinned/lib"),
                   patch("builtins.print"),
                   patch.object(sdk, "launcher_tests") as launcher,
+                  patch.object(sdk, "kit_tests") as kit,
                   patch.object(sdk.subprocess, "run") as run):
                 run.side_effect = [subprocess.CompletedProcess([], 0, stdout=text)
                                    for text in ("", PASS * 4, PROVIDER)]
                 sdk.main(manifest)
         launcher.assert_called_once_with()
+        self.assertEqual(kit.call_args.args[0]["NSH_CLI"], "/pinned/nsh")
         split, layouts, rust = run.call_args_list
         self.assertEqual(split.args[0], ["bash", "mixed/run.sh", "--split-desktop"])
         self.assertTrue(split.kwargs["check"])

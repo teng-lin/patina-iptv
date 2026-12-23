@@ -4792,8 +4792,9 @@ fn search_chrome_is_independent_across_desktop_windows_and_surface_reuse() {
     ));
     if std::env::var_os("PATINA_TEST_TOP_NAV").is_some() {
         // The selected All channels chip is intentionally disabled.
-        step(app.press("id:app-ui >> id:cinema-home-guide"));
-        step(app.wait_for("id:app-ui >> id:cinema-home-open"));
+        let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
+        step(app.press(&format!("id:app-ui >> id:{prefix}-home-guide")));
+        step(app.wait_for(&format!("id:app-ui >> id:{prefix}-home-open")));
     } else {
         step(app.press(&format!("{main} >> text:All channels")));
     }
@@ -4863,8 +4864,9 @@ fn mixed_settings_covers_all_desktop_window_slots_and_reuses_closed_peer_surface
     // freed surface 2 (`tsx-peer-2`).
     if std::env::var_os("PATINA_TEST_TOP_NAV").is_some() {
         // The selected All channels chip is intentionally disabled.
-        step(app.press("id:app-ui >> id:cinema-home-guide"));
-        step(app.wait_for("id:app-ui >> id:cinema-home-open"));
+        let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
+        step(app.press(&format!("id:app-ui >> id:{prefix}-home-guide")));
+        step(app.wait_for(&format!("id:app-ui >> id:{prefix}-home-open")));
     } else {
         step(app.press("id:app-ui >> text:All channels"));
     }
@@ -5595,8 +5597,9 @@ fn mixed_menus_playlist_menu_and_description_route_across_windows_and_preserve_g
     let channel_target = |window: &str, number: usize, reopened: bool| {
         if std::env::var_os("PATINA_TEST_TOP_NAV").is_some() {
             // Home also shows the programme in its timeline. Target the card by identity.
+            let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
             format!(
-                "{window} >> id:cinema-channel-{} >> text:{}",
+                "{window} >> id:{prefix}-channel-{} >> text:{}",
                 number - 1,
                 channel(number)
             )

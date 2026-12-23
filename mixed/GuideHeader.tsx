@@ -378,24 +378,28 @@ export function guideHeaderRenderers(
     lineup: (lease: GuideSurface) => {
       const read = frames[lease.surface];
       if (!read) return null;
+      const full = computed(() => {
+        const f = read();
+        return ownsFrame(f, lease) && !!f.full?.active;
+      });
       return (
         <View
           testID="tsx-guide-lineup"
           style={{
             flex: 1,
             minHeight: 0,
-            pointerEvents: read().full?.active ? "box-none" : "none",
+            pointerEvents: full() ? "box-none" : "none",
           }}
         >
           {() => {
-            const f = read();
-            if (ownsFrame(f, lease) && f.full?.active)
+            if (full())
               return liveView(
-                f,
-                (action) => sendAction(f, action, send),
-                rails?.[lease.surface]?.(),
+                () => full() ? read() : undefined,
+                (f, action) => sendAction(f, action, send),
+                rails?.[lease.surface],
                 press,
               );
+            const f = read();
             if (!ownsFrame(f, lease) || !f.lineup?.length) return null;
             return screen("guide", (draw) =>
               draw(

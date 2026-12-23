@@ -20,6 +20,20 @@ def launcher_tests():
         raise RuntimeError("launcher suite failed, skipped or empty")
 
 
+def kit_tests(env):
+    # Resolve the existing compiler before the kit isolates its HOME.
+    kit = SDK / "kit"
+    compiler = subprocess.run(
+        [sys.executable, "-B", str(kit / "offline.py")], env=env,
+        check=True, text=True, stdout=subprocess.PIPE, timeout=30,
+    ).stdout.strip()
+    offline_env = dict(env, NSH_TSC=compiler)
+    subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", str(kit)],
+                   env=offline_env, check=True, timeout=300)
+    subprocess.run([sys.executable, "-B", str(kit / "check_examples.py")],
+                   env=offline_env, check=True, timeout=420)
+
+
 def checked_output(command, env):
     result = subprocess.run(command, cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE, timeout=780)
     print(result.stdout, end="", flush=True)
@@ -49,6 +63,8 @@ def main(manifest):
         raise FileNotFoundError(app)
     env = dict(os.environ, NSH_CLI=os.environ["NSH"], PATINA_MPV_LIB=os.environ["IPTV_RS_MPV_LIB_DIR"])
     launcher_tests()
+    # The preceding Settings check populated the pinned compiler cache.
+    kit_tests(env)
     # Settings uses a monolithic bundle. Local Plugin.js imports need the split build.
     subprocess.run(["bash", "mixed/run.sh", "--split-desktop"], cwd=ROOT, env=env, check=True, timeout=120)
     bundle = ROOT / "target/mixed/split-desktop/bundle.js"
