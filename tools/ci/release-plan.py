@@ -30,6 +30,11 @@ import re
 import tomllib
 
 import changelog_sections
+import importlib.util
+
+VERSION_SPEC = importlib.util.spec_from_file_location("release_version", Path(__file__).with_name("version.py"))
+versioning = importlib.util.module_from_spec(VERSION_SPEC)
+VERSION_SPEC.loader.exec_module(versioning)
 
 SELECTIONS = ("android-desktop", "android", "desktop", "all")
 REHEARSAL_SELECTION = "android-desktop"
@@ -41,10 +46,11 @@ def check_promotion(event, ref, selection, rehearsal, tag, run):
     if (event, ref, selection, rehearsal) != ("workflow_dispatch", "refs/heads/master", "android-desktop", "false"):
         raise ValueError("promotion requires a manual Android and desktop release on master")
     if not re.fullmatch(
-        r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-alpha\.1|-beta\.[1-9][0-9]*)?",
+        r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-alpha\.[1-9][0-9]*|-beta\.[1-9][0-9]*)?",
         tag,
     ):
-        raise ValueError("promotion requires an existing vMAJOR.MINOR.PATCH[-alpha.1|-beta.N] tag")
+        raise ValueError("promotion requires an existing vMAJOR.MINOR.PATCH[-alpha.N|-beta.N] tag")
+    versioning.android_version_code(tag[1:])
     if not re.fullmatch(r"[1-9][0-9]*", run):
         raise ValueError("promotion requires a numeric master Validation run ID")
 

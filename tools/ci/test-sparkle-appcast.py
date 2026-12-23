@@ -87,7 +87,7 @@ class Appcast(unittest.TestCase):
         feed = (self.dist / "appcast.xml").read_bytes()
         self.assertEqual(feed, (self.out / "appcast.xml").read_bytes())
         body = feed[:feed.rindex(APPCAST.MARK)]
-        for text in (b"<sparkle:version>9.8.7.99</sparkle:version>",
+        for text in (b"<sparkle:version>9.8.7.199</sparkle:version>",
                      b"<sparkle:shortVersionString>9.8.7</sparkle:shortVersionString>",
                      b"<sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>",
                      b'url="https://github.com/teng-lin/patina-iptv/releases/download/v9.8.7/' + DMG.encode() + b'"',
@@ -223,7 +223,7 @@ class Appcast(unittest.TestCase):
         sig = base64.b64encode(manifest.ed25519_sign(SEED, beta_dmg)).decode()
         feed = APPCAST.sign_feed(APPCAST.render(beta_manifest, sig), SEED)
         APPCAST.check(feed, PUBLIC, beta_manifest, self.dist / beta_dmg_name)
-        self.assertIn(b"<sparkle:version>9.9.0.1</sparkle:version>", feed)
+        self.assertIn(b"<sparkle:version>9.9.0.101</sparkle:version>", feed)
         self.assertIn(b"<sparkle:shortVersionString>9.9.0-beta.1</sparkle:shortVersionString>", feed)
 
     @unittest.skipUnless(sys.platform == "darwin", "the pinned framework is a macOS binary")
@@ -244,7 +244,9 @@ class Appcast(unittest.TestCase):
             (sv("1.2.10"), sv("1.10.2"), -1),
             (sv("0.1.14"), sv("0.1.14"), 0),
             (sv("0.1.10"), sv("0.1.9"), 1),
-            # Beta ordering: beta.1 < beta.2 < beta.10 < stable < next beta.
+            # Alpha and beta ordering within the expanded train.
+            (sv("0.3.0-alpha.1"), sv("0.3.0-alpha.2"), -1),
+            (sv("0.3.0-alpha.99"), sv("0.3.0-beta.1"), -1),
             (sv("0.3.0-beta.1"), sv("0.3.0-beta.2"), -1),
             (sv("0.3.0-beta.2"), sv("0.3.0-beta.10"), -1),
             (sv("0.3.0-beta.10"), sv("0.3.0"), -1),
@@ -275,7 +277,7 @@ class Appcast(unittest.TestCase):
                        check=True)
         tampered = Path(self.directory.name) / "tampered.xml"
         shutil.copyfile(feed, tampered)
-        tampered.write_bytes(tampered.read_bytes().replace(b"9.8.7.99</sparkle:version>", b"9.8.8.99</sparkle:version>"))
+        tampered.write_bytes(tampered.read_bytes().replace(b"9.8.7.199</sparkle:version>", b"9.8.8.99</sparkle:version>"))
         self.assertNotEqual(subprocess.run([str(sign_update), "--verify", "--ed-key-file", str(key), str(tampered)],
                                            capture_output=True).returncode, 0)
 

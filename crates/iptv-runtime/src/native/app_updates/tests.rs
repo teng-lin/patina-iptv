@@ -19,7 +19,7 @@ fn installed() -> InstalledPackage {
         architecture: "arm64-v8a",
         format: Some("apk".into()),
         version: "9.8.6",
-        android_code: Some(100_800_699),
+        android_code: Some(191_301_399),
         minimum: json!({"androidApi": 30}),
     }
 }
@@ -60,7 +60,7 @@ fn respects_version_package_architecture_and_minimums() {
     let fixture = release();
     let select = |p| selection::select(&fixture, p, Channel::Stable).unwrap();
     let mut package = installed();
-    package.android_code = Some(100_800_899);
+    package.android_code = Some(191_301_799);
     assert_eq!(select(package), UpdateResult::NoCompatiblePackage);
     for update in [
         |p: &mut InstalledPackage| p.minimum = json!({"androidApi":25}),
@@ -316,6 +316,85 @@ fn the_selected_package_carries_the_signed_summary_and_refuses_inconsistent_rele
 }
 
 #[test]
+fn installed_alpha_two_can_upgrade_but_alpha_offers_remain_excluded() {
+    let offer = |version: &str, code: u64| {
+        let mut manifest = release();
+        manifest["version"] = json!(version);
+        manifest["tag"] = json!(format!("v{version}"));
+        manifest["notes"] = json!(format!(
+            "https://github.com/teng-lin/patina-iptv/releases/tag/v{version}"
+        ));
+        manifest["packages"][0]["url"] = json!(format!(
+            "https://github.com/teng-lin/patina-iptv/releases/download/v{version}/Patina-{version}-android-tablet-tv.apk"
+        ));
+        manifest["packages"][0]["versionCode"] = json!(code);
+        manifest
+    };
+    let installed_alpha = |version, code| InstalledPackage {
+        version,
+        android_code: Some(code),
+        ..installed()
+    };
+    let beta = offer("0.3.0-beta.1", 10_300_101);
+    let stable = offer("0.3.0", 10_300_199);
+    let alpha = offer("0.3.0-alpha.3", 10_300_002);
+    for channel in [Channel::Stable, Channel::Beta] {
+        assert!(selection::version_for_channel("0.3.0-alpha.2", channel).is_none());
+        assert_eq!(
+            selection::select(
+                &alpha,
+                installed_alpha("0.3.0-alpha.2", 10_300_001),
+                channel
+            ),
+            None
+        );
+        assert!(matches!(
+            selection::select(
+                &stable,
+                installed_alpha("0.3.0-alpha.2", 10_300_001),
+                channel
+            ),
+            Some(UpdateResult::Available { .. })
+        ));
+        assert_eq!(
+            selection::select(
+                &offer("0.2.5", 10_200_599),
+                installed_alpha("0.3.0-alpha.2", 10_300_001),
+                channel
+            ),
+            Some(UpdateResult::Current)
+        );
+    }
+    assert!(matches!(
+        selection::select(
+            &beta,
+            installed_alpha("0.3.0-alpha.2", 10_300_001),
+            Channel::Beta
+        ),
+        Some(UpdateResult::Available { .. })
+    ));
+    assert_eq!(
+        selection::select(
+            &beta,
+            installed_alpha("0.3.0-alpha.2", 10_300_001),
+            Channel::Stable
+        ),
+        None
+    );
+    for invalid in [
+        "0.3.0-alpha.0",
+        "0.3.0-alpha.02",
+        "0.3.0-alpha.100",
+        "0.2.5-alpha.2",
+    ] {
+        assert_eq!(
+            selection::select(&stable, installed_alpha(invalid, 10_300_001), Channel::Beta),
+            None
+        );
+    }
+}
+
+#[test]
 fn beta_versions_precede_stable_and_are_rejected_on_stable_channel() {
     let b1 = selection::version("0.3.0-beta.1").unwrap();
     let b2 = selection::version("0.3.0-beta.2").unwrap();
@@ -341,11 +420,11 @@ fn beta_versions_precede_stable_and_are_rejected_on_stable_channel() {
     beta_manifest["packages"][0]["url"] = json!(
         "https://github.com/teng-lin/patina-iptv/releases/download/v9.9.0-beta.1/Patina-9.9.0-beta.1-android-tablet-tv.apk"
     );
-    beta_manifest["packages"][0]["versionCode"] = json!(109_900_001);
+    beta_manifest["packages"][0]["versionCode"] = json!(191_500_101);
 
     let earlier_alpha = InstalledPackage {
         version: "9.8.7-alpha.1",
-        android_code: Some(100_800_700),
+        android_code: Some(191_301_400),
         ..installed()
     };
     assert!(matches!(
@@ -354,7 +433,7 @@ fn beta_versions_precede_stable_and_are_rejected_on_stable_channel() {
     ));
     let alpha = || InstalledPackage {
         version: "9.9.0-alpha.1",
-        android_code: Some(109_900_000),
+        android_code: Some(191_500_000),
         ..installed()
     };
     for channel in [Channel::Stable, Channel::Beta] {
@@ -389,7 +468,7 @@ fn beta_versions_precede_stable_and_are_rejected_on_stable_channel() {
     // An installation on 9.9.0-beta.1 that switches back to Stable (9.8.7) is never downgraded.
     let mut on_beta = installed();
     on_beta.version = "9.9.0-beta.1";
-    on_beta.android_code = Some(109_900_001);
+    on_beta.android_code = Some(191_500_101);
     assert_eq!(
         selection::select(&release(), on_beta, Channel::Stable),
         Some(UpdateResult::Current)

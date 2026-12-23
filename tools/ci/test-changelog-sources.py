@@ -649,7 +649,7 @@ class Prepare(Fixture):
     def setUp(self):
         super().setUp()
         for name in ("prepare-release.py", "bump-version.py", "ci/changelog-sources.py", "ci/changelog_sections.py",
-                     "ci/check-coverage-floors.py"):
+                     "ci/check-coverage-floors.py", "ci/version.py"):
             shutil.copy(TOOLS / name, self.repo.root / "tools" / name)
         self.prepare = module(self.repo.root / "tools/prepare-release.py", "prepare_release")
         self.status = self.repo.run("status", "--porcelain", "--untracked-files=no")

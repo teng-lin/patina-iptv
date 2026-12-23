@@ -611,7 +611,7 @@ async fn runtime_update_journey() {
         architecture: "arm64-v8a",
         format: Some("apk".into()),
         version: "9.8.6",
-        android_code: Some(100_800_699),
+        android_code: Some(191_301_399),
         minimum: json!({"androidApi": 30}),
     };
     let owner = make();
@@ -713,7 +713,7 @@ async fn beta_channel_picks_highest_beta_or_stable_and_ignores_drafts_and_other_
     beta1["prerelease"] = json!(true);
     let mut beta2 = release("0.3.0-beta.2");
     beta2["prerelease"] = json!(true);
-    let mut alpha = release("0.4.0-alpha.1");
+    let mut alpha = release("0.4.0-alpha.2");
     alpha["prerelease"] = json!(true);
     let mut tool = release("0.5.0-beta.1");
     tool["tag_name"] = json!("nsh-cli-v0.5.0-beta.1");

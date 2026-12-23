@@ -17,9 +17,11 @@ $manifest = $null
 $manifestPath = $null
 if ($ScreensArtifact) {
     # Only launch the installer produced by the isolated qualification step.
-    if ($env:VERSION -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-alpha\.1|-beta\.[1-9]\d*)?$') {
+    if ($env:VERSION -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-alpha\.[1-9][0-9]*|-beta\.[1-9]\d*)?$') {
         throw 'Screens smoke requires the validated workspace VERSION.'
     }
+    & python -c "import sys; sys.path.insert(0, sys.argv[1]); from version import android_version_code; android_version_code(sys.argv[2])" (Join-Path $root 'tools/ci') $env:VERSION
+    if ($LASTEXITCODE -ne 0) { throw 'Screens smoke VERSION exceeds release allocation.' }
     $cargoVersion = & python -c "import sys,tomllib; print(tomllib.load(open(sys.argv[1],'rb'))['workspace']['package']['version'])" (Join-Path $root 'Cargo.toml')
     if ($LASTEXITCODE -ne 0 -or $env:VERSION -cne $cargoVersion) { throw 'Screens smoke VERSION differs from Cargo.toml.' }
     $expectedInstaller = [IO.Path]::GetFullPath((Join-Path $root "target/windows-screens-qualification/installer/Patina-$env:VERSION-windows-x86_64-setup.exe"))

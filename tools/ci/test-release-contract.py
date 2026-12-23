@@ -36,61 +36,83 @@ class Contract(unittest.TestCase):
 
     def test_android_distribution_upgrade_numbers_are_stable_and_bounded(self):
         version = module('version')
-        self.assertEqual(version.android_version_code('0.1.5'), 10_100_599)
-        self.assertEqual(version.android_version_code('0.3.0-alpha.1'), 10_300_000)
+        expected = {
+            '0.1.5': 10_100_599, '0.2.5-beta.7': 10_200_507, '0.2.999': 10_299_999,
+            '0.3.0-alpha.1': 10_300_000, '0.3.0-alpha.2': 10_300_001,
+            '0.3.0-alpha.99': 10_300_098, '0.3.0-beta.1': 10_300_101,
+            '0.3.0-beta.98': 10_300_198, '0.3.0': 10_300_199,
+            '0.3.1-alpha.1': 10_300_200,
+        }
+        for value, code in expected.items():
+            self.assertEqual(version.android_version_code(value), code)
         self.assertEqual(version.sparkle_version('0.3.0-alpha.1'), "0.3.0.0")
-        self.assertEqual(version.android_version_code('0.3.0-beta.1'), 10_300_001)
-        self.assertEqual(version.android_version_code('0.3.0-beta.2'), 10_300_002)
-        self.assertEqual(version.android_version_code('0.3.0'), 10_300_099)
-        values = ['0.1.5', '0.1.6-beta.1', '0.1.6', '0.2.0-beta.1', '0.2.0-beta.2', '0.2.0', '0.99.999', '1.0.0-beta.1', '1.0.0']
+        self.assertEqual(version.sparkle_version('0.3.0-alpha.2'), "0.3.0.1")
+        self.assertEqual(version.sparkle_version('0.3.0-beta.1'), "0.3.0.101")
+        self.assertEqual(version.sparkle_version('0.3.0'), "0.3.0.199")
+        values = [*expected, '0.99.999', '1.0.0-beta.1', '1.0.0', '104.51.499']
         codes = [version.android_version_code(value) for value in values]
         self.assertEqual(codes, sorted(set(codes)))
+        self.assertEqual(version.android_version_code('104.51.500-alpha.1'), 2_100_000_000)
         for value in (
             '0.1.5-beta', '0.1.5-beta.0', '0.1.5-beta.01', '0.1.5-beta.99',
-            '0.1.5-alpha.2', '0.1.5-alpha.01', '01.2.3', '1.100.0', '0.1.1000', '209.0.0-beta.1', '210.0.0',
+            '0.1.5-alpha.2', '0.1.5-alpha.01', '0.3.0-alpha.100', '0.3.0-alpha.0',
+            '0.3.0-beta.99', '01.2.3', '1.100.0', '0.1.1000', '104.51.500-alpha.2', '105.0.0', '210.0.0',
         ):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 version.android_version_code(value)
 
+    def test_development_approval_accepts_only_allocated_protected_prerelease_tags(self):
+        candidate = module("release-candidate")
+        environment = {
+            "GITHUB_EVENT_NAME": "push",
+            "GITHUB_REF_NAME": "v0.3.0-alpha.2",
+            "GITHUB_REF": "refs/tags/v0.3.0-alpha.2",
+            "GITHUB_REF_PROTECTED": "true",
+        }
+        self.assertEqual(candidate.development_tag(environment), "v0.3.0-alpha.2")
+        for invalid in ("v0.3.0-alpha.0", "v0.3.0-alpha.100", "v0.2.5-alpha.2", "v0.3.0"):
+            with self.subTest(tag=invalid), self.assertRaises(ValueError):
+                candidate.development_tag(dict(environment, GITHUB_REF_NAME=invalid, GITHUB_REF=f"refs/tags/{invalid}"))
+        for change in (
+            {"GITHUB_REF_PROTECTED": "false"},
+            {"GITHUB_EVENT_NAME": "workflow_dispatch"},
+            {"GITHUB_REF": "refs/heads/develop/0.3.0"},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                candidate.development_tag(dict(environment, **change))
+
     def test_gradle_derives_the_same_android_version_code_and_never_a_run_number(self):
-        # One rule for the APK and the AAB, in CI and by hand: a rerun or a
-        # local build must never produce a lower code (#511), or every later
-        # in-app update stalls.
+        # Keep the production Gradle formula and stage cases synchronized with
+        # Python without requiring a Gradle installation on every helper host.
         root = Path(__file__).resolve().parents[2]
         gradle = (root / "hosts/android/app/build.gradle.kts").read_text()
         self.assertNotIn("GITHUB_RUN_NUMBER", gradle)
         self.assertIn("versionCode = appVersionCode", gradle)
-        formula = re.search(r"val code = ([0-9_ +*a-z]+)\n", gradle).group(1)
-        bounds = re.search(
-            r"require\((minor <= 99 && patch <= 999 && \(beta == null \|\| beta <= 98\) && code <= [0-9_]+)\)",
-            gradle,
-        ).group(1)
-
+        self.assertIn('val expanded = major > 0 || minor >= 3', gradle)
+        self.assertIn('"alpha" -> number - 1', gradle)
+        self.assertIn('"beta" -> if (expanded) 100 + number else number', gradle)
+        self.assertIn('else -> if (expanded) 199L else 99L', gradle)
+        self.assertIn('number <= (if (expanded) 99 else 1)', gradle)
+        self.assertIn('number <= 98', gradle)
+        train = re.search(r"val train = ([0-9_ +*a-z]+)\n", gradle).group(1)
+        expanded_formula, legacy_formula = re.search(
+            r"val code = if \(expanded\) (.+) else (.+)\n", gradle,
+        ).groups()
         version = module("version")
-
-        def gradle_code(value):
-            major, minor, patch, beta = version.parse_version(value)
-            stage = 99 if beta is None else beta
-            names = {"major": major, "minor": minor, "patch": patch, "beta": beta, "stage": stage}
-            code = eval(formula.replace("_", ""), {}, names)  # noqa: S307 - the repository's own formula
-            names["code"] = code
-            py_bounds = bounds.replace("&&", "and").replace("||", "or").replace("== null", "is None").replace("_", "")
-            if not eval(py_bounds, {}, names):  # noqa: S307
-                raise ValueError(value)
-            return code
-
         for value in (
-            "0.0.0", "0.1.5", "0.1.14", "0.2.0", "0.3.0-alpha.1", "0.3.0-beta.1", "0.3.0-beta.98",
-            "0.3.0", "0.99.999", "1.0.0", "7.12.345", "208.99.999",
+            "0.0.0", "0.1.5", "0.1.14", "0.2.0", "0.2.999", "0.3.0-alpha.1",
+            "0.3.0-alpha.2", "0.3.0-alpha.99", "0.3.0-beta.1", "0.3.0-beta.98",
+            "0.3.0", "0.99.999", "1.0.0", "7.12.345", "104.51.499",
         ):
             with self.subTest(value=value):
-                self.assertEqual(gradle_code(value), version.android_version_code(value))
-        for value in ("0.100.0", "0.1.1000", "0.1.0-beta.99", "210.0.0"):
-            with self.subTest(value=value):
-                with self.assertRaises(ValueError):
-                    version.android_version_code(value)
-                with self.assertRaises(ValueError):
-                    gradle_code(value)
+                major, minor, patch, kind, number = version.parse_version(value)
+                expanded = major > 0 or minor >= 3
+                stage = number - 1 if kind == 0 else (100 + number if expanded else number) if kind == 1 else 199 if expanded else 99
+                names = dict(major=major, minor=minor, patch=patch, stage=stage)
+                names["train"] = eval(train.replace("_", ""), {}, names)  # noqa: S307 - repository formula
+                formula = expanded_formula if expanded else legacy_formula
+                code = eval(formula.replace("_", ""), {}, names)  # noqa: S307 - repository formula
+                self.assertEqual(code, version.android_version_code(value))
         prepare = (root / "tools/ci/prepare-android.sh").read_text()
         self.assertIn(': "${IPTV_ANDROID_VERSION_CODE:?}"', prepare)
         self.assertLess(prepare.index("IPTV_ANDROID_VERSION_CODE"), prepare.index("assembleDirectRelease bundleRelease"))
@@ -109,9 +131,9 @@ class Contract(unittest.TestCase):
         match = re.search(r"-notmatch '([^']+)'", script)
         self.assertIsNotNone(match)
         pattern = re.compile(match.group(1))
-        for valid in ("0.2.2", "0.3.0-alpha.1", "0.2.3-beta.1", "1.0.0-beta.98"):
+        for valid in ("0.2.2", "0.3.0-alpha.1", "0.3.0-alpha.2", "0.2.3-beta.1", "1.0.0-beta.98"):
             self.assertIsNotNone(pattern.fullmatch(valid), valid)
-        for invalid in ("0.2.3-beta.0", "0.2.3-alpha.2", "01.2.3"):
+        for invalid in ("0.2.3-beta.0", "0.2.3-alpha.0", "0.2.3-alpha.01", "01.2.3"):
             self.assertIsNone(pattern.fullmatch(invalid), invalid)
 
     def test_changelog_requires_exact_version_and_real_release_notes(self):

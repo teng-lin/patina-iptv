@@ -18,17 +18,29 @@ val appVersion: String = System.getenv("VERSION")
 // tools/ci/version.py's android_version_code: one code per version, so a
 // rerun or a manual build never produces a lower one (which would stall every
 // later in-app update). CI passes it as IPTV_ANDROID_VERSION_CODE; a build
-// given a different one fails. A development version that is not x.y.z[-alpha.1|-beta.N] gets 1.
+// given a different one fails. A development version that is not x.y.z[-alpha.N|-beta.N] gets 1.
 fun androidVersionCode(version: String): Int {
-    val match = Regex("""(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-alpha\.1|-beta\.([1-9][0-9]*))?""")
+    val match = Regex("""(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(alpha|beta)\.([1-9][0-9]*))?""")
         .matchEntire(version) ?: return 1
     val major = match.groupValues[1].toLong()
     val minor = match.groupValues[2].toLong()
     val patch = match.groupValues[3].toLong()
-    val beta = match.groupValues[4].takeIf { it.isNotEmpty() }?.toLong()
-    val stage = if (match.value.endsWith("-alpha.1")) 0L else beta ?: 99L
-    val code = 10_000_000 + major * 10_000_000 + minor * 100_000 + patch * 100 + stage
-    require(minor <= 99 && patch <= 999 && (beta == null || beta <= 98) && code <= 2_100_000_000) {
+    val kind = match.groupValues[4]
+    val number = match.groupValues[5].takeIf { it.isNotEmpty() }?.toLong() ?: 0L
+    val expanded = major > 0 || minor >= 3
+    require(major <= 209 && minor <= 99 && patch <= 999 &&
+        (kind != "alpha" || number <= (if (expanded) 99 else 1)) &&
+        (kind != "beta" || number <= 98)) {
+        "version $version exceeds the Android version-code allocation"
+    }
+    val stage = when (kind) {
+        "alpha" -> number - 1
+        "beta" -> if (expanded) 100 + number else number
+        else -> if (expanded) 199L else 99L
+    }
+    val train = major * 100_000 + minor * 1_000 + patch
+    val code = if (expanded) 10_300_000 + (train - 3_000) * 200 + stage else 10_000_000 + train * 100 + stage
+    require(code <= 2_100_000_000) {
         "version $version exceeds the Android version-code allocation"
     }
     return code.toInt()

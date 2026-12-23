@@ -196,7 +196,7 @@ def stable_version(tag):
 
 def is_prerelease_tag(tag):
     return re.fullmatch(
-        r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-(?:alpha\.1|beta\.[1-9][0-9]*)",
+        r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-(?:alpha\.[1-9][0-9]*|beta\.[1-9][0-9]*)",
         tag or "",
     ) is not None
 
