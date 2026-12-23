@@ -1422,7 +1422,7 @@ fn ui_layers(
             }
             #[cfg(not(feature = "mixed-screens"))]
             {
-                ()
+                None::<AnyElement>
             }
         })
         .child({
