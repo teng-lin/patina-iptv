@@ -23,7 +23,8 @@ LANES = ("host", "windows", "android", "packages", "windows-package", "coverage"
 ADVISORY_LANES = ("coverage", "fuzz", "stress")
 HOST_VERIFICATIONS = {"credentials": "credentials-verified", "ios": "ios-verified"}
 MACOS_APP_VERIFIED = "macos-app-verified"
-BUILD = ("Cargo.toml", "Cargo.lock", "crates/**/Cargo.toml", "rust-toolchain.toml", "nsh.rev", ".cargo/**", "vendor/nsh-tv/**", "vendor/meow-dns/**")
+BUILD = ("Cargo.toml", "Cargo.lock", "crates/**/Cargo.toml", "rust-toolchain.toml", "nsh.rev", ".cargo/**",
+         "vendor/nsh-tv/**", "vendor/meow-dns/**", "tools/ci/update-manifest-keys.txt")
 CI = (".github/workflows/**", ".github/actions/**", "tools/ci/validation-plan.py", "tools/ci/check-plan.py",
       "tools/ci/pins.py", "tools/ci/apt-install.sh", "tools/ci/linux-packages.txt", "tools/ci/locked-build-env.sh",
       "tools/ci/locked-cargo.py", "tools/check.sh",
@@ -80,6 +81,7 @@ MACOS_PACKAGE = ("tools/package-macos.sh", "tools/bundle-macos.py", "tools/ci/*m
 # Run desktop installers for inputs specific to their packaging or shipped resources.
 PACKAGES = (*NOTICES, *LINUX_PACKAGE, *MACOS_PACKAGE, *MIXED_DESKTOP_PACKAGING, "nsh.rev", "crates/iptv-app/build.rs", "crates/iptv-app/nsh.json",
             "crates/iptv-app/icon.png", "crates/iptv-app/fonts/**",
+            "tools/ci/update-manifest-keys.txt",
             "tools/ci/native-sources.py", "tools/ci/smoke-desktop.py", "tools/ci/nsh-tool-key.py",
             "tools/ci/nsh-release.json", "tools/ci/nsh-release.py",
             "tools/ci/native_candidates.py", "tools/ci/setup-linux-packaging.sh",
@@ -88,6 +90,7 @@ WINDOWS_RESOURCES = ("crates/iptv-app/windows.rc", "crates/iptv-app/icon.ico")
 WINDOWS_PACKAGE = (*NOTICES, *WINDOWS_RESOURCES, *MIXED_DESKTOP_PACKAGING, *MIXED_WINDOWS_PACKAGING,
                    "crates/iptv-app/build.rs", "hosts/windows/**", "tools/package-windows.ps1", "tools/build-windows.ps1",
                     "tools/fetch-mpv-windows.ps1", "tools/ci/*windows*.ps1", "tools/ci/*windows*.py",
+                    "tools/ci/update-manifest-keys.txt",
                     "tools/ci/windows-notices.py", "tools/ci/windows-installer.iss", "tools/ci/setup-inno.ps1",
                     "tools/ci/version.py", "tools/mpv-runtime/**", "crates/iptv-app/icon.png", "crates/iptv-app/fonts/**")
 SMOKE = (*BUILD, "tools/ci/package.Cargo.lock", ANDROID_SCREENS_LOCK, *MIXED_ANDROID_PACKAGING,
@@ -100,10 +103,31 @@ SMOKE = (*BUILD, "tools/ci/package.Cargo.lock", ANDROID_SCREENS_LOCK, *MIXED_AND
 STRESS_CRATES = ("iptv-store-sqlite", "iptv-sqlcipher-init", "iptv-import", "iptv-epg",
                  "iptv-providers", "iptv-guide", "iptv-core", "iptv-library", "iptv-settings")
 STRESS = (*BUILD, *(f"crates/{crate}/**" for crate in STRESS_CRATES), "tools/ci/import-stress.sh")
-HOST_INPUTS = ("docs/platform-support.md", "tools/ci/lint.sh", "tools/ci/check-line-length.sh")
+HOST_INPUTS = ("docs/platform-support.md", "tools/ci/lint.sh", "tools/ci/check-line-length.sh",
+               "tools/ci/update-manifest-keys.txt")
 OTHER_HOSTS = ("hosts/android/**", "hosts/ios/**", "hosts/linux/**", "hosts/windows/**",
                "tools/bootstrap.ps1")
 HELPER_INPUTS = ("docs/development.md", "README.md")
+# Explicit existing test scripts executed by the helpers job (validation.yml / mixed/qualify.py)
+# that never compile into Rust binaries or shipped packages.
+HELPER_TEST_PATHS = (
+    "tools/test_version.py",
+    "tools/performance/test_journeys.py",
+    "mixed/qualify_test.py",
+    "mixed/parity_test.py",
+    "mixed/retirement_test.py",
+    "mixed/rollout_test.py",
+    "mixed/build_desktop_test.py",
+    "mixed/macos/package_test.py",
+    "mixed/linux/package_check_test.py",
+    "mixed/linux/interaction_check_test.py",
+    "mixed/linux/rollback_check_test.py",
+    "mixed/windows/preflight_test.py",
+    "mixed/android/build_android_test.py",
+    "mixed/android/build_host_apk_test.py",
+    "mixed/android/vpn_check_test.py",
+    "mixed/ios/build_ios_test.py",
+)
 MIXED_INPUTS = ("mixed/**",)
 IOS = (*BUILD, *MIXED_IOS_PACKAGING, "crates/**/*.rs", "crates/iptv-app/nsh.json", "tools/fetch-mpvkit.sh", "tools/ci/check-ios.sh",
        "tools/check-ios-simulator-entitlements.sh", "tools/apple-airplay-probe/**",
@@ -131,6 +155,7 @@ SCOPED_CI = {
     "tools/ci/validation-plan.py": (),
     "tools/ci/check-plan.py": ("host", "windows"),
     "tools/ci/mixed-settings-smoke.py": ("host",),
+    "tools/ci/run-xvfb.py": ("host",),
 }
 # Every file a workspace version bump rewrites (docs/release.md).
 VERSION_FILES = ("Cargo.toml", "Cargo.lock", "crates/iptv-app/nsh.json", "mixed/android/screens/nsh.json",
@@ -358,8 +383,9 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reus
     native_rust = matches(production, (*BUILD, "crates/**/*.rs"))
     # Unknown code/build inputs still receive host validation. A documentation
     # change alone never installs GTK, Rust targets, media runtimes, or Android.
-    helper_paths = (*METADATA, "tools/ci/**", "tools/mpv-runtime*/**", "tools/*windows*.ps1", "tools/bootstrap.ps1",
-                    "tools/sync-host.sh", "tools/package-*", "tools/bundle-*.py", "tools/mock-server.py", "tools/make-*fixtures*")
+    helper_paths = (*METADATA, *HELPER_TEST_PATHS, "tools/ci/**", "tools/mpv-runtime*/**", "tools/*windows*.ps1",
+                    "tools/bootstrap.ps1", "tools/sync-host.sh", "tools/package-*", "tools/bundle-*.py",
+                    "tools/mock-server.py", "tools/make-*fixtures*")
     host = (full or ci or "host" in requested or matches(inputs, HOST_INPUTS)
             or any(not documentation(path) and not matches([path], helper_paths) for path in inputs))
     desktop_mixed_tsx = any(mixed_desktop_tsx(path) for path in inputs)
@@ -379,7 +405,7 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reus
         "credentials": full or ci or "credentials" in requested or matches(inputs, CREDENTIALS),
         "host": host,
         "helpers_full": full or matches(paths, (*HELPER_INPUTS, *METADATA)) or any(not documentation(path) for path in paths),
-        "mixed_qualify": full or matches(paths, MIXED_INPUTS),
+        "mixed_qualify": full or matches(inputs, MIXED_INPUTS),
         "actionlint": full or matches(paths, (".github/workflows/**", ".github/actions/**")),
         "windows": (full or ci or rust or "windows" in requested
                     or matches(inputs, (*WINDOWS_RESOURCES, "hosts/windows/**", "tools/*windows*.ps1", "tools/bootstrap.ps1"))),
