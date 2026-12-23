@@ -15,6 +15,14 @@ The [documentation map](README.md), [NSH pin](#nsh-pin),
 operational handoff. Keep one Cargo target directory per worktree; record both
 application and pinned framework SHAs with validation evidence.
 
+## Choose the extension point
+
+For a personal layout, start with the [plugin tutorial](plugin-development.md)
+and [SDK reference](../tools/screen-sdk/README.md). For a change to every
+packaged app, use the [view recipe](recipes.md#change-a-packaged-view).
+If a feature needs a new privileged action, identify its host owner and
+rejection conditions before adding a command to the SDK.
+
 ## Find the owner
 
 | Change | State/policy and orchestration | Adapter or host | Closest validation |
@@ -205,6 +213,17 @@ given, and saves the screen:
 # Into the grid, play the channel, open the player, show the play bar, move right.
 tools/ui-shot.py app play-bar Return Return wait:5 Return wait:2 Return shot:bar Right
 # target/ui-shots/app-play-bar.bar@1280x720.png and app-play-bar@1280x720.png
+```
+
+To reproduce the Matchday images with generated schedules, use the
+embedded renderer with the preview's synthetic Sports provider. The first
+capture shows the grid and the last shows the expanded destinations.
+
+```sh
+PATINA_SPORTS_PREVIEW=1 PATINA_SPORTS_HUB=1 PATINA_PREVIEW_NO_CAST=1 \
+  PATINA_PREVIEW_SETTINGS=sports.enabled=true PATINA_TEST_SPORTS_FIXTURES=nba-journey \
+  tools/ui-shot.py app matchday wait:1 Escape Left Down Down Return wait:2 \
+  shot:grid Escape Escape --size 1600x900
 ```
 
 A step is a key (`Return`, `Down`, `Escape`, `m`: a keysym name),

@@ -1,5 +1,19 @@
 # Security model
 
+## Local development plugins
+
+Packaged apps use the embedded UI. The [desktop development launcher](../tools/screen-sdk/README.md)
+can run a separately reviewed TSX package in the app's JavaScript realm.
+A matching SHA-256 digest pins the bytes. It provides neither author
+authentication nor isolation from host modules. Review source and output,
+use a disposable profile and keep credentials out of the plugin.
+
+The [Linux provider experiment](../tools/screen-sdk/README.md#provider-transport-experiment-on-linux)
+routes requests through the host. Credentialed requests need explicit GET
+routes. Origin approval alone does not limit anonymous requests to a path.
+Stopping the process ends the relay. A plugin can retain data it already
+received. Treat any server response as potentially sensitive.
+
 ## Catalog encryption
 
 This section describes the native platforms (desktop, iPad, Android). The

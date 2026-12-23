@@ -1,10 +1,9 @@
-# Opt-in Linux Packaging Check (Mixed Screens Pilot)
+# Verify a Linux Screens package
 
-Local-only verification for staging, archiving, extracting, and launching the
-opt-in embedded Screens Linux binary (`target/mixed-desktop-screens/patina`)
-without modifying `tools/ci/package-linux.sh` or default shipping packages.
-Standalone Settings-only (`mixed/App.tsx`) mode is retired; these checks always
-verify `mixed/Lab.tsx` (`mixed-screens`).
+Linux packages use embedded Screens by default. These checks stage and
+launch a local build of `mixed/Lab.tsx` without changing shipping artifacts.
+See [renderer selection and rollback](../rollout.md#linux-package-selection)
+for the native alternative.
 
 ## Usage
 
@@ -128,25 +127,14 @@ Run the focused argument/artifact checks with
 
 ### Check saved preferences across two DEB packages
 
-Use `ar` from binutils and the isolated desktop tools above. Supply an independently
-verified SHA-256 digest for each complete package. These examples use the
-[opt-in Screens candidate](https://github.com/teng-lin/patina-iptv/actions/runs/50960502307)
-and the published native beta.5 and beta.7 packages.
+Use `ar` from binutils and the isolated desktop tools above. Choose a
+Screens package and a native rollback package. Set the four variables to
+their local paths and independently verified SHA-256 digests.
 
 ```sh
-# Screens beta.6 -> published native beta.5
 python3 mixed/linux/interaction_check.py \
-  --mixed-deb /path/to/Patina-0.2.5-beta.6-linux-x86_64.deb \
-  --mixed-deb-sha256 a7bab6ff1c3b3bc3723509168416a598a7c51e5613a7144b33a85cc5c76a232b \
-  --native-deb /path/to/Patina-0.2.5-beta.5-linux-x86_64.deb \
-  --native-deb-sha256 498facd5d2e1bba9009858c60d6b6fe73ebc68e348e7494df5c8a43b2336d6c6
-
-# Screens beta.6 -> published native beta.7
-python3 mixed/linux/interaction_check.py \
-  --mixed-deb /path/to/Patina-0.2.5-beta.6-linux-x86_64.deb \
-  --mixed-deb-sha256 a7bab6ff1c3b3bc3723509168416a598a7c51e5613a7144b33a85cc5c76a232b \
-  --native-deb /path/to/Patina-0.2.5-beta.7-linux-x86_64.deb \
-  --native-deb-sha256 475f87db3dd9e8290d05013705572cb1e9751a38f60e8a9376f92f92e0b58b7a
+  --mixed-deb "$SCREENS_DEB" --mixed-deb-sha256 "$SCREENS_SHA256" \
+  --native-deb "$NATIVE_DEB" --native-deb-sha256 "$NATIVE_SHA256"
 ```
 
 The checker verifies each package before extracting it. It checks package
@@ -154,10 +142,9 @@ metadata, the updater stamp, renderer markers and the running executable.
 It uses the original launchers with a shared synthetic home on a private
 Xvfb display. No package is installed on the host.
 
-In both runs, the Screens app saved 70% and reopened with that value. The
-native app read 70%, saved 75% and reopened at 75%. All five launches per
-pair exited cleanly. This covers the extracted payloads. Installer behavior,
-physical input, and signed update discovery need separate checks.
+Check that the native app reads the value the Screens app saved, and
+that a second native launch retains its own change. Installer behavior,
+physical input and signed update discovery need separate checks.
 
 ### Edit and restart after reverting to native Settings
 

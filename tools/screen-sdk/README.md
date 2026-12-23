@@ -1,4 +1,19 @@
-# Patina screen layouts · experimental API 5
+# Patina screen and provider SDK
+
+Start with the [plugin development guide](../../docs/plugin-development.md)
+for a first project. This reference covers **experimental desktop APIs**.
+
+| Goal | Literal exports | Contract |
+| --- | --- | --- |
+| Add a summary to a supported surface | `api = 3`, `render` | [Surface](../../mixed/SurfaceSDK.ts) |
+| Replace a collection | `api = 4`, `screens` | [Screens](../../mixed/ScreenSDK.ts) |
+| Draw a full page | `api = 5`, `views` | [Views](../../mixed/ViewSDK.ts) |
+| Add a rail destination | `api = 6`, `destinations` | [Destination](../../mixed/DestinationSDK.ts) |
+| Request data or preview audio in a Linux development build | [Provider transport](#provider-transport-experiment-on-linux) used inside a package | [ProviderSDK](../../mixed/ProviderSDK.ts) and [ProviderQueue](../../mixed/ProviderQueue.ts) |
+
+Export exactly one of the four entry points. The launcher checks the compiled
+module and the manifest. Sports uses [its own layout package](../../mixed/README.md#try-a-sports-layout-on-linux).
+Use the types from the same host revision you build.
 
 Replace the visible Live TV guide, Movies, Shows or Recordings pages in a local desktop debug build. Start with [Atlas](Atlas.tsx) for whole pages or [Beacon](Plugin.tsx) for API 4 collection areas. Omit any view to use its built-in renderer.
 
@@ -20,13 +35,13 @@ export LD_LIBRARY_PATH="$PWD/target/mpv-runtime-linux/lib${LD_LIBRARY_PATH:+:$LD
 
 ## Build and run a layout
 
-Copy the example outside the repository. Keep the three SDK files alongside it for editor support. The builder uses the repository's current declarations. It stages a single source file, type checks it with NSH and packages its split output.
+Copy the example outside the repository. Copy the types used by your entry point for editor support. The builder uses the repository's current declarations. It stages a single source file, type checks it with NSH and packages its split output.
 
 ```bash
 sdk=tools/screen-sdk
 work=$(mktemp -d)
 cp "$sdk/Atlas.tsx" "$work/Plugin.tsx"
-cp mixed/{ViewSDK,ScreenSDK,SurfaceSDK}.ts "$work/"
+cp mixed/{ViewSDK,ScreenSDK,SurfaceSDK,DestinationSDK,ProviderSDK,ProviderQueue}.ts "$work/"
 pin=$("$sdk/build.sh" "$work/Plugin.tsx" local.atlas "$work/v1")
 # Inspect Plugin.js and keep the approved digest separately.
 python3 "$sdk/launch_view.py" --package "$work/v1" \
@@ -87,7 +102,7 @@ Run `python3 -B tools/screen-sdk/test_launch_view.py` for launcher checks. Run t
 tools/screen-sdk/test.sh
 ```
 
-To reuse an existing build, pass the mixed-pilot app test executable and the split desktop bundle as the two arguments. The script verifies the requested tests exist, supplies the opt-in environment and checks Atlas, withdrawal, Beacon and built-in controls. The older API 3 summary slots and Sports API 1 and 2 are separate contracts. One process loads one external module at a time.
+To reuse an existing build, pass the mixed-pilot app test executable and the split desktop bundle as the two arguments. The script verifies the requested tests exist, supplies the opt-in environment and checks Atlas, withdrawal, Beacon and built-in controls. The [CI runner](ci.py) also verifies provider relay behavior. These examples do not certify third-party packages.
 
 ## API 6 destination experiment
 

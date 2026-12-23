@@ -1,6 +1,8 @@
 # TSX builds
 
-See the [screen layout SDK (API 5 pages and API 4 collections)](../tools/screen-sdk/README.md) for trusted local desktop customization.
+For local desktop customization, start with the [first plugin](../docs/plugin-development.md)
+or the [SDK reference](../tools/screen-sdk/README.md). Sports layouts use a
+[separate launcher](#try-a-sports-layout-on-linux).
 
 Linux, macOS, Windows, Android and iOS release packages use embedded Screens by default. On Linux build and verify
 with `PATINA_LINUX_RENDERER=rust` for a [native rollback](rollout.md#linux-package-selection).

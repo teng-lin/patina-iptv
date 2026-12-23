@@ -5,7 +5,10 @@ The development target is `develop/0.3.0`. These measurements describe a
 local integration after the alpha tag. They do not describe the published
 alpha or imply that every candidate change has shipped.
 
-## What a maintainer can remove
+The terminal and Tizen hosts have since been removed. Use the
+[current host matrix](../../mixed/README.md#build-paths) for build instructions.
+
+## Decisions at the time of the review
 
 | Area | Decision | Evidence needed before further deletion |
 | --- | --- | --- |

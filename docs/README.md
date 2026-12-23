@@ -6,6 +6,8 @@ link to it instead of repeating it.
 
 | Need | Source of truth |
 |---|---|
+| Build a first plugin with a coding agent | [Movies tutorial](plugin-development.md) · [Screen SDK and provider reference](../tools/screen-sdk/README.md) · [Sports layouts](../mixed/README.md#try-a-sports-layout-on-linux) |
+| Extension boundaries, lifecycle lessons and the eight change-cost questions | [100-wave campaign review](plans/2026-12-23-extension-campaign.md) · [Back experiment](plans/2026-12-23-back-ownership-experiment.md) |
 | Decision ownership, refactoring scorecard, dependency rules, shell, runtime contract and playback | [Architecture](architecture.md) |
 | Ownership across waits, cancellation and replacement | [Async ownership contracts](async-ownership.md) |
 | Desktop window ownership, Settings synchronization and lifecycle contracts | [Window symmetry](window-symmetry.md) |
