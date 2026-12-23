@@ -720,7 +720,7 @@ mod tests {
 
 // Exercise the same route and body checks with the namespace's private peer.
 // Production origins still require public addresses except the loopback fixture.
-#[cfg(test)]
+#[cfg(all(test, feature = "test-support"))]
 pub(crate) async fn routed_probe(
     status: watch::Receiver<VpnState>,
     length: usize,
