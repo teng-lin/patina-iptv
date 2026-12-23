@@ -126,10 +126,10 @@ class LauncherTest(unittest.TestCase):
         self.assertRefused(self.trusted(digest="abc"), "64 lowercase hex")
 
     def test_wrong_api_in_manifest(self):
-        for api in (1, 2, 6, 3.0, 4.0, 5.0, True, "3", None):
+        for api in (1, 2, 7, 3.0, 4.0, 5.0, True, "3", None):
             with self.subTest(api=api):
                 self.write(api=api)
-                self.assertRefused(self.trusted(), "needs api 3, 4 or 5")
+                self.assertRefused(self.trusted(), "needs api 3, 4, 5 or 6")
 
     def test_exports(self):
         for js in (b"export const api = 3; export function render() {}",
@@ -182,6 +182,15 @@ class LauncherTest(unittest.TestCase):
             with self.subTest(value=value):
                 self.write(GOOD4.replace(b"{ movies: (f) => null }", value), api=4)
                 self.assertRefused(self.trusted(), "screens as an object")
+
+    def test_api_6_destinations_need_a_single_literal_registry(self):
+        module = b"export const api = 6; export const destinations = { songs: {} };"
+        self.write(module, api=6)
+        self.assertEqual(self.trusted("--headless", **LAB)["js"].encode(), module)
+        self.assertEqual(self.pack(module).returncode, 0)
+        for bad in (module.replace(b"{ songs: {} }", b"[]"), module + GOOD5, module.replace(b"6", b"5")):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.pack(bad, out="invalid").returncode, 125)
 
     def test_api_5_views_shapes(self):
         for js in (b"export const api = 5; export const views = {};",

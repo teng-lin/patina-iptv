@@ -310,10 +310,10 @@ mount(() => {
         quitDialog={<View>{() => Confirmation(quitDialog(), DialogPilot.sendQuit)}</View>}
         recoveryDialog={<View>{() => Confirmation(recoveryDialog(), DialogPilot.sendRecovery)}</View>}
         renderStartupRecovery={startupRecoveryChrome}
-        rail={<View style={{ flex: 1 }}>{() => Rail(mainRail())}</View>}
-        peerRail={<View style={{ flex: 1 }}>{() => Rail(peerRail())}</View>}
-        peerRail2={<View style={{ flex: 1 }}>{() => Rail(peerRail2())}</View>}
-        peerRail3={<View style={{ flex: 1 }}>{() => Rail(peerRail3())}</View>}
+        rail={<View style={{ flex: 1 }}>{() => Rail(mainRail(), selectedScreens(), guideHeaderMain)}</View>}
+        peerRail={<View style={{ flex: 1 }}>{() => Rail(peerRail(), selectedScreens(), guideHeaderPeer)}</View>}
+        peerRail2={<View style={{ flex: 1 }}>{() => Rail(peerRail2(), selectedScreens(), guideHeaderPeer2)}</View>}
+        peerRail3={<View style={{ flex: 1 }}>{() => Rail(peerRail3(), selectedScreens(), guideHeaderPeer3)}</View>}
         renderSettings={settingsRenderer([main, peer, peer2, peer3])}
       />
     </>

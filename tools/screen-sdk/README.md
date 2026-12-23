@@ -88,3 +88,23 @@ tools/screen-sdk/test.sh
 ```
 
 To reuse an existing build, pass the mixed-pilot app test executable and the split desktop bundle as the two arguments. The script verifies the requested tests exist, supplies the opt-in environment and checks Atlas, withdrawal, Beacon and built-in controls. The older API 3 summary slots and Sports API 1 and 2 are separate contracts. One process loads one external module at a time.
+
+## API 6 destination experiment
+
+A trusted desktop package can add up to four button rows to the expanded rail. Export the literal number `api = 6` and an object named `destinations`. Each entry has a unique lowercase ID, title, catalog and render callback. The [destination interface](../../mixed/DestinationSDK.ts) describes the render snapshot. The host owns the back button, favorites filter and external link handoff.
+
+```tsx
+import { Text } from "nsh";
+import type { Destination } from "./DestinationSDK";
+export const api = 6;
+export const destinations = {
+  library: {
+    id: "library",
+    title: "My library",
+    items: [],
+    render: f => <Text style={{ color: f.theme.text }}>{f.title}</Text>,
+  },
+} satisfies Record<string, Destination>;
+```
+
+For a catalog item supply a stable ID, title, subtitle and HTTPS URL. The host opens links externally on activation. No credential belongs in a URL or package. API 6 only handles static catalog snapshots and existing guide actions. A destination with `source: "lineup"` requires a module export called `lineup` implementing the API 5 guide renderer. It replaces the guide and receives the bounded current lineup. Use it only for a design that intentionally supplies its own guide. Local bookmarks for guide rows use the channel label and are temporary. Duplicate labels can collide. The rail extensions have no native keyboard index. Test keyboard and remote behavior separately before deployment.
