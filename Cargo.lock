@@ -3220,6 +3220,9 @@ dependencies = [
  "futures-channel",
  "futures-util",
  "getrandom 0.4.4",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "imagesize",
  "iptv-cast",
  "iptv-core",
@@ -3266,6 +3269,7 @@ dependencies = [
  "sys-locale",
  "tempfile",
  "tokio",
+ "url",
  "zeroize",
 ]
 

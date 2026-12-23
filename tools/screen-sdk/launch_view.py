@@ -6,6 +6,7 @@ It says nothing about whether they are safe. See report.md.
 """
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -204,14 +205,59 @@ def run(command, environment):
     return 128 - code if code < 0 else code
 
 
+def credential(path, name, digest, origin):
+    """Bind one locally approved request header to one build and origin."""
+    try:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(path, flags), "rb") as source:
+            meta = os.fstat(source.fileno())
+            if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+                raise ValueError
+            raw = source.read(8193)
+        if len(raw) > 8192:
+            raise ValueError
+        record = json.loads(raw.decode(), object_pairs_hook=unique)
+        if not isinstance(record, dict) or record.keys() != {"id", "sha256", "origin", "header", "value"}:
+            raise ValueError
+        if (record["id"], record["sha256"], record["origin"]) != (name, digest, origin):
+            raise ValueError
+        key, value = record["header"], record["value"]
+        if not re.fullmatch(r"Authorization|X-[A-Za-z0-9]{1,32}-Token", key):
+            raise ValueError
+        if not re.fullmatch(r"[ -~]{1,4096}", value) or value != value.strip():
+            raise ValueError
+        return (key + "\n" + value).encode("ascii")
+    except (ValueError, TypeError, OSError, RecursionError, Refused):
+        raise Refused("credential unavailable or outside approved scope") from None
+
+
 def launch(options, command):
     if options.headless:
         if os.environ.get("PATINA_LAB_SLOTS") != "1" or not os.environ.get("PATINA_MIXED_BUNDLE"):
             raise Refused("--headless needs PATINA_LAB_SLOTS=1 and PATINA_MIXED_BUNDLE")
     environment = clean_environment()
+    environment.pop("PATINA_PROVIDER_LAN", None)
+    environment.pop("PATINA_PROVIDER_AUTH", None)
+    if options.allow_lan_origin:
+        raw = options.allow_lan_origin
+        match = re.fullmatch(r"https://([0-9.]+)(?::([0-9]{1,5}))?", raw)
+        try:
+            if not match or options.headless or options.builtin or raw != environment.get("PATINA_PROVIDER_ORIGIN"):
+                raise ValueError
+            addr = ipaddress.IPv4Address(match[1])
+            if not any(addr in ipaddress.ip_network(block) for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+                raise ValueError
+            if match[2] and (match[2].startswith("0") or int(match[2]) > 65535 or int(match[2]) == 443):
+                raise ValueError
+        except ValueError:
+            raise Refused("LAN approval requires the exact private HTTPS origin") from None
+        environment["PATINA_PROVIDER_LAN"] = raw
+    if options.credential_file and (options.headless or options.builtin):
+        raise Refused("credentials require a reviewed desktop provider")
     if options.builtin:
         if options.approved or options.trust:
             raise Refused("--builtin takes no digest and no trust")
+        environment.pop("PATINA_PROVIDER_ORIGIN", None)
         print("launching the built-in view", file=sys.stderr)
         return run(command, environment)
     if not options.trust:
@@ -220,13 +266,32 @@ def launch(options, command):
         raise Refused("--expect-sha256 is required")
     name, plugin = load(options.package, options.approved)
     # mkdtemp makes the folder private to this user (0700).
-    with tempfile.TemporaryDirectory(prefix="patina-view-") as staged:
+    provider = not options.headless and sys.platform == "linux" and environment.get("PATINA_PROVIDER_ORIGIN")
+    if environment.get("PATINA_PROVIDER_ORIGIN") and not provider:
+        raise Refused("provider transport requires the Linux desktop lab")
+    if options.credential_file and not provider:
+        raise Refused("credentials require an explicit Linux provider origin")
+    with tempfile.TemporaryDirectory(prefix="patina-view-", dir="/dev/shm" if provider else None) as staged:
         path = Path(staged, "Plugin.js")
         with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400), "wb") as file:
             file.write(plugin)
         if options.headless:
             environment["PATINA_TEST_SPORTS_PLUGIN"] = str(path)
         else:
+            if provider:
+                if options.credential_file:
+                    data = credential(options.credential_file, name, options.approved, provider)
+                    auth = Path(staged, "credential")
+                    with open(os.open(auth, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400), "wb") as file:
+                        file.write(data)
+                    environment["PATINA_PROVIDER_AUTH"] = "1"
+                (Path(staged) / "audio").mkdir(mode=0o700)
+                environment["GIO_USE_VFS"] = "local"
+                # NSH can only reach the process-local relay. Keep that hop local.
+                for key in ("ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"):
+                    environment.pop(key, None)
+                    environment.pop(key.lower(), None)
+                environment["GIO_USE_PROXY_RESOLVER"] = "dummy"
             environment["PATINA_TRUST_LOCAL_VIEW"] = "1"
             environment["PATINA_LOCAL_VIEW"] = str(path)
         print(f"launching with {name} {options.approved[:12]}", file=sys.stderr)
@@ -253,11 +318,14 @@ def main(arguments):
                         help="digest you approved, kept outside the package")
     parser.add_argument("--trust-local", dest="trust", action="store_true",
                         help="accept that the view is not sandboxed")
+    parser.add_argument("--allow-lan-origin", help="approve only this exact private HTTPS IPv4 origin")
+    parser.add_argument("--credential-file", help="private header bound to package digest, id and origin")
     parser.add_argument("--headless", action="store_true",
                         help="for the test executable: PATINA_TEST_SPORTS_PLUGIN, no trust variable")
     options = parser.parse_args(own)
     packing = options.pack is not None
-    if packing and (split < len(arguments) or options.approved or options.trust or options.headless):
+    if packing and (options.allow_lan_origin or options.credential_file or split < len(arguments)
+                    or options.approved or options.trust or options.headless):
         parser.error("--pack takes only --id and --out")
     if packing and not (options.id and options.out):
         parser.error("--pack needs --id and --out")

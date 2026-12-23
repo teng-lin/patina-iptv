@@ -91,7 +91,7 @@ To reuse an existing build, pass the mixed-pilot app test executable and the spl
 
 ## API 6 destination experiment
 
-A trusted desktop package can add up to four button rows to the expanded rail. Export the literal number `api = 6` and an object named `destinations`. Each entry has a unique lowercase ID, title, catalog and render callback. The [destination interface](../../mixed/DestinationSDK.ts) describes the render snapshot. The host owns the back button, favorites filter and external link handoff.
+A trusted desktop package can add up to four button rows to the expanded rail. Export the literal number `api = 6` and an object named `destinations`. Each entry has a unique lowercase ID, title, catalog and render callback. The [destination interface](../../mixed/DestinationSDK.ts) describes the render snapshot. The host owns the back button and favorites filter. Locally loaded packages have restricted NSH grants, including no external URL opening.
 
 ```tsx
 import { Text } from "nsh";
@@ -107,4 +107,50 @@ export const destinations = {
 } satisfies Record<string, Destination>;
 ```
 
-For a catalog item supply a stable ID, title, subtitle and HTTPS URL. The host opens links externally on activation. No credential belongs in a URL or package. API 6 only handles static catalog snapshots and existing guide actions. A destination with `source: "lineup"` requires a module export called `lineup` implementing the API 5 guide renderer. It replaces the guide and receives the bounded current lineup. Use it only for a design that intentionally supplies its own guide. Local bookmarks for guide rows use the channel label and are temporary. Duplicate labels can collide. The rail extensions have no native keyboard index. Test keyboard and remote behavior separately before deployment.
+For a catalog item supply a stable ID, title, subtitle and HTTPS URL. In a local package, an external link attempt is refused. Prefer a provider operation when the host supplies one. No credential belongs in a URL or package. API 6 only handles static catalog snapshots and existing guide actions. A destination with `source: "lineup"` requires a module export called `lineup` implementing the API 5 guide renderer. It replaces the guide and receives the bounded current lineup. Use it only for a design that intentionally supplies its own guide. Local bookmarks for guide rows use the channel label and are temporary. Duplicate labels can collide. The rail extensions have no native keyboard index. Test keyboard and remote behavior separately before deployment.
+
+## Provider transport experiment on Linux
+
+Build the debug host above with `--features provider-lab` in place of `--features mixed-screens`. This enables the VPN control and NSH HTTP transport. Use the pinned runtime and the reviewed-package launcher. The built-in bundle and an unconfigured provider get no NSH network grant in this build.
+
+Choose a single canonical HTTPS origin on the host. Omit the trailing slash, user information, path, query and fragment. The loopback HTTP exception is for a synthetic fixture on the same machine. Do not authorize an external forwarding service. Its own connections would be outside Patina's VPN policy.
+
+```sh
+PATINA_PROVIDER_ORIGIN=https://media.invalid \
+  python3 tools/screen-sdk/launch_view.py --package "$work/v1" \
+  --expect-sha256 "$pin" --trust-local -- "$app"
+```
+
+Keep provider-specific mappings in TypeScript. Import [ProviderSDK.ts](../../mixed/ProviderSDK.ts) alongside the screen SDK in your single-file plugin. Use relative paths from the approved origin.
+
+```ts
+import { providerFetch, providerMedia, providerAudio } from "./ProviderSDK";
+
+async function search(text: string, signal: AbortSignal) {
+  const response = await providerFetch(
+    "/search?q=" + encodeURIComponent(text), { signal },
+  );
+  if (!response.ok) throw new Error("Provider unavailable");
+  return response.json();
+}
+
+const artwork = providerMedia("/art/cover.png");
+// On explicit user activation, pass the result to NSH AudioPlayer.
+function preview(signal: AbortSignal) {
+  return providerAudio("/audio/preview.wav", signal);
+}
+```
+
+The host grants NSH access to one random local relay path for the process. The relay uses Patina's network client for GET and bounded POST requests, images and audio. It refuses redirects, non-HTTP resources, stale routes and unavailable protection. The launcher removes proxy settings from the child process and uses the local GIO file system when an origin is configured. This prevents the desktop audio service from independently requesting a relay URL. The Linux file picker and other GIO services in this debug process may consequently have fewer remote-file options. The host forwards POST content type and body. Set `json: true` to request a JSON response. The host discards client-supplied cookies and authorization. A request body may contain up to 256 KiB. The response limit is 128 MiB and the upstream deadline is 120 seconds. Use only disposable test accounts and generated media.
+
+For short audio, use `providerAudio`. The host prepares one preview of up to 16 MiB in a private launcher directory under `/dev/shm`. Supported response types are WAV, MP3, FLAC and Ogg audio. The returned asset expires on replacement or launcher teardown. Abruptly killing the launcher may leave files until cleanup. Only use generated previews. Long-running playback requires a separate player integration.
+
+Cancel outstanding calls and dispose audio when leaving a screen. Discard results for earlier searches or a retired screen. Handle refusal and unavailable status in the UI. Never fall back to an external browser, a direct URL or a helper process. Treat relay URLs as ephemeral and never persist or log them. All code in a loaded bundle shares one grant. The local debug experiment still requires trusted code.
+
+### Private library experiments on Linux
+
+An optional `--credential-file` names a private regular file owned by the current user (mode 0600, no symlink). Provide JSON with exactly `id`, `sha256`, `origin`, `header` and `value`. The first three must match the approved build and exact canonical origin. The header can be Authorization or X-Name-Token with a single alphanumeric name. The host consumes the staged copy before running the view and applies that header to requests for the approved origin. Change accounts by relaunching with another approval. The input remains on disk. Only use test values. A trusted server could reflect a header into its response. This is a shared process with trusted code and no isolation between packages.
+
+For a private server, also pass `--allow-lan-origin` with the same HTTPS origin and a literal RFC 1918 IPv4 address. Certificate verification and the app route still apply. This grants no additional server or DNS name. Certificate trust and actual LAN service interoperability need separate verification. Built-in rollback clears the provider overrides. Other desktop platforms refuse to launch this provider experiment.
+
+For a sequence of short previews, import `ProviderQueue` from `./ProviderQueue`. Pass a list of relative paths and an event listener. Call `start(index)` on activation and `dispose()` on departure. The queue can pause, resume and seek within a downloaded preview in seconds. The next item downloads after the last item ends. Buffered audio may keep playing offline. The queue does not own Patina's TV player, media session or system audio focus.

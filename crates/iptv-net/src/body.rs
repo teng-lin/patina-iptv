@@ -33,6 +33,18 @@ impl std::fmt::Debug for NetBody {
 }
 
 impl NetBody {
+    /// Content type of the current HTTP response, without exposing sensitive headers.
+    pub fn content_type(&self) -> Option<&str> {
+        let Inner::Http(response) = &self.inner else {
+            return None;
+        };
+        response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)?
+            .to_str()
+            .ok()
+    }
+
     async fn next(&mut self) -> Result<Option<Vec<u8>>, FetchError> {
         loop {
             let chunk = match &mut self.inner {

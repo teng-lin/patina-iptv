@@ -19,6 +19,8 @@ out = Path(sys.argv[1])
 env = {k: v for k, v in os.environ.items() if k.startswith("PATINA_")}
 path = env.get("PATINA_LOCAL_VIEW") or env.get("PATINA_TEST_SPORTS_PLUGIN")
 seen = {"env": env, "args": sys.argv[2:], "path": path}
+if os.environ.get("PATINA_PROVIDER_ORIGIN"):
+    seen["proxy"] = [os.environ.get(k) for k in ("HTTP_PROXY", "all_proxy", "GIO_USE_PROXY_RESOLVER", "GIO_USE_VFS")]
 if path:
     if os.environ.get("FAKE_EDIT"):
         Path(os.environ["FAKE_EDIT"]).write_text("changed after launch")
@@ -80,6 +82,41 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(self.result.returncode, 125, self.result.stderr)
         self.assertIn(reason, self.result.stderr)
 
+    @unittest.skipUnless(sys.platform == "linux", "desktop lab")
+    def test_lan_permissions_are_explicit(self):
+        origin = "https://10.0.0.5:8443"
+        seen = self.trusted("--allow-lan-origin", origin, PATINA_PROVIDER_ORIGIN=origin)
+        self.assertEqual(seen["env"]["PATINA_PROVIDER_LAN"], origin)
+        self.assertNotIn("PATINA_PROVIDER_LAN", self.trusted(PATINA_PROVIDER_LAN=origin)["env"])
+        for invalid in ("https://library.invalid", "http://10.0.0.5", "https://169.254.169.254",
+                        "https://127.0.0.1", "https://192.168.1.1:443"):
+            self.assertRefused(self.trusted("--allow-lan-origin", invalid, PATINA_PROVIDER_ORIGIN=invalid), "LAN")
+        self.assertRefused(self.trusted("--allow-lan-origin", origin, PATINA_PROVIDER_ORIGIN=origin+"1"), "LAN")
+
+    @unittest.skipUnless(sys.platform == "linux", "private desktop staging")
+    def test_credentials_are_private_and_bound_to_the_approved_package(self):
+        origin = "https://library.invalid"
+        grant = {"origin": origin, "sha256": self.digest, "id": "demo.view",
+                 "header": "Authorization", "value": "Bearer fixture"}
+        path = self.root / "secret"
+        args = ("--credential-file", str(path))
+        for change in ({"origin": "https://other.invalid"}, {"id": "other"}, {"sha256": "0" * 64},
+                       {"header": "Host"}, {"value": "a\r\nb"}, {"extra": ""}):
+            path.write_text(json.dumps(grant | change))
+            path.chmod(0o600)
+            self.assertRefused(self.trusted(*args, PATINA_PROVIDER_ORIGIN=origin), "credential")
+        path.write_text(json.dumps(grant))
+        path.chmod(0o644)
+        self.assertRefused(self.trusted(*args, PATINA_PROVIDER_ORIGIN=origin), "credential")
+        path.chmod(0o600)
+        link = self.root / "link"
+        link.symlink_to(path)
+        self.assertRefused(self.trusted(args[0], str(link), PATINA_PROVIDER_ORIGIN=origin), "credential")
+        seen = self.trusted(*args, PATINA_PROVIDER_ORIGIN=origin)
+        self.assertEqual(seen["env"]["PATINA_PROVIDER_AUTH"], "1")
+        self.assertNotIn("Bearer fixture", str(seen) + self.result.stderr)
+        self.assertNotIn("PATINA_PROVIDER_AUTH", self.trusted(PATINA_PROVIDER_AUTH="1")["env"])
+
     def test_trusted_view_replaces_every_inherited_override(self):
         seen = self.trusted(**STALE)
         self.assertEqual(seen["env"], {"PATINA_TRUST_LOCAL_VIEW": "1", "PATINA_LOCAL_VIEW": seen["path"]})
@@ -87,6 +124,14 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(seen["modes"], [0o400, 0o700])
         self.assertEqual(Path(seen["path"]).name, "Plugin.js")
         self.assertFalse(Path(seen["path"]).is_relative_to(self.package))
+
+    @unittest.skipUnless(sys.platform == "linux", "desktop provider lab")
+    def test_local_relay_cannot_inherit_proxy_destinations(self):
+        seen = self.trusted(PATINA_PROVIDER_ORIGIN="https://media.invalid",
+                            HTTP_PROXY="http://proxy.invalid", all_proxy="http://proxy.invalid")
+        self.assertEqual(seen["proxy"], [None, None, "dummy", "local"])
+        self.assertEqual(Path(seen["path"]).parent.parent, Path("/dev/shm"))
+        self.assertFalse(Path(seen["path"]).parent.exists())
 
     def test_app_reads_the_snapshot_after_the_package_changes(self):
         source = self.package / "Plugin.js"

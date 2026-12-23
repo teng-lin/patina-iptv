@@ -422,13 +422,43 @@ async fn reconnect(control: Control, dir: &Path, peer: std::ffi::OsString) {
     assert_eq!(player_status(&relay).await, 200);
     let nested = PlaybackRelay::start_media3(relay.url(), &[], policy.clone()).unwrap();
     assert_eq!(player_status(&nested).await, 200);
+    #[cfg(all(target_os = "linux", feature = "provider-lab", debug_assertions))]
+    use crate::host::native::provider::routed_probe;
+    #[cfg(all(target_os = "linux", feature = "provider-lab", debug_assertions))]
+    use http_body_util::BodyExt;
+    #[cfg(all(target_os = "linux", feature = "provider-lab", debug_assertions))]
+    let mut download = {
+        // The synthetic origin resolves to a private address. Production
+        // public-only policy must refuse it even inside a working tunnel.
+        assert!(routed_probe(status.clone(), 4096, true).await.is_none());
+        let mut body = routed_probe(status.clone(), 1048576, false).await.unwrap();
+        assert!(body.frame().await.unwrap().unwrap().is_data());
+        body
+    };
     fixture.write_u8(1).await.unwrap();
     wait(&mut status, VpnState::Blocked).await;
     assert!(fetch().await.is_err());
     assert_eq!(player_status(&relay).await, 502);
+    #[cfg(all(target_os = "linux", feature = "provider-lab", debug_assertions))]
+    {
+        assert!(download.frame().await.unwrap().is_err());
+        assert!(routed_probe(status.clone(), 4096, false).await.is_none());
+    }
     fixture.write_u8(2).await.unwrap();
     wait(&mut status, VpnState::Connected).await;
     assert_eq!(fetch().await.unwrap().body, vec![0x5a; 4096]);
+    #[cfg(all(target_os = "linux", feature = "provider-lab", debug_assertions))]
+    assert_eq!(
+        routed_probe(status.clone(), 4096, false)
+            .await
+            .unwrap()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .as_ref(),
+        &[0x5a; 4096]
+    );
     assert_eq!(player_status(&relay).await, 200);
     assert_eq!(player_status(&nested).await, 200);
     let file = dir.join("recovered.ts");
@@ -464,6 +494,18 @@ async fn reconnect(control: Control, dir: &Path, peer: std::ffi::OsString) {
         change("reconnect");
         wait(&mut status, VpnState::Connected).await;
         assert_eq!(fetch().await.unwrap().body, vec![0x5a; 4096]);
+        #[cfg(all(target_os = "linux", feature = "provider-lab", debug_assertions))]
+        assert_eq!(
+            routed_probe(status.clone(), 4096, false)
+                .await
+                .unwrap()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .as_ref(),
+            &[0x5a; 4096]
+        );
         assert_eq!(player_status(&relay).await, 200);
     }
 

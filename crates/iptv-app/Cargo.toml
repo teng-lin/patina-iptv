@@ -21,6 +21,8 @@ mixed-screens = ["dep:nsh-engine", "nsh-platform-linux/js", "nsh-platform-macos/
 mixed-pilot = ["mixed-screens", "nsh-core/declarations", "nsh-engine/js", "test-support"]
 # Linux development builds include the separately built engine.
 vpn = []
+# Opt-in desktop lab. Every provider request requires the Patina gateway.
+provider-lab = ["mixed-screens", "vpn", "nsh-platform-linux/net", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:url"]
 # Enables the local Sports preview on landscape desktops and Android TV.
 sports-hub = []
 # Synthetic fixture transport and key injection; never enabled in packages.
@@ -95,6 +97,10 @@ dbus-secret-service = { version = "4.1", features = ["crypto-rust"] }
 # The logind and portal sleep inhibitors while recording (host/native/keep_awake.rs).
 dbus = "0.9"
 # Direct Cargo builds need SVG and WebP rendering for desktop controls and artwork.
+hyper = { version = "1", features = ["server", "http1"], optional = true }
+hyper-util = { version = "0.1", features = ["tokio"], optional = true }
+http-body-util = { version = "0.1", optional = true }
+url = { workspace = true, optional = true }
 nsh-platform-linux = { workspace = true, features = ["svg", "webp"] }
 # Linux talks to dbus-secret-service directly (credential_key/linux.rs) and only uses keyring::Error.
 keyring = { version = "3.6.3", default-features = false }
