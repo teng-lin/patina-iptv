@@ -61,6 +61,26 @@ class Contract(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 version.android_version_code(value)
 
+    def test_development_approval_accepts_only_allocated_protected_prerelease_tags(self):
+        candidate = module("release-candidate")
+        environment = {
+            "GITHUB_EVENT_NAME": "push",
+            "GITHUB_REF_NAME": "v0.3.0-alpha.2",
+            "GITHUB_REF": "refs/tags/v0.3.0-alpha.2",
+            "GITHUB_REF_PROTECTED": "true",
+        }
+        self.assertEqual(candidate.development_tag(environment), "v0.3.0-alpha.2")
+        for invalid in ("v0.3.0-alpha.0", "v0.3.0-alpha.100", "v0.2.5-alpha.2", "v0.3.0"):
+            with self.subTest(tag=invalid), self.assertRaises(ValueError):
+                candidate.development_tag(dict(environment, GITHUB_REF_NAME=invalid, GITHUB_REF=f"refs/tags/{invalid}"))
+        for change in (
+            {"GITHUB_REF_PROTECTED": "false"},
+            {"GITHUB_EVENT_NAME": "workflow_dispatch"},
+            {"GITHUB_REF": "refs/heads/develop/0.3.0"},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                candidate.development_tag(dict(environment, **change))
+
     def test_gradle_derives_the_same_android_version_code_and_never_a_run_number(self):
         # Keep the production Gradle formula and stage cases synchronized with
         # Python without requiring a Gradle installation on every helper host.
