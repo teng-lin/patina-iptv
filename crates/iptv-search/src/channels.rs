@@ -61,9 +61,9 @@ fn strip_provider_prefix(name: &str) -> Option<&str> {
     let rest = s[sep + 1..].trim_start_matches([' ', ':', '|', '-']).trim();
     let tag_ok = (2..=16).contains(&tag.len())
         && tag.bytes().any(|b| b.is_ascii_alphanumeric())
-        && tag
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || matches!(b, b'/' | b'-' | b' '));
+        && tag.bytes().all(|b| {
+            b.is_ascii_uppercase() || b.is_ascii_digit() || matches!(b, b'/' | b'-' | b' ')
+        });
     (tag_ok && !rest.is_empty()).then_some(rest)
 }
 
@@ -77,8 +77,10 @@ fn is_event_feed(keys: &[Vec<Box<str>>]) -> bool {
         return false;
     };
     let numbered_marker = words.windows(2).any(|pair| {
-        matches!(pair[0].as_ref(), "event" | "events" | "ppv" | "match" | "game")
-            && pair[1].bytes().all(|b| b.is_ascii_digit())
+        matches!(
+            pair[0].as_ref(),
+            "event" | "events" | "ppv" | "match" | "game"
+        ) && pair[1].bytes().all(|b| b.is_ascii_digit())
     });
     let zero_padded_slot = words.len() >= 2
         && words.last().is_some_and(|w| {
@@ -276,28 +278,36 @@ mod tests {
     #[test]
     fn provider_prefixes_and_event_feed_demotion_rank_primary_channels_first() {
         let names = [
-            "24/7: ESPN 30 For 30", // 0
-            "4K : ESPN",            // 1
-            "BR : ESPN",            // 2
-            "BR : ESPN 2",          // 3
-            "CARIBBEAN : ESPN",     // 4
-            "ESPN+ EVENT 001",      // 5
-            "ESPN+ EVENT 002",      // 6
-            "ESPN+ EVENT 012",      // 7
+            "24/7: ASTROLANE Archive", // 0
+            "4K : ASTROLANE",          // 1
+            "BR : ASTROLANE",          // 2
+            "BR : ASTROLANE 2",        // 3
+            "CARIBBEAN : ASTROLANE",   // 4
+            "ASTROLANE+ EVENT 001",    // 5
+            "ASTROLANE+ EVENT 002",    // 6
+            "ASTROLANE+ EVENT 012",    // 7
         ];
         let idx = ChannelIndex::from_names(names);
         let hits: Vec<_> = idx
-            .search_channels("ESPN", &BTreeSet::new(), ChannelSearchOptions::default())
+            .search_channels(
+                "ASTROLANE",
+                &BTreeSet::new(),
+                ChannelSearchOptions::default(),
+            )
             .into_iter()
             .map(|h| h.channel)
             .collect();
         // Exact primary regional/quality feeds come before prefix feeds,
-        // and non-event prefix feeds come before numbered ESPN+ EVENT bursts.
+        // and non-event prefix feeds come before numbered ASTROLANE+ EVENT bursts.
         assert_eq!(hits, [1, 2, 4, 0, 3, 5, 6, 7]);
 
         // Queries naming an event or number still surface numbered event feeds directly.
         let event_hits: Vec<_> = idx
-            .search_channels("ESPN 012", &BTreeSet::new(), ChannelSearchOptions::default())
+            .search_channels(
+                "ASTROLANE 012",
+                &BTreeSet::new(),
+                ChannelSearchOptions::default(),
+            )
             .into_iter()
             .map(|h| h.channel)
             .collect();
