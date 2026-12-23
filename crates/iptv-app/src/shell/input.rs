@@ -568,6 +568,19 @@ pub(crate) fn bind(ui: nsh_core::prelude::Owner) -> InputScope {
         .into_iter()
         .enumerate()
         .map(|(digit, name)| (name, RemoteKey::Digit(digit as u8)));
+    // Release this window's guide bindings while a destination owns focus.
+    // The NSH focus system can then handle Tab and activate the focused control.
+    #[cfg(feature = "mixed-screens")]
+    let destination = computed(move || destination_open(ui));
+    #[cfg(feature = "mixed-screens")]
+    {
+        let guide = input.clone();
+        effect(move || {
+            if destination.get() {
+                guide.focus_lost();
+            }
+        });
+    }
     let consumed = input.nav.borrow().consumed;
     // Named bindings omit the repeat phase. Ask NSH to suppress repeats
     // according to the current action, including custom key bindings.
@@ -599,6 +612,10 @@ pub(crate) fn bind(ui: nsh_core::prelude::Owner) -> InputScope {
                     || one_shot_keys.with(|keys| keys.contains(&key))
             });
             effect(move || {
+                #[cfg(feature = "mixed-screens")]
+                if destination.get() {
+                    return;
+                }
                 let mut options = named_key_options(key);
                 options.repeat &= !held_off.get();
                 #[cfg(feature = "test-support")]
@@ -637,6 +654,9 @@ pub(crate) fn bind(ui: nsh_core::prelude::Owner) -> InputScope {
     });
     if crate::shell::desktop::DESKTOP {
         on_key("shift+f10", move |_| {
+            if destination_open(ui) {
+                return;
+            }
             // A compact window has no menus to show.
             if crate::playback::pip::in_window(ui) {
                 return;
@@ -657,7 +677,7 @@ pub(crate) fn bind(ui: nsh_core::prelude::Owner) -> InputScope {
     // Back on a PC keyboard: Backspace here (it does not fire while a text
     // field edits), Escape in `back::bind_back`.
     on_key("backspace", move |_| {
-        if number::backspace(ui) {
+        if !destination_open(ui) && number::backspace(ui) {
             return;
         }
         crate::shell::back::go_back(ui);
@@ -687,7 +707,7 @@ pub(crate) fn bind(ui: nsh_core::prelude::Owner) -> InputScope {
     }
     // Spike shortcuts for the view modes, in every window (each has its
     // guide). A compact window, the main one too, has no guide to show.
-    let view_keys = move || !crate::playback::pip::in_window(ui);
+    let view_keys = move || !destination_open(ui) && !crate::playback::pip::in_window(ui);
     on_key("o", move |_| {
         if untracked(view_keys) {
             crate::guide::lists::settle(ui);
@@ -713,6 +733,16 @@ pub(crate) fn bind(ui: nsh_core::prelude::Owner) -> InputScope {
     input
 }
 
+fn destination_open(ui: Owner) -> bool {
+    #[cfg(feature = "mixed-screens")]
+    return crate::root::player::surface(ui).is_some_and(crate::mixed::destination_open);
+    #[cfg(not(feature = "mixed-screens"))]
+    {
+        let _ = ui;
+        false
+    }
+}
+
 fn key_event(
     ui: nsh_core::prelude::Owner,
     nav: &Rc<RefCell<Nav>>,
@@ -724,6 +754,13 @@ fn key_event(
     let Some(window_surface) = crate::root::player::surface(ui) else {
         return;
     };
+    #[cfg(feature = "mixed-screens")]
+    if crate::mixed::destination_open(window_surface) {
+        if key == RemoteKey::Back && phase == Phase::Up {
+            crate::mixed::dismiss_destination(window_surface);
+        }
+        return;
+    }
     crate::kit::toast::set_active(window_surface);
     // A compact window (any window's picture in picture) takes only the
     // transport keys, and Back (Escape on a keyboard), which brings it back

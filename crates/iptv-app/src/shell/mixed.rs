@@ -24,6 +24,7 @@ mod play_bar;
 mod player_panels;
 mod playlists;
 mod rail;
+pub(crate) use rail::{destination_open, dismiss_destination};
 mod rate_match;
 pub(super) mod recordings;
 mod recovery;
@@ -34,7 +35,7 @@ mod settings;
 mod sports;
 mod updates;
 pub(super) mod vod;
-#[cfg(test)]
+#[cfg(all(test, feature = "mixed-pilot"))]
 pub(crate) use vod::{bind as bind_vod, bind_browse as bind_vod_browse};
 mod wizard;
 

@@ -1101,6 +1101,7 @@ export interface RailFrame {
   surface: number;
   mount: number;
   version: number;
+  destination: number;
   expanded: boolean;
   gap: number;
   margin: number;
@@ -2087,6 +2088,8 @@ export declare const PlaylistsPilot: PlaylistsPilotModule;
 
 export interface RailPilotModule {
   frame(surface: number): Promise<Accessor<RailFrame>>;
+  openDestination(command: RailCommand): void;
+  closeDestination(command: RailCommand): void;
   press(command: RailCommand): void;
 }
 

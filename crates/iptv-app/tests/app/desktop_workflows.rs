@@ -5953,6 +5953,18 @@ fn mixed_destinations_keep_external_handoff_separate_from_native_tune() {
     if app.screen().matches("id:orbit-guide-open-rail").unwrap() {
         step(app.press("id:orbit-guide-open-rail"));
     }
+    // Guide shortcuts cannot act through an extension, even on a repeated
+    // opening. Every Back route must leave the rail usable by the next one.
+    for back in ["escape", "backspace", "alt+left"] {
+        open(app, "songs");
+        for key in ["down", "enter", "right", "tab"] {
+            step(app.press_key(key));
+            assert!(app.screen().matches("id:music-page").unwrap(), "{key}");
+        }
+        step(app.press_key(back));
+        step(app.wait_for_gone("id:music-page", Duration::from_secs(5)));
+        step(app.wait_for("id:destination-songs"));
+    }
     open(app, "songs");
     step(app.press("id:music-star-0"));
     step(app.press("id:music-filter"));

@@ -1,4 +1,4 @@
-import { Image, nativeModule, Text, View } from "nsh";
+import { computed, Image, nativeModule, Text, View } from "nsh";
 import { destinationRows, openDestination } from "./Destinations";
 import type { GuideHeaderFrame, RailFrame, RailRow } from "./native";
 
@@ -101,11 +101,22 @@ export function DesktopRail(props: {
     props.selection,
     props.guide,
   );
+  // Opening a page changes only the frame's ticket. Redrawing for that would
+  // replace the pressed row, and focus could not return to it.
+  let shown: RailFrame | undefined;
+  let key = "";
+  const drawn = computed(() => {
+    const frame = props.frame();
+    const next = JSON.stringify({ ...frame, destination: 0 });
+    if (!shown || next !== key) shown = frame;
+    key = next;
+    return shown;
+  });
   return (
     <View style={{ flex: 1 }}>
       {() => {
         props.selection(); // Redraw the rows when the installed modules change.
-        return Rail(props.frame(), open);
+        return Rail(drawn(), open);
       }}
       {dialog}
     </View>

@@ -51,12 +51,108 @@ impl Panel for Actions {
     }
 }
 
+// A collapse can leave the ordinary row stamp unchanged. Remember an observed
+// withdrawal even if the rail re-expands before the batch's effects run.
+#[derive(PartialEq)]
+struct Request {
+    stamp: Stamp,
+    ticket: u32,
+    retired: std::cell::Cell<bool>,
+}
+
+#[derive(Clone, Copy)]
+struct Dialog(Signal<Option<Request>>);
+
+fn eligible(stamp: Stamp) -> bool {
+    Sessions::<Actions>::frame(stamp.surface).get() == Some(stamp)
+        && Sessions::<Actions>::inspect(stamp.surface as usize, ActionState::can_press)
+            == Some(true)
+        && Sessions::<Model>::frame(stamp.surface).with(|frame| frame.expanded)
+}
+
+impl Dialog {
+    // Check the owner even during cleanup, before the session signal clears.
+    fn current(self) -> u32 {
+        self.0.with(|request| {
+            let Some(request) = request else { return 0 };
+            if request.retired.get() || !eligible(request.stamp) {
+                request.retired.set(true);
+                return 0;
+            }
+            request.ticket
+        })
+    }
+}
+
+impl Default for Dialog {
+    fn default() -> Self {
+        let slot = Self(signal(None));
+        // Revalidate after the batch even without a JS frame subscriber.
+        effect(move || {
+            if slot.current() == 0 && slot.0.with_untracked(Option::is_some) {
+                slot.0.set(None);
+            }
+        });
+        slot
+    }
+}
+
+#[derive(Default)]
+struct Dialogs([Dialog; crate::playback::player::SURFACES]);
+
+fn dialog(surface: usize) -> Option<Dialog> {
+    try_global::<Dialogs>()?.with_untracked(|slots| slots.0.get(surface).copied())
+}
+
+fn set_destination(command: RailCommand, open: bool) {
+    let Some(slot) = dialog(command.surface as usize) else {
+        return;
+    };
+    let stamp = Stamp {
+        surface: command.surface,
+        mount: command.mount,
+        version: command.version,
+    };
+    let ticket = command.action;
+    if ticket == 0 || !untracked(|| eligible(stamp)) {
+        return;
+    }
+    if open {
+        slot.0.set(Some(Request {
+            stamp,
+            ticket,
+            retired: Default::default(),
+        }));
+    } else if slot.0.with_untracked(|req| {
+        req.as_ref()
+            .is_some_and(|r| r.stamp == stamp && r.ticket == ticket)
+    }) {
+        slot.0.set(None);
+    }
+}
+
+pub(crate) fn destination_open(surface: usize) -> bool {
+    dialog(surface).is_some_and(|slot| slot.current() != 0)
+}
+
+pub(crate) fn dismiss_destination(surface: usize) -> bool {
+    let Some(slot) = dialog(surface) else {
+        return false;
+    };
+    if untracked(|| slot.current()) == 0 {
+        return false;
+    }
+    slot.0.set(None);
+    true
+}
+
 pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) {
     Sessions::bind(surface, model, None);
     Sessions::bind(surface, Actions(model), Some(touch));
 }
 
 fn frame_for(surface: u32) -> Memo<RailFrame> {
+    let slot = dialog(surface as usize);
     let visual = Sessions::<Model>::frame(surface);
     let actions = Sessions::<Actions>::frame(surface);
     computed(move || {
@@ -67,6 +163,7 @@ fn frame_for(surface: u32) -> Memo<RailFrame> {
             surface: stamp.surface,
             mount: stamp.mount,
             version: stamp.version,
+            destination: slot.map_or(0, Dialog::current),
             ..visual.get()
         }
     })
@@ -95,6 +192,14 @@ impl RailPilot {
         frame_for(surface)
     }
 
+    pub fn open_destination(command: RailCommand, _cx: &mut ModuleCx) {
+        set_destination(command, true);
+    }
+
+    pub fn close_destination(command: RailCommand, _cx: &mut ModuleCx) {
+        set_destination(command, false);
+    }
+
     pub fn press(command: RailCommand, _cx: &mut ModuleCx) {
         press(command);
     }
@@ -113,11 +218,12 @@ mod tests {
     use std::rc::Rc;
 
     fn mount(
+        surface: usize,
         items: Signal<Vec<RailItem>>,
         input: Signal<Input>,
         covered: Signal<bool>,
         hits: Signal<Vec<RailItem>>,
-    ) {
+    ) -> GuideStore {
         crate::kit::viewport::provide(Size::default());
         let list = Rc::new(ChannelList::new(0, Vec::new()));
         let store = GuideStore::new(
@@ -145,10 +251,11 @@ mod tests {
             InputFacts::new(input),
         );
         bind(
-            0,
+            surface,
             Model::mount(store, kit, move || !covered.get()),
             TouchHook::new(|| {}),
         );
+        store
     }
 
     fn press_row(frame: &RailFrame, action: u32) {
@@ -158,6 +265,95 @@ mod tests {
             version: frame.version,
             action,
         });
+    }
+
+    #[test]
+    fn destination_tickets_follow_the_expanded_rail_and_its_owner_per_surface() {
+        let config = nsh_engine::EngineConfig::new(Root::of::<DestinationFixture>());
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        app.wait_for("text:Destination tickets verified").unwrap();
+    }
+
+    #[component]
+    fn DestinationFixture() -> impl IntoElement {
+        let items = signal(vec![RailItem::Tv, RailItem::Settings]);
+        let input = signal(Input::Keys);
+        let hits = signal(Vec::new());
+        let covered = signal(false);
+        let main = frame_for(0);
+        let peer = frame_for(1);
+        let (old, store) = create_root(|| mount(0, items, input, covered, hits));
+        let (other, _) = create_root(|| mount(1, items, input, signal(false), hits));
+        let send = |f: &RailFrame, action, open| {
+            set_destination(
+                RailCommand {
+                    surface: f.surface,
+                    mount: f.mount,
+                    version: f.version,
+                    action,
+                },
+                open,
+            );
+        };
+        let first = main.get_untracked();
+        send(&first, 0, true);
+        assert!(!destination_open(0));
+        send(&peer.get_untracked(), 41, true);
+        send(&first, 1, true);
+        assert_eq!(main.get_untracked().destination, 1);
+        send(&first, 2, true);
+        send(&first, 1, false);
+        input.set(Input::Pointer);
+        assert_eq!(main.get_untracked().destination, 2);
+
+        nsh_core::element::batch(|| {
+            covered.set(true);
+            assert!(!dismiss_destination(0));
+            let hidden = main.get_untracked();
+            send(&hidden, 3, true);
+            assert!(!destination_open(0));
+            covered.set(false);
+        });
+        send(&first, 4, true);
+        assert_eq!(main.get_untracked().destination, 0);
+        let current = main.get_untracked();
+        send(&current, 5, true);
+        assert!(destination_open(0));
+        store.command(crate::stores::guide::GuideCommand::OpenGroups);
+        let collapsed = main.get_untracked();
+        assert!(!collapsed.expanded);
+        assert_eq!(collapsed.destination, 0);
+        send(&collapsed, 6, true);
+        assert!(!destination_open(0));
+
+        let observed = Rc::new(std::cell::Cell::new(None));
+        let (replacement, _) = create_root(|| {
+            let store = mount(0, items, input, covered, hits);
+            let seen = Rc::clone(&observed);
+            cleanup(move || seen.set(Some(destination_open(0))));
+            store
+        });
+        let fresh = main.get_untracked();
+        assert_ne!(fresh.mount, current.mount);
+        send(&current, 7, true);
+        assert!(!destination_open(0));
+        send(&fresh, 8, true);
+        old.dispose();
+        send(&current, 8, false);
+        assert_eq!(main.get_untracked().destination, 8);
+        assert!(dismiss_destination(0));
+        assert!(!dismiss_destination(0));
+        send(&fresh, 9, true);
+        assert!(destination_open(0));
+        replacement.dispose();
+        assert_eq!(observed.get(), Some(false));
+        assert!(!destination_open(0));
+        assert_eq!(peer.get_untracked().destination, 41);
+        send(&peer.get_untracked(), 41, false);
+        assert!(!destination_open(1));
+        assert!(hits.get_untracked().is_empty());
+        other.dispose();
+        text("Destination tickets verified")
     }
 
     #[test]
@@ -179,7 +375,7 @@ mod tests {
                 frame_for(0),
             )
         });
-        let (old_owner, ()) = create_root(|| mount(items, input, covered, hits));
+        let (old_owner, _) = create_root(|| mount(0, items, input, covered, hits));
         let before_hover = frame.get_untracked();
         let settings = before_hover.rows[2].action;
 
@@ -212,7 +408,7 @@ mod tests {
         press_row(&current, settings);
         assert_eq!(hits.get_untracked(), [RailItem::Settings; 3]);
 
-        let (replacement_owner, ()) = create_root(|| mount(items, input, covered, peer_hits));
+        let (replacement_owner, _) = create_root(|| mount(0, items, input, covered, peer_hits));
         old_owner.dispose();
         press_row(&current, settings);
         assert_eq!(hits.get_untracked(), [RailItem::Settings; 3]);

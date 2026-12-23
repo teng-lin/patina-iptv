@@ -8,11 +8,11 @@ import {
   View,
 } from "nsh";
 import { computed, effect, Overlay, windowSize } from "nsh";
-import type { GuideHeaderFrame, RailFrame } from "./native";
+import type { GuideHeaderFrame, RailCommand, RailFrame } from "./native";
 import { destinations, palette } from "./ScreenSlot";
 import type { Destination, DestinationFrame } from "./DestinationSDK";
 
-const { GuideHeaderPilot } =
+const { GuideHeaderPilot, RailPilot } =
   nativeModule<typeof import("./native")>("patina/desktop");
 
 function savedIds(raw: string | null): string[] {
@@ -231,39 +231,86 @@ function page(
   );
 }
 
+// One press that asked for a page. The host accepts its ticket for this rail
+// mount and version only.
+type Request = {
+  d: Destination;
+  command: RailCommand;
+  accepted: boolean;
+};
+
+// Shared by every window and never reused, so a late close cannot reach a
+// newer page.
+let tickets = 0;
+
 // The open destination of one rail. Create it outside the function that draws
 // rail frames: a new color or size must not close the dialog. A new version
 // must, because a native prompt may now cover the guide.
+//
+// The host keeps guide keys from a page it knows about. So the page shows only
+// while the rail frame carries its ticket, and the host hears of every close.
 export function openDestination(
   rail: () => RailFrame,
   selection: () => string,
   guide: () => GuideHeaderFrame,
 ) {
-  const opened = signal<{
-    d: Destination;
-    mount: number;
-    version: number;
-  } | null>(null);
-  const current = computed(() => {
-    const o = opened();
-    if (!o) return null;
+  const requested = signal<Request | null>(null);
+  // The request the host may still hold. Cleanup must not read signals.
+  let live: Request | null = null;
+
+  function release(request: Request) {
+    if (live !== request) return;
+    live = null;
+    RailPilot.closeDestination(request.command);
+  }
+  function retire(request: Request) {
+    release(request);
+    if (requested() === request) requested.set(null);
+  }
+  function eligible({ d, command }: Request) {
     selection(); // Installed modules changed.
     const { expanded, mount, version } = rail();
-    if (!expanded || mount !== o.mount || version !== o.version) return null;
-    return destinations().includes(o.d) ? o.d : null;
+    return (
+      expanded &&
+      mount === command.mount &&
+      version === command.version &&
+      destinations().includes(d)
+    );
+  }
+
+  const current = computed(() => {
+    const request = requested();
+    return request &&
+      eligible(request) &&
+      rail().destination === request.command.action
+      ? request
+      : null;
   });
-  // Once closed, stay closed when the rail expands again.
+  // Once closed, by either side, stay closed when the rail or ticket returns.
   effect(() => {
-    if (opened() && !current()) opened.set(null);
+    const request = requested();
+    if (!request) return;
+    if (current() === request) request.accepted = true;
+    else if (request.accepted || !eligible(request)) retire(request);
+  });
+  cleanup(() => {
+    if (live) release(live);
   });
   return {
-    open: (id: string, { mount, version }: RailFrame) => {
+    open: (id: string, { surface, mount, version }: RailFrame) => {
       const d = destinations().find((d) => d.id === id);
-      if (d) opened.set({ d, mount, version });
+      if (!d) return;
+      if (live) retire(live);
+      const command = { surface, mount, version, action: ++tickets };
+      RailPilot.openDestination(command);
+      live = { d, command, accepted: false };
+      requested.set(live);
     },
     dialog: () => {
-      const d = current();
-      return d ? page(d, guide, () => opened.set(null)) : null;
+      const request = current();
+      return request
+        ? page(request.d, guide, () => retire(request))
+        : null;
     },
   };
 }
