@@ -89,6 +89,12 @@ class MemberDependencies(unittest.TestCase):
 
 
 class AndroidScreensRunnerLock(unittest.TestCase):
+    def test_android_screens_resolves_the_bridge_feature_graph(self):
+        self.assertEqual(
+            checks.ANDROID_SCREENS_METADATA_COMMAND,
+            (*checks.METADATA_COMMAND, "--features", "iptv-app/mixed-screens"),
+        )
+
     def test_requires_android_screens_bridge_and_generated_runner_packages(self):
         bridge = {"name": "patina-android-mixed-screens", "version": "0.1.0"}
         runner = {"name": "nsh-app-patina-android-mixed-screens-23e70098-android", "version": "0.0.0"}

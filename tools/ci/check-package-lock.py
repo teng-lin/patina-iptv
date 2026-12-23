@@ -59,10 +59,6 @@ def validate_member_dependencies(packaged, members, lock_name="tools/ci/package.
         raise SystemExit(f"Regenerate {lock_name}; stale dependency lists: " + "; ".join(stale))
 
 
-RUNNER_LOCKS = (
-    "tools/ci/package.Cargo.lock",
-    "tools/ci/android-screens.Cargo.lock",
-)
 ANDROID_SCREENS_BRIDGE = "patina-android-mixed-screens"
 
 
@@ -84,17 +80,17 @@ UNPACKAGED_MEMBERS = {"iptv-test-headless", "iptv-tunnel"}
 # Ignore only the unified edge, never a direct runner dependency.
 UNPACKAGED_FEATURE_EDGES = {("once_cell", "critical-section")}
 METADATA_COMMAND = ("cargo", "metadata", "--locked", "--format-version", "1")
+# The Android Screens bridge explicitly enables mixed-screens. The legacy
+# generated runner uses the default graph, so compare each lock separately.
+ANDROID_SCREENS_METADATA_COMMAND = (*METADATA_COMMAND, "--features", "iptv-app/mixed-screens")
+RUNNER_LOCKS = {
+    "tools/ci/package.Cargo.lock": METADATA_COMMAND,
+    "tools/ci/android-screens.Cargo.lock": ANDROID_SCREENS_METADATA_COMMAND,
+}
 
 
-def main():
-    root = Path(__file__).resolve().parents[2]
-    loaded_locks = [
-        (lock_name, tomllib.loads((root / lock_name).read_text())["package"])
-        for lock_name in RUNNER_LOCKS
-    ]
-    for lock_name, packaged in loaded_locks:
-        validate_references(packaged, lock_name=lock_name)
-    metadata = json.loads(subprocess.check_output(list(METADATA_COMMAND), cwd=root))
+def source_graph(root, command):
+    metadata = json.loads(subprocess.check_output(list(command), cwd=root))
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
     packages_by_id = {p["id"]: p for p in metadata["packages"]}
     pending = [
@@ -128,7 +124,15 @@ def main():
             for d in nodes[member]["deps"]
             if any(kind["kind"] != "dev" for kind in d["dep_kinds"])
         }
-    for lock_name, packaged in loaded_locks:
+    return source, members
+
+
+def main():
+    root = Path(__file__).resolve().parents[2]
+    for lock_name, command in RUNNER_LOCKS.items():
+        packaged = tomllib.loads((root / lock_name).read_text())["package"]
+        validate_references(packaged, lock_name=lock_name)
+        source, members = source_graph(root, command)
         validate_source_identities(packaged, source, lock_name=lock_name)
         validate_member_dependencies(packaged, members, lock_name=lock_name)
         if lock_name == "tools/ci/android-screens.Cargo.lock":
