@@ -244,7 +244,9 @@ class Appcast(unittest.TestCase):
             (sv("1.2.10"), sv("1.10.2"), -1),
             (sv("0.1.14"), sv("0.1.14"), 0),
             (sv("0.1.10"), sv("0.1.9"), 1),
-            # Beta ordering: beta.1 < beta.2 < beta.10 < stable < next beta.
+            # Alpha and beta ordering within the expanded train.
+            (sv("0.3.0-alpha.1"), sv("0.3.0-alpha.2"), -1),
+            (sv("0.3.0-alpha.99"), sv("0.3.0-beta.1"), -1),
             (sv("0.3.0-beta.1"), sv("0.3.0-beta.2"), -1),
             (sv("0.3.0-beta.2"), sv("0.3.0-beta.10"), -1),
             (sv("0.3.0-beta.10"), sv("0.3.0"), -1),

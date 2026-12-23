@@ -899,7 +899,7 @@ fn actual_about_check_shows_notes_retains_result_and_recovers_from_failed_check(
         .unwrap();
     // Neither feed offers an alpha. An installed alpha is ahead of the
     // preceding stable release, while a stable or beta can match its feed.
-    let (eligible, expected) = if installed.ends_with("-alpha.1") {
+    let (eligible, expected) = if installed.contains("-alpha.") {
         (
             "0.2.4",
             "text:This build is newer than the latest public release.",

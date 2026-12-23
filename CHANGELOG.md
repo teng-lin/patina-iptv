@@ -5,6 +5,54 @@ All notable changes to Patina IPTV are recorded here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version
 is below 1.0, a minor release may change behavior.
 
+## [0.3.0-alpha.2] - 2026-12-23
+
+This preview continues the TSX screen transition. Alpha releases remain manual
+installs, with stable and opted-in beta updates available when released.
+
+### Added
+
+- Sports opens in Matchday on supported mixed-screen hosts, with direct live
+  game playback and easier channel switching. <!-- #1413 -->
+- Desktop debug builds can try trusted local layouts for Sports, Live TV,
+  Movies, Shows and Recordings, including experimental catalog destinations.
+  Linux debug builds can try reviewed local provider layouts and bounded audio
+  previews through Patina's network gateway. <!-- #1414 #1415 #1416 -->
+
+### Changed
+
+- Desktop and mobile TSX builds use the full Screens interface by default.
+  Developer previews exercise TSX Settings by default and build commands no
+  longer need the Screens flag. <!-- #1400 #1403 #1404 -->
+- The experimental terminal client and Samsung Tizen builds have been retired.
+  Android TV remains supported. <!-- #1398 #1405 -->
+
+### Fixed
+
+- Settings keeps Back and Cancel usable when controls disappear or a VPN import
+  is pending. <!-- #1402 -->
+- Closing desktop windows retires guide and channel-list subscriptions. <!-- #1412 -->
+- Trusted desktop destination layouts keep Back and keyboard input with their
+  owning window, refuse stale recording commands and keep replacement pages
+  open when a held Back belonged to the previous page. <!-- #1418 #1419 #1421 -->
+
+Android version codes now support repeated alpha releases and preserve upgrade
+ordering into beta and stable releases.
+
+<!-- skipped:
+#1396 packaging validation
+#1397 architecture inventory
+#1399 iOS build-only renderer retirement
+#1401 test coverage
+#1406 test fixtures
+#1407 test fixtures
+#1408 test fixtures
+#1411 release tooling
+#1417 CI coverage
+#1420 research documentation
+#1422 internal CI changes
+-->
+
 ## [0.3.0-alpha.1] - 2026-12-22
 
 This preview switches most screens to the new TSX interface. The macOS and

@@ -2,7 +2,7 @@
 """Start a release-prep pull request by gathering the notes' pull requests,
 bumping the version and ratcheting coverage floors (Python 3.11+, git and gh).
 
-  tools/prepare-release.py [patch|minor|major|beta|MAJOR.MINOR.PATCH[-alpha.1|-beta.N]] [--since TAG]
+  tools/prepare-release.py [patch|minor|major|beta|MAJOR.MINOR.PATCH[-alpha.N|-beta.N]] [--since TAG]
 
 With a version it bumps as tools/bump-version.py does. Without one it keeps
 the workspace version, which must not be tagged yet (a bump merged earlier,

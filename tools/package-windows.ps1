@@ -11,7 +11,9 @@ Push-Location $root
 try {
     $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
     $version = (& python -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['workspace']['package']['version'])").Trim()
-    if ($LASTEXITCODE -ne 0 -or $version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-alpha\.1|-beta\.[1-9]\d*)?$') { throw 'Installer needs a MAJOR.MINOR.PATCH[-alpha.1|-beta.N] workspace version.' }
+    if ($LASTEXITCODE -ne 0 -or $version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-alpha\.[1-9][0-9]*|-beta\.[1-9]\d*)?$') { throw 'Installer needs a MAJOR.MINOR.PATCH[-alpha.N|-beta.N] workspace version.' }
+    & python -c "import sys; sys.path.insert(0, 'tools/ci'); from version import android_version_code; android_version_code(sys.argv[1])" $version
+    if ($LASTEXITCODE -ne 0) { throw 'Installer version exceeds release allocation.' }
     if ($env:VERSION -and $env:VERSION -ne $version) { throw 'Release VERSION differs from Cargo.toml.' }
     if (!$env:PATINA_VPN) { $env:PATINA_VPN = '1' }
     $renderer = if (Test-Path Env:PATINA_WINDOWS_RENDERER) { $env:PATINA_WINDOWS_RENDERER } else { 'mixed-screens' }

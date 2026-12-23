@@ -1,26 +1,20 @@
 #!/usr/bin/env python3
 """Bump workspace and package versions without resolving dependency updates (Python 3.11+)."""
 import argparse
+import importlib.util
 import json
 from pathlib import Path
 import re
 import tomllib
 
 
-VERSION_RE = re.compile(
-    r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-alpha\.1|-beta\.([1-9][0-9]*))?"
-)
+# Import the release contract by path: this script is also loaded directly
+# by prepare-release.py and synthetic workspace tests.
+VERSION_SPEC = importlib.util.spec_from_file_location("release_version", Path(__file__).parent / "ci/version.py")
+versioning = importlib.util.module_from_spec(VERSION_SPEC)
+VERSION_SPEC.loader.exec_module(versioning)
 
-
-def parse_version(value):
-    match = VERSION_RE.fullmatch(value)
-    if not match:
-        raise ValueError("Version must be MAJOR.MINOR.PATCH[-alpha.1|-beta.N] (no leading zeros)")
-    major, minor, patch = int(match[1]), int(match[2]), int(match[3])
-    # Alpha 1 uses the single free stage before beta 1. Never reuse a published code.
-    beta = 0 if value.endswith("-alpha.1") else int(match[4]) if match[4] is not None else None
-    # Sort key: stable (1, 0) sorts above any beta (0, N) for the same core version.
-    return (major, minor, patch, 1 if beta is None else 0, 0 if beta is None else beta)
+parse_version = versioning.parse_version
 
 
 def bump(root, requested, dry_run=False):
@@ -28,12 +22,13 @@ def bump(root, requested, dry_run=False):
     original = manifest.read_text()
     workspace = tomllib.loads(original)["workspace"]
     current = workspace["package"]["version"]
-    major, minor, patch, is_stable, beta = parse_version(current)
+    major, minor, patch, kind, number = parse_version(current)
+    is_stable = kind == 2
     if requested == "beta":
         if is_stable:
             version = f"{major}.{minor + 1}.0-beta.1"
         else:
-            version = f"{major}.{minor}.{patch}-beta.{beta + 1}"
+            version = f"{major}.{minor}.{patch}-beta.{number + 1 if kind == 1 else 1}"
     elif requested in ("major", "minor", "patch"):
         numbers = [major, minor, patch]
         index = ("major", "minor", "patch").index(requested)
@@ -45,11 +40,10 @@ def bump(root, requested, dry_run=False):
         version = requested
     if parse_version(version) <= parse_version(current):
         raise ValueError(f"New version must be greater than {current}")
-    new_major, new_minor, new_patch, new_stable, new_beta = parse_version(version)
-    new_stage = 99 if new_stable else new_beta
-    new_code = 10_000_000 + new_major * 10_000_000 + new_minor * 100_000 + new_patch * 100 + new_stage
-    if new_minor > 99 or new_patch > 999 or (not new_stable and new_beta > 98) or new_code > 2_100_000_000:
-        raise ValueError(f"Version {version} exceeds release version-code allocation")
+    try:
+        versioning.android_version_code(version)
+    except ValueError as error:
+        raise ValueError(f"Version {version} exceeds release version-code allocation") from error
 
     names = set()
     for member in workspace["members"]:
@@ -116,7 +110,7 @@ def bump(root, requested, dry_run=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("version", help="patch, minor, major, beta, or an explicit MAJOR.MINOR.PATCH[-alpha.1|-beta.N]")
+    parser.add_argument("version", help="patch, minor, major, beta, or an explicit MAJOR.MINOR.PATCH[-alpha.N|-beta.N]")
     parser.add_argument("--dry-run", action="store_true", help="validate and preview without writing")
     args = parser.parse_args()
     try:

@@ -94,15 +94,19 @@ tagging that same commit. A successful exact-SHA candidate is verified and promo
 without repeating tests or compilation. If none is retained, the tag runs the full
 validation and unsigned build path. Never promote PR or source-tree-equivalent
 artifacts: the compiled application embeds its commit SHA. Distribution Android
-version codes are stable across these workflows: `10,000,000 + major*10,000,000 +
-minor*100,000 + patch*100 + stage`, where `stage` is 0 for `-alpha.1`, `N` (`1..=98`) for `-beta.N`
-and `99` for stable (minor at most 99, patch at most 999, Android maximum
-2,100,000,000). This starts above the historical `1,000,000` scheme so beta and
-stable upgrades remain strictly monotonic. Gradle derives the same code from
-the version for every build, including manual and local ones, so a rerun never
-produces a lower code. A build whose `IPTV_ANDROID_VERSION_CODE` differs from
-it fails; `tools/ci/test-release-contract.py` keeps the two formulas in
-agreement. A development version that is not `x.y.z[-alpha.1|-beta.N]` gets code 1.
+version codes are stable across these workflows. For core versions before 0.3.0,
+keep `10,000,000 + major*10,000,000 + minor*100,000 + patch*100 + stage`,
+where `stage` is 0 for `-alpha.1`, `N` (`1..=98`) for `-beta.N`, and 99 for stable.
+From 0.3.0 onward, let `train = major*100,000 + minor*1,000 + patch` and use
+`10,300,000 + (train - 3,000)*200 + stage`. The stage is `N-1` for alpha
+(`1..=99`), `100+N` for beta (`1..=98`), and 199 for stable. Stages 99 and 100
+remain reserved. This preserves all earlier published codes and the published
+0.3.0-alpha.1 code. Minor is at most 99, patch at most 999, and Android's
+maximum code is 2,100,000,000. Out-of-range releases fail before packaging.
+Gradle derives the same code for manual and CI builds. A build whose
+`IPTV_ANDROID_VERSION_CODE` differs from it fails; the release contract tests
+check agreement. A development version outside the release syntax
+`x.y.z[-alpha.N|-beta.N]` gets code 1.
 Publication waits for package verification and candidate-bound build provenance.
 Tags and manual runs default to platforms=android-desktop: Android ARM64 and ARMv7,
 Linux x86_64, macOS Apple silicon and Windows x64. Android produces one distribution-signed
@@ -1269,9 +1273,9 @@ upgrade to a newer stable release or, after the user opts into beta, a newer
 beta. GitHub must mark alpha releases as prereleases and leave Latest unchanged.
 No separate alpha feed or rollback file exists.
 
-Only one alpha per version fits the current package numbering. For 0.3.0,
-Android uses 10,300,000 for alpha.1, 10,300,001 for beta.1 and 10,300,099
-for stable. Do not reuse an alpha version code or tag. Installing a signed
+For 0.3.0, Android uses 10,300,000 for alpha.1, 10,300,001 for alpha.2,
+10,300,101 for beta.1 and 10,300,199 for stable. Never reuse an alpha
+version code or tag. Installing a signed
 alpha over the regular app can prevent returning to a lower 0.2.x code.
 Use a separate application ID and profile for side-by-side testing.
 
@@ -1430,8 +1434,8 @@ ad hoc signed builds; Developer ID is not needed (#511 Phase 5).
 `tools/ci/sparkle-public-key.txt`, packaging:
 - embeds the pinned framework and its license;
 - sets `CFBundleVersion` to the ordered 4-part Sparkle build version
-  (`major.minor.patch.stage`, with `stage` `1..=98` for `-beta.N` and `99` for
-  stable), which Sparkle compares with the appcast's `sparkle:version`, while
+  (`major.minor.patch.stage`, with the same stage allocation as Android,
+  retaining the old stage for releases before 0.3.0), which Sparkle compares with the appcast's `sparkle:version`, while
   keeping SemVer in `CFBundleShortVersionString` and `sparkle:shortVersionString`;
 - seals into `Info.plist`:
   - the feed, `https://github.com/teng-lin/patina-iptv/releases/latest/download/appcast.xml`;

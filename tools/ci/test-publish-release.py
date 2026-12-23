@@ -168,6 +168,7 @@ class Publishing(unittest.TestCase):
 
     def test_alpha_is_never_latest(self):
         self.assert_prerelease("v0.3.0-alpha.1")
+        self.assert_prerelease("v0.3.0-alpha.2")
 
     def assert_prerelease(self, tag):
         env = dict(self.environment, GITHUB_REF="refs/tags/" + tag)

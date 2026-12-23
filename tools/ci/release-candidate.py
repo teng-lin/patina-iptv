@@ -216,7 +216,7 @@ def development_tag(environment):
     versioning.android_version_code(tag.removeprefix('v'))
     if (environment['GITHUB_EVENT_NAME'] != 'push' or environment['GITHUB_REF'] != f'refs/tags/{tag}'
             or environment['GITHUB_REF_PROTECTED'] != 'true'
-            or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+-(?:alpha\.1|beta\.[1-9][0-9]*)', tag)):
+            or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+-(?:alpha\.[1-9][0-9]*|beta\.[1-9][0-9]*)', tag)):
         raise ValueError('development approval requires a protected prerelease tag push')
     return tag
 

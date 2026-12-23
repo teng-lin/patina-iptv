@@ -14,7 +14,7 @@ on:
         type: boolean
         default: false
       promote_tag:
-        description: Existing vMAJOR.MINOR.PATCH[-alpha.1|-beta.N] tag to sign and publish from a master Validation run
+        description: Existing vMAJOR.MINOR.PATCH[-alpha.N|-beta.N] tag to sign and publish from a master Validation run
         type: string
       validation_run:
         description: Successful master Validation run ID for that exact tag
@@ -108,7 +108,7 @@ jobs:
         env:
           ALPHA_RELEASE_SHA: ${{ vars.ALPHA_RELEASE_SHA }}
         run: |
-          if [[ "$GITHUB_SHA" = "$ALPHA_RELEASE_SHA" && "$GITHUB_REF_NAME" =~ -(alpha\.1|beta\.[1-9][0-9]*)$ ]]; then
+          if [[ "$GITHUB_SHA" = "$ALPHA_RELEASE_SHA" && "$GITHUB_REF_NAME" =~ -(alpha\.[1-9][0-9]*|beta\.[1-9][0-9]*)$ ]]; then
             python3 tools/ci/release-candidate.py approve-development
             echo "approved=true" >> "$GITHUB_OUTPUT"
           else

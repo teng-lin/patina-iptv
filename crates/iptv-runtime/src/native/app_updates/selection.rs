@@ -104,7 +104,7 @@ pub(super) struct ReleaseVersion {
     pub major: u32,
     pub minor: u32,
     pub patch: u32,
-    /// `None` for stable, `Some(n)` for `-beta.n` (`n >= 1`), or zero for a local alpha.
+    /// `None` for stable, `Some(n)` for `-beta.n` (`n >= 1`), or zero for an installed alpha.
     pub beta: Option<u32>,
 }
 
@@ -210,12 +210,14 @@ pub(super) fn select(
     if release["schema"].as_u64()? != 1 || release["source"] != "github-release" {
         return None;
     }
-    // Stage zero is reserved for a manually installed alpha.1. Never allow
-    // that stage as a remote offer on either existing update channel.
-    let current = match installed.version.strip_suffix("-alpha.1") {
-        Some(core) => {
+    // An installed alpha precedes every beta of its core version. Remote
+    // offers still use version_for_channel, which rejects all alphas.
+    let current = match installed.version.split_once("-alpha.") {
+        Some((core, suffix)) => {
             let stable = version(core)?;
-            if stable.is_prerelease() {
+            let n = parse_u32_no_leading_zeros(suffix)?;
+            let expanded = (stable.major, stable.minor, stable.patch) >= (0, 3, 0);
+            if stable.is_prerelease() || !(1..=if expanded { 99 } else { 1 }).contains(&n) {
                 return None;
             }
             ReleaseVersion {

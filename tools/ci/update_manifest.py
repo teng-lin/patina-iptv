@@ -31,7 +31,7 @@ PURPOSE = "patina-update-manifest"
 SCHEMA = 1
 SUMMARY_LIMIT = 600
 MAX_MANIFEST = 64 * 1024
-VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-alpha\.1|-beta\.([1-9][0-9]*))?")
+VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-alpha\.[1-9][0-9]*|-beta\.([1-9][0-9]*))?")
 
 
 def trusted_comment(version):
@@ -332,6 +332,7 @@ def manifest(directory, repository, tag, commit, signed, released, summary_text)
     version = tag.removeprefix("v")
     if tag != f"v{version}" or not VERSION.fullmatch(version):
         raise ValueError("expected a vMAJOR.MINOR.PATCH release tag")
+    android_version_code(version)
     base = f"https://github.com/{repository}/releases"
     return validate({
         "schema": SCHEMA, "purpose": PURPOSE, "source": "github-release", "version": version, "tag": tag,
@@ -360,6 +361,7 @@ def validate(value, repository=None):
     version = value.get("version")
     if not isinstance(version, str) or not VERSION.fullmatch(version):
         raise ValueError(f"invalid numeric release version {version!r}")
+    android_version_code(version)
     if value.get("tag") != f"v{version}" or not re.fullmatch("[0-9a-f]{40}", str(value.get("commit"))):
         raise ValueError("inconsistent release identity")
     released = value.get("released")
