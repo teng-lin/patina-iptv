@@ -942,6 +942,136 @@ mod tests {
         assert!(!current_frame(0).visible);
     }
 
+    mod full_detail_withdrawal {
+        use super::super::bind_browse;
+        use super::{VodFrame, VodHarness, bind, command, dispatch, sample_movie};
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
+        use crate::screens::vod_view::{VodRenderers, mixed_layer};
+        use crate::test_support::headless::Headless;
+        use nsh_core::prelude::*;
+        use std::rc::Rc;
+
+        // The full-page request can disappear while the ordinary slot stays mounted.
+        // Keep it local to this engine, just like the host's custom surface list.
+        struct Requested(Signal<bool>);
+
+        impl Default for Requested {
+            fn default() -> Self {
+                Self(signal(true))
+            }
+        }
+
+        fn full_request() -> Signal<bool> {
+            global::<Requested>().with_untracked(|request| request.0)
+        }
+
+        #[component]
+        fn WithdrawalHost() -> impl IntoElement {
+            crate::kit::viewport::provide(Size::new(px(1280.0), px(800.0)));
+            let kit = Kit::new(
+                ThemeFacts::new(signal(crate::theme::Theme::default())),
+                InputFacts::new(signal(crate::Input::Pointer)),
+            );
+            let mut movie = sample_movie("withdrawal", "Generated film", "Generated plot");
+            movie.poster = None;
+            let h = VodHarness::open(vec![movie], Some(0));
+            let store = h.store;
+            let blocks = Rc::clone(&h.blocked_toggles);
+            cleanup(move || h.dispose());
+            let (touch, touches) = VodHarness::touch_hook();
+            let full = full_request();
+            let saved = stored(None::<VodFrame>);
+            let checks = signal(0usize);
+            let renderer = Renderer::new(move |frame: &VodFrame| {
+                let frame = frame.clone();
+                let blocks = Rc::clone(&blocks);
+                let touches = Rc::clone(&touches);
+                let id = if frame.full_screen {
+                    "withdrawal-full"
+                } else {
+                    "withdrawal-ordinary"
+                };
+                view()
+                    .test_id(id)
+                    .role(AccessibilityRole::Button)
+                    .label("Exercise rendered command")
+                    .w(px(230.0))
+                    .h(px(64.0))
+                    .child(text(frame.title.clone()))
+                    .on_press(move || {
+                        let current = command(&frame, "vod-action-block");
+                        assert_ne!(current.action, 0);
+                        let count = checks.get_untracked();
+                        if count == 0 {
+                            assert!(frame.full_screen);
+                            saved.replace(Some(frame.clone()));
+                        } else {
+                            let late = saved
+                                .with(|first| command(first.as_ref().unwrap(), "vod-action-block"));
+                            assert_eq!(late.surface, current.surface);
+                            assert_ne!(late.mount, current.mount);
+                            // Both mounts offer the same token for the same movie.
+                            // Neither a missing token nor a changed target can mask a leak.
+                            assert_eq!(late.action, current.action);
+                            assert!(!dispatch(late));
+                            assert_eq!((touches.get(), blocks.get()), (count, count));
+                        }
+                        assert!(dispatch(current));
+                        assert_eq!((touches.get(), blocks.get()), (count + 1, count + 1));
+                        checks.set(count + 1);
+                        if count < 2 {
+                            full.set(!frame.full_screen);
+                        }
+                    })
+            });
+            view()
+                .flex_1()
+                .child(mixed_layer(
+                    VodRenderers {
+                        custom_surface: |kind, full| {
+                            full && kind == iptv_core::vod::Kind::Movie && full_request().get()
+                        },
+                        detail: Some(signal(Some(renderer)).into()),
+                        browse: None,
+                    },
+                    move |model| bind(0, model, touch),
+                    move |model| bind_browse(0, model, touch),
+                    store,
+                    kit,
+                    touch,
+                    || false,
+                ))
+                .child(
+                    view()
+                        .absolute()
+                        .bottom(px(10.0))
+                        .right(px(10.0))
+                        .child(text(move || format!("validated presses: {}", checks.get()))),
+                )
+        }
+
+        #[test]
+        fn late_full_movie_command_is_rejected_in_fallback_and_after_reactivation() {
+            let root = nsh_core::element::Root::of::<WithdrawalHost>();
+            let mut app = Headless::start_controlled(nsh_engine::EngineConfig::new(root)).unwrap();
+            let full = "id:withdrawal-full";
+            let ordinary = "id:withdrawal-ordinary";
+            let native = "id:vod-focused-metadata";
+            app.wait_for(full).unwrap();
+            assert_eq!(app.screen().count(native).unwrap(), 0);
+            app.press(full).unwrap();
+            app.wait_for(ordinary).unwrap();
+            assert_eq!(app.screen().count(native).unwrap(), 1);
+            assert_eq!(app.screen().count(full).unwrap(), 0);
+            app.press(ordinary).unwrap();
+            app.wait_for(full).unwrap();
+            assert_eq!(app.screen().count(native).unwrap(), 0);
+            assert_eq!(app.screen().count(ordinary).unwrap(), 0);
+            app.press(full).unwrap();
+            app.wait_for("text:validated presses: 3").unwrap();
+        }
+    }
+
     #[test]
     fn browse_full_screen_tracks_native_state_and_retires_withdrawn_actions() {
         use super::{BrowseModel, VodBrowseCommand, bind_browse, dispatch_browse};

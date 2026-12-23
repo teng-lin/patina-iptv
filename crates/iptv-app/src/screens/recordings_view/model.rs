@@ -30,6 +30,7 @@ pub(crate) struct Model {
     covered: Memo<bool>,
     pub(super) section_style: Memo<pilot::RecordingsSectionStyle>,
     full_screen: Option<Memo<bool>>,
+    custom_list: Option<Memo<bool>>,
 }
 
 impl Model {
@@ -43,12 +44,24 @@ impl Model {
             covered,
             section_style,
             full_screen: None,
+            custom_list: None,
         }
     }
 
     pub(crate) fn with_full_screen(mut self, full_screen: Memo<bool>) -> Self {
         self.full_screen = Some(full_screen);
         self
+    }
+
+    /// Whether the bundle asks to draw the rows. The frame must not feed this
+    /// flag: the projection reads it, so that would be a cycle.
+    pub(crate) fn with_custom_list(mut self, custom_list: Memo<bool>) -> Self {
+        self.custom_list = Some(custom_list);
+        self
+    }
+
+    pub(super) fn is_custom_list(self) -> bool {
+        self.custom_list.is_some_and(|flag| flag.get())
     }
 
     pub(super) fn is_full_screen(self) -> bool {

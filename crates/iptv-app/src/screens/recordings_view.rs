@@ -352,16 +352,16 @@ pub(crate) fn mixed_layer(
                     computed(move || store.read_screen(|s| s.delete_choice().is_some()));
                 let full_screen = computed(move || render.get().is_some() && full_screen());
                 let section_style = computed(move || style::mixed_sections(size));
+                // Rows also need items, which the projection already tracks.
+                let list_requested =
+                    computed(move || !full_screen.get() && render.get().is_some() && custom_list());
                 let frame = bind(
                     model::Model::mount(store, computed(covered), section_style)
-                        .with_full_screen(full_screen),
+                        .with_full_screen(full_screen)
+                        .with_custom_list(list_requested),
                 );
-                let custom_list = computed(move || {
-                    !full_screen.get()
-                        && render.get().is_some()
-                        && custom_list()
-                        && frame.with(|f| !f.items.is_empty())
-                });
+                let custom_list =
+                    computed(move || list_requested.get() && frame.with(|f| !f.items.is_empty()));
                 let render_chrome = move || {
                     dynamic(move || {
                         let render = render.get()?;

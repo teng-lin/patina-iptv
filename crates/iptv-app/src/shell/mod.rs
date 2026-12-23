@@ -17,3 +17,6 @@ pub(crate) mod ports;
 pub(crate) mod remote_editor;
 pub(crate) mod startup_recovery_view;
 pub(crate) mod startup_view;
+
+#[cfg(feature = "mixed-screens")]
+mod screen_host;

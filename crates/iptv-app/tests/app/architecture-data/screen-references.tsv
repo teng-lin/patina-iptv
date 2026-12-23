@@ -170,6 +170,7 @@ screens::parental_view	shell/mixed.rs	1
 screens::parental_view	shell/mixed/parental.rs	1
 screens::recordings_view	shell/app.rs	1
 screens::recordings_view	shell/mixed/recordings.rs	1
+screens::recordings_view	shell/screen_host/recordings.rs	1
 screens::search_view	shell/app.rs	1
 screens::search_view	shell/mixed/search.rs	1
 screens::settings_view	shell/app.rs	1
@@ -184,3 +185,4 @@ screens::updates_view	shell/mixed.rs	1
 screens::updates_view	shell/mixed/updates.rs	1
 screens::vod_view	shell/app.rs	1
 screens::vod_view	shell/mixed/vod.rs	1
+screens::vod_view	shell/screen_host/vod.rs	1

@@ -876,7 +876,8 @@ impl Tune {
         };
         #[cfg(feature = "test-support")]
         crate::test_support::playback::record_tune_request(surface);
-        if !cast_allows(ui, playback) {
+        if let Some(refusal) = admission::cast_refusal(ui, playback) {
+            present_entry_refusal(ui, refusal);
             return PlayAdmission::Rejected;
         }
         crate::playback::external_player::cancel_pending(ui);
@@ -1190,23 +1191,6 @@ fn viewing_kind(playback: Playback) -> ViewingKind {
     } else {
         ViewingKind::Archive
     }
-}
-
-/// A cast request in flight refuses a start, with the notice.
-pub(crate) fn cast_not_busy(ui: Owner) -> bool {
-    if nsh_core::prelude::untracked(|| crate::root::cast::is_busy(ui)) {
-        crate::kit::toast::notify(crate::kit::i18n::tr(
-            "Wait for the current cast request to finish.",
-        ));
-        return false;
-    }
-    true
-}
-
-/// The cast checks of a tune, each refusal with its notice.
-pub(crate) fn cast_allows(ui: Owner, playback: Playback) -> bool {
-    cast_not_busy(ui)
-        && (playback == Playback::Live || !crate::root::cast::refuse_local_playback(ui))
 }
 
 /// The checks a start must pass, run by both phases so no caller can skip the

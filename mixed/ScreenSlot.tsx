@@ -1,3 +1,4 @@
+import { liveSender } from "./slotCommands";
 import type { Destination } from "./DestinationSDK";
 import type { Views } from "./ViewSDK";
 import { cleanup, signal, View, type JSX } from "nsh";
@@ -8,6 +9,17 @@ const names = ["movies", "shows", "recordings", "guide"] as const;
 type Name = (typeof names)[number];
 const screens: Partial<{ [K in Name]: Screens[K] }> = {};
 const views: Partial<{ [K in Name]: Views[K] }> = {};
+// A fresh identity also fences reinstalling the same renderer function.
+const registrations = new Map<Name, object>();
+
+export function slotSender(name: Name, send: (code: number) => void) {
+  const registration = registrations.get(name);
+  return liveSender(
+    send,
+    () => registration !== undefined && registrations.get(name) === registration,
+  );
+}
+
 let publish: (() => void) | undefined;
 export const palette: Palette = Object.freeze({
   accent: PATINA_THEME.focusedCell,
@@ -69,8 +81,10 @@ export function installScreens(module: unknown) {
         return true;
       })
       .slice(0, 4);
-    if (extensions.some((d) => d.source === "lineup") && bundle.lineup)
+    if (extensions.some((d) => d.source === "lineup") && bundle.lineup) {
       views.guide = bundle.lineup;
+      registrations.set("guide", {});
+    }
     publish?.();
     return;
   }
@@ -78,8 +92,10 @@ export function installScreens(module: unknown) {
     const accepted = names.filter(
       (name) => typeof item.views?.[name] === "function",
     );
-    for (const name of accepted)
+    for (const name of accepted) {
       Object.assign(views, { [name]: item.views[name] });
+      registrations.set(name, {});
+    }
     publish?.();
     return;
   }
@@ -87,8 +103,10 @@ export function installScreens(module: unknown) {
   const accepted = names.filter(
     (name) => typeof item.screens?.[name] === "function",
   );
-  for (const name of accepted)
+  for (const name of accepted) {
     Object.assign(screens, { [name]: item.screens[name] });
+    registrations.set(name, {});
+  }
   publish?.();
 }
 
@@ -96,7 +114,10 @@ export function screen<K extends Name>(
   name: K,
   draw: (fn: NonNullable<Screens[K]>) => JSX.Element | null,
 ) {
+  const registration = registrations.get(name);
   return renderSlot(screens[name], draw, "screen-" + name, () => {
+    if (registrations.get(name) !== registration) return;
+    registrations.set(name, {});
     delete screens[name];
   });
 }
@@ -105,7 +126,10 @@ export function fullView<K extends Name>(
   name: K,
   draw: (fn: NonNullable<Views[K]>) => JSX.Element | null,
 ) {
+  const registration = registrations.get(name);
   return renderSlot(views[name], draw, "full-" + name, () => {
+    if (registrations.get(name) !== registration) return;
+    registrations.set(name, {});
     delete views[name];
   });
 }

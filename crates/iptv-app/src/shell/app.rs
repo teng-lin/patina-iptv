@@ -21,9 +21,9 @@ use crate::playback::{
     player_panels, player_windows, touch_zap, video,
 };
 use crate::screens::channels_view;
-use crate::screens::{
-    cast_pairing, parental_view, recordings_view, search_view, settings_view, vod_view,
-};
+use crate::screens::{cast_pairing, parental_view, search_view, settings_view};
+#[cfg(not(feature = "mixed-screens"))]
+use crate::screens::{recordings_view, vod_view};
 use crate::shell::back::{bind_back, go_back};
 use crate::shell::ports::{
     LiveClipboardPort, LiveKeyboardPort, LiveNoticePort, LiveTaskPort,
@@ -1183,6 +1183,8 @@ fn ui_layers(
         crate::root::play_bar::visible_height(ui).map_or(40.0, |height| height + pad)
     };
     let surface = stores.player.surface();
+    #[cfg(feature = "mixed-screens")]
+    let screens = super::screen_host::ScreenHost::new(surface, kit, touch);
     let primary_surface = surface == 0;
     #[cfg(feature = "mixed-screens")]
     let preview_body = crate::mixed::channel_preview_body(surface);
@@ -1556,19 +1558,7 @@ fn ui_layers(
             let covered = move || Overlay::Vod.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]
             {
-                vod_view::mixed_layer(
-                    vod_view::VodRenderers {
-                        custom_surface: crate::mixed::custom_surface,
-                        detail: crate::mixed::vod_detail_renderer(),
-                        browse: crate::mixed::vod_browse_renderer(),
-                    },
-                    move |model| crate::mixed::bind_vod(surface, model, touch),
-                    move |model| crate::mixed::bind_vod_browse(surface, model, touch),
-                    vod,
-                    kit,
-                    touch,
-                    covered,
-                )
+                screens.vod(vod, covered)
             }
             #[cfg(not(feature = "mixed-screens"))]
             {
@@ -1579,18 +1569,7 @@ fn ui_layers(
             let covered = move || Overlay::Recordings.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]
             {
-                recordings_view::mixed_layer(
-                    recordings_view::Layouts {
-                        custom_list: || crate::mixed::custom_surface("recordings"),
-                        full_screen: || crate::mixed::custom_surface("full-recordings"),
-                    },
-                    crate::mixed::recordings_renderer(),
-                    move |model| crate::mixed::bind_recordings(surface, model, touch),
-                    covered,
-                    recordings,
-                    kit,
-                    touch,
-                )
+                screens.recordings(recordings, covered)
             }
             #[cfg(not(feature = "mixed-screens"))]
             {

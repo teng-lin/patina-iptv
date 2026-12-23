@@ -1,5 +1,5 @@
 import { libraryView } from "./FullViews";
-import { action, palette, screen } from "./ScreenSlot";
+import { action, palette, screen, slotSender } from "./ScreenSlot";
 import { recordingSlot } from "./SurfaceSlot";
 import { Image, nativeModule, Text, View } from "nsh";
 
@@ -287,13 +287,14 @@ export function recordingsChrome(panel: RecordingsFrame) {
   const list =
     panel.open && !panel.confirm && panel.items?.length
       ? screen("recordings", (draw) => {
-          const send = (code: number) =>
+          const send = slotSender("recordings", (code) =>
             RecordingsPilot.send({
               surface: panel.surface,
               mount: panel.mount,
               version: panel.version,
               action: code,
-            });
+            }),
+          );
           return draw(
             Object.freeze({
               kind: "recordings",

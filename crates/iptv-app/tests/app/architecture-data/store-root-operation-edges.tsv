@@ -687,8 +687,6 @@ root/guide.rs	stores::guide::GuideStore
 root/guide.rs	stores::window::WindowSet
 root/guide.rs	stores::window::WindowSet.guide
 root/live_tune.rs	root::cast::change
-root/live_tune.rs	root::cast::is_busy
-root/live_tune.rs	root::cast::refuse_local_playback
 root/live_tune.rs	root::chrome::ChromeCommand
 root/live_tune.rs	root::chrome::apply
 root/live_tune.rs	root::multiview::awaiting_pin
@@ -1802,6 +1800,8 @@ shell/ports/wizard.rs	stores::wizard::WizardPort
 shell/remote_editor.rs	stores::remote_editor::RemoteEditorStore
 shell/remote_editor.rs	stores::remote_editor::RemoteSnapshot
 shell/remote_editor.rs	stores::remote_editor::RemoteStatus
+shell/screen_host/recordings.rs	stores::recordings::RecordingsStore
+shell/screen_host/vod.rs	stores::vod::VodStore
 shell/startup_recovery_view.rs	stores::chrome::ChromeStore
 shell/startup_view.rs	root::backup::pickers
 shell/startup_view.rs	root::chrome::ChromeCommand

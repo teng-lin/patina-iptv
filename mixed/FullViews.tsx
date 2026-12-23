@@ -1,4 +1,4 @@
-import { action, fullView, palette } from "./ScreenSlot";
+import { action, fullView, palette, slotSender } from "./ScreenSlot";
 import type { Control } from "./ViewSDK";
 import type {
   GuideHeaderFrame,
@@ -26,8 +26,9 @@ function controls(send: Send) {
     });
 }
 
-export function browseView(f: VodBrowseFrame, send: Send) {
+export function browseView(f: VodBrowseFrame, dispatch: Send) {
   const kind = f.isSeries ? "shows" : "movies";
+  const send = slotSender(kind, dispatch);
   const control = controls(send);
   return fullView(kind, (draw) =>
     draw(
@@ -89,8 +90,9 @@ export function browseView(f: VodBrowseFrame, send: Send) {
   );
 }
 
-export function detailView(f: VodFrame, send: Send) {
+export function detailView(f: VodFrame, dispatch: Send) {
   const kind = f.isSeries ? "shows" : "movies";
+  const send = slotSender(kind, dispatch);
   const control = controls(send);
   return fullView(kind, (draw) =>
     draw(
@@ -138,7 +140,8 @@ export function detailView(f: VodFrame, send: Send) {
   );
 }
 
-export function libraryView(f: RecordingsFrame, send: Send) {
+export function libraryView(f: RecordingsFrame, dispatch: Send) {
+  const send = slotSender("recordings", dispatch);
   const control = controls(send);
   const retired = f.retiredNotice;
   return fullView("recordings", (draw) =>
@@ -221,7 +224,8 @@ export function libraryView(f: RecordingsFrame, send: Send) {
   );
 }
 
-export function liveView(f: GuideHeaderFrame, send: Send) {
+export function liveView(f: GuideHeaderFrame, dispatch: Send) {
+  const send = slotSender("guide", dispatch);
   const g = f.full;
   const control = controls(send);
   return fullView("guide", (draw) =>

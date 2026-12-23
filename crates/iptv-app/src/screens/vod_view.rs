@@ -855,7 +855,7 @@ pub(crate) type VodDetailRenderer = Prop<Option<Renderer<model::VodFrame>>>;
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) struct VodRenderers {
-    pub(crate) custom_surface: fn(&str) -> bool,
+    pub(crate) custom_surface: fn(Kind, bool) -> bool,
     pub(crate) detail: Option<VodDetailRenderer>,
     pub(crate) browse: Option<Prop<Option<Renderer<browse_copy::VodBrowseFrame>>>>,
 }
@@ -881,11 +881,14 @@ pub(crate) fn mixed_layer(
             render.get().is_some()
                 && store.is_open()
                 && store.chrome().has_details
-                && custom_surface(if store.details().is_series {
-                    "full-shows"
-                } else {
-                    "full-movies"
-                })
+                && custom_surface(
+                    if store.details().is_series {
+                        Kind::Series
+                    } else {
+                        Kind::Movie
+                    },
+                    true,
+                )
         });
         (active, move |size: Scale| {
             let frame =
@@ -949,21 +952,13 @@ pub(crate) fn mixed_layer(
                 if !browse_renderer.is_some_and(|renderer| renderer.get().is_some()) {
                     return false;
                 }
-                match store.chrome().kind {
-                    Kind::Movie => custom_surface("movies"),
-                    Kind::Series => custom_surface("shows"),
-                    Kind::Episode => false,
-                }
+                custom_surface(store.chrome().kind, false)
             });
             let full = computed(move || {
                 if !browse_renderer.is_some_and(|renderer| renderer.get().is_some()) {
                     return false;
                 }
-                match store.chrome().kind {
-                    Kind::Movie => custom_surface("full-movies"),
-                    Kind::Series => custom_surface("full-shows"),
-                    Kind::Episode => false,
-                }
+                custom_surface(store.chrome().kind, true)
             });
             bind_browse(
                 browse_copy::BrowseModel::mount(store, kit, size, covered_memo)
@@ -1071,7 +1066,7 @@ mod tests {
         if props.use_mixed_none {
             mixed_layer(
                 super::VodRenderers {
-                    custom_surface: |_| false,
+                    custom_surface: |_, _| false,
                     detail: None,
                     browse: None,
                 },
@@ -1145,7 +1140,7 @@ mod tests {
             .flex_1()
             .child(mixed_layer(
                 super::VodRenderers {
-                    custom_surface: |_| false,
+                    custom_surface: |_, _| false,
                     detail: Some(props.render_vod_detail),
                     browse: None,
                 },
@@ -1271,9 +1266,9 @@ mod tests {
         }
     }
 
-    fn full_movies(name: &str) -> bool {
+    fn full_movies(kind: Kind, full: bool) -> bool {
         let requested = global::<FullMovies>().with_untracked(|state| state.0);
-        name == "full-movies" && requested.get()
+        full && kind == Kind::Movie && requested.get()
     }
 
     #[component]
@@ -1401,7 +1396,7 @@ mod tests {
             .flex_1()
             .child(mixed_layer(
                 super::VodRenderers {
-                    custom_surface: |name| name == "full-shows",
+                    custom_surface: |kind, full| full && kind == Kind::Series,
                     detail: Some(props.render_vod_detail),
                     browse: None,
                 },
@@ -1513,7 +1508,7 @@ mod tests {
             .flex_1()
             .child(mixed_layer(
                 super::VodRenderers {
-                    custom_surface: |_| false,
+                    custom_surface: |_, _| false,
                     detail: None,
                     browse: browse_renderer,
                 },

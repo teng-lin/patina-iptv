@@ -23,7 +23,7 @@ import { channelPreviewChrome } from "./ChannelPreview";
 import { playlistsHeaderChrome, playlistsModalChrome } from "./Playlists";
 import { guideHeaderRenderers } from "./GuideHeader";
 import { recordingsChrome } from "./Recordings";
-import { Rail, railFrame } from "./Rail";
+import { DesktopRail, railFrame } from "./Rail";
 import { remoteEditorChrome } from "./RemoteEditor";
 import { Confirmation } from "./Confirmation";
 import { startupRecoveryChrome } from "./Recovery";
@@ -310,10 +310,10 @@ mount(() => {
         quitDialog={<View>{() => Confirmation(quitDialog(), DialogPilot.sendQuit)}</View>}
         recoveryDialog={<View>{() => Confirmation(recoveryDialog(), DialogPilot.sendRecovery)}</View>}
         renderStartupRecovery={startupRecoveryChrome}
-        rail={<View style={{ flex: 1 }}>{() => Rail(mainRail(), selectedScreens(), guideHeaderMain)}</View>}
-        peerRail={<View style={{ flex: 1 }}>{() => Rail(peerRail(), selectedScreens(), guideHeaderPeer)}</View>}
-        peerRail2={<View style={{ flex: 1 }}>{() => Rail(peerRail2(), selectedScreens(), guideHeaderPeer2)}</View>}
-        peerRail3={<View style={{ flex: 1 }}>{() => Rail(peerRail3(), selectedScreens(), guideHeaderPeer3)}</View>}
+        rail={<DesktopRail frame={mainRail} selection={selectedScreens} guide={guideHeaderMain} />}
+        peerRail={<DesktopRail frame={peerRail} selection={selectedScreens} guide={guideHeaderPeer} />}
+        peerRail2={<DesktopRail frame={peerRail2} selection={selectedScreens} guide={guideHeaderPeer2} />}
+        peerRail3={<DesktopRail frame={peerRail3} selection={selectedScreens} guide={guideHeaderPeer3} />}
         renderSettings={settingsRenderer([main, peer, peer2, peer3])}
       />
     </>
