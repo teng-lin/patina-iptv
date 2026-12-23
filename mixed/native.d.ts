@@ -1273,8 +1273,6 @@ export interface SportsCommand {
 }
 
 export interface SportsFrame {
-  tabsFocused: boolean;
-  cardsFocused: boolean;
   surface: number;
   mount: number;
   version: number;
@@ -1292,6 +1290,8 @@ export interface SportsFrame {
   /** Set only when the existing Sports renderer is placed above the native grid. */
   bodyStyle?: SportsBodyStyle | null;
   spotlight?: SportsSpotlight | null;
+  tabsFocused: boolean;
+  cardsFocused: boolean;
   scoresVisible: boolean;
   back: number;
   preview: SportsPreview;
@@ -1303,17 +1303,10 @@ export interface SportsFrame {
   dialogWatch: boolean;
 }
 
-export interface SportsSide {
-  name: string;
-  initials: string;
-  identity: string;
-  badge?: string | ImageAsset | null;
-}
-
 export interface SportsItem {
+  sides: (SportsSide)[];
   focusAction: number;
   live: boolean;
-  sides: SportsSide[];
   competition: string;
   phase: string;
   id: string;
@@ -1382,6 +1375,13 @@ export interface SportsScheduleLine {
   label: string;
   action: number;
   selected: boolean;
+}
+
+export interface SportsSide {
+  name: string;
+  initials: string;
+  badge?: string | ImageAsset | null;
+  identity: string;
 }
 
 export interface SportsSpotlight {
