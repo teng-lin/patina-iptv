@@ -1,5 +1,6 @@
 """Run the native protocol adapters against local sing-box 1.14.9 inbounds."""
 
+import argparse
 import base64
 from collections import Counter, deque
 import hashlib
@@ -121,7 +122,7 @@ class PeerControl(socketserver.BaseRequestHandler):
         self.request.sendall(b"+")
 
 
-def check(tmp, dns, echo, socks):
+def check(tmp, dns, echo, socks, coverage):
     ca_cert = tmp / "ca.pem"
     ca_key = tmp / "ca.key"
     ca_der = tmp / "ca.der"
@@ -203,9 +204,10 @@ def check(tmp, dns, echo, socks):
                 control.peer = proc
                 threading.Thread(target=control.serve_forever, daemon=True).start()
                 try:
-                    subprocess.run(["cargo", "test", "--offline", "--locked", "-p", "iptv-tunnel",
+                    command = ["cargo", "llvm-cov", "test", "--no-report"] if coverage else ["cargo", "test"]
+                    subprocess.run([*command, "--offline", "--locked", "-p", "iptv-tunnel",
                                     "--lib", "--", "proxy_profiles", "--nocapture"],
-                                   cwd=Path(__file__).resolve().parents[2], env=env, check=True)
+                                   cwd=Path(__file__).resolve().parents[2], env=env, check=True, timeout=600)
                 finally:
                     control.shutdown()
             expected = [f"host: {name}.test:8080\r\n".encode() for i in range(len(ports))
@@ -238,9 +240,13 @@ def check(tmp, dns, echo, socks):
 if __name__ == "__main__":
     # A private network namespace isolates concurrent runs. Keep every
     # port fixed inside it, with no bind-close-rebind discovery race.
-    if sys.argv[1:] != ["--isolated"]:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--coverage", action="store_true", help="retain cargo-llvm-cov profiles")
+    parser.add_argument("--isolated", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if not args.isolated:
         command = ["unshare", "--user", "--map-root-user", "--net",
-                   sys.executable, __file__, "--isolated"]
+                   sys.executable, __file__, *sys.argv[1:], "--isolated"]
         os.execvp(command[0], command)
     subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
     with tempfile.TemporaryDirectory() as tmp, socketserver.UDPServer(
@@ -250,4 +256,4 @@ if __name__ == "__main__":
             socketserver.ThreadingTCPServer(("127.0.0.1", 18081), SocksTLS) as socks:
         for server in (dns, echo, tcp_dns, socks):
             threading.Thread(target=server.serve_forever, daemon=True).start()
-        check(Path(tmp), dns, echo, socks)
+        check(Path(tmp), dns, echo, socks, args.coverage)

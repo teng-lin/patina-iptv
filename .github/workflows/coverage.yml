@@ -30,8 +30,8 @@ jobs:
         with:
           cache-on-failure: 'true'
           cache-key: coverage-v2-${{ hashFiles('tools/ci/coverage.sh') }}
-          # The isolated native player display.
-          apt-packages: xvfb libgl1-mesa-dri
+          # The isolated native player display and proxy network namespace.
+          apt-packages: xvfb libgl1-mesa-dri iproute2
       - name: Test coverage floor enforcement
         run: python3 tools/ci/test-coverage-floors.py
       - name: Install cargo-llvm-cov
@@ -40,6 +40,18 @@ jobs:
           name: cargo-llvm-cov
           version: 0.9.1
       - run: rustup component add llvm-tools
+      - name: Install pinned synthetic proxy fixture server
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/patina-proxy-fixture"
+          mkdir -p "$fixture"
+          archive="$fixture/sing-box-1.14.9-linux-amd64.tar.gz"
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 90 \
+            https://github.com/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-linux-amd64.tar.gz \
+            --output "$archive"
+          echo "24cadd90f6907ea0c5786a7dd61a3bfc1aa6b6fd0c4455fcf8737b57f6018f33  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$fixture" sing-box-1.14.9-linux-amd64/sing-box
+          echo "$fixture/sing-box-1.14.9-linux-amd64" >> "$GITHUB_PATH"
       - name: Measure library and headless application integration coverage
         run: bash tools/ci/coverage.sh
       - name: Show the summary
