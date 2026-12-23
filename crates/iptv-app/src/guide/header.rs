@@ -642,14 +642,7 @@ fn corner_back_shown(store: GuideStore, kit: Kit) -> bool {
         && store.focus().layout_pane() != Pane::Rail
 }
 
-/// The corner ‹'s distance from the header's left edge: 20 points into
-/// the preview, plus the part of a leading inset `inset` that overlaps the
-/// preview, kept inside a preview `preview_w` wide.
-fn corner_back_left(inset: f32, preview_w: f32) -> f32 {
-    let wanted = 20.0 + (inset - PREVIEW_MARGIN).max(0.0);
-    let last = PREVIEW_MARGIN + preview_w - crate::kit::ui_kit::TOUCH;
-    wanted.min(last.max(PREVIEW_MARGIN))
-}
+use crate::kit::ui_kit::corner_back_left;
 
 /// A pointer or touch route to the left columns, over the preview where
 /// the full-screen player keeps its ‹: one step of the chain a remote's

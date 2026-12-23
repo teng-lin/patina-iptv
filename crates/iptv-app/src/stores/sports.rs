@@ -178,6 +178,15 @@ pub(crate) enum HubHint {
     Replay,
 }
 
+/// The time tabs share the cross-league feed. They are not synthetic leagues.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SpotlightTime {
+    #[default]
+    Today,
+    Live,
+    Upcoming,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct HubHeader {
     pub event: Option<Event>,
@@ -445,6 +454,7 @@ pub(crate) struct SportsStore {
     /// open then: what tells a game that went from one it closed itself.
     game_seen: Stored<Option<(EventKey, bool)>>,
     panel: Signal<Pane>,
+    drawer_return: Signal<Pane>,
     focus: Signal<Focus>,
     entry_focus_pending: Stored<bool>,
     /// The read that was newest when the entry-focus wish was made. Only a
@@ -459,6 +469,7 @@ pub(crate) struct SportsStore {
     window: Signal<Interval>,
     today: Signal<Interval>,
     schedule_day: Signal<Option<Interval>>,
+    spotlight_time: Signal<SpotlightTime>,
     agenda: Memo<bool>,
     scores: Signal<Scores>,
     /// Games whose score the viewer chose to see, until they leave Sports.
@@ -513,6 +524,7 @@ impl SportsStore {
             surfaces,
             game_seen: stored(None),
             panel: signal(Pane::Grid),
+            drawer_return: signal(Pane::Grid),
             focus: signal(Focus::new(GroupKey::Today, now)),
             entry_focus_pending: stored(false),
             entry_focus_after: stored(0),
@@ -521,6 +533,7 @@ impl SportsStore {
             window: signal(window),
             today: signal(today),
             schedule_day: signal(None),
+            spotlight_time: signal(SpotlightTime::Today),
             agenda,
             scores,
             revealed: signal(BTreeSet::new()),
@@ -599,6 +612,9 @@ impl SportsStore {
             return;
         }
         match item {
+            RailItem::Sports if crate::kit::layout::sports_matchday() => {
+                self.panel.set(self.drawer_return.get_untracked())
+            }
             RailItem::Sports => self.panel.set(Pane::Groups),
             RailItem::Search => self.control(SportsControl::Search),
             _ => {
@@ -668,6 +684,12 @@ impl SportsStore {
 
     fn is_open_untracked(self) -> bool {
         self.surfaces.contains_untracked(&Surface::Sports)
+    }
+
+    pub(crate) fn back_leaves_layer(self) -> bool {
+        self.exploring()
+            || self.surfaces.contains(&Surface::Search)
+            || (self.pane() == Pane::Grid && self.surfaces.game().is_some())
     }
 
     pub(crate) fn exploring(self) -> bool {
@@ -1197,26 +1219,75 @@ impl SportsStore {
         groups
     }
 
+    pub(crate) fn spotlight_time(self) -> SpotlightTime {
+        if self.focus().group == GroupKey::Today {
+            self.spotlight_time.get()
+        } else {
+            SpotlightTime::Today
+        }
+    }
+
+    pub(crate) fn tabs(self) -> Vec<(GroupKey, SpotlightTime)> {
+        let mut tabs: Vec<_> = self
+            .groups()
+            .into_iter()
+            .map(|g| (g, SpotlightTime::Today))
+            .collect();
+        if crate::kit::layout::sports_spotlight() {
+            tabs.insert(0, (GroupKey::Today, SpotlightTime::Live));
+            tabs.insert(2, (GroupKey::Today, SpotlightTime::Upcoming));
+        }
+        tabs
+    }
+
+    pub(crate) fn select_tab(self, group: GroupKey, time: SpotlightTime) {
+        batch(|| {
+            self.spotlight_time.set(time);
+            self.schedule_day.set(None);
+            let events = self.group_events(&group);
+            let anchor = group_anchor(&group, &events, self.now.get_untracked());
+            self.focus_group(
+                group,
+                &events,
+                anchor,
+                time == SpotlightTime::Today && !crate::kit::layout::sports_spotlight(),
+            );
+            if crate::kit::layout::sports_spotlight() {
+                let rows = self.rows(&events, &[]);
+                if let Some((row, event)) = Self::spotlight_games(&rows).first() {
+                    self.focus.update(|f| f.select(row, event));
+                }
+            }
+        });
+    }
+
     pub(crate) fn group_events(self, group: &GroupKey) -> Vec<Event> {
         let snapshot = self.snapshot();
         let today = self.today.get();
         let preferences = self.organization.get();
         let schedule_day = self.schedule_day.get();
         let retained = self.retained_finals(&snapshot);
+        let period = if *group == GroupKey::Today {
+            self.spotlight_time.get()
+        } else {
+            SpotlightTime::Today
+        };
+        let now = self.now();
         snapshot
             .guide_events()
             .filter(|event| {
-                event.interval.is_none_or(|interval| {
-                    schedule_day.map_or_else(
-                        || {
-                            interval.start()
-                                < self
-                                    .displayed_window(Schedule::for_league(&event.league.0))
-                                    .end()
-                        },
-                        |day| interval.overlaps(day),
-                    )
-                })
+                period != SpotlightTime::Today
+                    || event.interval.is_none_or(|interval| {
+                        schedule_day.map_or_else(
+                            || {
+                                interval.start()
+                                    < self
+                                        .displayed_window(Schedule::for_league(&event.league.0))
+                                        .end()
+                            },
+                            |day| interval.overlaps(day),
+                        )
+                    })
             })
             .filter(|event| {
                 preferences.as_ref().is_none_or(|preferences| {
@@ -1231,11 +1302,18 @@ impl SportsStore {
                 })
             })
             .filter(|event| match group {
+                GroupKey::Today if period == SpotlightTime::Live => {
+                    sports::live_now(event.status, event.interval, now)
+                }
+                GroupKey::Today if period == SpotlightTime::Upcoming => {
+                    is_upcoming(event, now) && event.interval.is_some_and(|i| i.start() > now)
+                }
                 GroupKey::Today => {
                     event
                         .interval
                         .is_none_or(|interval| interval.overlaps(today))
-                        || retained.values().any(|key| *key == &event.key)
+                        || (!crate::kit::layout::sports_spotlight()
+                            && retained.values().any(|key| *key == &event.key))
                 }
                 GroupKey::Following => {
                     follows_event(&snapshot.follows, event, preferences.as_deref())
@@ -1487,10 +1565,7 @@ impl SportsStore {
     }
 
     pub(crate) fn select_group(self, group: GroupKey) {
-        self.schedule_day.set(None);
-        let events = self.group_events(&group);
-        let anchor = group_anchor(&group, &events, self.now.get_untracked());
-        self.focus_group(group, &events, anchor, true);
+        self.select_tab(group, SpotlightTime::Today);
     }
 
     fn focus_group(self, group: GroupKey, events: &[Event], anchor: i64, prefer_final: bool) {
@@ -1530,6 +1605,14 @@ impl SportsStore {
             && let Some(event) = row.events.iter().find(|event| &event.key == key)
         {
             self.entry_focus_pending.replace(false);
+            if crate::kit::layout::sports_spotlight()
+                && matches!(
+                    self.pane(),
+                    Pane::Groups | Pane::Controls(_) | Pane::Rail(_) | Pane::ClubGuide
+                )
+            {
+                self.panel.set(Pane::Grid);
+            }
             let already_focused = self.focus.with(|focus| {
                 focus.row.as_ref() == Some(&row.key) && focus.event.as_ref() == Some(key)
             });
@@ -1709,7 +1792,42 @@ impl SportsStore {
     fn move_game(self, direction: Move) {
         let mut focus = self.focus.get_untracked();
         let (events, absences) = (self.group_events(&focus.group), self.absences(&focus.group));
-        if focus.step(&self.rows(&events, &absences), direction) {
+        let rows = self.rows(&events, &absences);
+        if crate::kit::layout::sports_spotlight() {
+            let games = Self::spotlight_games(&rows);
+            let current = games
+                .iter()
+                .position(|(_, event)| Some(&event.key) == focus.event.as_ref());
+            let cols = crate::kit::layout::sports_columns();
+            let matchday = crate::kit::layout::sports_matchday();
+            let next = match direction {
+                Move::Left if matchday && current.is_some_and(|i| i % cols == 0) => return,
+                Move::Right if matchday && current.is_some_and(|i| i % cols == cols - 1) => return,
+                Move::Down if matchday => current.and_then(|i| {
+                    let row = (i / cols + 1) * cols;
+                    (row < games.len()).then(|| (i + cols).min(games.len() - 1))
+                }),
+                Move::Left => current.and_then(|i| i.checked_sub(1)),
+                Move::Right => Some(current.map_or(0, |i| i + 1)),
+                Move::Up if cols > 0 => current.and_then(|i| i.checked_sub(cols)),
+                Move::Down if cols > 0 => current.map(|i| i + cols),
+                _ => None,
+            };
+            if let Some(&(row, event)) = next.and_then(|i| games.get(i)) {
+                focus.select(row, event);
+                self.focus.set(focus);
+            } else if direction == Move::Up {
+                if let Some(control) = self.controls().into_iter().next() {
+                    self.panel.set(Pane::Controls(control));
+                } else {
+                    self.panel.set(Pane::Groups);
+                }
+            } else if direction == Move::Left {
+                self.panel.set(Pane::Groups);
+            }
+            return;
+        }
+        if focus.step(&rows, direction) {
             self.focus.set(focus);
         } else if direction == Move::Right
             && self.focused_absence().is_some_and(|absence| {
@@ -1954,6 +2072,12 @@ impl SportsStore {
             self.open_absence();
             return;
         };
+        if crate::kit::layout::sports_spotlight() {
+            if let Some(message) = self.activate_spotlight(&event) {
+                crate::kit::toast::notify(&message);
+            }
+            return;
+        }
         if self
             .event(&event)
             .is_some_and(|event| event.status == EventStatus::Final)
@@ -1976,6 +2100,46 @@ impl SportsStore {
         } else {
             self.show_details(event, false);
         }
+    }
+
+    /// Prefer a verified feed, then an eligible candidate, then the game guide.
+    fn activate_spotlight(self, key: &EventKey) -> Option<String> {
+        use crate::kit::sports_words::event_time_for_league;
+
+        let event = self.event(key)?;
+        let now = self.now();
+        if !sports::live_now(event.status, event.interval, now) {
+            self.cancel_playback();
+            return Some(event_time_for_league(&event, Scores::Hidden, now));
+        }
+        if let Some(choice) = self.preferred_live_choice(key) {
+            let playing = self.hooks.with(|hooks| Rc::clone(&hooks.playing));
+            if let Some(intent) = playing(&choice.option) {
+                self.play(choice.option, intent, true);
+            } else {
+                self.choose_live(&choice, true);
+            }
+            return None;
+        }
+
+        let possible = self
+            .choices(key, ChoiceOrder::PANEL)
+            .into_iter()
+            .find(|choice| {
+                sports::candidate(
+                    &choice.option,
+                    choice.in_schedule,
+                    choice.start_over,
+                    now,
+                    sports::Try::Now,
+                )
+            });
+        if let Some(choice) = possible {
+            self.play(choice.option, PlaybackIntent::Live, true);
+        } else {
+            self.details_action(DetailsAction::Guide(event.key));
+        }
+        None
     }
 
     /// Opens the game's panel on the shared context menu. `failed` says the
@@ -2688,7 +2852,7 @@ impl SportsStore {
         sports::lead(&feeds).map(|at| ranked.swap_remove(at))
     }
 
-    fn choose_live(self, choice: &Choice, details: bool) {
+    fn choose_live(self, choice: &Choice, fullscreen: bool) {
         if self.offers_watch_question(choice) {
             self.cancel_playback();
             let title = self.event(&choice.option.event).map_or_else(
@@ -2708,11 +2872,11 @@ impl SportsStore {
             self.panel.set(Pane::StartOver(
                 Rc::new(choice.option.clone()),
                 1,
-                details,
+                false, // This choice originates from a card, outside the details panel.
                 title,
             ));
         } else {
-            self.play(choice.option.clone(), PlaybackIntent::Live, false);
+            self.play(choice.option.clone(), PlaybackIntent::Live, fullscreen);
         }
     }
 
@@ -2782,8 +2946,15 @@ impl SportsStore {
             {
                 self.leave();
             }
+            Pane::Grid | Pane::Controls(_) if crate::kit::layout::sports_matchday() => {
+                self.drawer_return.set(self.pane());
+                self.panel.set(Pane::Groups);
+            }
             Pane::Grid | Pane::Controls(_) | Pane::Groups => {
                 self.panel.set(Pane::Rail(RailItem::Sports));
+            }
+            Pane::Rail(_) if crate::kit::layout::sports_matchday() => {
+                self.panel.set(self.drawer_return.get_untracked())
             }
             Pane::Rail(_) => return false,
             Pane::ClubGuide | Pane::StartOver(_, _, false, _) => self.panel.set(Pane::Grid),
@@ -2886,6 +3057,41 @@ impl SportsStore {
                 _ => {}
             },
             Pane::Groups => match action {
+                Action::MoveUp | Action::MoveDown if crate::kit::layout::sports_matchday() => {
+                    let tabs = self.tabs();
+                    let current = (self.focus.get_untracked().group, self.spotlight_time());
+                    if let Some(at) = tabs.iter().position(|t| t == &current) {
+                        let (group, time) =
+                            tabs[neighbor(at, tabs.len(), action == Action::MoveDown)].clone();
+                        self.select_tab(group, time);
+                        self.drawer_return.set(Pane::Grid);
+                        self.panel.set(Pane::Groups);
+                    }
+                }
+                Action::MoveLeft if crate::kit::layout::sports_matchday() && !self.exploring() => {
+                    self.panel.set(Pane::Rail(RailItem::Sports))
+                }
+                Action::MoveRight | Action::Select if crate::kit::layout::sports_matchday() => {
+                    self.panel.set(Pane::Grid)
+                }
+                Action::MoveDown if crate::kit::layout::sports_spotlight() => {
+                    self.panel.set(Pane::Grid)
+                }
+                Action::MoveLeft | Action::MoveRight if crate::kit::layout::sports_spotlight() => {
+                    let tabs = self.tabs();
+                    let current = (self.focus.get_untracked().group, self.spotlight_time());
+                    if let Some(at) = tabs.iter().position(|t| t == &current) {
+                        if at == 0 && action == Action::MoveLeft {
+                            self.panel.set(Pane::Rail(RailItem::Sports));
+                        } else {
+                            let (group, time) =
+                                tabs[neighbor(at, tabs.len(), action == Action::MoveRight)].clone();
+                            self.select_tab(group, time);
+                            self.panel.set(Pane::Groups);
+                        }
+                    }
+                }
+                Action::MoveUp if crate::kit::layout::sports_spotlight() => {}
                 Action::ShowMenu => {
                     self.open_group_options(self.focus().group);
                 }
@@ -2916,6 +3122,9 @@ impl SportsStore {
                         self.panel.set(Pane::Rail(RailItem::Sports));
                     }
                 }
+                Action::MoveRight if crate::kit::layout::sports_matchday() => {
+                    self.panel.set(Pane::Groups)
+                }
                 Action::MoveRight | Action::Select => self.choose_destination(item),
                 _ => {}
             },
@@ -2931,6 +3140,9 @@ impl SportsStore {
                         if let Some(control) = controls.get(at) {
                             self.panel.set(Pane::Controls(control.clone()));
                         }
+                    }
+                    Action::MoveUp if crate::kit::layout::sports_spotlight() => {
+                        self.panel.set(Pane::Groups)
                     }
                     Action::MoveDown => self.panel.set(Pane::Grid),
                     Action::Select if controls.contains(&selected) => self.control(selected),

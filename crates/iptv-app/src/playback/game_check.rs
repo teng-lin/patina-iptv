@@ -33,6 +33,7 @@ fn available_width(scale: f32) -> f32 {
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Snapshot {
+    pub(crate) hint: bool,
     pub(crate) serial: u64,
     pub(crate) stacked: bool,
     pub(crate) caption: String,
@@ -88,6 +89,7 @@ impl Model {
         let scale = self.size.get();
         let safe = safe_area();
         Some(Snapshot {
+            hint: q.hint,
             serial: q.serial,
             stacked: stacked(scale),
             caption: format!("{} · {}", q.channel, tr("Not verified")),
@@ -103,12 +105,50 @@ impl Model {
             width: self.size.text_scaled(CARD_WIDTH),
             max_width: available_width(scale),
             margin_right: safe.right.0 + self.size.of(MARGIN),
-            margin_bottom: safe.bottom.0 + self.size.of(MARGIN),
+            margin_bottom: safe.bottom.0
+                + self.size.of(MARGIN)
+                + if q.hint && crate::root::play_bar::shown(self.ui) {
+                    crate::playback::play_bar::estimated_height(true)
+                } else {
+                    0.
+                },
         })
     }
 
+    pub(crate) fn expand(self, serial: u64) -> bool {
+        crate::root::sports_watch::expand_hint(self.ui, serial)
+    }
+
+    pub(crate) fn find_channels(self, serial: u64) -> bool {
+        if !crate::kit::layout::sports_spotlight()
+            || !question(self.ui).is_some_and(|q| q.serial == serial && !q.hint)
+        {
+            return false;
+        }
+        let Some(key) = details_event(self.ui) else {
+            return false;
+        };
+        let Some(event) = crate::root::sports::store(self.ui).and_then(|s| s.event(&key)) else {
+            return false;
+        };
+        if event.status == iptv_core::sports::EventStatus::Final {
+            return false;
+        }
+        self.touch.notify();
+        crate::root::sports::panel_choose(
+            self.ui,
+            &iptv_presentation::sports::Panel::Game {
+                event: key,
+                team: None,
+                channel_page: 0,
+            },
+            iptv_presentation::menu::SportsItem::Guide,
+        );
+        true
+    }
+
     pub(crate) fn answer(self, serial: u64, choice: Answer) -> bool {
-        if !untracked(|| question(self.ui).is_some_and(|q| q.serial == serial)) {
+        if !untracked(|| question(self.ui).is_some_and(|q| q.serial == serial && !q.hint)) {
             return false;
         }
         self.touch.notify();
@@ -118,7 +158,7 @@ impl Model {
 }
 
 pub(crate) fn layer(ui: Owner, kit: Kit, touch: TouchHook) -> impl IntoElement {
-    let question = computed(move || question(ui));
+    let question = computed(move || question(ui).filter(|q| !q.hint));
     let noun = computed(move || {
         question
             .with(|question| {
@@ -331,6 +371,7 @@ mod tests {
     #[test]
     fn the_question_uses_match_copy_and_preserves_the_generic_copy() {
         let question = Question {
+            hint: false,
             serial: 1,
             league: None,
             title: "Generated Bayview – Red Valley".into(),

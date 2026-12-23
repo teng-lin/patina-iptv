@@ -340,6 +340,9 @@ export interface GameCheckCommand {
 }
 
 export interface GameCheckFrame {
+  hint: boolean;
+  matchday: boolean;
+  findLabel: string;
   mount: number;
   revision: number;
   visible: boolean;
@@ -541,6 +544,11 @@ export interface MenuCommand {
 }
 
 export interface MenuFrame {
+  game: boolean;
+  league: string;
+  gameState: string;
+  score: string;
+  backLabel: string;
   surface: number;
   mount: number;
   version: number;
@@ -558,6 +566,9 @@ export interface MenuFrame {
 }
 
 export interface MenuRowFrame {
+  well: string;
+  evidence: string;
+  tentative: boolean;
   action: number;
   hasAction: boolean;
   hasContext: boolean;
@@ -1262,6 +1273,8 @@ export interface SportsCommand {
 }
 
 export interface SportsFrame {
+  tabsFocused: boolean;
+  cardsFocused: boolean;
   surface: number;
   mount: number;
   version: number;
@@ -1278,6 +1291,7 @@ export interface SportsFrame {
   nextSchedule?: SportsScheduleLine | null;
   /** Set only when the existing Sports renderer is placed above the native grid. */
   bodyStyle?: SportsBodyStyle | null;
+  spotlight?: SportsSpotlight | null;
   scoresVisible: boolean;
   back: number;
   preview: SportsPreview;
@@ -1289,7 +1303,19 @@ export interface SportsFrame {
   dialogWatch: boolean;
 }
 
+export interface SportsSide {
+  name: string;
+  initials: string;
+  identity: string;
+  badge?: string | ImageAsset | null;
+}
+
 export interface SportsItem {
+  focusAction: number;
+  live: boolean;
+  sides: SportsSide[];
+  competition: string;
+  phase: string;
   id: string;
   title: string;
   subtitle: string;
@@ -1356,6 +1382,21 @@ export interface SportsScheduleLine {
   label: string;
   action: number;
   selected: boolean;
+}
+
+export interface SportsSpotlight {
+  columns: number;
+  matchday: boolean;
+  inset: number;
+  width: number;
+  height: number;
+  scale: number;
+  accent: string;
+  main: string;
+  window: string;
+  panel: string;
+  alt: string;
+  fontFamily: string;
 }
 
 export interface UpdatesButton {

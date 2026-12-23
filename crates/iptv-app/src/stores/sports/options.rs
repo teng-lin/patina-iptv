@@ -66,6 +66,30 @@ impl SportsStore {
         }
     }
 
+    /// One entry per fixture, in the same order for the carousel and remote.
+    /// Retain the first visible team row so commands still target a real row.
+    pub(crate) fn spotlight_games<'r, 'e>(
+        rows: &'r [sports::Row<'e>],
+    ) -> Vec<(&'r sports::Row<'e>, &'e Event)> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut games = rows
+            .iter()
+            .flat_map(|row| row.events.iter().map(move |&game| (row, game)))
+            .filter(|(_, game)| seen.insert(&game.key))
+            .collect::<Vec<_>>();
+        games.sort_by_key(|(_, game)| {
+            (
+                match game.status {
+                    EventStatus::Live => 0,
+                    EventStatus::Scheduled => 1,
+                    _ => 2,
+                },
+                game.interval.map_or(i64::MAX, |i| i.start()),
+            )
+        });
+        games
+    }
+
     /// A group's rows: the fan's teams, then live games, then by kickoff,
     /// then certified empty rows, with the viewer's own team order over that.
     pub(crate) fn rows<'a>(

@@ -3134,6 +3134,440 @@ fn sports_agenda_chrome_keeps_native_rows_and_routes_private_scores() {
 
 #[cfg(feature = "mixed-pilot")]
 #[test]
+fn mixed_matchday_drawer_restores_the_game_and_preview() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
+        || std::env::var_os("PATINA_LAB_SLOTS").is_none()
+    {
+        return;
+    }
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_SPORTS_SPOTLIGHT", "1"),
+            ("PATINA_SPORTS_MATCHDAY", "1"),
+        ],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch_configured(&server, home, true, |config| {
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        crate::headless::configure_mobile_editor(config)
+    });
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+
+    let drawer = "id:sports-navigation-rail";
+    step(app.wait_for("id:tsx-sports-matchday >> id:sports-preview"));
+    step(app.wait_for("id:sports-focused-event >> text:/Northport/"));
+    step(app.wait_for_gone(drawer, WAIT));
+    step(app.press_key("right"));
+    step(app.wait_for("id:sports-focused-event >> text:/Red Valley/"));
+    let groups = "id:matchday-groups";
+    let corner = "id:sports-corner-back";
+    step(app.press(corner));
+    step(app.wait_for(groups));
+    step(app.wait_for(drawer));
+    let bounds = |id: &str| app.screen().layout(id).unwrap().unwrap().bounds;
+    let narrow = bounds(drawer);
+    let video = bounds("id:sports-preview");
+    assert!(narrow.origin.y.0 >= video.origin.y.0 + video.size.height.0 - 1.);
+    step(app.press(corner));
+    step(app.wait_for_gone(corner, WAIT));
+    assert!(
+        app.screen()
+            .layout(drawer)
+            .unwrap()
+            .unwrap()
+            .bounds
+            .size
+            .width
+            .0
+            > narrow.size.width.0
+    );
+    step(app.press_key("right"));
+    step(app.wait_for(corner));
+    step(app.press_key("right"));
+    step(app.wait_for_gone(drawer, WAIT));
+    step(app.wait_for("id:sports-focused-event >> text:/Red Valley/"));
+    step(app.back());
+    step(app.wait_for(groups));
+    step(app.back());
+    step(app.wait_for_gone(corner, WAIT));
+    step(app.back());
+    step(app.wait_for_gone(drawer, WAIT));
+    step(app.wait_for("id:sports-focused-event >> text:/Red Valley/"));
+    step(app.press("id:sports-spotlight-details"));
+    step(app.wait_for("id:sports-game-sheet"));
+    step(app.back());
+    step(app.wait_for_gone("id:sports-game-sheet", WAIT));
+    step(app.wait_for_gone(drawer, WAIT));
+    for (w, h) in [
+        (390., 844.),
+        (2160., 3840.),
+        (1920., 2160.),
+        (960., 1080.),
+        (3840., 2160.),
+        (1180., 820.),
+        (1416., 878.),
+    ] {
+        step(app.set_viewport(nsh_core::Size::new(
+            nsh_core::prelude::px(w),
+            nsh_core::prelude::px(h),
+        )));
+        step(app.wait_until("Matchday resized", WAIT, |screen| {
+            screen
+                .layout("id:tsx-sports-matchday")
+                .ok()
+                .flatten()
+                .is_some_and(|node| (node.bounds.size.width.0 - w).abs() < 1.)
+        }));
+        let bounds = |id: &str| {
+            app.screen()
+                .layout(&format!("id:{id}"))
+                .unwrap()
+                .unwrap()
+                .bounds
+        };
+        let video = bounds("sports-preview");
+        let game = bounds("sports-focused-event");
+        let strip = bounds("sports-spotlight-strip");
+        let card = bounds("sports-event-0-0");
+        assert!(
+            (video.origin.x.0 - 12.).abs() < 1. && video.size.width.0 > 0.,
+            "{w}: {video:?}"
+        );
+        assert!(
+            game.origin.x.0 + 1. >= video.origin.x.0 + video.size.width.0
+                || game.origin.y.0 + 1. >= video.origin.y.0 + video.size.height.0,
+            "{w}: {video:?} {game:?}"
+        );
+        assert!(
+            game.origin.y.0 + game.size.height.0 <= strip.origin.y.0 + 1.,
+            "{w}: {game:?} {strip:?}"
+        );
+        assert!(
+            card.origin.y.0 + card.size.height.0 <= h + 1.,
+            "{w}: {card:?}"
+        );
+    }
+    let opens = iptv_app::player_opens(0);
+    step(app.press("id:sports-event-0-0"));
+    step(app.run_for(DELAY));
+    wait_open(app, opens);
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_spotlight_renders_events_and_routes_score_visibility() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
+        || std::env::var_os("PATINA_LAB_SLOTS").is_none()
+    {
+        return;
+    }
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("PATINA_SPORTS_HUB", "1"), ("PATINA_SPORTS_SPOTLIGHT", "1")],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch_configured(
+        &server,
+        home,
+        true,
+        crate::headless::configure_mobile_editor,
+    );
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+
+    step(app.wait_for("id:tsx-sports-spotlight >> text:/Northport/"));
+    step(app.wait_for("id:sports-spotlight-strip >> id:sports-event-0-0"));
+    // Exercise resize on the same mount. A portrait monitor and half a 4K
+    // desktop both have width < height but very different usable video space.
+    for (w, h) in [
+        (390., 844.),
+        (2160., 3840.),
+        (1920., 2160.),
+        (960., 1080.),
+        (3840., 2160.),
+        (1416., 878.),
+    ] {
+        step(app.set_viewport(nsh_core::Size::new(
+            nsh_core::prelude::px(w),
+            nsh_core::prelude::px(h),
+        )));
+        step(app.wait_until("Spotlight resized", WAIT, |screen| {
+            screen
+                .layout("id:tsx-sports-spotlight")
+                .ok()
+                .flatten()
+                .is_some_and(|node| (node.bounds.size.width.0 - w).abs() < 1.)
+        }));
+        let bounds = |id: &str| {
+            app.screen()
+                .layout(&format!("id:{id}"))
+                .unwrap()
+                .unwrap()
+                .bounds
+        };
+        let teams = bounds("sports-focused-event");
+        let controls = bounds("sports-controls");
+        let strip = bounds("sports-spotlight-strip");
+        let card = bounds("sports-event-0-0");
+        if w == 390. && std::env::var_os("IPTV_TEST_PLATFORM").is_some() {
+            use nsh_core::{Point, prelude::px};
+            step(app.drag("id:sports-event-0-0", Point::new(px(-92.), px(0.))));
+            step(app.wait_for("id:sports-focused-event >> text:/NORTHPORT/"));
+        }
+        if h > w * 1.42 && w >= 480. {
+            assert!(strip.origin.y.0 < h * 0.72, "wasted portrait space");
+            assert!(
+                card.size.width.0 > w * 0.4,
+                "portrait should fit two readable columns"
+            );
+        }
+        assert!(teams.origin.y.0 + teams.size.height.0 <= controls.origin.y.0 + 1.);
+        assert!(controls.origin.y.0 + controls.size.height.0 <= strip.origin.y.0 + 1.);
+        assert!(card.origin.y.0 + card.size.height.0 <= h + 1.);
+        if w < h {
+            assert!(teams.origin.y.0 >= w * 0.37, "matchup obscures the video");
+            assert!(card.size.width.0 >= w * 0.26, "cards too small to read");
+        }
+    }
+    let toggle = "id:tsx-sports-spotlight >> id:sports-scores-toggle";
+    step(app.wait_for(toggle));
+    let before = app
+        .screen()
+        .accessibility_state(toggle)
+        .unwrap()
+        .checked
+        .expect("score switch state");
+    for restored in [false, true] {
+        step(app.press(toggle));
+        step(
+            app.wait_until("Spotlight score preference", WAIT, |screen| {
+                screen
+                    .accessibility_state(toggle)
+                    .ok()
+                    .and_then(|s| s.checked)
+                    .is_some_and(|state| (state == before) == restored)
+            }),
+        );
+    }
+    // Details and long press share a sheet. Closing it must preserve the fixture.
+    step(app.press("id:sports-spotlight-details"));
+    step(app.wait_for("id:sports-game-sheet >> id:menu-title"));
+    step(app.press("id:sports-sheet-back"));
+    step(app.wait_for("id:sports-event-0-0"));
+    step(app.long_press("id:sports-event-0-0"));
+    step(app.wait_for("id:sports-game-sheet"));
+    step(app.back());
+    step(app.wait_for("id:sports-group-live"));
+    step(app.press("id:sports-group-live"));
+    step(app.wait_for("id:sports-focused-event >> text:/NORTHPORT/"));
+    step(app.press_key("right"));
+    step(app.wait_for("id:sports-focused-event >> text:/RED VALLEY/"));
+    step(app.press_key("left"));
+    step(app.wait_for("id:sports-focused-event >> text:/NORTHPORT/"));
+    step(app.press_key("up"));
+    // A verified game goes straight to fullscreen without a second OK or a menu.
+    let opens = iptv_app::player_opens(0);
+    step(app.press("id:sports-spotlight-active"));
+    step(app.run_for(DELAY));
+    wait_open(app, opens);
+    step(app.wait_for_gone("id:tsx-sports-spotlight", WAIT));
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_spotlight_tries_both_candidates_then_opens_the_same_games_guide() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
+        || std::env::var_os("PATINA_LAB_SLOTS").is_none()
+    {
+        return;
+    }
+    fn here() {}
+    tries_both_candidates_then_opens_the_same_games_guide(std::any::type_name_of_val(&here), "0");
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_matchday_switch_hint_expires_without_blocking_player_details() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
+        || std::env::var_os("PATINA_LAB_SLOTS").is_none()
+    {
+        return;
+    }
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_SPORTS_SPOTLIGHT", "1"),
+            ("PATINA_SPORTS_MATCHDAY", "1"),
+        ],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch_candidates(&server, home, |config| {
+        config.environment.idiom = nsh_core::platform::Idiom::Tv
+    });
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    step(app.wait_for("id:sports-event-0-1"));
+    let opens = iptv_app::player_opens(0);
+    step(app.press("id:sports-event-0-1"));
+    wait_open(app, opens);
+    let hint = "id:game-switch-hint";
+    step(app.wait_for(hint));
+    let bounds = |id: &str| app.screen().layout(id).unwrap().unwrap().bounds;
+    let chip = bounds(hint);
+    let parent = bounds("id:tsx-game-check");
+    assert!(
+        (chip.origin.x.0 + chip.size.width.0 / 2.0 - parent.origin.x.0 - parent.size.width.0 / 2.0)
+            .abs()
+            < 2.
+    );
+    assert!(chip.origin.y.0 > parent.size.height.0 * 0.6);
+    step(app.run_for(std::time::Duration::from_secs(7)));
+    step(app.wait_for_gone(hint, WAIT));
+    step(app.wait_for_gone("id:game-check", WAIT));
+    step(app.press_key("enter"));
+    step(app.wait_for("id:play-bar-details"));
+    step(app.press("id:play-bar-details"));
+    step(app.wait_for("id:sports-game-sheet"));
+    step(app.wait_for("id:sports-game-sheet >> text:/Red Valley/"));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_matchday_tries_both_candidates_then_opens_the_same_games_guide() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
+        || std::env::var_os("PATINA_LAB_SLOTS").is_none()
+    {
+        return;
+    }
+    fn here() {}
+    tries_both_candidates_then_opens_the_same_games_guide(std::any::type_name_of_val(&here), "1");
+}
+
+#[cfg(feature = "mixed-pilot")]
+fn tries_both_candidates_then_opens_the_same_games_guide(
+    test_name: &'static str,
+    matchday: &'static str,
+) {
+    let Some(home) = crate::isolated::run_with_env(
+        test_name,
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_SPORTS_MATCHDAY", matchday),
+            ("PATINA_SPORTS_SPOTLIGHT", "1"),
+        ],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch_candidates(&server, home, |_| {});
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    step(app.wait_for("id:sports-focused-event >> text:/[Nn][Oo][Rr][Tt][Hh][Pp][Oo][Rr][Tt]/"));
+    step(app.press_key("right"));
+    step(app.wait_for("id:sports-focused-event >> text:/[Rr][Ee][Dd] [Vv][Aa][Ll][Ll][Ee][Yy]/"));
+    let opens = iptv_app::player_opens(0);
+    step(app.press("id:sports-event-0-1"));
+    wait_open(app, opens);
+    let no = "id:tsx-game-check >> id:game-check-no";
+    let hint = "id:game-switch-hint";
+    if matchday == "1" {
+        step(app.wait_for(hint));
+        step(app.wait_for_gone("id:game-check", WAIT));
+        step(app.press(hint));
+        step(app.wait_for(no));
+        step(app.run_for(std::time::Duration::from_secs(7)));
+        step(app.wait_for(no));
+    }
+    step(app.wait_for(&format!("{no} >> text:/^Try Local [AC]/")));
+    let opens = iptv_app::player_opens(0);
+    step(app.press(no));
+    wait_open(app, opens);
+    if matchday == "1" {
+        step(app.wait_for(hint));
+        step(app.press(hint));
+    }
+    step(app.wait_for(&format!("{no} >> text:No, it isn't")));
+    step(app.press(no));
+    wait_text(app, "guide-game-title", OTHER_GAME);
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_spotlight_remote_browses_then_watches_without_menu() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
+        || std::env::var_os("PATINA_LAB_SLOTS").is_none()
+    {
+        return;
+    }
+    fn here() {}
+    remote_browses_then_watches_without_menu(std::any::type_name_of_val(&here), "0");
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_matchday_remote_browses_then_watches_without_menu() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
+        || std::env::var_os("PATINA_LAB_SLOTS").is_none()
+    {
+        return;
+    }
+    fn here() {}
+    remote_browses_then_watches_without_menu(std::any::type_name_of_val(&here), "1");
+}
+
+#[cfg(feature = "mixed-pilot")]
+fn remote_browses_then_watches_without_menu(test_name: &'static str, matchday: &'static str) {
+    use crate::AppHeadlessExt;
+    use nsh_tv::RemoteKey;
+    let Some(home) = crate::isolated::run_with_env(
+        test_name,
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_SPORTS_MATCHDAY", matchday),
+            ("PATINA_SPORTS_SPOTLIGHT", "1"),
+            ("IPTV_TEST_PLATFORM", "android"),
+            ("IPTV_TEST_DEVICE_SIGNALS", "1"),
+        ],
+    ) else {
+        return;
+    };
+    iptv_app::use_remote_key_phases();
+    let server = streams();
+    let mut fixture = launch_configured(&server, home, true, |config| {
+        config.environment.os = nsh_core::platform::Os::Android;
+        config.environment.idiom = nsh_core::platform::Idiom::Tv;
+    });
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    step(app.wait_for("id:sports-focused-event >> text:/[Nn][Oo][Rr][Tt][Hh][Pp][Oo][Rr][Tt]/"));
+    step(app.remote_tap(RemoteKey::Right));
+    step(app.wait_for("id:sports-focused-event >> text:/[Rr][Ee][Dd] [Vv][Aa][Ll][Ll][Ee][Yy]/"));
+    step(app.remote_tap(RemoteKey::Left));
+    step(app.wait_for("id:sports-focused-event >> text:/[Nn][Oo][Rr][Tt][Hh][Pp][Oo][Rr][Tt]/"));
+    let opens = iptv_app::player_opens(0);
+    step(app.remote_tap(RemoteKey::Ok));
+    step(app.run_for(DELAY));
+    wait_open(app, opens);
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
 fn mixed_sports_renders_events_and_routes_score_visibility() {
     if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
         return;

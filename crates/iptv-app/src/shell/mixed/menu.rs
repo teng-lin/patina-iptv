@@ -120,8 +120,15 @@ fn send_menu_command<const PLAYLIST: bool>(command: MenuCommand) {
             version,
         },
         |projection| {
-            let (item, context) = projection.resolve(action, context)?;
-            Some(move |model: MenuPanelModel<PLAYLIST>| model.perform(item, context))
+            let choice = if action == 0 && !context && projection.permits_back() {
+                None
+            } else {
+                Some(projection.resolve(action, context)?)
+            };
+            Some(move |model: MenuPanelModel<PLAYLIST>| match choice {
+                Some((item, context)) => model.perform(item, context),
+                None => model.back(),
+            })
         },
     );
 }

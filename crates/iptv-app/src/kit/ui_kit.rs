@@ -21,6 +21,16 @@ use crate::kit::scale::Scale;
 use crate::theme::{FOCUS_ALPHA, LIST_TEXT, RADIUS, RADIUS_LARGE, RESTING_ALPHA};
 use crate::tint;
 
+/// The corner ‹'s distance from the header's left edge: 20 points into
+/// the preview, plus the part of a leading inset `inset` that overlaps the
+/// preview, kept inside a preview `preview_w` wide.
+pub(crate) fn corner_back_left(inset: f32, preview_w: f32) -> f32 {
+    use crate::kit::layout::PREVIEW_MARGIN;
+    let wanted = 20.0 + (inset - PREVIEW_MARGIN).max(0.0);
+    let last = PREVIEW_MARGIN + preview_w - crate::kit::ui_kit::TOUCH;
+    wanted.min(last.max(PREVIEW_MARGIN))
+}
+
 pub(crate) fn back_chevron() -> ImageSrc {
     ImageSrc::svg_markup(
         "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='24' height='24' \

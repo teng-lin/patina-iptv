@@ -32,6 +32,9 @@ pub(crate) struct MenuRenderers {
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct MenuRowFrame {
+    pub well: String,
+    pub evidence: String,
+    pub tentative: bool,
     pub action: u32,
     pub has_action: bool,
     pub has_context: bool,
@@ -49,6 +52,11 @@ pub struct MenuRowFrame {
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct MenuFrame {
+    pub game: bool,
+    pub league: String,
+    pub game_state: String,
+    pub score: String,
+    pub back_label: String,
     pub surface: u32,
     pub mount: u32,
     pub version: u32,
@@ -88,6 +96,9 @@ pub struct DescriptionFrame {
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MenuProjection {
+    // Game keys stay native and participate in version invalidation even
+    // when two fixtures have the same visible labels.
+    game: Option<iptv_presentation::sports::Panel>,
     identity: Option<(
         iptv_presentation::menu::Target,
         iptv_presentation::lists::ListId,
@@ -100,6 +111,9 @@ pub(crate) struct MenuProjection {
 
 #[cfg(feature = "mixed-screens")]
 impl MenuProjection {
+    pub(crate) fn permits_back(&self) -> bool {
+        self.game.is_some()
+    }
     pub(crate) fn resolve(&self, action: u32, context: bool) -> Option<(MenuItem, bool)> {
         let index = action.checked_sub(1)? as usize;
         let (item, has_context) = (*self.actions.get(index)?)?;
@@ -180,7 +194,7 @@ impl<const PLAYLIST: bool> MenuPanelModel<PLAYLIST> {
     pub(crate) fn visible(self) -> bool {
         !self.hidden.get()
             && self.store.is_menu_open()
-            && !self.store.panel_view().sports_panel
+            && (!self.store.panel_view().sports_panel || game_sheet(self.store).is_some())
             && (self.store.is_playlist_popup_open() == PLAYLIST)
     }
 
@@ -195,12 +209,16 @@ impl<const PLAYLIST: bool> MenuPanelModel<PLAYLIST> {
     pub(crate) fn project(self) -> MenuProjection {
         let panel = self.store.panel_view();
         let identity = panel.ordinary_identity;
+        let game = game_sheet(self.store);
         let mut actions = Vec::with_capacity(panel.rows.len());
         let mut rows = Vec::with_capacity(panel.rows.len());
         for (index, row) in panel.rows.iter().enumerate() {
             let has_context = row.tag == Some(PanelTag::Confirmed);
             actions.push(row.item.map(|item| (item, has_context)));
             rows.push(MenuRowFrame {
+                well: row.well.clone().unwrap_or_default(),
+                evidence: row.tag.map(tag_text).unwrap_or_default().to_owned(),
+                tentative: row.tag == Some(PanelTag::NotVerified),
                 action: if row.item.is_some() {
                     (index + 1) as u32
                 } else {
@@ -221,9 +239,15 @@ impl<const PLAYLIST: bool> MenuPanelModel<PLAYLIST> {
         }
         let layout = self.layout.get();
         MenuProjection {
+            game: game.clone(),
             identity,
             actions,
             frame: MenuFrame {
+                game: game.is_some(),
+                league: panel.kicker.unwrap_or_default(),
+                game_state: panel.state.unwrap_or_default(),
+                score: panel.score.unwrap_or_default(),
+                back_label: tr("Back").to_owned(),
                 open: panel.open,
                 playlist: PLAYLIST,
                 fixed_heading: panel.fixed_heading.unwrap_or_default(),
@@ -240,6 +264,9 @@ impl<const PLAYLIST: bool> MenuPanelModel<PLAYLIST> {
         }
     }
 
+    pub(crate) fn back(self) {
+        self.store.back();
+    }
     pub(crate) fn perform(self, item: MenuItem, context: bool) {
         self.store.perform(
             item,
@@ -483,6 +510,20 @@ pub(crate) fn mixed_playlist_layer(
 }
 
 /// Width shared by the side panel and notices beside it.
+fn game_sheet(store: MenuStore) -> Option<iptv_presentation::sports::Panel> {
+    if !crate::kit::layout::sports_spotlight() {
+        return None;
+    }
+    match store.sports_panel()? {
+        (
+            panel @ (iptv_presentation::sports::Panel::Game { .. }
+            | iptv_presentation::sports::Panel::CandidatesExhausted(_)),
+            _,
+        ) => Some(panel),
+        _ => None,
+    }
+}
+
 pub(super) fn panel_width(size: Scale) -> f32 {
     size.whole(list_rows::CONTEXT_MENU_WIDTH)
         .min(crate::kit::viewport::size().width.0)
@@ -608,7 +649,11 @@ fn menu_layer<const PLAYLIST: bool>(
         if let Some(hooks) = mixed {
             let render = hooks.menu_renderer;
             when(
-                move || open() && !panel.with(|p| p.sports_panel) && render.get().is_some(),
+                move || {
+                    open()
+                        && (!panel.with(|p| p.sports_panel) || game_sheet(store).is_some())
+                        && render.get().is_some()
+                },
                 move || {
                     let frame = (hooks.bind_menu)(
                         hooks.surface,
@@ -680,7 +725,14 @@ fn menu_layer<const PLAYLIST: bool>(
         .child(
             view()
                 .test_id("menu-panel")
-                .w(move || px(panel_width(size)))
+                .w(move || {
+                    if game_sheet(store).is_some() {
+                        let width = crate::kit::viewport::size().width.0;
+                        px((width * 0.39).max(size.whole(480.)).min(width))
+                    } else {
+                        px(panel_width(size))
+                    }
+                })
                 .accessibility_elements_hidden(menu_hidden)
                 .opacity(menu_opacity)
                 .pt_safe_area()

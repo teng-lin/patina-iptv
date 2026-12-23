@@ -98,6 +98,8 @@ SCREENS_TSX_SOURCES = (
     "Recordings.tsx",
     "Search.tsx",
     "Sports.tsx",
+    "Spotlight.tsx",
+    "SpotlightArt.tsx",
     "Updates.tsx",
     "Backup.tsx",
     "GuideInspect.tsx",

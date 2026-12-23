@@ -21,7 +21,9 @@ pub(crate) enum Action {
     ReturnToPlayer(ReturnTarget),
     ChooseDestination(RailItem),
     SelectGroup(GroupKey),
+    SelectTime(crate::stores::sports::SpotlightTime),
     OpenGroupOptions(GroupKey),
+    FocusEvent { row: RowKey, key: EventKey },
     ActivateEvent { row: Option<RowKey>, key: EventKey },
     OpenEventDetails { row: Option<RowKey>, key: EventKey },
     Control(SportsControl),
@@ -157,6 +159,13 @@ impl Model {
                 self.store.choose_destination(item);
                 true
             }
+            Action::SelectTime(time) => {
+                if !crate::kit::layout::sports_spotlight() {
+                    return false;
+                }
+                self.store.select_tab(GroupKey::Today, time);
+                true
+            }
             Action::SelectGroup(group) => {
                 if !self.store.groups().contains(&group) {
                     return false;
@@ -165,6 +174,9 @@ impl Model {
                 true
             }
             Action::OpenGroupOptions(group) => self.store.open_group_options(group),
+            Action::FocusEvent { row, key } => {
+                self.event_in_current_group(&key) && self.store.focus_event(Some(&row), &key)
+            }
             Action::ActivateEvent { row, key } => {
                 if !self.event_in_current_group(&key) || !self.store.focus_event(row.as_ref(), &key)
                 {

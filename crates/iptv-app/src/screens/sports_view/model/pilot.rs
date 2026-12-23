@@ -15,7 +15,7 @@ use crate::kit::list_rows::Mark;
 use crate::kit::navigation_rail as nav_rail;
 use crate::kit::play_signal::ReturnTarget;
 use crate::kit::ui_kit::{self, DialogButton, DialogFrame, TOUCH};
-use crate::stores::sports::{HubHint, Pane, SportsControl};
+use crate::stores::sports::{HubHint, Pane, SportsControl, SportsStore};
 use crate::theme::{BRIGHT_TEXT, FOCUSED_CELL, RADIUS, TEXT_SECONDARY_ALPHA};
 use crate::tint;
 
@@ -106,7 +106,20 @@ fn css(color: Rgba) -> String {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct SportsSide {
+    pub name: String,
+    pub initials: String,
+    pub badge: Option<ImageSrc>,
+    pub identity: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct SportsItem {
+    pub sides: Vec<SportsSide>,
+    pub focus_action: u32,
+    pub live: bool,
+    pub competition: String,
+    pub phase: String,
     pub id: String,
     pub title: String,
     pub subtitle: String,
@@ -136,6 +149,43 @@ pub struct SportsBodyStyle {
     pub control_color: String,
 }
 
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct SportsSpotlight {
+    pub columns: u32,
+    pub matchday: bool,
+    pub inset: f32,
+    pub width: f32,
+    pub height: f32,
+    pub scale: f32,
+    pub accent: String,
+    pub main: String,
+    pub window: String,
+    pub panel: String,
+    pub alt: String,
+    pub font_family: String,
+}
+
+impl SportsSpotlight {
+    /// Capture geometry in the rendering surface's owner, outside shared session projection.
+    pub(crate) fn for_window(kit: crate::kit::facts::Kit, size: crate::kit::scale::Scale) -> Self {
+        let viewport = crate::kit::viewport::size();
+        kit.with_theme(|theme| Self {
+            columns: crate::kit::layout::sports_columns() as u32,
+            matchday: crate::kit::layout::sports_matchday(),
+            inset: PREVIEW_MARGIN,
+            width: viewport.width.0,
+            height: viewport.height.0 - safe_area().top.0 - safe_area().bottom.0,
+            scale: size.get(),
+            accent: css(rgb(theme.accent.light)),
+            main: css(rgb(theme.accent.main)),
+            window: css(rgb(theme.background.window)),
+            panel: css(rgb(theme.background.panel)),
+            alt: css(rgb(theme.background.alt)),
+            font_family: SANS.to_owned(),
+        })
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct SportsFrame {
     pub surface: u32,
@@ -154,6 +204,9 @@ pub struct SportsFrame {
     pub next_schedule: Option<SportsScheduleLine>,
     /// Set only when the existing Sports renderer is placed above the native grid.
     pub body_style: Option<SportsBodyStyle>,
+    pub spotlight: Option<SportsSpotlight>,
+    pub tabs_focused: bool,
+    pub cards_focused: bool,
     pub scores_visible: bool,
     pub back: u32,
     pub preview: SportsPreview,
@@ -266,14 +319,30 @@ impl Model {
 
         let back = register(Action::Back);
 
+        use crate::stores::sports::SpotlightTime;
+        let current = store.spotlight_time();
         let groups = store
-            .groups()
+            .tabs()
             .into_iter()
-            .map(|group| {
-                let active = focus.group == group;
+            .map(|(group, time)| {
+                let active = focus.group == group && time == current;
+                if time != SpotlightTime::Today {
+                    let (id, label) = if time == SpotlightTime::Live {
+                        ("sports-group-live", tr("Live"))
+                    } else {
+                        ("sports-group-upcoming", tr("Upcoming"))
+                    };
+                    return SportsItem {
+                        id: id.into(),
+                        title: label.into(),
+                        active,
+                        action: register(Action::SelectTime(time)),
+                        ..Default::default()
+                    };
+                }
                 let id = group_id(&group);
                 let title = super::super::group_label(&group);
-                let details_action = if agenda {
+                let details_action = if agenda || crate::kit::layout::sports_spotlight() {
                     register(Action::OpenGroupOptions(group.clone()))
                 } else {
                     0
@@ -289,6 +358,7 @@ impl Model {
                     checked: false,
                     action,
                     details_action,
+                    ..Default::default()
                 }
             })
             .collect();
@@ -321,6 +391,7 @@ impl Model {
                     checked,
                     action,
                     details_action: 0,
+                    ..Default::default()
                 }
             })
             .collect();
@@ -338,7 +409,11 @@ impl Model {
         let mut frame = SportsFrame {
             visible: true,
             agenda,
-            title: super::super::group_label(&focus.group),
+            title: match current {
+                SpotlightTime::Today => super::super::group_label(&focus.group),
+                SpotlightTime::Live => tr("Live").into(),
+                SpotlightTime::Upcoming => tr("Upcoming").into(),
+            },
             next_schedule,
             scores_visible,
             back,
@@ -361,48 +436,108 @@ impl Model {
         let absences = store.absences(&focus.group);
         let mut replay_shielded = false;
         let mut events = Vec::new();
-        for (row_index, row) in store.rows(&group_events, &absences).into_iter().enumerate() {
-            for (event_index, event) in row.events.into_iter().enumerate() {
-                let scores = store.scores(Some(&event.key));
-                if scores != global_scores {
-                    replay_shielded = true;
-                }
-                let active = focus.event.as_ref() == Some(&event.key)
-                    && (focus.row.is_none() || focus.row.as_ref() == Some(&row.key));
-                let title = event_title(event);
-                let subtitle = super::super::hub_event_time(event, scores, now);
-                let score = masked_score(event, scores);
-                let action = register(Action::ActivateEvent {
-                    row: Some(row.key.clone()),
-                    key: event.key.clone(),
-                });
-                let details_action = register(Action::OpenEventDetails {
-                    row: Some(row.key.clone()),
-                    key: event.key.clone(),
-                });
-                events.push(SportsItem {
-                    id: format!("sports-event-{row_index}-{event_index}"),
-                    title,
-                    subtitle,
-                    score,
-                    active,
-                    is_switch: false,
-                    checked: false,
-                    action,
-                    details_action,
-                });
+        let rows = store.rows(&group_events, &absences);
+        let spotlight = crate::kit::layout::sports_spotlight();
+        let games = if spotlight {
+            SportsStore::spotlight_games(&rows)
+                .into_iter()
+                .enumerate()
+                .map(|(i, (row, event))| (0, i, row, event))
+                .collect::<Vec<_>>()
+        } else {
+            rows.iter()
+                .enumerate()
+                .flat_map(|(i, row)| {
+                    row.events
+                        .iter()
+                        .enumerate()
+                        .map(move |(j, &game)| (i, j, row, game))
+                })
+                .collect()
+        };
+        for (row_index, event_index, row, event) in games {
+            let scores = store.scores(Some(&event.key));
+            if scores != global_scores {
+                replay_shielded = true;
             }
+            let active = focus.event.as_ref() == Some(&event.key)
+                && (spotlight || focus.row.is_none() || focus.row.as_ref() == Some(&row.key));
+            let title = event_title(event);
+            let subtitle = super::super::hub_event_time(event, scores, now);
+            let score = masked_score(event, scores);
+            let action = register(Action::ActivateEvent {
+                row: Some(row.key.clone()),
+                key: event.key.clone(),
+            });
+            let details_action = register(Action::OpenEventDetails {
+                row: Some(row.key.clone()),
+                key: event.key.clone(),
+            });
+            let mut item = SportsItem {
+                id: format!("sports-event-{row_index}-{event_index}"),
+                title,
+                subtitle,
+                score,
+                active,
+                is_switch: false,
+                checked: false,
+                action,
+                details_action,
+                ..Default::default()
+            };
+            if spotlight {
+                item.focus_action = register(Action::FocusEvent {
+                    row: row.key.clone(),
+                    key: event.key.clone(),
+                });
+                item.live = iptv_presentation::sports::live_now(event.status, event.interval, now);
+                item.competition = super::super::league_name(&event.league).to_owned();
+                item.phase = super::super::hub_event_time(event, Scores::Hidden, now);
+                item.sides = event
+                    .participants
+                    .iter()
+                    .take(2)
+                    .map(|team| SportsSide {
+                        name: team.name.clone(),
+                        initials: team.initials.clone(),
+                        identity: team.key.0.clone(),
+                        badge: None,
+                    })
+                    .collect();
+            }
+            events.push(item);
         }
 
         if group_events.is_empty() && absences.is_empty() && header.next_schedule.is_none() {
             frame.empty_message = super::super::empty_state_text(store);
+        }
+        if spotlight && events.is_empty() && current != SpotlightTime::Today {
+            frame.empty_message = tr("No games scheduled in this window").into();
         }
         frame.events = events;
         frame.league = super::super::header_league_text(&header);
         frame.focused_title = super::super::header_focused_title_text(store, &header);
         frame.event_time = super::super::header_event_time_text(store, &header);
         frame.watch_state = super::super::header_watch_state_text(&header);
-        frame.ok_hint = super::super::header_ok_hint_text(&header);
+        frame.tabs_focused = pane == Pane::Groups;
+        frame.cards_focused = pane == Pane::Grid;
+        frame.ok_hint = if spotlight {
+            match header.hint {
+                Some(HubHint::Preview) => tr("Watch live").to_owned(),
+                Some(HubHint::FullScreen) => tr("Full screen").to_owned(),
+                Some(HubHint::WatchOrReplay) => super::super::header_ok_hint_text(&header),
+                _ if header
+                    .event
+                    .as_ref()
+                    .is_some_and(|e| store.lineup(&e.key, now).is_empty()) =>
+                {
+                    tr("Find channels").into()
+                }
+                _ => tr("Watch live").into(),
+            }
+        } else {
+            super::super::header_ok_hint_text(&header)
+        };
         frame.fixture_status = super::super::fixture_stale_notice(store);
 
         let mut preview_target = None;
@@ -428,6 +563,8 @@ impl Model {
                     };
                     let caption = if !playing {
                         String::new()
+                    } else if crate::kit::layout::sports_matchday() {
+                        live_label
                     } else if !chrome.has_fixture && header.hint == Some(HubHint::FullScreen) {
                         tr(if ui_kit::touch_surface() {
                             "Current preview"
@@ -441,7 +578,10 @@ impl Model {
                         live_label
                     };
                     let rail_expanded = matches!(pane, Pane::Rail(_));
-                    let back_shown = store.exploring() || !rail_expanded;
+                    let matchday = crate::kit::layout::sports_matchday();
+                    let back_shown = (store.exploring() || !rail_expanded)
+                        && (!matchday || chrome.kit.back_controls());
+                    let inset = safe_area();
                     let back_action = if back_shown {
                         register(Action::Back)
                     } else {
@@ -463,21 +603,28 @@ impl Model {
                         caption_pad_x: chrome.size.of(10.0),
                         caption_pad_y: chrome.size.of(4.0),
                         back_shown,
-                        back_label: tr("Back").to_owned(),
+                        back_label: if !matchday || store.back_leaves_layer() {
+                            tr("Back")
+                        } else if pane == Pane::Groups {
+                            tr("Menu")
+                        } else {
+                            tr("Groups")
+                        }
+                        .to_owned(),
                         back_action,
                         back_background: css(tint(
                             chrome.kit.with_theme(|t| t.background.panel),
                             0xE0,
                         )),
                         back_icon,
-                        back_left: 20.0 - PREVIEW_MARGIN,
+                        back_left: ui_kit::corner_back_left(inset.left.0, layout.preview.0)
+                            - PREVIEW_MARGIN,
                         back_top: 16.0 - PREVIEW_MARGIN,
                         back_size: TOUCH,
                     };
 
                     let rail_visible = !store.exploring();
                     let items = store.rail_items();
-                    let inset = safe_area();
                     let available = crate::kit::viewport::size().height.0
                         - layout.height
                         - inset.top.0
@@ -511,7 +658,8 @@ impl Model {
                         visible: rail_visible,
                         expanded: rail_expanded,
                         width: if rail_expanded {
-                            chrome.size.of(nav_rail::RAIL_OPEN_W)
+                            nav_rail::RAIL_W
+                                + (nav_rail::RAIL_OPEN_W - nav_rail::RAIL_W) * chrome.size.get()
                         } else {
                             nav_rail::RAIL_W
                         },
