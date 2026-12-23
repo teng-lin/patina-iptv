@@ -37,7 +37,7 @@ use keys::RawKeys;
 /// the platform fires a binding again on one only when it repeats.
 #[cfg(feature = "test-support")]
 pub fn keyboard_repeats(name: &str) -> Option<bool> {
-    keyboard_repeats::get(name)
+    keyboard_repeats::registered_repeat(name)
 }
 
 #[cfg(feature = "test-support")]
@@ -47,12 +47,12 @@ mod keyboard_repeats {
 
     static REPEATS: Mutex<Option<HashMap<&'static str, bool>>> = Mutex::new(None);
 
-    pub(super) fn set(name: &'static str, repeat: bool) {
+    pub(super) fn register_repeat(name: &'static str, repeat: bool) {
         let mut repeats = REPEATS.lock().unwrap_or_else(|e| e.into_inner());
         repeats.get_or_insert_default().insert(name, repeat);
     }
 
-    pub(super) fn get(name: &str) -> Option<bool> {
+    pub(super) fn registered_repeat(name: &str) -> Option<bool> {
         let repeats = REPEATS.lock().unwrap_or_else(|e| e.into_inner());
         repeats.as_ref()?.get(name).copied()
     }
@@ -631,7 +631,7 @@ pub(crate) fn bind(ui: nsh_core::prelude::Owner) -> InputScope {
                 let mut options = named_key_options(key);
                 options.repeat &= !held_off.get();
                 #[cfg(feature = "test-support")]
-                keyboard_repeats::set(name, options.repeat);
+                keyboard_repeats::register_repeat(name, options.repeat);
                 let nav = nav.clone();
                 on_key_with(name, options, move |_| {
                     key_event(ui, &nav, key, Phase::Down, None)
@@ -1494,6 +1494,51 @@ mod tests {
         assert!(app.screen().matches("text:Request 1").unwrap());
         app.press("label:Unrelated touch").unwrap();
         app.wait_for("text:Request 2").unwrap();
+    }
+
+    #[test]
+    fn losing_lifecycle_disarms_the_guard_a_held_back_armed_on_focus_loss() {
+        crate::stores::fakes::playback_controllers_tests::run_headless_async(|_| {
+            Box::pin(async {
+                for (key, armed) in [(RemoteKey::Back, true), (RemoteKey::Ok, false)] {
+                    let (ui, ()) = nsh_core::element::create_root(|| {
+                        let shared = crate::root::shared::build_shared_store();
+                        let chrome = crate::root::chrome::build_chrome_store(
+                            Owner::current(),
+                            shared.settings_facts(),
+                        );
+                        crate::stores::window::FixtureStores::default()
+                            .with(chrome)
+                            .with(shared)
+                            .provide();
+                    });
+                    let input = InputScope {
+                        ui,
+                        nav: Rc::new(RefCell::new(ui.run(Nav::new))),
+                        owner: ui,
+                    };
+                    let surface = (Context::Player, InputOwner::Video);
+                    let pressed =
+                        input
+                            .nav
+                            .borrow_mut()
+                            .presses
+                            .feed(surface, key, Phase::Down, 0, true);
+                    assert_eq!(pressed, None, "{key:?} waits for its hold");
+
+                    // The platform's Back can still follow a held Back's release.
+                    input.focus_lost();
+                    assert_eq!(input.nav.borrow().presses.held_key(), None);
+                    assert_eq!(crate::root::chrome::back_guard_armed(ui), armed, "{key:?}");
+
+                    // No press is left, but that release can no longer arrive.
+                    input.lifecycle_lost();
+                    assert!(!crate::root::chrome::back_guard_armed(ui), "{key:?}");
+                    assert!(!swallow_back(ui), "the next Back is the viewer's");
+                    ui.dispose();
+                }
+            })
+        });
     }
 
     #[test]

@@ -5995,3 +5995,111 @@ fn mixed_destinations_keep_external_handoff_separate_from_native_tune() {
         });
     assert_eq!(iptv_app::tune_requests(0), tunes + 1);
 }
+
+/// Use the same rail as the keyboard journey, in a separate process because
+/// remote phases change input bindings for the lifetime of the engine.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_destination_release_shares_the_ordinary_back_guard() {
+    use crate::headless::KeyPhase::{Down, Up};
+    use nsh_core::platform::Lifecycle;
+    use nsh_tv::RemoteKey::Back;
+
+    if std::env::var_os("PATINA_TEST_DESTINATIONS").is_none() {
+        eprintln!("requires the PATINA_TEST_DESTINATIONS music fixture");
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    iptv_app::use_remote_key_phases();
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    const SONGS: &str = "id:destination-songs";
+    const PAGE: &str = "id:music-page";
+    step(app.wait_for("id:remote-input-root"));
+    if app.screen().matches("id:orbit-guide-open-rail").unwrap() {
+        step(app.press("id:orbit-guide-open-rail"));
+    }
+    step(app.wait_for(SONGS));
+
+    // No autoplay, exit prompt or overlay. An unguarded Back at this rail
+    // belongs to the platform. Reject unrelated headless errors.
+    let leaves = |app: &mut Headless| {
+        assert!(app.screen().matches(SONGS).unwrap());
+        assert!(!app.screen().matches(PAGE).unwrap());
+        let error = app
+            .back()
+            .expect_err("unguarded Back must leave at the rail");
+        assert!(error.contains("nothing to go back from"), "{error}");
+    };
+    let release = |app: &mut Headless, at| {
+        step(app.press(SONGS));
+        step(app.wait_for(PAGE));
+        step(app.remote_phase_timed(Back, Down, at));
+        assert!(app.screen().matches(PAGE).unwrap(), "Back acts on release");
+        step(app.remote_phase_timed(Back, Up, at + 40));
+        step(app.wait_for_gone(PAGE, Duration::from_secs(2)));
+        step(app.wait_for(SONGS));
+    };
+
+    leaves(app);
+    let start = app.clock().now();
+    // A raw release closes the page. Only its platform callback is consumed.
+    release(app, 1_000);
+    step(app.back());
+    leaves(app);
+
+    // Omit that callback. A fresh ordinary press on the exposed rail must
+    // disarm the destination guard and delegate its own short Back.
+    release(app, 2_000);
+    step(app.remote_phase_timed(Back, Down, 2_100));
+    step(app.remote_phase_timed(Back, Up, 2_140));
+    leaves(app);
+
+    // Independently omit the callback again. No fresh Down can rescue a
+    // missing lifecycle reset before this platform-only Back.
+    release(app, 3_000);
+    step(
+        app.set_environment("leave Active with a pending Back", |env| {
+            env.lifecycle = Lifecycle::Inactive;
+        }),
+    );
+    step(app.set_environment("return to the rail", |env| {
+        env.lifecycle = Lifecycle::Active;
+    }));
+    leaves(app);
+    assert!(
+        app.clock().now().saturating_duration_since(start)
+            < Duration::from_millis(iptv_nav::BackGuard::TIMEOUT_MS),
+        "guard expiry must not help"
+    );
+    eprintln!("P83 destination, ordinary and lifecycle Back verified");
+
+    // Replace the page while Back is held. Waiting for the first page to
+    // disappear prevents its identical test ID from satisfying the next wait.
+    step(app.press(SONGS));
+    step(app.wait_for(PAGE));
+    step(app.remote_phase_timed(Back, Down, 4_000));
+    step(app.press("id:destination-close"));
+    step(app.wait_for_gone(PAGE, Duration::from_secs(2)));
+    step(app.press("id:destination-mixes"));
+    step(app.wait_for(PAGE));
+    let before_up = app.clock().now();
+    step(app.remote_phase_timed(Back, Up, 4_100));
+    assert!(app.screen().matches(PAGE).unwrap(), "raw Up closed Mixes");
+
+    // Deliver the platform callback through NSH, including overlay handling.
+    // A second, independent gesture should be the one that closes Mixes.
+    step(app.back());
+    let survived = app.screen().matches(PAGE).unwrap();
+    assert!(
+        app.clock().now().saturating_duration_since(before_up)
+            < Duration::from_millis(iptv_nav::BackGuard::TIMEOUT_MS),
+        "the guard must not have timed out"
+    );
+    assert!(survived, "the previous page's platform Back closed Mixes");
+    step(app.wait_for("id:music-open-0"));
+    step(app.back());
+    step(app.wait_for_gone(PAGE, Duration::from_secs(2)));
+    leaves(app);
+    eprintln!("F1 replacement survived the stale release");
+}

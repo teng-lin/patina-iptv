@@ -177,11 +177,11 @@ function page(
     }
   }
   return (
+    // Let the window Back handler reject a release that belongs to a replaced page.
     <Overlay
       anchor={{ x: 0, y: 0 }}
       placement="bottom"
       align="start"
-      onCancel={close}
       style={{
         width: windowSize().width,
         height: windowSize().height,
