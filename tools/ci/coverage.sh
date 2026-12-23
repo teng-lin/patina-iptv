@@ -29,6 +29,9 @@ else
   cargo llvm-cov --locked --no-report "${checks[@]}"
 fi
 if [ "$#" -eq 0 ]; then
+  # The live proxy branch requires the isolated synthetic protocol peers.
+  # Retain their instrumented profiles alongside the regular workspace tests.
+  python3 experiments/meow-rs/proxies.py --coverage
   # Keep the strict display budget covered without parallel harness contention.
   # Reuse the ordinary run's package/feature graph and compiled test binaries.
   cargo llvm-cov test --locked --no-report "${checks[@]}" \
