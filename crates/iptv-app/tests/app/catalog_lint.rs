@@ -2252,6 +2252,7 @@ fn a_literal_message_and_its_values_name_the_same_placeholders() {
 
 #[test]
 fn the_verdicts_tell_messages_from_text_and_from_the_rest() {
+    use Verdict::{Bypass, Ignored, Message};
     let literal = |text: &str, call: Option<&str>, argument| Literal {
         text: text.to_owned(),
         call: call.map(str::to_owned),
@@ -2259,127 +2260,89 @@ fn the_verdicts_tell_messages_from_text_and_from_the_rest() {
         message: false,
     };
     let view = "iptv-app/src/some_view.rs";
-    for (file, argument) in [
-        ("iptv-runtime/src/recordings.rs", 1),
-        ("iptv-runtime/src/recordings/completion.rs", 2),
+    let wizard = "iptv-app/src/library_ui/wizard_view.rs";
+    let backup = "iptv-runtime/src/backup.rs";
+    let rec = "iptv-runtime/src/recordings.rs";
+    let comp = "iptv-runtime/src/recordings/completion.rs";
+    let pres = "iptv-presentation/src/player_info.rs";
+    let port_backup = "iptv-app/src/shell/ports/backup.rs";
+    for (file, text, call, argument, expected) in [
+        // Recording phase diagnostics exception: only on the listed sink arguments.
+        (
+            rec,
+            "recording claimed",
+            Some("observe_operation"),
+            1,
+            Ignored,
+        ),
+        (
+            rec,
+            "Recording failed",
+            Some("observe_operation"),
+            0,
+            Message,
+        ),
+        (rec, "Recording failed", Some("tr"), 0, Message),
+        (
+            comp,
+            "recording claimed",
+            Some("observe_operation"),
+            2,
+            Ignored,
+        ),
+        (
+            comp,
+            "Recording failed",
+            Some("observe_operation"),
+            0,
+            Message,
+        ),
+        (comp, "Recording failed", Some("tr"), 0, Message),
+        (
+            view,
+            "Recording failed",
+            Some("observe_operation"),
+            2,
+            Bypass,
+        ),
+        // A message call's literal is a message, whatever it looks like.
+        (view, "ended", Some("tr"), 0, Message),
+        (view, "{n} of {all}", Some("trf"), 0, Message),
+        (view, "Saved", Some("Notify"), 0, Message),
+        (pres, "{minutes} min left", Some("format"), 1, Message),
+        // Text anywhere else goes around the catalog.
+        (view, "Keep it", Some("action"), 2, Bypass),
+        (view, "Delete “{}”?", Some("format!"), 0, Bypass),
+        (view, "Hidden", None, 0, Bypass),
+        (view, "ended", Some("text"), 0, Bypass),
+        // Identifiers, formats of placeholders only, and the log are not text.
+        (view, "ended", None, 0, Ignored),
+        (view, "restore-pending", Some("join"), 0, Ignored),
+        (view, "{name} ({keyboard})", Some("format!"), 0, Ignored),
+        (view, "{} · {}", Some("format!"), 0, Ignored),
+        (view, "iptv data: Lost it", Some("warn!"), 0, Ignored),
+        // `concat!` does not make text silent.
+        (view, "Version ", Some("concat!"), 0, Bypass),
+        // A helper that translates its label, and only that argument of it.
+        (wizard, "Watch", Some("button"), 2, Message),
+        (view, "Watch", Some("button"), 2, Bypass),
+        // A backup error's text is a message kept as data.
+        (backup, "Backup is too large", Some("Err"), 0, Message),
+        (backup, "iptv.sqlite", Some("join"), 0, Ignored),
+        (port_backup, "Not readable", Some("context"), 0, Message),
     ] {
         assert_eq!(
-            verdict(
-                file,
-                &literal("recording claimed", Some("observe_operation"), argument)
-            ),
-            Verdict::Ignored
-        );
-        // The exception covers neither another argument nor translated text.
-        assert_eq!(
-            verdict(
-                file,
-                &literal("Recording failed", Some("observe_operation"), 0)
-            ),
-            Verdict::Message
-        );
-        assert_eq!(
-            verdict(file, &literal("Recording failed", Some("tr"), 0)),
-            Verdict::Message
+            verdict(file, &literal(text, call, argument)),
+            expected,
+            "{file}: {call:?}[{argument}] {text:?}"
         );
     }
-    assert_eq!(
-        verdict(
-            view,
-            &literal("Recording failed", Some("observe_operation"), 2)
-        ),
-        Verdict::Bypass
-    );
-    // A message call's literal is a message, whatever it looks like.
-    assert_eq!(
-        verdict(view, &literal("ended", Some("tr"), 0)),
-        Verdict::Message
-    );
-    assert_eq!(
-        verdict(view, &literal("{n} of {all}", Some("trf"), 0)),
-        Verdict::Message
-    );
-    assert_eq!(
-        verdict(view, &literal("Saved", Some("Notify"), 0)),
-        Verdict::Message
-    );
-    assert_eq!(
-        verdict(
-            "iptv-presentation/src/player_info.rs",
-            &literal("{minutes} min left", Some("format"), 1)
-        ),
-        Verdict::Message
-    );
-    // Text anywhere else goes around the catalog.
-    assert_eq!(
-        verdict(view, &literal("Keep it", Some("action"), 2)),
-        Verdict::Bypass
-    );
-    assert_eq!(
-        verdict(view, &literal("Delete “{}”?", Some("format!"), 0)),
-        Verdict::Bypass
-    );
-    assert_eq!(verdict(view, &literal("Hidden", None, 0)), Verdict::Bypass);
-    assert_eq!(
-        verdict(view, &literal("ended", Some("text"), 0)),
-        Verdict::Bypass
-    );
-    // Identifiers, formats of placeholders only, and the log are not text.
-    assert_eq!(verdict(view, &literal("ended", None, 0)), Verdict::Ignored);
-    assert_eq!(
-        verdict(view, &literal("restore-pending", Some("join"), 0)),
-        Verdict::Ignored
-    );
-    assert_eq!(
-        verdict(view, &literal("{name} ({keyboard})", Some("format!"), 0)),
-        Verdict::Ignored
-    );
-    assert_eq!(
-        verdict(view, &literal("{} · {}", Some("format!"), 0)),
-        Verdict::Ignored
-    );
-    assert_eq!(
-        verdict(view, &literal("iptv data: Lost it", Some("warn!"), 0)),
-        Verdict::Ignored
-    );
     // What a message call was given, wherever the reader found it.
     let wrapped = Literal {
         message: true,
         ..literal("ended", None, 0)
     };
-    assert_eq!(verdict(view, &wrapped), Verdict::Message);
-    // `concat!` does not make text silent.
-    assert_eq!(
-        verdict(view, &literal("Version ", Some("concat!"), 0)),
-        Verdict::Bypass
-    );
-    // A helper that translates its label, and only that argument of it.
-    let wizard = "iptv-app/src/library_ui/wizard_view.rs";
-    assert_eq!(
-        verdict(wizard, &literal("Watch", Some("button"), 2)),
-        Verdict::Message
-    );
-    assert_eq!(
-        verdict(view, &literal("Watch", Some("button"), 2)),
-        Verdict::Bypass
-    );
-    // A backup error's text is a message kept as data.
-    let backup = "iptv-runtime/src/backup.rs";
-    assert_eq!(
-        verdict(backup, &literal("Backup is too large", Some("Err"), 0)),
-        Verdict::Message
-    );
-    assert_eq!(
-        verdict(backup, &literal("iptv.sqlite", Some("join"), 0)),
-        Verdict::Ignored
-    );
-    assert_eq!(
-        verdict(
-            "iptv-app/src/shell/ports/backup.rs",
-            &literal("Not readable", Some("context"), 0)
-        ),
-        Verdict::Message
-    );
+    assert_eq!(verdict(view, &wrapped), Message);
 }
 
 /// The extracted runtime still contributes stored messages and notices; its

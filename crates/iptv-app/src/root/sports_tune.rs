@@ -1267,8 +1267,53 @@ mod parked_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::root::live_tune::stage_active;
+    use crate::root::live_tune::{LiveTuneEpoch, stage_active};
+    use crate::stores::fakes::playback_controllers_tests::{
+        FixtureStores,
+        seeded::{SeedOptions, SeededEnv, run_seeded_async},
+    };
+    use crate::stores::shared::SharedCommand;
     use iptv_runtime::parental::{Reserved, ViewingKind};
+
+    /// Creates seeded fixture stores with the main library shown, `LiveTuneEpoch(0)`
+    /// provided, and `sports_tune` state registered on `ui`.
+    fn seeded_ui(env: &SeededEnv) -> (FixtureStores, Owner, LiveTuneEpoch) {
+        let fx = FixtureStores::new(Rc::clone(&env.runtime));
+        let ui = fx.owner;
+        crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
+        let epoch = ui.run(|| {
+            let epoch = LiveTuneEpoch::new(0);
+            epoch.provide();
+            provide(ui);
+            epoch
+        });
+        (fx, ui, epoch)
+    }
+
+    /// Starts a live session on the main player's playback health tracker and
+    /// returns the assigned session ID.
+    fn start_main_session(fx: &FixtureStores, at: u64) -> u64 {
+        let mut session = 0;
+        fx.player
+            .main()
+            .health
+            .update(|h| session = h.start(true, at));
+        session
+    }
+
+    /// Reserves `surface` on `runtime` for `source` and constructs the matching
+    /// [`Stage`] carrying `prior`.
+    fn reserve_stage(runtime: &Runtime, surface: usize, source: SourceId, prior: u64) -> Stage {
+        assert!(runtime.reserve_viewing(surface, source));
+        let revision = runtime
+            .viewing_reservation_revision(surface)
+            .expect("stage reservation");
+        Stage {
+            surface,
+            revision,
+            prior,
+        }
+    }
 
     /// A start as `admit` and `prepare` build it (channel row 0: the unit
     /// tests have no guide to block it).
@@ -1370,10 +1415,7 @@ mod tests {
 
     /// A runtime with a PIN, live protection, a protected channel `chan-a` and
     /// an open one, all locked.
-    async fn protected(
-        env: &crate::stores::fakes::playback_controllers_tests::seeded::SeededEnv,
-        window: &str,
-    ) -> (Target, Target) {
+    async fn protected(env: &SeededEnv, window: &str) -> (Target, Target) {
         use iptv_core::parental::Pin;
 
         env.runtime.parental_refresh().await.unwrap();
@@ -1404,10 +1446,7 @@ mod tests {
         (blocked, open)
     }
 
-    async fn grant(
-        env: &crate::stores::fakes::playback_controllers_tests::seeded::SeededEnv,
-        target: &Target,
-    ) -> VerifiedGrant {
+    async fn grant(env: &SeededEnv, target: &Target) -> VerifiedGrant {
         env.runtime
             .parental_verify_pin(
                 target.clone(),
@@ -1419,7 +1458,7 @@ mod tests {
 
     /// Reserves `surface` for `target` and stages it, as `admit` does.
     fn stage(
-        env: &crate::stores::fakes::playback_controllers_tests::seeded::SeededEnv,
+        env: &SeededEnv,
         surface: usize,
         target: &Target,
         grant: Option<&VerifiedGrant>,
@@ -1439,9 +1478,6 @@ mod tests {
 
     #[test]
     fn a_sports_commit_activates_its_grant_and_refuses_a_channel_that_is_locked_again() {
-        use crate::stores::fakes::playback_controllers_tests::seeded::{
-            SeedOptions, run_seeded_async,
-        };
         run_seeded_async(SeedOptions::default(), |env| {
             Box::pin(async move {
                 let (blocked, _) = protected(&env, "until_restart").await;
@@ -1501,9 +1537,6 @@ mod tests {
     #[test]
     fn a_sports_commit_retires_the_channel_it_leaves_and_locks_for_an_open_live_one_on_every_surface()
      {
-        use crate::stores::fakes::playback_controllers_tests::seeded::{
-            SeedOptions, run_seeded_async,
-        };
         run_seeded_async(SeedOptions::default(), |env| {
             Box::pin(async move {
                 let (blocked, open) = protected(&env, "every_time").await;
@@ -1564,9 +1597,6 @@ mod tests {
 
     #[test]
     fn a_sports_commit_for_a_reservation_that_was_replaced_is_refused() {
-        use crate::stores::fakes::playback_controllers_tests::seeded::{
-            SeedOptions, run_seeded_async,
-        };
         run_seeded_async(SeedOptions::default(), |env| {
             Box::pin(async move {
                 let (_, open) = protected(&env, "every_time").await;
@@ -1586,9 +1616,6 @@ mod tests {
 
     #[test]
     fn a_sports_reservation_asks_for_the_pin_before_it_takes_a_lease() {
-        use crate::stores::fakes::playback_controllers_tests::seeded::{
-            SeedOptions, run_seeded_async,
-        };
         run_seeded_async(SeedOptions::default(), |env| {
             Box::pin(async move {
                 let (blocked, _) = protected(&env, "every_time").await;
@@ -1624,11 +1651,6 @@ mod tests {
         use iptv_runtime::cast::{Admitted, Authorization, Prepared, Remote, Retirement, Task};
 
         use crate::root;
-        use crate::stores::fakes::playback_controllers_tests::{
-            FixtureStores,
-            seeded::{SeedOptions, run_seeded_async},
-        };
-        use crate::stores::shared::SharedCommand;
 
         struct StubRemote;
         impl Remote for StubRemote {
@@ -1728,11 +1750,7 @@ mod tests {
     /// restores what played before).
     #[test]
     fn a_guide_block_published_while_a_start_prepares_refuses_its_commit() {
-        use crate::stores::fakes::playback_controllers_tests::{
-            FixtureStores,
-            seeded::{SeedOptions, run_seeded_async},
-            tile::block_beta,
-        };
+        use crate::stores::fakes::playback_controllers_tests::tile::block_beta;
 
         run_seeded_async(SeedOptions::default(), |env| {
             Box::pin(async move {
@@ -1771,29 +1789,10 @@ mod tests {
     /// main player shows another session, the retry may open.
     #[test]
     fn a_parked_resume_does_not_hold_back_a_retry_once_another_session_is_on_screen() {
-        use crate::root::live_tune::LiveTuneEpoch;
-        use crate::stores::fakes::playback_controllers_tests::{
-            FixtureStores,
-            seeded::{SeedOptions, run_seeded_async},
-        };
-        use crate::stores::shared::SharedCommand;
-
         run_seeded_async(SeedOptions::default(), |env| {
             Box::pin(async move {
-                let fx = FixtureStores::new(Rc::clone(&env.runtime));
-                let ui = fx.owner;
-                crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
-                let epoch = ui.run(|| {
-                    let epoch = LiveTuneEpoch::new(0);
-                    epoch.provide();
-                    provide(ui);
-                    epoch
-                });
-                let mut parked = 0;
-                fx.player
-                    .main()
-                    .health
-                    .update(|h| parked = h.start(true, 1_000));
+                let (fx, ui, epoch) = seeded_ui(&env);
+                let parked = start_main_session(&fx, 1_000);
                 let tune = epoch
                     .begin(iptv_presentation::playback::LiveHistoryTiming::OnFirstReady)
                     .expect("main tune");
@@ -1809,11 +1808,7 @@ mod tests {
                     "the player's question agrees"
                 );
 
-                let mut other = 0;
-                fx.player
-                    .main()
-                    .health
-                    .update(|h| other = h.start(true, 2_000));
+                let other = start_main_session(&fx, 2_000);
                 assert_ne!(other, parked);
                 assert_eq!(player::main_session(ui), Some(other));
                 assert!(
@@ -1834,27 +1829,10 @@ mod tests {
     /// resume of the session on screen does (`staged_on_main`).
     #[test]
     fn a_main_request_without_a_stage_or_a_parked_resume_does_not_hold_back_a_retry() {
-        use crate::root::live_tune::LiveTuneEpoch;
-        use crate::stores::fakes::playback_controllers_tests::{
-            FixtureStores,
-            seeded::{SeedOptions, run_seeded_async},
-        };
-        use crate::stores::shared::SharedCommand;
-
         run_seeded_async(SeedOptions::default(), |env| {
             Box::pin(async move {
-                let fx = FixtureStores::new(Rc::clone(&env.runtime));
-                let ui = fx.owner;
-                crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
-                let epoch = ui.run(|| {
-                    let epoch = LiveTuneEpoch::new(0);
-                    epoch.provide();
-                    provide(ui);
-                    epoch
-                });
-                fx.player.main().health.update(|h| {
-                    h.start(true, 1_000);
-                });
+                let (fx, ui, epoch) = seeded_ui(&env);
+                let _ = start_main_session(&fx, 1_000);
                 let tune = epoch
                     .begin(iptv_presentation::playback::LiveHistoryTiming::OnFirstReady)
                     .expect("main tune");
@@ -1878,31 +1856,12 @@ mod tests {
 
     #[test]
     fn parked_resume_transitions_across_stage_release_park_and_restore() {
-        use crate::root::live_tune::LiveTuneEpoch;
-        use crate::stores::fakes::playback_controllers_tests::{
-            FixtureStores,
-            seeded::{SeedOptions, run_seeded_async},
-        };
-        use crate::stores::shared::SharedCommand;
-
         run_seeded_async(SeedOptions::default(), |env| {
             Box::pin(async move {
-                let fx = FixtureStores::new(Rc::clone(&env.runtime));
-                let ui = fx.owner;
-                crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
-                let epoch = ui.run(|| {
-                    let epoch = LiveTuneEpoch::new(0);
-                    epoch.provide();
-                    provide(ui);
-                    epoch
-                });
+                let (fx, ui, epoch) = seeded_ui(&env);
 
                 // Establish a main session on surface 0 so `has_deferred_reauthorization` matches.
-                let mut prior_session = 0;
-                fx.player
-                    .main()
-                    .health
-                    .update(|h| prior_session = h.start(true, 1_000));
+                let prior_session = start_main_session(&fx, 1_000);
                 assert_eq!(player::main_session(ui), Some(prior_session));
 
                 // 1. Pre-reservation: deferring parks prior_session; once a stage is installed,
@@ -1921,16 +1880,7 @@ mod tests {
                 assert!(epoch.has_deferred_reauthorization());
                 assert!(staged_on_main(ui));
 
-                assert!(env.runtime.reserve_viewing(0, env.source_id));
-                let rev_1 = env
-                    .runtime
-                    .viewing_reservation_revision(0)
-                    .expect("reserve stage 1");
-                let stage_1 = Stage {
-                    surface: 0,
-                    revision: rev_1,
-                    prior: prior_session,
-                };
+                let stage_1 = reserve_stage(&env.runtime, 0, env.source_id, prior_session);
                 epoch.send(Event::Staged {
                     ticket: tune_1.id.origin.get(),
                     surface: tune_1.id.surface,
@@ -1951,16 +1901,7 @@ mod tests {
                 let tune_2 = epoch
                     .begin(iptv_presentation::playback::LiveHistoryTiming::OnFirstReady)
                     .expect("main tune 2");
-                assert!(env.runtime.reserve_viewing(0, env.source_id));
-                let rev_2 = env
-                    .runtime
-                    .viewing_reservation_revision(0)
-                    .expect("reserve stage 2");
-                let stage_2 = Stage {
-                    surface: 0,
-                    revision: rev_2,
-                    prior: prior_session,
-                };
+                let stage_2 = reserve_stage(&env.runtime, 0, env.source_id, prior_session);
                 assert!(install_test_pending(ui, &epoch, tune_2, Some(stage_2)));
                 cancel(ui);
                 assert!(!stage_active(stage_2, &env.runtime));
@@ -1990,16 +1931,7 @@ mod tests {
                     |_| {},
                 );
                 let prior_session = player::main_session(ui).expect("main live session");
-                assert!(env.runtime.reserve_viewing(0, env.source_id));
-                let rev_4 = env
-                    .runtime
-                    .viewing_reservation_revision(0)
-                    .expect("reserve stage 4");
-                let stage_4 = Stage {
-                    surface: 0,
-                    revision: rev_4,
-                    prior: prior_session,
-                };
+                let stage_4 = reserve_stage(&env.runtime, 0, env.source_id, prior_session);
                 assert!(stage_active(stage_4, &env.runtime));
                 late(&epoch, &env.runtime, stage_4);
                 assert!(!stage_active(stage_4, &env.runtime));
@@ -2021,16 +1953,7 @@ mod tests {
 
                 // 7. Non-main surface (surface 1) releases its own reservation without
                 // touching surface 0's deferred_reauthorization slot.
-                assert!(env.runtime.reserve_viewing(1, env.source_id));
-                let rev_tile = env
-                    .runtime
-                    .viewing_reservation_revision(1)
-                    .expect("reserve tile stage");
-                let tile_stage = Stage {
-                    surface: 1,
-                    revision: rev_tile,
-                    prior: prior_session,
-                };
+                let tile_stage = reserve_stage(&env.runtime, 1, env.source_id, prior_session);
                 assert!(stage_active(tile_stage, &env.runtime));
                 late(&epoch, &env.runtime, tile_stage);
                 assert!(!stage_active(tile_stage, &env.runtime));
@@ -2051,46 +1974,32 @@ mod tests {
         PlayVod,
     }
 
-    fn leaving_live_retires_a_staged_sports_choice(leave: Leave) {
-        use crate::root::live_tune::LiveTuneEpoch;
-        use crate::stores::fakes::playback_controllers_tests::{
-            FixtureStores,
-            seeded::{SeedOptions, run_seeded_async},
-        };
-        use crate::stores::shared::SharedCommand;
+    impl Leave {
+        fn apply(self, ui: Owner) {
+            match self {
+                Self::Stop => player::stop(ui),
+                Self::PlayVod => player::play_vod(
+                    ui,
+                    generated_vod(),
+                    iptv_core::playback::PlaySource::new("https://example.test/movie.mp4"),
+                    false,
+                ),
+            }
+        }
+    }
 
+    fn leaving_live_retires_a_staged_sports_choice(leave: Leave) {
         run_seeded_async(SeedOptions::default(), move |env| {
             Box::pin(async move {
-                let fx = FixtureStores::new(Rc::clone(&env.runtime));
-                let ui = fx.owner;
-                crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
-                let epoch = ui.run(|| {
-                    let epoch = LiveTuneEpoch::new(0);
-                    epoch.provide();
-                    provide(ui);
-                    epoch
-                });
+                let (fx, ui, epoch) = seeded_ui(&env);
                 let probe = crate::root::live_tune::RestoreProbe::default();
                 ui.run(|| provide_context(probe.clone()));
-                let mut prior_session = 0;
-                fx.player
-                    .main()
-                    .health
-                    .update(|h| prior_session = h.start(true, 1_000));
+                let prior_session = start_main_session(&fx, 1_000);
 
                 // A Sports choice has reserved the surface and parked the
                 // game that was playing.
-                assert!(env.runtime.reserve_viewing(0, env.source_id));
-                let revision = env
-                    .runtime
-                    .viewing_reservation_revision(0)
-                    .expect("stage reservation");
-                let stage = Stage {
-                    surface: 0,
-                    revision,
-                    prior: prior_session,
-                };
-                install_test_pending_select(ui, &epoch, revision, prior_session)
+                let stage = reserve_stage(&env.runtime, 0, env.source_id, prior_session);
+                install_test_pending_select(ui, &epoch, stage.revision, prior_session)
                     .expect("staged choice");
                 // A reopen waiting for admission parks the session on screen.
                 epoch.send(Event::Reopen {
@@ -2104,15 +2013,7 @@ mod tests {
                 assert!(epoch.has_parked_resume(), "a game is parked to resume");
                 probe.0.set(0);
 
-                match leave {
-                    Leave::Stop => player::stop(ui),
-                    Leave::PlayVod => player::play_vod(
-                        ui,
-                        generated_vod(),
-                        iptv_core::playback::PlaySource::new("https://example.test/movie.mp4"),
-                        false,
-                    ),
-                }
+                leave.apply(ui);
 
                 assert!(!staged_on_main(ui), "{leave:?}: the stage is retired");
                 assert!(
@@ -2148,25 +2049,11 @@ mod tests {
     /// afterwards, and nothing panics on the re-entrant step.
     #[test]
     fn a_report_arriving_inside_an_effect_steps_at_once_and_the_earlier_effects_finish() {
-        use crate::root::live_tune::LiveTuneEpoch;
-        use crate::stores::fakes::playback_controllers_tests::{
-            FixtureStores,
-            seeded::{SeedOptions, run_seeded_async},
-        };
         use crate::stores::player::PlayerReport;
-        use crate::stores::shared::SharedCommand;
 
         run_seeded_async(SeedOptions::default(), move |env| {
             Box::pin(async move {
-                let fx = FixtureStores::new(Rc::clone(&env.runtime));
-                let ui = fx.owner;
-                crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
-                let epoch = ui.run(|| {
-                    let epoch = LiveTuneEpoch::new(0);
-                    epoch.provide();
-                    provide(ui);
-                    epoch
-                });
+                let (fx, ui, epoch) = seeded_ui(&env);
                 let probe = crate::root::live_tune::RestoreProbe::default();
                 let sent = Rc::new(std::cell::Cell::new(0));
                 let tap_sent = Rc::clone(&sent);
@@ -2185,23 +2072,10 @@ mod tests {
                         tap_parked.set(epoch.has_parked_resume());
                     })));
                 });
-                let mut prior_session = 0;
-                fx.player
-                    .main()
-                    .health
-                    .update(|h| prior_session = h.start(true, 1_000));
+                let prior_session = start_main_session(&fx, 1_000);
 
-                assert!(env.runtime.reserve_viewing(0, env.source_id));
-                let revision = env
-                    .runtime
-                    .viewing_reservation_revision(0)
-                    .expect("stage reservation");
-                let stage = Stage {
-                    surface: 0,
-                    revision,
-                    prior: prior_session,
-                };
-                install_test_pending_select(ui, &epoch, revision, prior_session)
+                let stage = reserve_stage(&env.runtime, 0, env.source_id, prior_session);
+                install_test_pending_select(ui, &epoch, stage.revision, prior_session)
                     .expect("staged choice");
                 epoch.send(Event::Reopen {
                     kind: WorkKind::Reauthorize,
@@ -2284,34 +2158,10 @@ mod tests {
     /// state, so a request that outlives its window left its reservation.
     #[test]
     fn a_late_release_frees_the_reservation_after_the_window_is_gone() {
-        use crate::root::live_tune::LiveTuneEpoch;
-        use crate::stores::fakes::playback_controllers_tests::{
-            FixtureStores,
-            seeded::{SeedOptions, run_seeded_async},
-        };
-        use crate::stores::shared::SharedCommand;
-
         run_seeded_async(SeedOptions::default(), |env| {
             Box::pin(async move {
-                let fx = FixtureStores::new(Rc::clone(&env.runtime));
-                let ui = fx.owner;
-                crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
-                let epoch = ui.run(|| {
-                    let epoch = LiveTuneEpoch::new(0);
-                    epoch.provide();
-                    provide(ui);
-                    epoch
-                });
-                assert!(env.runtime.reserve_viewing(0, env.source_id));
-                let revision = env
-                    .runtime
-                    .viewing_reservation_revision(0)
-                    .expect("stage reservation");
-                let stage = Stage {
-                    surface: 0,
-                    revision,
-                    prior: 1,
-                };
+                let (fx, _ui, epoch) = seeded_ui(&env);
+                let stage = reserve_stage(&env.runtime, 0, env.source_id, 1);
                 assert!(stage_active(stage, &env.runtime));
 
                 fx.dispose();
@@ -2331,24 +2181,13 @@ mod tests {
     #[test]
     fn a_displaced_back_with_a_refused_prior_channel_stops_the_abandoned_game() {
         use crate::Playback;
-        use crate::root::live_tune::{LiveTuneEpoch, PriorLive};
-        use crate::stores::fakes::playback_controllers_tests::{
-            FixtureStores,
-            seeded::{SeedOptions, run_seeded_async},
-        };
+        use crate::root::live_tune::PriorLive;
         use crate::stores::player::PlayerCommand;
-        use crate::stores::shared::SharedCommand;
         use iptv_core::playback::PlayerState;
 
         run_seeded_async(SeedOptions::default(), |env| {
             Box::pin(async move {
-                let fx = FixtureStores::new(Rc::clone(&env.runtime));
-                let ui = fx.owner;
-                crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
-                ui.run(|| {
-                    LiveTuneEpoch::new(0).provide();
-                    provide(ui);
-                });
+                let (fx, ui, _epoch) = seeded_ui(&env);
                 let schedule = env.runtime.schedule();
                 let key = schedule.channel_key(0).expect("seeded channel 0 key");
                 let identity = iptv_guide::combined::live_identity(&*schedule, 0)
@@ -2392,44 +2231,14 @@ mod tests {
     }
 
     /// A staged Sports choice on the main surface over a playing game.
-    fn with_staged_choice(
-        check: fn(Owner, crate::root::live_tune::LiveTuneEpoch, &Rc<Runtime>, Stage, TuneId),
-    ) {
-        use crate::root::live_tune::LiveTuneEpoch;
-        use crate::stores::fakes::playback_controllers_tests::{
-            FixtureStores,
-            seeded::{SeedOptions, run_seeded_async},
-        };
-        use crate::stores::shared::SharedCommand;
-
+    fn with_staged_choice(check: fn(Owner, LiveTuneEpoch, &Rc<Runtime>, Stage, TuneId)) {
         run_seeded_async(SeedOptions::default(), move |env| {
             Box::pin(async move {
-                let fx = FixtureStores::new(Rc::clone(&env.runtime));
-                let ui = fx.owner;
-                crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
-                let epoch = ui.run(|| {
-                    let epoch = LiveTuneEpoch::new(0);
-                    epoch.provide();
-                    provide(ui);
-                    epoch
-                });
-                let mut prior_session = 0;
-                fx.player
-                    .main()
-                    .health
-                    .update(|h| prior_session = h.start(true, 1_000));
-                assert!(env.runtime.reserve_viewing(0, env.source_id));
-                let revision = env
-                    .runtime
-                    .viewing_reservation_revision(0)
-                    .expect("stage reservation");
-                let id = install_test_pending_select(ui, &epoch, revision, prior_session)
+                let (fx, ui, epoch) = seeded_ui(&env);
+                let prior_session = start_main_session(&fx, 1_000);
+                let stage = reserve_stage(&env.runtime, 0, env.source_id, prior_session);
+                let id = install_test_pending_select(ui, &epoch, stage.revision, prior_session)
                     .expect("staged choice");
-                let stage = Stage {
-                    surface: 0,
-                    revision,
-                    prior: prior_session,
-                };
                 check(ui, epoch, &env.runtime, stage, id);
                 fx.dispose();
             })
@@ -2479,18 +2288,13 @@ mod tests {
                 epoch.has_parked_resume(),
                 "parked session S transferred across replacement"
             );
-            assert!(runtime.reserve_viewing(0, iptv_library::SourceId(1)));
-            let rev_b = runtime
-                .viewing_reservation_revision(0)
-                .expect("successor reservation revision");
-            assert_ne!(rev_b, stage_a.revision, "replacement mints a new revision");
-            let id_b = install_test_pending_select(ui, &epoch, rev_b, stage_a.prior)
+            let stage_b = reserve_stage(runtime, 0, iptv_library::SourceId(1), stage_a.prior);
+            assert_ne!(
+                stage_b.revision, stage_a.revision,
+                "replacement mints a new revision"
+            );
+            let id_b = install_test_pending_select(ui, &epoch, stage_b.revision, stage_a.prior)
                 .expect("successor staged choice B");
-            let stage_b = Stage {
-                surface: 0,
-                revision: rev_b,
-                prior: stage_a.prior,
-            };
             assert!(epoch.is_original(id_b), "B is the sole active owner");
             assert!(stage_active(stage_b, runtime), "B holds rev_b on surface 0");
             assert!(
@@ -2538,15 +2342,7 @@ mod tests {
             // Counterexample + matching revision with released=false: a deliberately
             // unkeyed surface-only release clears rev_c, and a subsequent matching
             // StageReleased { revision: rev_c, released: false } must not restore S.
-            assert!(runtime.reserve_viewing(0, iptv_library::SourceId(1)));
-            let rev_c = runtime
-                .viewing_reservation_revision(0)
-                .expect("fresh reservation C");
-            let stage_c = Stage {
-                surface: 0,
-                revision: rev_c,
-                prior: stage_a.prior,
-            };
+            let stage_c = reserve_stage(runtime, 0, iptv_library::SourceId(1), stage_a.prior);
             assert!(stage_active(stage_c, runtime));
             runtime.release_viewing(0);
             assert!(
@@ -2582,27 +2378,16 @@ mod tests {
 
         use crate::kit::toast;
         use crate::root::live_tune::{
-            CapacityDecision, CapacityWait, CastScope, EntryDecision, LiveTuneEpoch,
-            evaluate_capacity, evaluate_entry, present_entry_refusal,
+            CapacityDecision, CapacityWait, CastScope, EntryDecision, evaluate_capacity,
+            evaluate_entry, present_entry_refusal,
         };
-        use crate::stores::fakes::playback_controllers_tests::{
-            FixtureStores,
-            seeded::{SeedOptions, run_seeded_async},
-            tile::block_beta,
-        };
-        use crate::stores::shared::SharedCommand;
+        use crate::stores::fakes::playback_controllers_tests::tile::block_beta;
         use crate::wiring::runtime_owner;
 
         run_seeded_async(SeedOptions::default(), |env| {
             Box::pin(async move {
-                let fx = FixtureStores::new(Rc::clone(&env.runtime));
-                let ui = fx.owner;
-                crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
-                ui.run(|| {
-                    toast::provide_for_test();
-                    LiveTuneEpoch::new(0).provide();
-                    provide(ui);
-                });
+                let (fx, ui, _epoch) = seeded_ui(&env);
+                ui.run(toast::provide_for_test);
                 let unblocked_schedule = env.runtime.schedule();
                 let key = unblocked_schedule
                     .channel_key(0)
@@ -2743,24 +2528,12 @@ mod tests {
     fn live_tv_and_sports_production_entry_paths_enforce_shared_admission() {
         use crate::kit::toast;
         use crate::kit::tune_ticket::TuneGroup;
-        use crate::root::live_tune::LiveTuneEpoch;
-        use crate::stores::fakes::playback_controllers_tests::{
-            FixtureStores,
-            seeded::{SeedOptions, run_seeded_async},
-            tile::block_beta,
-        };
-        use crate::stores::shared::SharedCommand;
+        use crate::stores::fakes::playback_controllers_tests::tile::block_beta;
 
         run_seeded_async(SeedOptions::default(), |env| {
             Box::pin(async move {
-                let fx = FixtureStores::new(Rc::clone(&env.runtime));
-                let ui = fx.owner;
-                crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
-                ui.run(|| {
-                    toast::provide_for_test();
-                    LiveTuneEpoch::new(0).provide();
-                    provide(ui);
-                });
+                let (fx, ui, _epoch) = seeded_ui(&env);
+                ui.run(toast::provide_for_test);
 
                 // Production entry path 1 (Live TV): `live_tune::tune` admits row 0.
                 crate::root::live_tune::tune(ui, 0, Playback::Live, TuneGroup::Current);
@@ -2854,31 +2627,12 @@ mod tests {
     /// interpreter restores nothing over the new content. A resume carried
     /// out instead of dropped looks the same to every other assertion.
     fn leaving_live_drops_a_lone_parked_resume(leave: Leave) {
-        use crate::root::live_tune::LiveTuneEpoch;
-        use crate::stores::fakes::playback_controllers_tests::{
-            FixtureStores,
-            seeded::{SeedOptions, run_seeded_async},
-        };
-        use crate::stores::shared::SharedCommand;
-
         run_seeded_async(SeedOptions::default(), move |env| {
             Box::pin(async move {
-                let fx = FixtureStores::new(Rc::clone(&env.runtime));
-                let ui = fx.owner;
-                crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
-                let epoch = ui.run(|| {
-                    let epoch = LiveTuneEpoch::new(0);
-                    epoch.provide();
-                    provide(ui);
-                    epoch
-                });
+                let (fx, ui, epoch) = seeded_ui(&env);
                 let probe = crate::root::live_tune::RestoreProbe::default();
                 ui.run(|| provide_context(probe.clone()));
-                let mut session = 0;
-                fx.player
-                    .main()
-                    .health
-                    .update(|h| session = h.start(true, 1_000));
+                let session = start_main_session(&fx, 1_000);
                 epoch.send(Event::Reopen {
                     kind: WorkKind::Reauthorize,
                     main_session: Some(session),
@@ -2888,15 +2642,7 @@ mod tests {
                 assert!(epoch.has_parked_resume(), "a game is parked to resume");
                 probe.0.set(0);
 
-                match leave {
-                    Leave::Stop => player::stop(ui),
-                    Leave::PlayVod => player::play_vod(
-                        ui,
-                        generated_vod(),
-                        iptv_core::playback::PlaySource::new("https://example.test/movie.mp4"),
-                        false,
-                    ),
-                }
+                leave.apply(ui);
 
                 assert!(
                     !epoch.has_parked_resume(),
@@ -2926,34 +2672,10 @@ mod tests {
     /// holds it, even when the shell's current runtime is another one.
     #[test]
     fn a_late_release_goes_to_the_runtime_that_holds_the_reservation() {
-        use crate::root::live_tune::LiveTuneEpoch;
-        use crate::stores::fakes::playback_controllers_tests::{
-            FixtureStores,
-            seeded::{SeedOptions, run_seeded_async},
-        };
-        use crate::stores::shared::SharedCommand;
-
         run_seeded_async(SeedOptions::default(), |env| {
             Box::pin(async move {
-                let fx = FixtureStores::new(Rc::clone(&env.runtime));
-                let ui = fx.owner;
-                crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
-                let epoch = ui.run(|| {
-                    let epoch = LiveTuneEpoch::new(0);
-                    epoch.provide();
-                    provide(ui);
-                    epoch
-                });
-                assert!(env.runtime.reserve_viewing(0, env.source_id));
-                let revision = env
-                    .runtime
-                    .viewing_reservation_revision(0)
-                    .expect("stage reservation");
-                let stage = Stage {
-                    surface: 0,
-                    revision,
-                    prior: 1,
-                };
+                let (fx, _ui, epoch) = seeded_ui(&env);
+                let stage = reserve_stage(&env.runtime, 0, env.source_id, 1);
                 // Another runtime is the shell's current one when the late
                 // answer arrives.
                 let dir = tempfile::tempdir().unwrap();
@@ -2993,7 +2715,7 @@ mod tests {
     fn test_request(
         ui: Owner,
         runtime: &Rc<Runtime>,
-        epoch: crate::root::live_tune::LiveTuneEpoch,
+        epoch: LiveTuneEpoch,
         tune: TuneRequest,
         destination: Destination,
         ran: &Rc<Cell<bool>>,
@@ -3019,24 +2741,9 @@ mod tests {
     /// focus, show details) belongs to a choice nobody is waiting on.
     #[test]
     fn a_replaced_request_that_fails_late_does_not_run_its_rejection_continuation() {
-        use crate::root::live_tune::LiveTuneEpoch;
-        use crate::stores::fakes::playback_controllers_tests::{
-            FixtureStores,
-            seeded::{SeedOptions, run_seeded_async},
-        };
-        use crate::stores::shared::SharedCommand;
-
         run_seeded_async(SeedOptions::default(), |env| {
             Box::pin(async move {
-                let fx = FixtureStores::new(Rc::clone(&env.runtime));
-                let ui = fx.owner;
-                crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
-                let epoch = ui.run(|| {
-                    let epoch = LiveTuneEpoch::new(0);
-                    epoch.provide();
-                    provide(ui);
-                    epoch
-                });
+                let (fx, ui, epoch) = seeded_ui(&env);
                 let (first_ran, second_ran) =
                     (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
 
@@ -3155,36 +2862,14 @@ mod tests {
     /// reaches the runtime, for the Sports preview's purpose only.
     #[test]
     fn retiring_a_staged_choice_cancels_its_pending_stream_lookup() {
-        use crate::root::live_tune::LiveTuneEpoch;
-        use crate::stores::fakes::playback_controllers_tests::{
-            FixtureStores,
-            seeded::{SeedOptions, run_seeded_async},
-        };
-        use crate::stores::shared::SharedCommand;
         use iptv_runtime::model::{ResolveFailure, StreamPurpose};
 
         run_seeded_async(SeedOptions::default(), |env| {
             Box::pin(async move {
-                let fx = FixtureStores::new(Rc::clone(&env.runtime));
-                let ui = fx.owner;
-                crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
-                let epoch = ui.run(|| {
-                    let epoch = LiveTuneEpoch::new(0);
-                    epoch.provide();
-                    provide(ui);
-                    epoch
-                });
-                let mut prior_session = 0;
-                fx.player
-                    .main()
-                    .health
-                    .update(|h| prior_session = h.start(true, 1_000));
-                assert!(env.runtime.reserve_viewing(0, env.source_id));
-                let revision = env
-                    .runtime
-                    .viewing_reservation_revision(0)
-                    .expect("stage reservation");
-                install_test_pending_select(ui, &epoch, revision, prior_session)
+                let (fx, ui, epoch) = seeded_ui(&env);
+                let prior_session = start_main_session(&fx, 1_000);
+                let stage = reserve_stage(&env.runtime, 0, env.source_id, prior_session);
+                install_test_pending_select(ui, &epoch, stage.revision, prior_session)
                     .expect("staged choice");
 
                 let portal = SilentPortal::new();
@@ -3242,24 +2927,9 @@ mod tests {
     /// the queue: nothing else wakes it, because the gate was never open.
     #[test]
     fn ending_the_main_request_wakes_a_tile_prompt_waiting_behind_it() {
-        use crate::root::live_tune::LiveTuneEpoch;
-        use crate::stores::fakes::playback_controllers_tests::{
-            FixtureStores,
-            seeded::{SeedOptions, run_seeded_async},
-        };
-        use crate::stores::shared::SharedCommand;
-
         run_seeded_async(SeedOptions::default(), |env| {
             Box::pin(async move {
-                let fx = FixtureStores::new(Rc::clone(&env.runtime));
-                let ui = fx.owner;
-                crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
-                let epoch = ui.run(|| {
-                    let epoch = LiveTuneEpoch::new(0);
-                    epoch.provide();
-                    provide(ui);
-                    epoch
-                });
+                let (fx, ui, epoch) = seeded_ui(&env);
                 let ran = Rc::new(Cell::new(false));
                 // The tile's work is issued first: a new main choice would
                 // replace it. The main request is then held beside it.
@@ -3317,11 +2987,6 @@ mod tests {
 
     #[test]
     fn choose_and_retry_reject_preserve_secondary_regular_window_and_disposal() {
-        use crate::stores::fakes::playback_controllers_tests::FixtureStores;
-        use crate::stores::fakes::playback_controllers_tests::seeded::{
-            SeedOptions, run_seeded_async,
-        };
-
         struct DropWitness(Option<futures_channel::oneshot::Sender<()>>);
 
         impl Drop for DropWitness {

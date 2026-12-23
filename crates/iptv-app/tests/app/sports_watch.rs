@@ -120,19 +120,261 @@ fn lock(
                 .unwrap();
         }
     }
-    let file = path.parent().unwrap().join("settings.json");
+    update_settings(path, |settings| {
+        settings
+            .set("parental.live_enabled", iptv_settings::Value::Bool(true))
+            .unwrap();
+        settings
+            .set(
+                "parental.unlock_window",
+                iptv_settings::Value::choice("until_unblocked_channel"),
+            )
+            .unwrap();
+    });
+}
+
+fn update_settings(path: &std::path::Path, edit: impl FnOnce(&mut iptv_settings::Settings)) {
+    let file = path.with_file_name("settings.json");
     let (mut settings, _) =
         iptv_settings::Settings::from_json(&std::fs::read_to_string(&file).unwrap()).unwrap();
-    settings
-        .set("parental.live_enabled", iptv_settings::Value::Bool(true))
-        .unwrap();
-    settings
-        .set(
-            "parental.unlock_window",
-            iptv_settings::Value::choice("until_unblocked_channel"),
-        )
-        .unwrap();
+    edit(&mut settings);
     std::fs::write(file, settings.to_json_string()).unwrap();
+}
+
+fn rename_channels(
+    playlist: &std::path::Path,
+    path: &std::path::Path,
+    source: iptv_store_sqlite::SourceId,
+    renames: &[(usize, &str)],
+) {
+    let channels = iptv_providers::m3u::parse_m3u(&std::fs::read_to_string(playlist).unwrap());
+    let mut store = crate::isolated::open_database(path).unwrap();
+    for &(index, name) in renames {
+        store
+            .rename_channel(source, &channels.channels.items[index].id, Some(name))
+            .unwrap();
+    }
+}
+
+fn append_programmes(mut guide: String, programmes: &[(&str, i64, i64, &str)]) -> String {
+    let end = guide.len() - "</tv>".len();
+    let mut extra = String::new();
+    for &(channel, start, stop, title) in programmes {
+        extra.push_str(&format!(
+            "<programme channel=\"{channel}\" start=\"{}\" stop=\"{}\"><title>{title}</title></programme>",
+            iptv_epg::format_xmltv_time(start),
+            iptv_epg::format_xmltv_time(stop),
+        ));
+    }
+    guide.insert_str(end, &extra);
+    guide
+}
+
+fn launch_configured(
+    server: &Server,
+    home: crate::isolated::Home,
+    verified: bool,
+    configure: impl FnOnce(&mut nsh_engine::EngineConfig),
+) -> Fixture {
+    launch_prepared(
+        home,
+        server,
+        false,
+        two_live_games(crate::support::now(), verified),
+        |_, _| {},
+        configure,
+    )
+}
+
+fn launch_candidates(
+    server: &Server,
+    home: crate::isolated::Home,
+    configure: impl FnOnce(&mut nsh_engine::EngineConfig),
+) -> Fixture {
+    launch_prepared(
+        home,
+        server,
+        false,
+        two_candidates(crate::support::now()),
+        |_, _| {},
+        configure,
+    )
+}
+
+fn launch_with_key_override(
+    home: crate::isolated::Home,
+    server: &Server,
+    verified: bool,
+    key: &str,
+    kind: iptv_settings::PressKind,
+    action: &str,
+) -> Fixture {
+    use iptv_settings::{KeyBinding, Value, keys};
+    launch_prepared(
+        home,
+        server,
+        false,
+        two_live_games(crate::support::now(), verified),
+        |path, _| {
+            update_settings(path, |settings| {
+                settings
+                    .set(
+                        keys::KEY_OVERRIDES.as_str(),
+                        Value::KeyBindings(vec![KeyBinding::new(
+                            Some("player"),
+                            key,
+                            kind,
+                            action,
+                        )]),
+                    )
+                    .unwrap();
+            });
+        },
+        |_| {},
+    )
+}
+
+fn launch_scored_live_playback(home: crate::isolated::Home, server: &Server) -> Fixture {
+    let playlist = home.path().join("synthetic.m3u");
+    let now = crate::support::now().div_euclid(60) * 60;
+    let guide = append_programmes(
+        two_live_games(now, true),
+        &[(
+            "c",
+            now + 3_600,
+            now + 7_200,
+            "Generated highlights 24 — 17",
+        )],
+    );
+    launch_prepared(
+        home,
+        server,
+        false,
+        guide,
+        |path, source| {
+            rename_channels(
+                &playlist,
+                path,
+                source,
+                &[
+                    (1, "Meridian Sport · Thornwick United 2-1 Calderby Rovers"),
+                    (2, "Local Sports 24-17"),
+                ],
+            );
+        },
+        |_| {},
+    )
+}
+
+type PlayerSlot = (nsh_core::NodeId, u64, String);
+type TwoPlayers = crate::recorded::Recorded<[Option<PlayerSlot>; 2]>;
+
+fn observe_two_players(app: &mut Headless) -> (nsh_core::NodeId, TwoPlayers) {
+    use nsh_core::MountItem;
+
+    let main = crate::vod_library::player(app);
+    let players = TwoPlayers::default();
+    let observed = players.clone();
+    app.observe(move |_, batch| {
+        for item in &batch.items {
+            if let MountItem::ComponentProps { id, props } = item {
+                for (name, value) in props {
+                    if name.as_ref() == "source"
+                        && let Some(source) = value.as_ref()
+                        && let Some(token) = source["token"].as_u64()
+                        && let Some(url) = crate::support::upstream_source(source)["url"].as_str()
+                    {
+                        observed.record(|players| {
+                            players[usize::from(*id != main)] = Some((*id, token, url.to_owned()))
+                        });
+                    }
+                }
+            }
+        }
+    });
+    (main, players)
+}
+
+fn dispatch_player_event(
+    app: &mut Headless,
+    id: nsh_core::NodeId,
+    name: &str,
+    data: serde_json::Value,
+) {
+    use nsh_core::{EventKind, EventPayload};
+
+    app.engine().control().dispatch_event(
+        id,
+        EventKind::NativeEvent,
+        EventPayload::Native {
+            name: name.into(),
+            data,
+        },
+    );
+    app.settle();
+}
+
+fn send_player_event(app: &mut Headless, (id, token, _): &PlayerSlot, name: &str) {
+    let data = match name {
+        "state" => serde_json::json!({"token": token, "state": "ready"}),
+        _ => serde_json::json!({"token": token, "allowed": true}),
+    };
+    dispatch_player_event(app, *id, name, data);
+}
+
+fn open_game_and_summit_tile(
+    app: &mut Headless,
+    server: &Server,
+    players: &TwoPlayers,
+) -> ([PlayerSlot; 2], [String; 2]) {
+    let before = iptv_app::player_opens(0);
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    select(app);
+    wait_open(app, before);
+    step(app.long_press("id:sports-game >> text:Red Valley – Summit >> nth=0"));
+    step(app.press("id:menu-panel >> role:menuitem[Add Local C live to multiview]"));
+    step(app.run_for(DELAY));
+    let expected = [server.url("/b.m3u8"), server.url("/c.m3u8")];
+    let slots = players
+        .wait(app, "both games published", WAIT, |p| {
+            p[0].as_ref().is_some_and(|(_, _, url)| url == &expected[0])
+                && p[1].as_ref().is_some_and(|(_, _, url)| url == &expected[1])
+        })
+        .map(Option::unwrap);
+    send_player_event(app, &slots[1], "state");
+    (slots, expected)
+}
+
+fn open_first_candidate(app: &mut Headless) -> &'static str {
+    open_candidate_panel(app);
+    // The guide can publish the two equally plausible listings in either
+    // order. Start with the first candidate so the other remains available.
+    let first_row = "id:menu-panel >> role:menuitem[/^Local [AC] ·/] >> nth=0";
+    let first = app
+        .screen()
+        .accessibility(Some(first_row))
+        .unwrap()
+        .unwrap()
+        .name;
+    let other = if first.starts_with("Local A") {
+        "Local C"
+    } else {
+        "Local A"
+    };
+    let opens = iptv_app::player_opens(0);
+    step(app.press(first_row));
+    wait_open(app, opens);
+    other
+}
+
+fn layout_bounds(app: &Headless, id: &str) -> nsh_core::Bounds<nsh_core::Points> {
+    app.screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| !node.hidden && node.test_id.as_deref() == Some(id))
+        .unwrap_or_else(|| panic!("missing {id}"))
+        .bounds
 }
 
 fn launch(
@@ -202,18 +444,11 @@ fn texts(app: &Headless, id: &str) -> Vec<String> {
 fn a_tablets_back_button_over_a_game_from_the_hub_returns_to_the_hub() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
-    let mut fixture = launch_prepared(
-        home,
-        &server,
-        false,
-        two_live_games(crate::support::now(), true),
-        |_, _| {},
-        |config| {
-            config.environment.idiom = nsh_core::platform::Idiom::Pad;
-            config.viewport =
-                nsh_core::Size::new(nsh_core::prelude::px(1180.0), nsh_core::prelude::px(820.0));
-        },
-    );
+    let mut fixture = launch_configured(&server, home, true, |config| {
+        config.environment.idiom = nsh_core::platform::Idiom::Pad;
+        config.viewport =
+            nsh_core::Size::new(nsh_core::prelude::px(1180.0), nsh_core::prelude::px(820.0));
+    });
     let app = &mut fixture.app;
     let playing = watch_from_the_hub(app);
     if !app.screen().matches("id:play-bar-back").unwrap() {
@@ -230,14 +465,7 @@ fn a_tablets_back_button_over_a_game_from_the_hub_returns_to_the_hub() {
 fn back_in_the_sports_hub_leaves_only_where_go_back_has_nothing_to_do() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
-    let mut fixture = launch_prepared(
-        home,
-        &server,
-        false,
-        two_live_games(crate::support::now(), true),
-        |_, _| {},
-        |_| {},
-    );
+    let mut fixture = launch(&server, home, true, &[]);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     step(app.wait_for("id:sports-screen"));
@@ -686,35 +914,7 @@ pub(super) fn record_announcements(app: &mut Headless) -> crate::recorded::Recor
 fn sports_playback_keeps_provider_scores_out_of_labels_and_announcements() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
-    let playlist = home.path().join("synthetic.m3u");
-    let now = crate::support::now().div_euclid(60) * 60;
-    let next = format!(
-        "<programme channel=\"c\" start=\"{}\" stop=\"{}\">\
-         <title>Generated highlights 24 — 17</title></programme>",
-        iptv_epg::format_xmltv_time(now + 3_600),
-        iptv_epg::format_xmltv_time(now + 7_200),
-    );
-    let guide = two_live_games(now, true).replace("</tv>", &format!("{next}</tv>"));
-    let mut fixture = launch_prepared(
-        home,
-        &server,
-        false,
-        guide,
-        |path, source| {
-            let channels =
-                iptv_providers::m3u::parse_m3u(&std::fs::read_to_string(playlist).unwrap());
-            let mut store = crate::isolated::open_database(path).unwrap();
-            for (index, name) in [
-                (1, "Meridian Sport · Thornwick United 2-1 Calderby Rovers"),
-                (2, "Local Sports 24-17"),
-            ] {
-                store
-                    .rename_channel(source, &channels.channels.items[index].id, Some(name))
-                    .unwrap();
-            }
-        },
-        |_| {},
-    );
+    let mut fixture = launch_scored_live_playback(home, &server);
     let app = &mut fixture.app;
     let speech = record_announcements(app);
 
@@ -805,35 +1005,7 @@ fn sports_playback_keeps_provider_scores_out_of_labels_and_announcements() {
 fn shown_scores_stay_visible_in_live_playback_tiles_announcements_and_toggle_back() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
-    let playlist = home.path().join("synthetic.m3u");
-    let now = crate::support::now().div_euclid(60) * 60;
-    let next = format!(
-        "<programme channel=\"c\" start=\"{}\" stop=\"{}\">\
-         <title>Generated highlights 24 — 17</title></programme>",
-        iptv_epg::format_xmltv_time(now + 3_600),
-        iptv_epg::format_xmltv_time(now + 7_200),
-    );
-    let guide = two_live_games(now, true).replace("</tv>", &format!("{next}</tv>"));
-    let mut fixture = launch_prepared(
-        home,
-        &server,
-        false,
-        guide,
-        |path, source| {
-            let channels =
-                iptv_providers::m3u::parse_m3u(&std::fs::read_to_string(playlist).unwrap());
-            let mut store = crate::isolated::open_database(path).unwrap();
-            for (index, name) in [
-                (1, "Meridian Sport · Thornwick United 2-1 Calderby Rovers"),
-                (2, "Local Sports 24-17"),
-            ] {
-                store
-                    .rename_channel(source, &channels.channels.items[index].id, Some(name))
-                    .unwrap();
-            }
-        },
-        |_| {},
-    );
+    let mut fixture = launch_scored_live_playback(home, &server);
     let app = &mut fixture.app;
     step(app.set_viewport(nsh_core::Size::new(
         nsh_core::prelude::px(1920.0),
@@ -948,16 +1120,12 @@ fn desktop_history_keeps_sports_channel_scores_out_of_the_chooser() {
         false,
         guide,
         |path, source| {
-            let channels =
-                iptv_providers::m3u::parse_m3u(&std::fs::read_to_string(playlist).unwrap());
-            crate::isolated::open_database(path)
-                .unwrap()
-                .rename_channel(
-                    source,
-                    &channels.channels.items[1].id,
-                    Some("Meridian Sport · Thornwick United 2-1 Calderby Rovers"),
-                )
-                .unwrap();
+            rename_channels(
+                &playlist,
+                path,
+                source,
+                &[(1, "Meridian Sport · Thornwick United 2-1 Calderby Rovers")],
+            );
         },
         |config| config.environment.idiom = nsh_core::platform::Idiom::Desktop,
     );
@@ -1009,19 +1177,14 @@ fn assert_following_results(
 ) {
     let server = streams();
     let now = crate::support::now().div_euclid(60) * 60;
-    let start = iptv_epg::format_xmltv_time(now + 3_600);
-    let stop = iptv_epg::format_xmltv_time(now + 7_200);
     let forms = [("b", CURRENT_GAME, first), ("c", OTHER_GAME, second)];
-    let mut guide = two_live_games(now, true);
-    for (channel, _, result) in forms {
-        guide.insert_str(
-            guide.len() - "</tv>".len(),
-            &format!(
-                "<programme channel=\"{channel}\" start=\"{start}\" stop=\"{stop}\">\
-                 <title>{result}</title></programme>"
-            ),
-        );
-    }
+    let guide = append_programmes(
+        two_live_games(now, true),
+        &[
+            ("b", now + 3_600, now + 7_200, first),
+            ("c", now + 3_600, now + 7_200, second),
+        ],
+    );
     let mut fixture = launch_prepared(home, &server, false, guide, |_, _| {}, |_| {});
     let app = &mut fixture.app;
     step(app.set_viewport(nsh_core::Size::new(
@@ -1210,8 +1373,6 @@ fn a_verified_tile_reauthorizes_across_the_main_games_own_reopen() {
 
 #[test]
 fn a_protected_verified_tile_prompts_after_the_main_game_reopens() {
-    use nsh_core::{EventKind, EventPayload, MountItem, NodeId};
-    use serde_json::json;
     use std::time::Duration;
 
     let Some(home) = sports_home!() else { return };
@@ -1223,56 +1384,19 @@ fn a_protected_verified_tile_prompts_after_the_main_game_reopens() {
         two_live_games(crate::support::now(), true),
         |path, source| {
             lock(&server, path, source, &["Local C".to_owned()]);
-            let file = path.parent().unwrap().join("settings.json");
-            let (mut settings, _) =
-                iptv_settings::Settings::from_json(&std::fs::read_to_string(&file).unwrap())
+            update_settings(path, |settings| {
+                settings
+                    .set(
+                        "parental.unlock_window",
+                        iptv_settings::Value::choice("until_restart"),
+                    )
                     .unwrap();
-            settings
-                .set(
-                    "parental.unlock_window",
-                    iptv_settings::Value::choice("until_restart"),
-                )
-                .unwrap();
-            std::fs::write(file, settings.to_json_string()).unwrap();
+            });
         },
         |_| {},
     );
     let app = &mut fixture.app;
-    let main = crate::vod_library::player(app);
-    let players = crate::recorded::Recorded::<[Option<(NodeId, u64, String)>; 2]>::default();
-    let observed = players.clone();
-    app.observe(move |_, batch| {
-        for item in &batch.items {
-            if let MountItem::ComponentProps { id, props } = item {
-                for (name, value) in props {
-                    if name.as_ref() == "source"
-                        && let Some(source) = value.as_ref()
-                        && let Some(token) = source["token"].as_u64()
-                        && let Some(url) = crate::support::upstream_source(source)["url"].as_str()
-                    {
-                        observed.record(|players| {
-                            players[usize::from(*id != main)] = Some((*id, token, url.to_owned()))
-                        });
-                    }
-                }
-            }
-        }
-    });
-    let send = |app: &mut Headless, (id, token, _): &(NodeId, u64, String), name: &str| {
-        let data = match name {
-            "state" => json!({"token": token, "state": "ready"}),
-            _ => json!({"token": token, "allowed": true}),
-        };
-        app.engine().control().dispatch_event(
-            *id,
-            EventKind::NativeEvent,
-            EventPayload::Native {
-                name: name.into(),
-                data,
-            },
-        );
-        app.settle();
-    };
+    let (_, players) = observe_two_players(app);
 
     // Unlock Local C in the guide so both games are visible in Sports hub during setup.
     const PIN_WAIT: Duration = Duration::from_secs(20);
@@ -1283,35 +1407,20 @@ fn a_protected_verified_tile_prompts_after_the_main_game_reopens() {
     step(app.wait_for_gone(PIN_PROMPT, PIN_WAIT));
     wait_open(app, before_unlock);
 
-    let before = iptv_app::player_opens(0);
-    open_rail_item(app, "Sports hub");
-    wait_text(app, "sports-focused-event", CURRENT_GAME);
-    select(app);
-    wait_open(app, before);
-    step(app.long_press("id:sports-game >> text:Red Valley – Summit >> nth=0"));
-    step(app.press("id:menu-panel >> role:menuitem[Add Local C live to multiview]"));
-    step(app.run_for(DELAY));
-    let expected = [server.url("/b.m3u8"), server.url("/c.m3u8")];
-    let [game, tile] = players
-        .wait(app, "both games published", WAIT, |p| {
-            p[0].as_ref().is_some_and(|(_, _, url)| url == &expected[0])
-                && p[1].as_ref().is_some_and(|(_, _, url)| url == &expected[1])
-        })
-        .map(Option::unwrap);
-    send(app, &tile, "state");
+    let ([game, tile], expected) = open_game_and_summit_tile(app, &server, &players);
     let opens = [0, 1].map(iptv_app::player_opens);
 
     // Relock before foreground resume so Local C needs a PIN while main Local B reopens.
-    send(app, &game, "test.parental.lock");
+    send_player_event(app, &game, "test.parental.lock");
 
     // Hold main's foreground reopen so the protected tile hits the PIN gate while main is busy.
     let deferred_before = iptv_app::deferred_tile_prompts();
     let first = iptv_app::hold_source_preparation();
-    send(app, &game, "reauthorize");
+    send_player_event(app, &game, "reauthorize");
     step(app.wait_outside("main starts preparing", WAIT, || {
         first.wait_entered(Duration::ZERO)
     }));
-    send(app, &tile, "reauthorize");
+    send_player_event(app, &tile, "reauthorize");
     step(app.wait_outside("tile prompt deferred", WAIT, || {
         iptv_app::deferred_tile_prompts() > deferred_before
     }));
@@ -1323,7 +1432,7 @@ fn a_protected_verified_tile_prompts_after_the_main_game_reopens() {
             *id == game.0 && *token != game.1 && url == &expected[0]
         })
     });
-    send(app, next_main[0].as_ref().unwrap(), "state");
+    send_player_event(app, next_main[0].as_ref().unwrap(), "state");
     unlock(app);
     crate::parental::wait_for_unlock(app);
     let next_tile = players.wait(app, "protected tile resumes after main", PIN_WAIT, |p| {
@@ -1331,7 +1440,7 @@ fn a_protected_verified_tile_prompts_after_the_main_game_reopens() {
             *id == tile.0 && *token != tile.1 && url == &expected[1]
         })
     });
-    send(app, next_tile[1].as_ref().unwrap(), "state");
+    send_player_event(app, next_tile[1].as_ref().unwrap(), "state");
     assert_eq!(iptv_app::player_opens(0), opens[0] + 1);
     assert_eq!(iptv_app::player_opens(1), opens[1] + 1);
 }
@@ -1341,57 +1450,19 @@ fn a_protected_verified_tile_prompts_after_the_main_game_reopens() {
 /// so the tile shows that the channel is unavailable instead.
 #[test]
 fn a_verified_tile_that_loses_its_stream_is_not_reconnected_as_a_channel() {
-    use nsh_core::{EventKind, EventPayload, MountItem, NodeId};
     use serde_json::json;
+
     let Some(home) = sports_home!() else { return };
     let server = streams();
     let mut fixture = launch(&server, home, true, &["Local A"]);
     let app = &mut fixture.app;
-    let main = crate::vod_library::player(app);
-    let tile = crate::recorded::Recorded::<Option<(NodeId, u64)>>::default();
-    let observed = tile.clone();
-    app.observe(move |_, batch| {
-        for item in &batch.items {
-            if let MountItem::ComponentProps { id, props } = item
-                && *id != main
-            {
-                for (name, value) in props {
-                    if name.as_ref() == "source"
-                        && let Some(token) = value.as_ref().and_then(|v| v["token"].as_u64())
-                    {
-                        observed.record(|latest| *latest = Some((*id, token)));
-                    }
-                }
-            }
-        }
-    });
-    let before = iptv_app::player_opens(0);
-    open_rail_item(app, "Sports hub");
-    wait_text(app, "sports-focused-event", CURRENT_GAME);
-    select(app);
-    wait_open(app, before);
-    step(app.long_press("id:sports-game >> text:Red Valley – Summit >> nth=0"));
-    step(app.press("id:menu-panel >> role:menuitem[Add Local C live to multiview]"));
-    step(app.run_for(DELAY));
-    let (node, token) = tile
-        .wait(app, "the tile's game published", WAIT, Option::is_some)
-        .expect("a tile source");
-    let send = |app: &mut Headless, name: &str, data: serde_json::Value| {
-        app.engine().control().dispatch_event(
-            node,
-            EventKind::NativeEvent,
-            EventPayload::Native {
-                name: name.into(),
-                data,
-            },
-        );
-        app.settle();
-    };
-    send(app, "state", json!({"token": token, "state": "ready"}));
+    let (_, players) = observe_two_players(app);
+    let ([_, (node, token, _)], _) = open_game_and_summit_tile(app, &server, &players);
     let opens = iptv_app::player_opens(1);
 
-    send(
+    dispatch_player_event(
         app,
+        node,
         "error",
         json!({"token": token, "code": "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED"}),
     );
@@ -1403,74 +1474,22 @@ fn a_verified_tile_that_loses_its_stream_is_not_reconnected_as_a_channel() {
 }
 
 fn reauthorize_verified_tile(home: crate::isolated::Home, pin: bool) {
-    use nsh_core::{EventKind, EventPayload, MountItem, NodeId};
-    use serde_json::json;
     use std::time::Duration;
 
     let server = streams();
     let mut fixture = launch(&server, home, true, &["Local A"]);
     let app = &mut fixture.app;
-    let main = crate::vod_library::player(app);
-    let players = crate::recorded::Recorded::<[Option<(NodeId, u64, String)>; 2]>::default();
-    let observed = players.clone();
-    app.observe(move |_, batch| {
-        for item in &batch.items {
-            if let MountItem::ComponentProps { id, props } = item {
-                for (name, value) in props {
-                    if name.as_ref() == "source"
-                        && let Some(source) = value.as_ref()
-                        && let Some(token) = source["token"].as_u64()
-                        && let Some(url) = crate::support::upstream_source(source)["url"].as_str()
-                    {
-                        observed.record(|players| {
-                            players[usize::from(*id != main)] = Some((*id, token, url.to_owned()))
-                        });
-                    }
-                }
-            }
-        }
-    });
-    let send = |app: &mut Headless, (id, token, _): &(NodeId, u64, String), name: &str| {
-        let data = match name {
-            "state" => json!({"token": token, "state": "ready"}),
-            _ => json!({"token": token, "allowed": true}),
-        };
-        app.engine().control().dispatch_event(
-            *id,
-            EventKind::NativeEvent,
-            EventPayload::Native {
-                name: name.into(),
-                data,
-            },
-        );
-        app.settle();
-    };
-
-    let before = iptv_app::player_opens(0);
-    open_rail_item(app, "Sports hub");
-    wait_text(app, "sports-focused-event", CURRENT_GAME);
-    select(app);
-    wait_open(app, before);
-    step(app.long_press("id:sports-game >> text:Red Valley – Summit >> nth=0"));
-    step(app.press("id:menu-panel >> role:menuitem[Add Local C live to multiview]"));
-    step(app.run_for(DELAY));
-    let expected = [server.url("/b.m3u8"), server.url("/c.m3u8")];
-    let [game, tile] = players
-        .wait(app, "both games published", WAIT, |p| {
-            p[0].as_ref().is_some_and(|(_, _, url)| url == &expected[0])
-                && p[1].as_ref().is_some_and(|(_, _, url)| url == &expected[1])
-        })
-        .map(Option::unwrap);
-    send(app, &tile, "state");
+    let (main, players) = observe_two_players(app);
+    let ([game, tile], expected) = open_game_and_summit_tile(app, &server, &players);
     let opens = [0, 1].map(iptv_app::player_opens);
-    let resumed = |app: &mut Headless, (id, token, _): &(NodeId, u64, String), what| {
+    let resumed = |app: &mut Headless, (id, token, _): &PlayerSlot, what| {
         let surface = usize::from(*id != main);
         let next = players.wait(app, what, WAIT, |p| {
             p[surface].as_ref().is_some_and(|(player, next, url)| {
                 player == id && next != token && url == &expected[surface]
             })
         });
-        send(app, next[surface].as_ref().unwrap(), "state");
+        send_player_event(app, next[surface].as_ref().unwrap(), "state");
     };
 
     if pin {
@@ -1486,7 +1505,7 @@ fn reauthorize_verified_tile(home: crate::isolated::Home, pin: bool) {
         step(app.press_key("down"));
         step(app.run_for(DELAY));
         step(app.wait_for(PIN_PROMPT));
-        send(app, &tile, "reauthorize");
+        send_player_event(app, &tile, "reauthorize");
         resumed(app, &tile, "the tile resumes behind the PIN");
         step(app.press("id:parental-cancel"));
         step(app.wait_for_gone(PIN_PROMPT, WAIT));
@@ -1494,12 +1513,12 @@ fn reauthorize_verified_tile(home: crate::isolated::Home, pin: bool) {
     } else {
         // The host asks once per player. Main finishes first, changing only its own session.
         let first = iptv_app::hold_source_preparation();
-        send(app, &game, "reauthorize");
+        send_player_event(app, &game, "reauthorize");
         step(app.wait_outside("main starts preparing", WAIT, || {
             first.wait_entered(Duration::ZERO)
         }));
         let second = iptv_app::hold_source_preparation();
-        send(app, &tile, "reauthorize");
+        send_player_event(app, &tile, "reauthorize");
         step(app.wait_outside("tile starts preparing", WAIT, || {
             second.wait_entered(Duration::ZERO)
         }));
@@ -1544,35 +1563,6 @@ fn the_multiview_grid_hides_the_game_question_after_the_picker_closes() {
     assert!(!app.screen().matches("id:game-check").unwrap());
 }
 
-fn launch_with_long_menu_details(home: crate::isolated::Home, server: &Server) -> Fixture {
-    use iptv_settings::{KeyBinding, PressKind, Settings, Value, keys};
-
-    launch_prepared(
-        home,
-        server,
-        false,
-        two_live_games(crate::support::now(), false),
-        |path, _| {
-            let file = path.parent().unwrap().join("settings.json");
-            let (mut settings, _) =
-                Settings::from_json(&std::fs::read_to_string(&file).unwrap()).unwrap();
-            settings
-                .set(
-                    keys::KEY_OVERRIDES.as_str(),
-                    Value::KeyBindings(vec![KeyBinding::new(
-                        Some("player"),
-                        "menu",
-                        PressKind::Long,
-                        "show_details",
-                    )]),
-                )
-                .unwrap();
-            std::fs::write(file, settings.to_json_string()).unwrap();
-        },
-        |_| {},
-    )
-}
-
 #[test]
 fn game_question_allows_a_long_menu_press_to_open_details() {
     use crate::{AppHeadlessExt, headless::KeyPhase};
@@ -1581,7 +1571,14 @@ fn game_question_allows_a_long_menu_press_to_open_details() {
 
     let Some(home) = sports_home!() else { return };
     let server = streams();
-    let mut fixture = launch_with_long_menu_details(home, &server);
+    let mut fixture = launch_with_key_override(
+        home,
+        &server,
+        false,
+        "menu",
+        iptv_settings::PressKind::Long,
+        "show_details",
+    );
     let app: &mut Headless = &mut fixture.app;
     ask_about_summit(app);
     iptv_app::use_remote_key_phases();
@@ -1609,7 +1606,7 @@ fn a_due_frame_rate_switch_waits_for_the_game_question_to_yield() {
     use crate::rate_match::{
         Props, display, no_request, observe_props, pacing, requested, send, source_token,
     };
-    use iptv_settings::{Settings, Value, keys};
+    use iptv_settings::{Value, keys};
     use serde_json::json;
     use std::time::Duration;
 
@@ -1631,11 +1628,9 @@ fn a_due_frame_rate_switch_waits_for_the_game_question_to_yield() {
         false,
         two_live_games(crate::support::now(), false),
         |path, _| {
-            let file = path.parent().unwrap().join("settings.json");
-            let (mut settings, _) =
-                Settings::from_json(&std::fs::read_to_string(&file).unwrap()).unwrap();
-            settings.set(keys::AFR.as_str(), Value::Bool(true)).unwrap();
-            std::fs::write(file, settings.to_json_string()).unwrap();
+            update_settings(path, |settings| {
+                settings.set(keys::AFR.as_str(), Value::Bool(true)).unwrap();
+            });
         },
         |_| {},
     );
@@ -1681,7 +1676,14 @@ fn a_held_menu_press_survives_the_game_question_opening() {
 
     let Some(home) = sports_home!() else { return };
     let server = streams();
-    let mut fixture = launch_with_long_menu_details(home, &server);
+    let mut fixture = launch_with_key_override(
+        home,
+        &server,
+        false,
+        "menu",
+        iptv_settings::PressKind::Long,
+        "show_details",
+    );
     let app: &mut Headless = &mut fixture.app;
     start_summit_before_ready(app);
 
@@ -1861,30 +1863,13 @@ fn cancelling_the_game_pin_keeps_a_later_channel_change_game_free() {
 fn a_tv_game_keeps_its_watch_hints_at_least_sixteen_points() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
-    let mut fixture = launch_prepared(
+    let mut fixture = launch_with_key_override(
         home,
         &server,
         false,
-        two_live_games(crate::support::now(), false),
-        |path, _| {
-            use iptv_settings::{KeyBinding, PressKind, Settings, Value, keys};
-            let file = path.parent().unwrap().join("settings.json");
-            let (mut settings, _) =
-                Settings::from_json(&std::fs::read_to_string(&file).unwrap()).unwrap();
-            settings
-                .set(
-                    keys::KEY_OVERRIDES.as_str(),
-                    Value::KeyBindings(vec![KeyBinding::new(
-                        Some("player"),
-                        "ok",
-                        PressKind::Long,
-                        "play_pause",
-                    )]),
-                )
-                .unwrap();
-            std::fs::write(file, settings.to_json_string()).unwrap();
-        },
-        |_| {},
+        "ok",
+        iptv_settings::PressKind::Long,
+        "play_pause",
     );
     let app = &mut fixture.app;
     let font = |app: &Headless, selector| app.screen().span_style(selector).unwrap().font_size.0;
@@ -1942,18 +1927,7 @@ fn hide_scores_updates_the_visible_confirmation() {
         &server,
         false,
         two_candidates(crate::support::now()),
-        |path, source| {
-            let channels =
-                iptv_providers::m3u::parse_m3u(&std::fs::read_to_string(playlist).unwrap());
-            crate::isolated::open_database(path)
-                .unwrap()
-                .rename_channel(
-                    source,
-                    &channels.channels.items[0].id,
-                    Some("Local A 24-17"),
-                )
-                .unwrap();
-        },
+        |path, source| rename_channels(&playlist, path, source, &[(0, "Local A 24-17")]),
         |config| {
             config.environment.idiom = nsh_core::platform::Idiom::Pad;
             config.environment.os = nsh_core::platform::Os::Android;
@@ -1985,36 +1959,12 @@ fn hide_scores_updates_the_visible_confirmation() {
 fn a_candidate_switch_explains_yes_and_labels_the_other_channel() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
-    let mut fixture = launch_prepared(
-        home,
-        &server,
-        false,
-        two_candidates(crate::support::now()),
-        |_, _| {},
-        |config| {
-            config.environment.idiom = nsh_core::platform::Idiom::Pad;
-            config.environment.os = nsh_core::platform::Os::Android;
-        },
-    );
+    let mut fixture = launch_candidates(&server, home, |config| {
+        config.environment.idiom = nsh_core::platform::Idiom::Pad;
+        config.environment.os = nsh_core::platform::Os::Android;
+    });
     let app = &mut fixture.app;
-    open_candidate_panel(app);
-    // The guide can publish the two equally plausible listings in either
-    // order. Start with the first candidate so the other remains available.
-    let first_row = "id:menu-panel >> role:menuitem[/^Local [AC] ·/] >> nth=0";
-    let first = app
-        .screen()
-        .accessibility(Some(first_row))
-        .unwrap()
-        .unwrap()
-        .name;
-    let other = if first.starts_with("Local A") {
-        "Local C"
-    } else {
-        "Local A"
-    };
-    let opens = iptv_app::player_opens(0);
-    step(app.press(first_row));
-    wait_open(app, opens);
+    let other = open_first_candidate(app);
     step(app.wait_for(&format!("id:game-check-no >> text:Try {other}")));
     step(app.wait_for(
         "id:game-check >> text:Yes saves this channel for this game on this device. You can undo it.",
@@ -2032,18 +1982,11 @@ fn a_candidate_switch_explains_yes_and_labels_the_other_channel() {
 fn large_text_keeps_channel_labels_and_evidence_inside_their_rows() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
-    let mut fixture = launch_prepared(
-        home,
-        &server,
-        false,
-        two_candidates(crate::support::now()),
-        |_, _| {},
-        |config| {
-            config.environment.idiom = nsh_core::platform::Idiom::Pad;
-            config.environment.os = nsh_core::platform::Os::Android;
-            config.environment.font_scale = 1.3;
-        },
-    );
+    let mut fixture = launch_candidates(&server, home, |config| {
+        config.environment.idiom = nsh_core::platform::Idiom::Pad;
+        config.environment.os = nsh_core::platform::Os::Android;
+        config.environment.font_scale = 1.3;
+    });
     let app = &mut fixture.app;
     open_candidate_panel(app);
     for words in ["Local A", "Local C"] {
@@ -2214,35 +2157,18 @@ fn a_game_panel_over_playback_closes_by_escape_and_by_the_info_key_and_opens_aga
 #[test]
 fn a_remapped_key_toggles_sports_program_details() {
     use crate::AppHeadlessExt;
-    use iptv_settings::{KeyBinding, PressKind, Settings, Value, keys};
     use nsh_tv::RemoteKey;
 
     let Some(home) = sports_home!() else { return };
     iptv_app::use_remote_key_phases();
     let server = streams();
-    let mut fixture = launch_prepared(
+    let mut fixture = launch_with_key_override(
         home,
         &server,
-        false,
-        two_live_games(crate::support::now(), true),
-        |path, _| {
-            let file = path.with_file_name("settings.json");
-            let (mut settings, _) =
-                Settings::from_json(&std::fs::read_to_string(&file).unwrap()).unwrap();
-            settings
-                .set(
-                    keys::KEY_OVERRIDES.as_str(),
-                    Value::KeyBindings(vec![KeyBinding::new(
-                        Some("player"),
-                        "record",
-                        PressKind::Short,
-                        "show_details",
-                    )]),
-                )
-                .unwrap();
-            std::fs::write(file, settings.to_json_string()).unwrap();
-        },
-        |_| {},
+        true,
+        "record",
+        iptv_settings::PressKind::Short,
+        "show_details",
     );
     let app: &mut Headless = &mut fixture.app;
     let before = iptv_app::player_opens(0);
@@ -2409,20 +2335,12 @@ fn program_details_from_the_play_bar_keep_the_panel_clear() {
     step(app.press_key("right"));
     step(app.press_key("enter"));
     wait_text(app, "menu-title", OTHER_GAME);
-    let bounds = |app: &Headless, id| {
-        app.screen()
-            .layout_nodes()
-            .into_iter()
-            .find(|node| !node.hidden && node.test_id.as_deref() == Some(id))
-            .unwrap_or_else(|| panic!("missing {id}"))
-            .bounds
-    };
     let bar_open = app.screen().matches("id:play-bar-details").unwrap();
     for rtl in [false, true] {
         step(app.set_environment("panel direction", move |env| env.rtl = rtl));
         app.settle();
-        let notice = bounds(app, "toast-bubble");
-        let panel = bounds(app, "menu-panel");
+        let notice = layout_bounds(app, "toast-bubble");
+        let panel = layout_bounds(app, "menu-panel");
         let clear = if rtl {
             panel.origin.x.0 + panel.size.width.0 <= notice.origin.x.0
         } else {
@@ -2512,8 +2430,7 @@ fn portrait_game_question_stacks_answers_and_keeps_the_play_bar_hidden() {
     let Some(home) = sports_home!() else { return };
     iptv_app::use_remote_key_phases();
     let server = streams();
-    let guide = two_candidates(crate::support::now());
-    let mut fixture = launch_prepared(home, &server, false, guide, |_, _| {}, |_| {});
+    let mut fixture = launch_candidates(&server, home, |_| {});
     let app: &mut Headless = &mut fixture.app;
     open_candidate_panel(app);
     let opens = iptv_app::player_opens(0);
@@ -2529,16 +2446,9 @@ fn portrait_game_question_stacks_answers_and_keeps_the_play_bar_hidden() {
     step(app.press("id:video"));
     assert!(!app.screen().matches("id:play-bar-layer").unwrap());
 
-    let bounds = |id: &str| {
-        app.screen()
-            .layout_nodes()
-            .into_iter()
-            .find(|node| !node.hidden && node.test_id.as_deref() == Some(id))
-            .unwrap()
-            .bounds
-    };
-    let [later, yes, no] = ["game-check-later", "game-check-yes", "game-check-no"].map(bounds);
-    let row = bounds("game-check-buttons");
+    let [later, yes, no] =
+        ["game-check-later", "game-check-yes", "game-check-no"].map(|id| layout_bounds(app, id));
+    let row = layout_bounds(app, "game-check-buttons");
     assert!(later.origin.y < yes.origin.y && yes.origin.y < no.origin.y);
     for answer in [later, yes, no] {
         assert_eq!(answer.origin.x, row.origin.x);
@@ -2558,13 +2468,10 @@ fn an_overlapping_guide_listing_explains_the_question_without_repeating_the_matc
     let Some(home) = sports_home!() else { return };
     let server = streams();
     let now = crate::support::now().div_euclid(60) * 60;
-    let start = iptv_epg::format_xmltv_time(now + 1_800);
-    let stop = iptv_epg::format_xmltv_time(now + 6_000);
-    let overlap = format!(
-        "<programme channel=\"c\" start=\"{start}\" stop=\"{stop}\">\
-         <title>Generated postgame</title></programme>"
+    let guide = append_programmes(
+        two_live_games(now, true),
+        &[("c", now + 1_800, now + 6_000, "Generated postgame")],
     );
-    let guide = two_live_games(now, true).replace("</tv>", &format!("{overlap}</tv>"));
     let mut fixture = launch_prepared(home, &server, false, guide, |_, _| {}, |_| {});
     let app: &mut Headless = &mut fixture.app;
     ask_about_summit(app);
@@ -2671,13 +2578,10 @@ fn portrait_sports_play_bar_fits_both_team_names_and_keeps_the_channel_number() 
     let Some(home) = sports_home!() else { return };
     let server = streams();
     let now = crate::support::now().div_euclid(60) * 60;
-    let start = iptv_epg::format_xmltv_time(now + 3_600);
-    let stop = iptv_epg::format_xmltv_time(now + 7_200);
-    let next = format!(
-        "<programme channel=\"b\" start=\"{start}\" stop=\"{stop}\">\
-         <title>Generated postgame</title></programme>"
+    let guide = append_programmes(
+        two_live_games(now, true),
+        &[("b", now + 3_600, now + 7_200, "Generated postgame")],
     );
-    let guide = two_live_games(now, true).replace("</tv>", &format!("{next}</tv>"));
     let mut fixture = launch_prepared(home, &server, false, guide, |_, _| {}, |_| {});
     let app: &mut Headless = &mut fixture.app;
     watch_from_the_hub(app);
@@ -2898,21 +2802,13 @@ fn play_from_the_sports_guide(test: &str, archive: bool, listings: GuideListings
         guide,
         |path, source| {
             if retry {
-                let parsed =
-                    iptv_providers::m3u::parse_m3u(&std::fs::read_to_string(playlist).unwrap());
-                crate::isolated::open_database(path)
-                    .unwrap()
-                    .rename_channel(source, &parsed.channels.items[1].id, Some("Local B 2:1"))
-                    .unwrap();
+                rename_channels(&playlist, path, source, &[(1, "Local B 2:1")]);
             }
-            let file = path.parent().unwrap().join("settings.json");
-            let (mut settings, _) =
-                iptv_settings::Settings::from_json(&std::fs::read_to_string(&file).unwrap())
+            update_settings(path, |settings| {
+                settings
+                    .set("guide.espn_fixtures", iptv_settings::Value::Bool(true))
                     .unwrap();
-            settings
-                .set("guide.espn_fixtures", iptv_settings::Value::Bool(true))
-                .unwrap();
-            std::fs::write(file, settings.to_json_string()).unwrap();
+            });
         },
         |config| {
             if matches!(listings, GuideListings::Empty) {
@@ -3106,14 +3002,11 @@ fn sports_agenda_chrome_keeps_native_rows_and_routes_private_scores() {
         false,
         two_live_games(crate::support::now(), true),
         |path, _| {
-            let settings = path.parent().unwrap().join("settings.json");
-            let (mut values, _) =
-                iptv_settings::Settings::from_json(&std::fs::read_to_string(&settings).unwrap())
+            update_settings(path, |values| {
+                values
+                    .set("guide.espn_fixtures", iptv_settings::Value::Bool(true))
                     .unwrap();
-            values
-                .set("guide.espn_fixtures", iptv_settings::Value::Bool(true))
-                .unwrap();
-            std::fs::write(settings, values.to_json_string()).unwrap();
+            });
         },
         |config| {
             crate::headless::configure_mobile_editor(config);
@@ -3249,12 +3142,10 @@ fn mixed_sports_renders_events_and_routes_score_visibility() {
         return;
     };
     let server = streams();
-    let mut fixture = launch_prepared(
-        home,
+    let mut fixture = launch_configured(
         &server,
-        false,
-        two_live_games(crate::support::now(), true),
-        |_, _| {},
+        home,
+        true,
         crate::headless::configure_mobile_editor,
     );
     let app = &mut fixture.app;
@@ -3325,14 +3216,7 @@ fn mixed_sports_renders_header_status_and_routes_hub_controls() {
         return;
     };
     let server = streams();
-    let mut fixture = launch_prepared(
-        home,
-        &server,
-        false,
-        two_live_games(crate::support::now(), true),
-        |_, _| {},
-        |_| {},
-    );
+    let mut fixture = launch(&server, home, true, &[]);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
 
@@ -3410,33 +3294,11 @@ fn mixed_game_check_routes_typed_answers_and_replaces_candidate_safely() {
         return;
     };
     let server = streams();
-    let mut fixture = launch_prepared(
-        home,
-        &server,
-        false,
-        two_candidates(crate::support::now()),
-        |_, _| {},
-        |_| {},
-    );
+    let mut fixture = launch_candidates(&server, home, |_| {});
     let app = &mut fixture.app;
-    open_candidate_panel(app);
-    let first_row = "id:menu-panel >> role:menuitem[/^Local [AC] ·/] >> nth=0";
-    let first = app
-        .screen()
-        .accessibility(Some(first_row))
-        .unwrap()
-        .unwrap()
-        .name;
-    let other = if first.starts_with("Local A") {
-        "Local C"
-    } else {
-        "Local A"
-    };
+    let other = open_first_candidate(app);
 
-    // Open first unverified candidate -> TSX Game Check card mounts with typed No/Yes/Later controls.
-    let opens = iptv_app::player_opens(0);
-    step(app.press(first_row));
-    wait_open(app, opens);
+    // First unverified candidate -> TSX Game Check card mounts with typed No/Yes/Later controls.
     step(app.wait_for("id:tsx-game-check >> id:game-check-no"));
     step(app.wait_for(&format!(
         "id:tsx-game-check >> id:game-check-no >> text:Try {other}"
@@ -3492,17 +3354,10 @@ fn mixed_sports_keeps_peer_navigation_local_and_survives_surface_reuse() {
     }
     let Some(home) = sports_home!() else { return };
     let server = streams();
-    let mut fixture = launch_prepared(
-        home,
-        &server,
-        false,
-        two_live_games(crate::support::now(), true),
-        |_, _| {},
-        |config| {
-            config.environment.os = Os::Linux;
-            config.environment.idiom = Idiom::Desktop;
-        },
-    );
+    let mut fixture = launch_configured(&server, home, true, |config| {
+        config.environment.os = Os::Linux;
+        config.environment.idiom = Idiom::Desktop;
+    });
     let app = &mut fixture.app;
     let projected = std::env::var_os("PATINA_LAB_SLOTS").is_some();
     const MAIN: &str = "id:app-ui";

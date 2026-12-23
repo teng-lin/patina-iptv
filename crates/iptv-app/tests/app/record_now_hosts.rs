@@ -21,7 +21,8 @@ use crate::headless::Headless;
 use crate::ipad_windows::present;
 use crate::personalization::step;
 use crate::recordings::{
-    GuideFixture, assert_capture_end, capture_fixture, fixture, local_capture, wait_for_menu_jobs,
+    CaptureServer, GuideFixture, assert_capture_end, capture_fixture, fixture, jobs, local_capture,
+    wait_for_jobs, wait_for_menu_jobs,
 };
 use nsh_core::platform::Idiom;
 use nsh_core::{EventKind, EventPayload};
@@ -116,22 +117,38 @@ fn more_lists(app: &mut Headless, name: &str) -> bool {
     shown(app, &format!("id:chooser-items >> text:{name}"))
 }
 
-fn active(path: &std::path::Path) -> usize {
-    crate::isolated::open_database(path)
-        .unwrap()
-        .recording_jobs()
-        .unwrap()
-        .iter()
-        .filter(|job| job.status.active())
-        .count()
+fn active_count(jobs: &[iptv_core::recording::Job]) -> usize {
+    jobs.iter().filter(|job| job.status.active()).count()
 }
 
-fn jobs(path: &std::path::Path) -> usize {
-    crate::isolated::open_database(path)
-        .unwrap()
-        .recording_jobs()
-        .unwrap()
-        .len()
+fn start_host(
+    home: &crate::isolated::Home,
+    idiom: Idiom,
+    form: &str,
+    guide: Option<GuideFixture>,
+) -> (Headless, std::path::PathBuf, CaptureServer) {
+    let (url, server) = local_capture();
+    let (mut app, path, _, _) = fixture(home, idiom, &url, guide);
+    report(&mut app, form);
+    (app, path, server)
+}
+
+fn start_capture_host(
+    home: &crate::isolated::Home,
+    idiom: Idiom,
+    form: Option<&str>,
+) -> (Headless, std::path::PathBuf, i64, CaptureServer) {
+    let (url, server) = local_capture();
+    let (mut app, path, end) = capture_fixture(home, idiom, &url);
+    if let Some(form) = form {
+        report(&mut app, form);
+    }
+    (app, path, end, server)
+}
+
+fn finish_host(app: Headless, server: CaptureServer) {
+    drop(app);
+    server.join().unwrap();
 }
 
 #[test]
@@ -140,17 +157,14 @@ fn android_tv_offers_record_now_and_the_library_directly() {
     let Some(home) = home(std::any::type_name_of_val(&here), "android") else {
         return;
     };
-    let (url, server) = local_capture();
-    let (mut app, path, _, _) = fixture(&home, Idiom::Tv, &url, None);
-    report(&mut app, "tv");
+    let (mut app, path, server) = start_host(&home, Idiom::Tv, "tv", None);
     // The library shows before it holds anything.
     assert!(rail_offers(&mut app, "Recordings"));
     play_bar(&mut app);
     assert!(shown(&app, "id:play-bar-record"), "Record is in the bar");
     assert!(!more_lists(&mut app, "Record"));
-    assert_eq!(jobs(&path), 0);
-    drop(app);
-    server.join().unwrap();
+    assert_eq!(jobs(&path).len(), 0);
+    finish_host(app, server);
 }
 
 #[test]
@@ -160,9 +174,7 @@ fn android_phones_and_tablets_move_record_now_under_more_first_and_show_the_libr
     let Some(home) = home(std::any::type_name_of_val(&here), "android") else {
         return;
     };
-    let (url, server) = local_capture();
-    let (mut app, path, end) = capture_fixture(&home, Idiom::Phone, &url);
-    report(&mut app, "phone");
+    let (mut app, path, end, server) = start_capture_host(&home, Idiom::Phone, Some("phone"));
     // Nothing recorded yet: no library.
     assert!(!rail_offers(&mut app, "Recordings"));
     play_bar(&mut app);
@@ -178,29 +190,18 @@ fn android_phones_and_tablets_move_record_now_under_more_first_and_show_the_libr
     assert!(more_lists(&mut app, "Record"), "under More");
     // Record now from More records the playing channel.
     step(app.press("id:chooser-items >> text:Record"));
-    step(crate::isolated::wait_outside(
-        &mut app,
-        "a capture starts",
-        WAIT,
-        || jobs(&path) == 1,
-    ));
+    wait_for_jobs(&mut app, &path, "a capture starts", |jobs| jobs.len() == 1);
     assert_capture_end(&path, end);
     // Stopped from More as well.
-    step(crate::isolated::wait_outside(
-        &mut app,
-        "the capture runs",
-        WAIT,
-        || active(&path) == 1,
-    ));
+    wait_for_jobs(&mut app, &path, "the capture runs", |jobs| {
+        active_count(jobs) == 1
+    });
     step(app.press("id:play-bar-more"));
     step(app.wait_for_within("id:chooser-items >> text:Stop recording", WAIT));
     step(app.press("id:chooser-items >> text:Stop recording"));
-    step(crate::isolated::wait_outside(
-        &mut app,
-        "the capture stops",
-        WAIT,
-        || active(&path) == 0,
-    ));
+    wait_for_jobs(&mut app, &path, "the capture stops", |jobs| {
+        active_count(jobs) == 0
+    });
     // Stop can acknowledge before the capture commits. Refresh the recording
     // store once after the committed job is visible, keeping the bar up.
     step(app.run_for(Duration::from_secs(1)));
@@ -217,8 +218,7 @@ fn android_phones_and_tablets_move_record_now_under_more_first_and_show_the_libr
     // offers Recordings.
     step(app.open_guide_groups());
     step(app.wait_for_within("id:navigation-rail >> label:Recordings", WAIT));
-    drop(app);
-    server.join().unwrap();
+    finish_host(app, server);
 }
 
 #[test]
@@ -227,9 +227,7 @@ fn android_rail_follows_a_form_change_while_open() {
     let Some(home) = home(std::any::type_name_of_val(&here), "android") else {
         return;
     };
-    let (url, server) = local_capture();
-    let (mut app, _, _, _) = fixture(&home, Idiom::Tv, &url, None);
-    report(&mut app, "tv");
+    let (mut app, _, server) = start_host(&home, Idiom::Tv, "tv", None);
     step(app.open_guide_groups());
     let recordings = "id:navigation-rail >> label:Recordings";
     step(app.wait_for(recordings));
@@ -238,8 +236,7 @@ fn android_rail_follows_a_form_change_while_open() {
     step(app.wait_for("id:navigation-rail >> label:Settings"));
     report(&mut app, "tv");
     step(app.wait_for(recordings));
-    drop(app);
-    server.join().unwrap();
+    finish_host(app, server);
 }
 
 #[test]
@@ -248,9 +245,7 @@ fn the_program_menu_keeps_stop_available_after_a_form_change() {
     let Some(home) = home(std::any::type_name_of_val(&here), "android") else {
         return;
     };
-    let (url, server) = local_capture();
-    let (mut app, path, end) = capture_fixture(&home, Idiom::Desktop, &url);
-    report(&mut app, "tv");
+    let (mut app, path, end, server) = start_capture_host(&home, Idiom::Desktop, Some("tv"));
     step(app.wait_for("text:Generated live program"));
     crate::personalization::open_program_menu(&mut app);
     step(app.press("id:menu-panel >> label:Record"));
@@ -261,14 +256,10 @@ fn the_program_menu_keeps_stop_available_after_a_form_change() {
     step(app.wait_for(stop));
     report(&mut app, "tablet");
     step(app.press(stop));
-    step(crate::isolated::wait_outside(
-        &mut app,
-        "the capture stops",
-        WAIT,
-        || active(&path) == 0,
-    ));
-    drop(app);
-    server.join().unwrap();
+    wait_for_jobs(&mut app, &path, "the capture stops", |jobs| {
+        active_count(jobs) == 0
+    });
+    finish_host(app, server);
 }
 
 #[test]
@@ -277,14 +268,12 @@ fn an_ipad_offers_no_record_now_and_no_empty_library() {
     let Some(home) = home(std::any::type_name_of_val(&here), "ipad") else {
         return;
     };
-    let (url, server) = local_capture();
-    let (mut app, path, _, _) = fixture(
+    let (mut app, path, server) = start_host(
         &home,
         Idiom::Pad,
-        &url,
+        "tablet",
         Some(GuideFixture::Listing("Generated future program")),
     );
-    report(&mut app, "tablet");
     assert!(!rail_offers(&mut app, "Recordings"));
     step(app.wait_for("text:Generated live program"));
     crate::personalization::open_program_menu(&mut app);
@@ -292,8 +281,7 @@ fn an_ipad_offers_no_record_now_and_no_empty_library() {
     assert!(!shown(&app, "id:menu-panel >> label:Record"));
     step(app.back());
     no_record_now(&mut app, &path);
-    drop(app);
-    server.join().unwrap();
+    finish_host(app, server);
 }
 
 #[test]
@@ -302,13 +290,10 @@ fn an_unknown_tv_host_offers_neither_record_now_nor_the_library() {
     let Some(home) = home(std::any::type_name_of_val(&here), "unknown") else {
         return;
     };
-    let (url, server) = local_capture();
-    let (mut app, path, _, _) = fixture(&home, Idiom::Tv, &url, None);
-    report(&mut app, "tv");
+    let (mut app, path, server) = start_host(&home, Idiom::Tv, "tv", None);
     assert!(!rail_offers(&mut app, "Recordings"));
     no_record_now(&mut app, &path);
-    drop(app);
-    server.join().unwrap();
+    finish_host(app, server);
 }
 
 /// Neither the bar, its More, the program details nor the Record key
@@ -342,7 +327,7 @@ fn no_record_now(app: &mut Headless, path: &std::path::Path) {
     step(app.wait_outside("the writer drains", WAIT, || {
         barrier.wait_entered(Duration::ZERO)
     }));
-    assert_eq!(jobs(path), 0, "nothing recorded");
+    assert_eq!(jobs(path).len(), 0, "nothing recorded");
 }
 
 #[test]
@@ -354,20 +339,14 @@ fn a_desktop_that_cannot_stay_awake_says_so_as_record_now_starts() {
     ) else {
         return;
     };
-    let (url, server) = local_capture();
-    let (mut app, path, end) = capture_fixture(&home, Idiom::Desktop, &url);
+    let (mut app, path, end, server) = start_capture_host(&home, Idiom::Desktop, None);
     play_bar(&mut app);
     assert!(
         shown(&app, "id:play-bar-record"),
         "a desktop's bar has Record"
     );
     step(app.press("id:play-bar-record"));
-    step(crate::isolated::wait_outside(
-        &mut app,
-        "a capture starts",
-        WAIT,
-        || jobs(&path) == 1,
-    ));
+    wait_for_jobs(&mut app, &path, "a capture starts", |jobs| jobs.len() == 1);
     assert_capture_end(&path, end);
     step(app.wait_for_within("text:/could not keep this computer awake/", WAIT));
     show_bar(&mut app);
@@ -377,6 +356,5 @@ fn a_desktop_that_cannot_stay_awake_says_so_as_record_now_starts() {
             .is_ok_and(|state| !state.disabled && state.pressed == Some(nsh_core::Checked::True))
     }));
     step(app.press("id:play-bar-record"));
-    drop(app);
-    server.join().unwrap();
+    finish_host(app, server);
 }
