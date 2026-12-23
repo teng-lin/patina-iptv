@@ -19,6 +19,21 @@ Replace the visible Live TV guide, Movies, Shows or Recordings pages in a local 
 
 **Only run code you trust.** The package runs inside Patina with access to the JavaScript engine. The digest pins the reviewed bytes. It does not grant isolation, restrict native module imports at runtime, or authenticate an author. Use generated data while developing. This experiment supports local desktop development. There is no installed-store, mobile distribution or release-mode loading path.
 
+## Offline guide authoring
+
+The [API 5 authoring kit](kit/README.md) contains pinned SDK types, a synthetic
+starter, scaffolding, headless checks and packaging. It uses an explicitly
+resolved local TypeScript compiler and the matching NSH CLI. The
+[Dial example](examples/dial/Plugin.tsx) demonstrates a synthetic guide.
+
+An API 5 package may export `mountedGuide(read)` alongside `views.guide`.
+The optional mounted renderer keeps its owner across frame updates. Read
+the current guide in reactive expressions and take actions from its current
+frame. The host retires old offers on frame replacement, registration changes
+and disposal. If the mounted renderer declines or fails during its initial
+draw, the host uses the snapshot renderer. Keep the snapshot entry point
+available for hosts that support only API 5 snapshots.
+
 ## Build the host once
 
 Use the NSH checkout pinned in `nsh.rev`, the [desktop setup](../../mixed/README.md) and Patina's pinned mpv runtime. Run from the repository root. Set NSH_CLI to an absolute path.
