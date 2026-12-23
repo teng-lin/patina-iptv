@@ -24,6 +24,8 @@ use std::{
 const WAIT: Duration = Duration::from_secs(10);
 const THIS_DEVICE: &str = "id:chooser-items >> text:This device";
 
+type ParkedLoad = (work_ledger::Parking, tokio::sync::oneshot::Receiver<()>);
+
 #[derive(Clone, Default)]
 struct FakeCast {
     scans: Option<Arc<DiscoveryScans>>,
@@ -50,7 +52,7 @@ struct FakeCast {
     pending_forget: Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
     held_prepare: Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
     held_discovery: Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
-    held_load: Arc<Mutex<Option<(work_ledger::Parking, tokio::sync::oneshot::Receiver<()>)>>>,
+    held_load: Arc<Mutex<Option<ParkedLoad>>>,
 }
 
 /// Releases a parked `FakeCast::hold_load` gate in ledger order (`Parking::release_then`
