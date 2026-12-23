@@ -2020,7 +2020,7 @@ fn type_in_window_search(app: &mut crate::Headless, root: &str, text: &str) {
     step(app.type_text(&format!("id:{root} >> id:search-field"), text));
     step(app.wait_for(&format!("id:{root} >> id:search-screen >> text:Searching…")));
     step(app.wait_for(&format!(
-        "id:{root} >> id:search-screen >> text:Programs · 0"
+        "id:{root} >> id:search-screen >> text:Programs · no guide data"
     )));
 }
 
@@ -2051,7 +2051,7 @@ fn open_two_search_windows(
     step(app.run_for(Duration::from_millis(200)));
     step(app.wait_outside("index build", Duration::from_secs(5), || index.is_entered()));
     index.release();
-    step(app.wait_for("id:app-ui >> id:search-screen >> text:Programs · 0"));
+    step(app.wait_for("id:app-ui >> id:search-screen >> text:Programs · no guide data"));
     step(app.wait_for("id:app-ui >> id:search-screen >> text:Channels · 3"));
     step(app.press("id:app-ui >> id:search-screen >> text:Clear"));
     step(
@@ -2146,7 +2146,7 @@ fn search_debounce_replaces_local_edits_and_shares_the_index() {
     step(app.type_text("id:app-ui >> id:search-field", "Local"));
     step(app.wait_for("id:app-ui >> id:search-screen >> text:Programs · …"));
     step(app.run_for(Duration::from_millis(30)));
-    step(app.wait_for("id:app-ui >> id:search-screen >> text:Programs · 0"));
+    step(app.wait_for("id:app-ui >> id:search-screen >> text:Programs · no guide data"));
 }
 
 #[test]

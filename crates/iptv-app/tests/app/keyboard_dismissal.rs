@@ -120,7 +120,7 @@ fn a_late_program_index_keeps_the_dismissed_search_field_focused() {
     visibility(app, false);
 
     index.release();
-    step(app.wait_for("id:search-screen >> text:Programs · 0"));
+    step(app.wait_for("id:search-screen >> text:Programs · no guide data"));
     let before = app.screen().span_style(tab).unwrap().color;
     step(app.press_key("down"));
     assert_ne!(
