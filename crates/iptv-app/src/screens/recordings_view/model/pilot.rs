@@ -87,6 +87,9 @@ fn project_item(
 pub(crate) struct Projection {
     pub(crate) frame: RecordingsFrame,
     actions: Vec<Action>,
+    /// Who draws the rows. Rust only: a change takes a new version, so row
+    /// commands from the bundle's list end when the native list takes over.
+    custom_list: bool,
 }
 
 impl Projection {
@@ -271,7 +274,12 @@ impl Model {
                 }),
                 ..RecordingsFrame::default()
             };
-            return Projection { frame, actions };
+            // The prompt looks the same over either list, so it stays valid.
+            return Projection {
+                frame,
+                actions,
+                custom_list: false,
+            };
         }
 
         let close = register(Action::Close);
@@ -418,7 +426,11 @@ impl Model {
             });
         }
 
-        Projection { frame, actions }
+        Projection {
+            frame,
+            actions,
+            custom_list: self.is_custom_list(),
+        }
     }
 }
 

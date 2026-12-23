@@ -24,8 +24,9 @@ mod play_bar;
 mod player_panels;
 mod playlists;
 mod rail;
+pub(crate) use rail::{destination_open, dismiss_destination};
 mod rate_match;
-mod recordings;
+pub(super) mod recordings;
 mod recovery;
 mod remote_editor;
 mod search;
@@ -33,7 +34,9 @@ mod session;
 mod settings;
 mod sports;
 mod updates;
-mod vod;
+pub(super) mod vod;
+#[cfg(all(test, feature = "mixed-pilot"))]
+pub(crate) use vod::{bind as bind_vod, bind_browse as bind_vod_browse};
 mod wizard;
 
 use crate::library_ui::{backup as backup_view, wizard_view};
@@ -824,16 +827,6 @@ pub(crate) fn game_check_slot(primary: bool) -> Option<Prop<Option<Slot>>> {
         .flatten()
         .map(|props| props.game_check)
 }
-pub(crate) use recordings::bind as bind_recordings;
-pub(crate) fn recordings_renderer() -> Option<Prop<Option<Renderer<recordings::Frame>>>> {
-    global::<Option<MixedRootProps>>().with_untracked(|config| {
-        config
-            .as_ref()
-            .filter(|props| props.supports_recording_sections.get_untracked() == Some(true))
-            .map(|props| props.render_recordings)
-    })
-}
-
 pub(crate) use backup::bind as bind_backup;
 pub(crate) fn backup_renderer() -> Option<crate::library_ui::backup::BackupRenderer> {
     global::<Option<MixedRootProps>>()
@@ -845,12 +838,6 @@ pub(crate) fn wizard_renderer() -> Option<crate::library_ui::wizard_view::Wizard
     global::<Option<MixedRootProps>>()
         .with_untracked(|config| config.as_ref().map(|props| props.render_wizard))
 }
-pub(crate) use vod::{bind as bind_vod, bind_browse as bind_vod_browse};
-pub(crate) fn vod_detail_renderer() -> Option<crate::screens::vod_view::VodDetailRenderer> {
-    global::<Option<MixedRootProps>>()
-        .with_untracked(|config| config.as_ref().map(|props| props.render_vod_detail))
-}
-
 /// The mounted bundle opts in per surface and can withdraw after a failed render.
 /// Older bundles leave this property unset and keep every native collection.
 pub(crate) fn custom_surface(name: &str) -> bool {
@@ -859,11 +846,6 @@ pub(crate) fn custom_surface(name: &str) -> bool {
             .and_then(|props| props.custom_surfaces.get())
             .is_some_and(|names| names.split(',').any(|entry| entry == name))
     })
-}
-
-pub(crate) fn vod_browse_renderer() -> Option<Prop<Option<Renderer<vod::VodBrowseFrame>>>> {
-    global::<Option<MixedRootProps>>()
-        .with_untracked(|config| config.as_ref().map(|props| props.render_vod_browse))
 }
 
 pub(crate) fn updates_lab_enabled() -> bool {

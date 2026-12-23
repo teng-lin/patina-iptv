@@ -1,5 +1,5 @@
 import { browseView } from "./FullViews";
-import { action, palette, screen } from "./ScreenSlot";
+import { action, palette, screen, slotSender } from "./ScreenSlot";
 import { catalogSlot } from "./SurfaceSlot";
 import { Image, nativeModule, Text, View } from "nsh";
 
@@ -23,6 +23,7 @@ export function vodBrowseText(value: VodBrowseFrame) {
 
   if (value.part === "shelf") {
     const kind = value.catalog[0]?.isSeries ? "shows" : "movies";
+    const shelfSend = slotSender(kind, send);
     return screen(kind, (draw) =>
       draw(
         Object.freeze({
@@ -32,8 +33,8 @@ export function vodBrowseText(value: VodBrowseFrame) {
           total: value.catalogTotal,
           columns: value.columns,
           hasMore: value.hasMore,
-          previousPage: action(send, value.previousPage),
-          nextPage: action(send, value.nextPage),
+          previousPage: action(shelfSend, value.previousPage),
+          nextPage: action(shelfSend, value.nextPage),
           cards: Object.freeze(
             value.catalog.map(
               ({
@@ -52,7 +53,7 @@ export function vodBrowseText(value: VodBrowseFrame) {
                   completed,
                   positionSecs,
                   durationSecs,
-                  select: action(send, code),
+                  select: action(shelfSend, code),
                 }),
             ),
           ),

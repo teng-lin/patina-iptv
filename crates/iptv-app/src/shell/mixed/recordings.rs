@@ -69,11 +69,16 @@ impl RecordingsPilot {
 }
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
     use iptv_core::recording::{JobId, Status};
     use iptv_presentation::recording::RecordingAction;
-    use nsh_core::element::Runtime;
+    use nsh_core::element::{Runtime, create_root};
+    use nsh_core::prelude::*;
 
     use super::{RecordingsCommand, bind, dispatch};
+    use crate::kit::facts::{InputFacts, Kit, ThemeFacts, TouchHook};
     use crate::screens::recordings_view::model::{RecordingsHarness, sample_job};
 
     fn current_frame(surface: usize) -> super::Frame {
@@ -1025,5 +1030,635 @@ mod tests {
         assert_eq!(touches.get(), touches_before);
 
         harness.dispose();
+    }
+
+    // Teardown and rebind. In production `recordings_view::mixed_layer` binds
+    // inside a `when` branch: the binding goes with the branch while the store,
+    // its jobs and any pending confirmation outlive it. These tests give the
+    // binding its own owner for that reason. A shared store also means that a
+    // wrongly accepted old command would still find its target.
+
+    /// One opening of the library, bound as the mixed view binds it.
+    fn open_on(
+        library: &RecordingsHarness,
+        surface: usize,
+        touch: TouchHook,
+    ) -> (Owner, Memo<super::Frame>) {
+        let store = library.store();
+        create_root(move || {
+            let model = super::Model::mount(store, computed(|| false), computed(Default::default));
+            bind(surface, model, touch)
+        })
+    }
+
+    fn command(frame: &super::Frame, action: u32) -> RecordingsCommand {
+        RecordingsCommand {
+            surface: frame.surface,
+            mount: frame.mount,
+            version: frame.version,
+            action,
+        }
+    }
+
+    fn confirm_delete(frame: &super::Frame) {
+        let confirm = frame.confirm.as_ref().expect("frame asks to delete");
+        dispatch(command(frame, confirm.confirm_action));
+    }
+
+    fn deletes(library: &RecordingsHarness, id: i64) -> usize {
+        let delete = format!("delete_recording({id})");
+        library.calls().iter().filter(|c| **c == delete).count()
+    }
+
+    #[test]
+    fn rebinding_the_same_library_refuses_the_disposed_openings_delete() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let library = RecordingsHarness::open(vec![sample_job(1, "Match", Status::Completed)]);
+        let (touch, touches) = RecordingsHarness::touch_hook();
+        library
+            .store()
+            .row_action(JobId(1), RecordingAction::Delete);
+
+        let (first_owner, held) = open_on(&library, 0, touch);
+        let first = held.get();
+        assert!(first.confirm.is_some());
+
+        // Nothing replaces the binding yet: a frame handle held across the
+        // disposal reads closed, and the prompt stays with the store.
+        first_owner.dispose();
+        assert_eq!(held.get(), super::Frame::default());
+        confirm_delete(&first);
+        assert_eq!(deletes(&library, 1), 0);
+        assert!(library.has_delete_confirmation());
+
+        // The same prompt is shown again under a new lease, through either handle.
+        let (second_owner, rebound) = open_on(&library, 0, touch);
+        let second = rebound.get();
+        assert_eq!(second.confirm, first.confirm);
+        assert_ne!(second.mount, first.mount);
+        assert_eq!(held.get(), second);
+
+        // The old command, and each half of its stamp paired with a current half.
+        confirm_delete(&first);
+        confirm_delete(&super::Frame {
+            version: second.version,
+            ..first.clone()
+        });
+        confirm_delete(&super::Frame {
+            mount: second.mount,
+            ..first.clone()
+        });
+        assert_eq!(deletes(&library, 1), 0);
+        assert_eq!(touches.get(), 0);
+        assert_eq!(current_frame(0), second);
+
+        // Control: the current command deletes, once.
+        confirm_delete(&second);
+        confirm_delete(&second);
+        assert_eq!(deletes(&library, 1), 1);
+        assert_eq!(touches.get(), 1);
+
+        second_owner.dispose();
+        library.dispose();
+    }
+
+    #[test]
+    fn command_sent_while_its_owner_is_being_disposed_is_refused() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let library = RecordingsHarness::open(vec![sample_job(1, "Match", Status::Completed)]);
+        let (touch, touches) = RecordingsHarness::touch_hook();
+        library
+            .store()
+            .row_action(JobId(1), RecordingAction::Delete);
+
+        let sent = Rc::new(Cell::new(0usize));
+        let store = library.store();
+        let (owner, frame) = create_root(|| {
+            let model = super::Model::mount(store, computed(|| false), computed(Default::default));
+            let frame = bind(0, model, touch);
+            // Cleanups run last added first, so this one runs with the owner
+            // already disposed but its binding still installed.
+            let sent = Rc::clone(&sent);
+            let shown = frame.get_untracked();
+            cleanup(move || {
+                sent.set(sent.get() + 1);
+                confirm_delete(&shown);
+            });
+            frame
+        });
+        assert!(frame.get().confirm.is_some());
+
+        owner.dispose();
+        assert_eq!(sent.get(), 1, "the teardown command was sent");
+        assert_eq!(deletes(&library, 1), 0);
+        assert_eq!(touches.get(), 0);
+        assert!(library.has_delete_confirmation());
+        assert_eq!(frame.get(), super::Frame::default());
+
+        library.dispose();
+    }
+
+    #[test]
+    fn close_disposes_its_own_binding_and_reopening_takes_a_new_lease() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let library = Rc::new(RecordingsHarness::open(vec![sample_job(
+            1,
+            "Match",
+            Status::Completed,
+        )]));
+        let (touch, touches) = RecordingsHarness::touch_hook();
+
+        // The view's branch: bound while the store is open, disposed when it
+        // closes. The close command below disposes the owner it runs under.
+        let binds = Rc::new(Cell::new(0usize));
+        let (screen, ()) = create_root(|| {
+            let library = Rc::clone(&library);
+            let binds = Rc::clone(&binds);
+            effect(move || {
+                if library.store().is_open() {
+                    binds.set(binds.get() + 1);
+                    let (opening, _) = open_on(&library, 0, touch);
+                    cleanup(move || opening.dispose());
+                }
+            });
+        });
+        let first = current_frame(0);
+        assert!(first.open);
+        assert_eq!(binds.get(), 1);
+
+        // Two presses in one round: the second finds the library closed before
+        // the view has disposed the binding.
+        batch(|| {
+            dispatch(command(&first, first.close));
+            dispatch(command(&first, first.close));
+        });
+        assert!(!library.is_open());
+        assert_eq!(touches.get(), 1);
+        assert_eq!(current_frame(0), super::Frame::default());
+
+        library.store().open();
+        let second = current_frame(0);
+        assert_eq!(binds.get(), 2);
+        assert!(second.open);
+        assert_ne!(second.mount, first.mount);
+        dispatch(command(&first, first.close));
+        dispatch(command(&first, first.items[0].action));
+        assert!(library.is_open());
+        assert_eq!(library.played_count(), 0);
+        assert_eq!(touches.get(), 1);
+
+        // Control: the reopened library still closes from its own command.
+        dispatch(command(&second, second.close));
+        assert!(!library.is_open());
+        assert_eq!(touches.get(), 2);
+
+        screen.dispose();
+        library.owner.dispose();
+    }
+
+    #[test]
+    fn disposing_the_newest_binding_first_does_not_revive_the_older_one() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let library = RecordingsHarness::open(vec![sample_job(1, "Match", Status::Completed)]);
+        let (touch, touches) = RecordingsHarness::touch_hook();
+        library
+            .store()
+            .row_action(JobId(1), RecordingAction::Delete);
+
+        let (older_owner, frame) = open_on(&library, 0, touch);
+        let older = frame.get();
+        let (newer_owner, _) = open_on(&library, 0, touch);
+        let newer = frame.get();
+        assert_ne!(newer.mount, older.mount);
+
+        // The older owner is still live, but it lost the surface for good.
+        newer_owner.dispose();
+        assert!(older_owner.is_live());
+        assert_eq!(frame.get(), super::Frame::default());
+        confirm_delete(&older);
+        confirm_delete(&newer);
+        older_owner.dispose();
+        assert_eq!(deletes(&library, 1), 0);
+        assert_eq!(touches.get(), 0);
+
+        // Control: the surface can be bound again.
+        let (last_owner, _) = open_on(&library, 0, touch);
+        confirm_delete(&frame.get());
+        assert_eq!(deletes(&library, 1), 1);
+        assert_eq!(touches.get(), 1);
+
+        last_owner.dispose();
+        library.dispose();
+    }
+
+    #[test]
+    fn repeated_rebinds_refuse_every_earlier_lease_and_leave_the_neighbor_alone() {
+        const CYCLES: usize = 32;
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let library = RecordingsHarness::open(vec![sample_job(1, "Match", Status::Completed)]);
+        let (touch, touches) = RecordingsHarness::touch_hook();
+        library
+            .store()
+            .row_action(JobId(1), RecordingAction::Delete);
+
+        let neighbor = RecordingsHarness::open(vec![sample_job(2, "Film", Status::Completed)]);
+        let (neighbor_touch, neighbor_touches) = RecordingsHarness::touch_hook();
+        neighbor
+            .store()
+            .row_action(JobId(2), RecordingAction::Delete);
+        let (neighbor_owner, neighbor_held) = open_on(&neighbor, 1, neighbor_touch);
+        let neighbor_frame = neighbor_held.get();
+
+        let mut earlier: Vec<super::Frame> = Vec::new();
+        let mut live: Option<Owner> = None;
+        for cycle in 0..CYCLES {
+            // Alternate a clean handover with the old owner going late.
+            if cycle % 2 == 0
+                && let Some(owner) = live.take()
+            {
+                owner.dispose();
+            }
+            let (owner, held) = open_on(&library, 0, touch);
+            if let Some(late) = live.replace(owner) {
+                late.dispose();
+            }
+
+            let current = held.get();
+            assert!(current.confirm.is_some(), "cycle {cycle} is bound");
+            for old in &earlier {
+                assert_ne!(old.mount, current.mount, "cycle {cycle}");
+                confirm_delete(old);
+            }
+            assert_eq!(deletes(&library, 1), 0, "cycle {cycle}");
+            assert_eq!(touches.get(), 0, "cycle {cycle}");
+            assert_eq!(held.get(), current, "cycle {cycle}");
+            assert_eq!(neighbor_held.get(), neighbor_frame, "cycle {cycle}");
+            earlier.push(current);
+        }
+        assert_eq!(earlier.len(), CYCLES);
+
+        // Controls: the last lease and the neighbor's first one both still work.
+        confirm_delete(earlier.last().unwrap());
+        assert_eq!(deletes(&library, 1), 1);
+        assert_eq!(touches.get(), 1);
+        confirm_delete(&neighbor_frame);
+        assert_eq!(deletes(&neighbor, 2), 1);
+        assert_eq!(neighbor_touches.get(), 1);
+
+        if let Some(owner) = live {
+            owner.dispose();
+        }
+        neighbor_owner.dispose();
+        neighbor.dispose();
+        library.dispose();
+    }
+
+    fn fixture_window() -> Size<Points> {
+        Size::new(px(1280.0), px(800.0))
+    }
+
+    fn fixture_kit() -> Kit {
+        crate::kit::viewport::provide(fixture_window());
+        Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Pointer)),
+        )
+    }
+
+    fn button(id: &'static str, press: impl Fn() + 'static) -> View {
+        view()
+            .test_id(id)
+            .role(AccessibilityRole::Button)
+            .label(id)
+            .w(px(100.0))
+            .h(px(40.0))
+            .on_press(press)
+    }
+
+    /// Runs a fixture in the window its layout is written for. The engine's
+    /// default is a phone's width, which clips the row of buttons.
+    fn start_fixture(root: nsh_core::element::Root) -> crate::test_support::headless::Headless {
+        let mut config = nsh_engine::EngineConfig::new(root);
+        config.viewport = fixture_window();
+        crate::test_support::headless::Headless::start_controlled(config).unwrap()
+    }
+
+    /// The real mixed view over one library with a delete prompt open. Its
+    /// buttons withdraw and restore the renderer, as a failed bundle would, and
+    /// send commands through the module's own dispatch.
+    #[component]
+    fn FallbackFixture() -> impl IntoElement {
+        use crate::screens::recordings_view::{Layouts, mixed_layer};
+
+        let kit = fixture_kit();
+        let library = Rc::new(RecordingsHarness::open(vec![sample_job(
+            1,
+            "Match",
+            Status::Completed,
+        )]));
+        let store = library.store();
+        store.row_action(JobId(1), RecordingAction::Delete);
+        let (touch, touches) = RecordingsHarness::touch_hook();
+
+        let attached = signal(true);
+        let renderer = Renderer::new(|frame: &super::Frame| {
+            view()
+                .test_id("test-tsx-recordings")
+                .child(text(if frame.confirm.is_some() {
+                    "TSX confirmation"
+                } else {
+                    "TSX library"
+                }))
+        });
+        let render = Prop::bind(move || attached.get().then(|| renderer.clone()));
+
+        let status = signal(String::from("ready"));
+        let saved = Rc::new(RefCell::new(None::<super::Frame>));
+        let report = {
+            let library = Rc::clone(&library);
+            let saved = Rc::clone(&saved);
+            move |step: &str| {
+                let now = current_frame(0);
+                let rotated = saved
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|old| now.open && now.mount != old.mount);
+                status.set(format!(
+                    "{step} deletes {} touches {} asking {} bound {} rotated {rotated}",
+                    deletes(&library, 1),
+                    touches.get(),
+                    library.has_delete_confirmation(),
+                    now.open,
+                ));
+            }
+        };
+        let save = {
+            let (saved, report) = (Rc::clone(&saved), report.clone());
+            move || {
+                saved.replace(Some(current_frame(0)));
+                report("saved");
+            }
+        };
+        let replay = {
+            let (saved, report) = (Rc::clone(&saved), report.clone());
+            let replays = Cell::new(0usize);
+            move || {
+                let old = saved.borrow().clone().expect("a command was saved");
+                confirm_delete(&old);
+                replays.set(replays.get() + 1);
+                report(&format!("replay {}", replays.get()));
+            }
+        };
+        let confirm_current = move || {
+            confirm_delete(&current_frame(0));
+            report("current");
+        };
+
+        view()
+            .flex_1()
+            .child(mixed_layer(
+                Layouts {
+                    custom_list: || false,
+                    full_screen: || false,
+                },
+                Some(render),
+                move |model| bind(0, model, touch),
+                || false,
+                store,
+                kit,
+                touch,
+            ))
+            .child(
+                view()
+                    .absolute()
+                    .bottom(px(0.0))
+                    .right(px(0.0))
+                    .flex_row()
+                    .child(button("test-save", save))
+                    .child(button("test-withdraw", move || attached.set(false)))
+                    .child(button("test-restore", move || attached.set(true)))
+                    .child(button("test-replay", replay))
+                    .child(button("test-confirm-current", confirm_current)),
+            )
+            .child(text(move || status.get()))
+    }
+
+    #[test]
+    fn withdrawn_renderer_falls_back_to_native_and_retires_the_tsx_confirmation() {
+        const TSX: &str = "id:test-tsx-recordings";
+        const NATIVE: &str = "id:recording-delete-confirmation";
+        let mut app = start_fixture(nsh_core::element::Root::new::<FallbackFixture>(|| ()));
+        app.wait_for("text:TSX confirmation").unwrap();
+        assert!(!app.screen().matches(NATIVE).unwrap());
+        app.press("id:test-save").unwrap();
+        app.wait_for("text:saved deletes 0 touches 0 asking true bound true rotated false")
+            .unwrap();
+
+        // The native view takes over the same prompt; the saved command does not.
+        app.press("id:test-withdraw").unwrap();
+        app.wait_for(NATIVE).unwrap();
+        assert!(!app.screen().matches(TSX).unwrap());
+        app.press("id:test-replay").unwrap();
+        app.wait_for("text:replay 1 deletes 0 touches 0 asking true bound false rotated false")
+            .unwrap();
+        assert!(app.screen().matches(NATIVE).unwrap());
+
+        // Restoring the renderer binds again, under another lease.
+        app.press("id:test-restore").unwrap();
+        app.wait_for("text:TSX confirmation").unwrap();
+        assert!(!app.screen().matches(NATIVE).unwrap());
+        app.press("id:test-replay").unwrap();
+        app.wait_for("text:replay 2 deletes 0 touches 0 asking true bound true rotated true")
+            .unwrap();
+
+        // Control: the current confirmation still deletes, once.
+        app.press("id:test-confirm-current").unwrap();
+        app.wait_for("text:current deletes 1 touches 1 asking false bound true rotated true")
+            .unwrap();
+        app.wait_for("text:TSX library").unwrap();
+    }
+
+    #[test]
+    fn a_custom_list_change_retires_row_commands_but_not_a_delete_prompt() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let library = RecordingsHarness::open(vec![sample_job(1, "Match", Status::Completed)]);
+        let (touch, touches) = RecordingsHarness::touch_hook();
+        let store = library.store();
+        let (owner, (listed, frame)) = create_root(move || {
+            let listed = signal(true);
+            let model = super::Model::mount(store, computed(|| false), computed(Default::default))
+                .with_custom_list(computed(move || listed.get()));
+            (listed, bind(0, model, touch))
+        });
+        let custom = frame.get();
+
+        // Only the version moves: same lease, same content, nothing new for JS.
+        listed.set(false);
+        let native = frame.get();
+        assert!(native.version > custom.version);
+        assert_eq!(
+            super::Frame {
+                version: custom.version,
+                ..native.clone()
+            },
+            custom
+        );
+        dispatch(command(&custom, custom.items[0].action));
+        dispatch(command(&custom, custom.items[0].options_action));
+        assert_eq!(library.played_count(), 0);
+        assert!(!store.read_screen(|s| s.actions));
+        assert_eq!(touches.get(), 0);
+
+        // The prompt is drawn the same way over either list, so a press on it
+        // survives the change.
+        store.row_action(JobId(1), RecordingAction::Delete);
+        let asking = frame.get();
+        listed.set(true);
+        assert_eq!(frame.get(), asking);
+        confirm_delete(&asking);
+        assert_eq!(deletes(&library, 1), 1);
+        assert_eq!(touches.get(), 1);
+
+        owner.dispose();
+        library.dispose();
+    }
+
+    /// Whether the fixture's bundle draws the rows.
+    struct CustomList(Signal<bool>);
+    impl Default for CustomList {
+        fn default() -> Self {
+            Self(signal(true))
+        }
+    }
+
+    fn custom_list() -> bool {
+        global::<CustomList>().with_untracked(|state| state.0).get()
+    }
+
+    /// The real mixed view with its renderer attached throughout. Only the
+    /// row list moves between the bundle and the native view.
+    #[component]
+    fn CustomListFixture() -> impl IntoElement {
+        use crate::screens::recordings_view::{Layouts, mixed_layer};
+
+        let kit = fixture_kit();
+        let library = Rc::new(RecordingsHarness::open(vec![sample_job(
+            1,
+            "Match",
+            Status::Completed,
+        )]));
+        let store = library.store();
+        let (touch, touches) = RecordingsHarness::touch_hook();
+        let renderer = Renderer::new(|_: &super::Frame| text("TSX chrome"));
+        let render = Prop::bind(move || Some(renderer.clone()));
+        let requested = global::<CustomList>().with_untracked(|state| state.0);
+
+        let status = signal(String::from("ready"));
+        let saved = Rc::new(RefCell::new(None::<super::Frame>));
+        let report = {
+            let saved = Rc::clone(&saved);
+            move |step: &str| {
+                let mount = current_frame(0).mount;
+                let same = saved
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|old| old.mount == mount);
+                status.set(format!(
+                    "{step} played {} menu {} touches {} same mount {same}",
+                    library.played_count(),
+                    store.read_screen(|s| s.actions),
+                    touches.get(),
+                ));
+            }
+        };
+        let save = {
+            let (saved, report) = (Rc::clone(&saved), report.clone());
+            move || {
+                saved.replace(Some(current_frame(0)));
+                report("saved");
+            }
+        };
+        let replay = {
+            let (saved, report) = (Rc::clone(&saved), report.clone());
+            let replays = Cell::new(0usize);
+            move || {
+                let old = saved.borrow().clone().expect("a command was saved");
+                dispatch(command(&old, old.items[0].action));
+                dispatch(command(&old, old.items[0].options_action));
+                replays.set(replays.get() + 1);
+                report(&format!("replay {}", replays.get()));
+            }
+        };
+        let current = move || {
+            let now = current_frame(0);
+            dispatch(command(&now, now.items[0].options_action));
+            report("current");
+        };
+
+        view()
+            .flex_1()
+            .child(mixed_layer(
+                Layouts {
+                    custom_list,
+                    full_screen: || false,
+                },
+                Some(render),
+                move |model| bind(0, model, touch),
+                || false,
+                store,
+                kit,
+                touch,
+            ))
+            .child(
+                view()
+                    .absolute()
+                    .bottom(px(0.0))
+                    .right(px(0.0))
+                    .flex_row()
+                    .child(button("test-save", save))
+                    .child(button("test-toggle-list", move || {
+                        requested.set(!requested.get_untracked());
+                    }))
+                    .child(button("test-replay", replay))
+                    .child(button("test-current", current)),
+            )
+            .child(text(move || status.get()))
+    }
+
+    #[test]
+    fn native_list_fallback_refuses_row_commands_from_the_custom_list() {
+        const NATIVE: &str = "id:recordings-list";
+        let mut app = start_fixture(nsh_core::element::Root::new::<CustomListFixture>(|| ()));
+        app.wait_for("text:TSX chrome").unwrap();
+        assert!(!app.screen().matches(NATIVE).unwrap());
+        app.press("id:test-save").unwrap();
+        app.wait_for("text:saved played 0 menu false touches 0 same mount true")
+            .unwrap();
+
+        // The native list takes over inside the same binding.
+        app.press("id:test-toggle-list").unwrap();
+        app.wait_for(NATIVE).unwrap();
+        app.press("id:test-replay").unwrap();
+        app.wait_for("text:replay 1 played 0 menu false touches 0 same mount true")
+            .unwrap();
+
+        // Giving the list back does not revive the old commands.
+        app.press("id:test-toggle-list").unwrap();
+        app.wait_for_gone(NATIVE, std::time::Duration::from_secs(5))
+            .unwrap();
+        app.press("id:test-replay").unwrap();
+        app.wait_for("text:replay 2 played 0 menu false touches 0 same mount true")
+            .unwrap();
+
+        // Control: a current row command still opens its menu.
+        app.press("id:test-current").unwrap();
+        app.wait_for("text:current played 0 menu true touches 1 same mount true")
+            .unwrap();
     }
 }

@@ -24,6 +24,7 @@ pub struct RailFrame {
     pub surface: u32,
     pub mount: u32,
     pub version: u32,
+    pub destination: u32,
     pub expanded: bool,
     pub gap: f32,
     pub margin: f32,
@@ -55,6 +56,10 @@ pub(crate) struct ActionState {
 }
 
 impl ActionState {
+    pub(crate) fn can_press(&self) -> bool {
+        self.can_press
+    }
+
     pub(crate) fn destination(&self, action: u32) -> Option<RailItem> {
         let item = *DESTINATIONS.get(action as usize)?;
         (self.can_press && self.items.contains(&item)).then_some(item)

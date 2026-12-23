@@ -39,6 +39,24 @@ pub(crate) enum EntryDecision {
     GuideBlocked(PlaybackBlockReason),
 }
 
+/// Live TV must reject Cast conflicts before cancelling pending external
+/// playback, but check the guide only after cancellation.
+pub(super) fn cast_refusal(ui: Owner, playback: Playback) -> Option<EntryDecision> {
+    if untracked(|| crate::root::cast::is_busy(ui)) {
+        return Some(EntryDecision::CastBusy);
+    }
+    if playback != Playback::Live
+        && untracked(|| {
+            crate::playback::player::cast_playback(ui)
+                .restriction()
+                .is_some()
+        })
+    {
+        return Some(EntryDecision::CastBlocksLocal);
+    }
+    None
+}
+
 /// Evaluates Cast and guide-channel admission policy without side effects
 /// (no toast notices, no reactive tracking, and reading `owner.schedule()`
 /// rather than the ambient runtime). Both Live TV (`live_tune`) and Sports
@@ -51,31 +69,19 @@ pub(crate) fn evaluate_entry(
     playback: Playback,
     channel: usize,
 ) -> EntryDecision {
-    if scope == CastScope::MainSurface {
-        if untracked(|| crate::root::cast::is_busy(ui)) {
-            return EntryDecision::CastBusy;
-        }
-        if playback != Playback::Live
-            && untracked(|| {
-                crate::playback::player::cast_playback(ui)
-                    .restriction()
-                    .is_some()
-            })
-        {
-            return EntryDecision::CastBlocksLocal;
-        }
-        if let PlaybackEligibility::Blocked(reason) = owner.schedule().playback_eligibility(channel)
-        {
-            return EntryDecision::GuideBlocked(reason);
-        }
-        return if playback == Playback::Live && owner.cast_target().is_some() {
-            EntryDecision::HandToCast
-        } else {
-            EntryDecision::Local
-        };
+    if scope == CastScope::MainSurface
+        && let Some(refusal) = cast_refusal(ui, playback)
+    {
+        return refusal;
     }
     if let PlaybackEligibility::Blocked(reason) = owner.schedule().playback_eligibility(channel) {
         return EntryDecision::GuideBlocked(reason);
+    }
+    if scope == CastScope::MainSurface
+        && playback == Playback::Live
+        && owner.cast_target().is_some()
+    {
+        return EntryDecision::HandToCast;
     }
     EntryDecision::Local
 }

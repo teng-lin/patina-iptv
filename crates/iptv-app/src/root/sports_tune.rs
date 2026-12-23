@@ -2564,6 +2564,29 @@ mod tests {
                 );
 
                 block_beta(&env).await;
+
+                // The main surface reports the Cast conflict first. Independent
+                // playback still sees the guide block, with no notice from policy.
+                let before_busy = toast::shown_count_for_test();
+                fx.cast.set_busy_for_test(true);
+                assert_eq!(
+                    evaluate_entry(ui, &env.runtime, CastScope::MainSurface, Playback::Live, 1),
+                    EntryDecision::CastBusy
+                );
+                assert_eq!(
+                    evaluate_entry(ui, &env.runtime, CastScope::Independent, Playback::Live, 1),
+                    EntryDecision::GuideBlocked(iptv_core::guide::PlaybackBlockReason::Channel)
+                );
+                assert_eq!(toast::shown_count_for_test(), before_busy);
+                crate::root::live_tune::tune(ui, 1, Playback::Live, TuneGroup::Current);
+                assert_eq!(crate::root::player::playing_untracked(ui), Some(0));
+                assert_eq!(toast::shown_count_for_test(), before_busy + 1);
+                assert_eq!(
+                    toast::shown_for_test().as_deref(),
+                    Some("Wait for the current cast request to finish.")
+                );
+                fx.cast.set_busy_for_test(false);
+
                 let before_live = toast::shown_count_for_test();
                 crate::root::live_tune::tune(ui, 1, Playback::Live, TuneGroup::Current);
                 assert_eq!(
