@@ -105,6 +105,10 @@ pub(crate) fn fixture_explore_offered(ui: Owner) -> bool {
 /// settings explorer, where Back returns (the same cases as
 /// `SportsStore::back`, which the Back prediction must agree with).
 pub(crate) fn in_panel(ui: Owner) -> bool {
+    // Matchday opens a dismissible drawer over the selected event.
+    if crate::kit::layout::sports_matchday() {
+        return false;
+    }
     let searching = ui
         .run(crate::stores::window::WindowSet::lookup)
         .regular(|main| main.surfaces)
@@ -584,14 +588,43 @@ pub(crate) fn install(
             let origin = owner.with(|store| store.map(SportsStore::focus));
             let rejected = move || {
                 if let Some(Some(store)) = owner.try_with(|value| *value) {
-                    if let Some(origin) = origin {
-                        store.restore_focus(origin);
+                    if crate::kit::layout::sports_spotlight() {
+                        if store.is_open() && store.focus().event.as_ref() == Some(&rejected_key) {
+                            crate::kit::toast::notify(tr("Channel unavailable"));
+                        }
+                    } else {
+                        if let Some(origin) = origin {
+                            store.restore_focus(origin);
+                        }
+                        store.show_details(rejected_key, true);
                     }
-                    store.show_details(rejected_key, true);
                     store.reload();
                 }
             };
             let choice = find_choice(index, &option);
+            if watch_enabled
+                && crate::kit::layout::sports_spotlight()
+                && action == PlaybackIntent::Live
+                && option.status == iptv_core::sports::WatchStatus::Possible
+            {
+                // Recheck the airing against the playback clock. A saved
+                // guide-only answer has no indexed SportsOption.
+                let now = now_unix();
+                if !option.airing.contains(now) {
+                    rejected();
+                } else if choice.is_none() {
+                    if !watch_saved_listing(ui, option, now) {
+                        rejected();
+                    }
+                } else if !crate::root::sports_watch::watch_possible(
+                    ui,
+                    option,
+                    crate::root::sports_watch::From::Hub { fullscreen },
+                ) {
+                    rejected();
+                }
+                return;
+            }
             if watch_enabled && let Some(choice) = choice {
                 crate::root::sports_watch::watch(
                     ui,
@@ -1814,6 +1847,23 @@ pub(crate) fn choice_for(ui: Owner, option: &WatchOption) -> Option<SportsOption
     untracked(|| find_choice(index, option))
 }
 
+/// A viewer's answer to a guide listing doesn't create guide proof.
+fn watch_saved_listing(ui: Owner, option: WatchOption, now: i64) -> bool {
+    if !option.airing.contains(now)
+        || !untracked(|| {
+            crate::root::sports_watch::is_confirmed(ui, &option.event, &option.channel)
+        })
+    {
+        return false;
+    }
+    let runtime = crate::wiring::runtime_owner::runtime();
+    let Some(row) = runtime.sports_guide_channel(&option, &*runtime.schedule()) else {
+        return false;
+    };
+    crate::root::sports_watch::watch_guide_listing(ui, option, row, None);
+    true
+}
+
 /// Watches a panel's channel row full screen at once, through the one
 /// path a game takes (`sports_watch`): a verified airing goes through the
 /// Sports admission; a channel that may be showing the game tunes like any
@@ -1831,17 +1881,8 @@ fn watch_now(
         return;
     }
     let Some(choice) = find_choice(index, &option) else {
-        // A viewer's answer to a guide listing doesn't create guide proof.
-        if action == PlaybackIntent::Live
-            && option.airing.contains(now_unix())
-            && untracked(|| {
-                crate::root::sports_watch::is_confirmed(ui, &option.event, &option.channel)
-            })
-        {
-            let runtime = crate::wiring::runtime_owner::runtime();
-            if let Some(row) = runtime.sports_guide_channel(&option, &*runtime.schedule()) {
-                crate::root::sports_watch::watch_guide_listing(ui, option, row, None);
-            }
+        if action == PlaybackIntent::Live {
+            watch_saved_listing(ui, option, now_unix());
         }
         return;
     };

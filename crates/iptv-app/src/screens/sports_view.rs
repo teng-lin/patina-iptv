@@ -295,6 +295,87 @@ fn wide_content(
     >,
     #[cfg(feature = "mixed-screens")] mounted: Option<MountedRenderers>,
 ) -> View {
+    #[cfg(feature = "mixed-screens")]
+    if let Some(slots) = mounted
+        && preview.fixture.is_none()
+        && crate::kit::layout::sports_spotlight()
+    {
+        // Keep the whole hub in one renderer even as video starts, an empty group
+        // loads, or an overlay temporarily retires a frame.
+        let renderer = slots.renderers.header;
+        let keys = computed(move || {
+            slots.frame.with(|frame| {
+                let at = frame
+                    .events
+                    .iter()
+                    .position(|e| e.active)
+                    .unwrap_or_default();
+                frame
+                    .events
+                    .iter()
+                    .skip(at.saturating_sub(5))
+                    .take(12)
+                    .flat_map(|event| event.sides.iter().map(|side| side.identity.clone()))
+                    .collect::<std::collections::BTreeSet<_>>()
+            })
+        });
+        return view().flex_1().min_h(px(0.0)).child(dynamic(move || {
+            let dark = computed(move || {
+                let bg = kit.with_theme(|t| t.background.window);
+                crate::theme::contrast(bg, 0xFFFFFF) > crate::theme::contrast(bg, 0)
+            });
+            // Logo subscriptions live only as long as this window's visible teams.
+            let logos = keys
+                .get()
+                .into_iter()
+                .map(|id| {
+                    let image = store.team_image(iptv_core::sports::TeamKey(id.clone()), dark);
+                    (id, image)
+                })
+                .collect::<std::collections::BTreeMap<_, _>>();
+            view().flex_1().min_h(px(0.0)).child(dynamic(move || {
+                let render = renderer.get()?;
+                let mut frame = slots.frame.get();
+                if frame.mount == 0 || !frame.visible || frame.dialog.is_some() {
+                    return None;
+                }
+                for event in &mut frame.events {
+                    for side in &mut event.sides {
+                        let key = std::mem::take(&mut side.identity);
+                        side.badge = logos.get(&key).and_then(|read| read());
+                    }
+                }
+                frame.spotlight = Some(model::pilot::SportsSpotlight::for_window(kit, size));
+                Some(render.render(
+                    format!("sports-spotlight:{}:{}", frame.surface, frame.mount),
+                    frame,
+                ))
+            }))
+        }));
+    }
+    classic_wide_content(
+        store,
+        kit,
+        touch,
+        size,
+        preview,
+        #[cfg(feature = "mixed-screens")]
+        mounted,
+    )
+}
+
+fn classic_wide_content(
+    store: SportsStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    preview: Preview<
+        impl Fn() -> GuideHeader + Copy + 'static,
+        impl Fn() -> bool + Copy + 'static,
+        impl Fn() -> String + Copy + 'static,
+    >,
+    #[cfg(feature = "mixed-screens")] mounted: Option<MountedRenderers>,
+) -> View {
     let layout = preview.layout;
     let has_content = computed(move || has_timeline_content(store));
     view()
@@ -469,7 +550,7 @@ fn navigation(
 ) -> View {
     use crate::kit::navigation_rail::{self as rail, ItemState};
 
-    let items = computed(move || store.rail_items());
+    let items = computed(move || store.navigation().rail_items);
     let expanded = move || matches!(store.pane(), Pane::Rail(_));
     let height = move || {
         let inset = safe_area();
@@ -958,7 +1039,7 @@ fn header_time(event: &Event, scores: Scores, now: i64) -> String {
 }
 
 fn groups(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
-    let groups = computed(move || store.groups());
+    let groups = computed(move || store.navigation().groups);
     view()
         .test_id("sports-groups")
         .w(move || size.px(GROUP_WIDTH))

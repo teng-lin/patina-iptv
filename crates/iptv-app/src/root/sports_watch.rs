@@ -135,6 +135,7 @@ const ANSWERS: [Answer; 3] = [Answer::Later, Answer::Yes, Answer::No];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Asking {
+    hint: bool,
     serial: u64,
     /// The playlist channel the card asks about.
     channel: Identity,
@@ -146,6 +147,7 @@ struct Asking {
 /// What the "Is this…?" card shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Question {
+    pub hint: bool,
     pub serial: u64,
     pub league: Option<iptv_core::sports::LeagueKey>,
     pub title: String,
@@ -357,7 +359,7 @@ pub(crate) fn provide(ui: Owner, runtime: std::rc::Rc<Runtime>) {
                 (game.option.channel, game.event, title, (channel, unsure))
             })
     });
-    let question_visible = computed(move || question(ui).is_some());
+    let question_visible = computed(move || asking(ui));
     effect(move || {
         let now = on_screen.get();
         let mode = crate::root::chrome::mode(ui);
@@ -545,6 +547,7 @@ fn commit(ui: Owner, watch: Watch, id: TuneId, selection: Selection) {
     } = selection;
     // A game started in the hub, or over the video of one that was, keeps
     // the video the hub's; one started elsewhere hands it back.
+    let hint = crate::kit::layout::sports_matchday() && game.from_hub && !replay;
     watch.hub_owned.set(game.from_hub);
     let channel = game.option.channel.clone();
     let replay_banner = replay && game.fixture_replay.is_some();
@@ -558,7 +561,24 @@ fn commit(ui: Owner, watch: Watch, id: TuneId, selection: Selection) {
     if allow_question {
         if ask {
             let serial = next_asking_serial(watch);
+            if hint {
+                // A hint never captures controls or confirms an airing. A later
+                // choice or a different tune owns a new serial.
+                ui.run(move || {
+                    drop(set_timeout(std::time::Duration::from_secs(6), move || {
+                        if watch
+                            .asking
+                            .try_get()
+                            .flatten()
+                            .is_some_and(|a| a.hint && a.serial == serial)
+                        {
+                            watch.asking.set(None);
+                        }
+                    }))
+                });
+            }
             watch.asking.set(Some(Asking {
+                hint,
                 serial,
                 channel,
                 focus: Answer::Later,
@@ -1380,6 +1400,9 @@ fn watch_choice(
         ask,
         overlap,
         fullscreen: match from {
+            From::Hub { fullscreen: true } if crate::kit::layout::sports_spotlight() => {
+                Some(Fullscreen::Direct)
+            }
             From::Hub { fullscreen } => fullscreen.then_some(Fullscreen::WithPlayingPanel),
             _ => Some(Fullscreen::Direct),
         },
@@ -1706,6 +1729,7 @@ fn undo_callback(ui: Owner, event: EventKey, channel: Identity) -> impl FnOnce()
 pub(crate) fn question(ui: Owner) -> Option<Question> {
     let watch = state(ui)?;
     let asking = watch.asking.get()?;
+
     // Anything opened above the video (a PIN, "Keep this picture mode?",
     // a menu) covers the card: it steps aside, keys and screen reader
     // included, and comes back when that closes.
@@ -1759,6 +1783,7 @@ pub(crate) fn question(ui: Owner) -> Option<Question> {
         score_privacy(ui),
     );
     Some(Question {
+        hint: asking.hint,
         serial: asking.serial,
         league: crate::root::sports::store(ui)
             .and_then(|store| store.event(&game.event))
@@ -1837,7 +1862,26 @@ fn question_copy(
 
 /// Whether the card shows and takes the arrows, OK and Back.
 pub(crate) fn asking(ui: Owner) -> bool {
-    question(ui).is_some()
+    question(ui).is_some_and(|q| !q.hint)
+}
+
+/// Only a deliberate request turns a passive switch shortcut into a chooser.
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn expand_hint(ui: Owner, serial: u64) -> bool {
+    let Some(watch) = state(ui) else { return false };
+    if !untracked(|| question(ui)).is_some_and(|q| q.serial == serial && q.hint) {
+        return false;
+    }
+    crate::root::play_bar::hide(ui);
+    let next = next_asking_serial(watch);
+    watch.asking.update(|current| {
+        if let Some(asking) = current {
+            asking.hint = false;
+            asking.serial = next;
+            asking.announced = false;
+        }
+    });
+    true
 }
 
 /// The player's header badge follows the overlay's visibility.
@@ -1849,6 +1893,9 @@ pub(crate) fn unverified_badge(ui: Owner) -> Option<String> {
         return None;
     }
     let (_, game) = checking_game(ui)?;
+    if crate::kit::layout::sports_matchday() && game.from_hub && !replaying(ui) {
+        return None;
+    }
     (sure(ui, &game) == Sure::Unsure).then(|| {
         let unverified = tr("Not verified");
         if game.guide_reason.is_some() {
@@ -1976,6 +2023,7 @@ pub(crate) fn verification_shortcut(ui: Owner) -> bool {
             crate::root::panels::command(ui, crate::stores::panels::PanelCommand::Hide);
             let serial = next_asking_serial(watch);
             watch.asking.set(Some(Asking {
+                hint: false,
                 serial,
                 channel: game.option.channel.clone(),
                 overlap: crate::root::sports::choice_for(ui, &game.option)
@@ -2076,6 +2124,23 @@ pub(crate) fn answer(ui: Owner, answer: Answer) {
                 }
                 candidates.insert(0, next);
                 watch_unsure(ui, candidates, 0, From::Player);
+            } else if crate::kit::layout::sports_spotlight()
+                && game.from_hub
+                && !replaying(ui)
+                && sure(ui, &game) == Sure::Unsure
+                && let Some(store) = crate::root::sports::store(ui)
+                && let Some(event) = store.event(&game.event)
+                && live_now(event.status, event.interval, store.now())
+                && crate::kit::sports_words::look_for_game_at(&event, store.now()).is_some()
+            {
+                // The last No rejects this feed, not the fixture. Use the
+                // same scoped guide command as the game's Details panel.
+                hide(ui);
+                crate::playback::player::stop_surface(ui, 0);
+                store.panel_choose(
+                    &iptv_presentation::sports::Panel::CandidatesExhausted(event.key),
+                    iptv_presentation::menu::SportsItem::Guide,
+                );
             } else if guide_candidate {
                 hide(ui);
                 crate::root::menu::open_sports(

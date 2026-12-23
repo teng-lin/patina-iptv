@@ -1,5 +1,7 @@
 import { Image, nativeModule, Scroll, Text, View } from "nsh";
 
+import { stadium } from "./SpotlightArt";
+import { Spotlight } from "./Spotlight";
 import { ConfirmationBody } from "./Confirmation";
 import type { SportsFrame, SportsItem, SportsRailItem } from "./native";
 
@@ -16,6 +18,33 @@ function sendSports(panel: SportsFrame, action: number) {
 }
 
 export function sportsChrome(panel: SportsFrame) {
+  if (panel.spotlight) {
+    return (
+      <View style={{ flex: 1 }}>
+        {Spotlight(
+          panel,
+          (action) => sendSports(panel, action),
+          () => sportsPreviewChrome(panel),
+          () => sportsRailChrome(panel),
+        )}
+        {!panel.spotlight.matchday &&
+        panel.rail.expanded &&
+        panel.rail.visible ? (
+          <View
+            style={{
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              left: 0,
+              width: panel.rail.width,
+            }}
+          >
+            {sportsRailChrome(panel)}
+          </View>
+        ) : null}
+      </View>
+    );
+  }
   if (panel.bodyStyle) return sportsBody(panel);
 
   if (panel.dialog) {
@@ -65,26 +94,33 @@ function sportsBody(panel: SportsFrame) {
             backgroundColor: style.controlBackground,
           }}
         >
-          <Text style={{
-            fontFamily: style.fontFamily,
-            fontSize: style.controlSize,
-            color: style.controlColor,
-            numberOfLines: 1,
-            textOverflow: "ellipsis",
-          }}>
+          <Text
+            style={{
+              fontFamily: style.fontFamily,
+              fontSize: style.controlSize,
+              color: style.controlColor,
+              numberOfLines: 1,
+              textOverflow: "ellipsis",
+            }}
+          >
             {next.label}
           </Text>
         </View>
       ) : null}
       {panel.emptyMessage ? (
-        <View testID="sports-empty" style={{ padding: 24 * style.scale, alignItems: "flex-start" }}>
-          <Text style={{
-            fontFamily: style.fontFamily,
-            fontSize: style.titleSize,
-            fontWeight: "500",
-            color: "#F5F3EE",
-            numberOfLines: 2,
-          }}>
+        <View
+          testID="sports-empty"
+          style={{ padding: 24 * style.scale, alignItems: "flex-start" }}
+        >
+          <Text
+            style={{
+              fontFamily: style.fontFamily,
+              fontSize: style.titleSize,
+              fontWeight: "500",
+              color: "#F5F3EE",
+              numberOfLines: 2,
+            }}
+          >
             {panel.emptyMessage}
           </Text>
         </View>
@@ -105,7 +141,9 @@ export function sportsPreviewChrome(panel: SportsFrame) {
         role="button"
         accessibilityLabel={p.openLabel}
         accessibilityState={{ disabled: !p.canOpen }}
-        onPress={p.canOpen && p.openAction ? () => send(p.openAction) : undefined}
+        onPress={
+          p.canOpen && p.openAction ? () => send(p.openAction) : undefined
+        }
         style={{
           width: p.width,
           height: p.height,
@@ -116,7 +154,13 @@ export function sportsPreviewChrome(panel: SportsFrame) {
           backgroundColor: p.playing ? "#00000000" : p.idleBackground,
         }}
       >
-        {!p.playing ? (
+        {!p.playing && panel.spotlight?.matchday && stadium ? (
+          <Image
+            accessible={false}
+            src={stadium}
+            style={{ width: p.width, height: p.height, objectFit: "cover" }}
+          />
+        ) : !p.playing ? (
           <Text
             style={{
               fontFamily: p.captionFontFamily,
@@ -127,7 +171,7 @@ export function sportsPreviewChrome(panel: SportsFrame) {
             {p.idleLabel}
           </Text>
         ) : null}
-        {p.playing ? (
+        {p.playing && p.caption ? (
           <View
             style={{
               position: "absolute",
@@ -294,19 +338,24 @@ export function Sports(panel: SportsFrame) {
       </View>
     );
   };
-  const controls = panel.controls.length > 0 ? (
-    <View
-      testID="sports-controls"
-      style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 }}
-    >
-      {panel.controls.map((control) => controlButton(control, false))}
-    </View>
-  ) : null;
+  const controls =
+    panel.controls.length > 0 ? (
+      <View
+        testID="sports-controls"
+        style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 }}
+      >
+        {panel.controls.map((control) => controlButton(control, false))}
+      </View>
+    ) : null;
 
   if (panel.agenda) {
     return (
       <View testID="sports-agenda-chrome">
-        <Scroll horizontal scrollbar={false} style={{ height: 54, flexShrink: 0 }}>
+        <Scroll
+          horizontal
+          scrollbar={false}
+          style={{ height: 54, flexShrink: 0 }}
+        >
           <View
             testID="sports-agenda-groups"
             style={{ flexDirection: "row", gap: 6, paddingHorizontal: 12 }}
@@ -332,26 +381,41 @@ export function Sports(panel: SportsFrame) {
       {panel.league ? (
         <Text style={{ fontSize: 13, color: "#8EC0E4" }}>{panel.league}</Text>
       ) : null}
-      <Text testID="sports-focused-event" style={{ fontSize: 20, color: "#F5F3EE" }}>
+      <Text
+        testID="sports-focused-event"
+        style={{ fontSize: 20, color: "#F5F3EE" }}
+      >
         {panel.focusedTitle || panel.title}
       </Text>
       {panel.eventTime ? (
-        <Text testID="sports-event-time" style={{ fontSize: 14, color: "#C4CFD6" }}>
+        <Text
+          testID="sports-event-time"
+          style={{ fontSize: 14, color: "#C4CFD6" }}
+        >
           {panel.eventTime}
         </Text>
       ) : null}
       {panel.watchState ? (
-        <Text testID="sports-watch-state" style={{ fontSize: 14, color: "#C4CFD6" }}>
+        <Text
+          testID="sports-watch-state"
+          style={{ fontSize: 14, color: "#C4CFD6" }}
+        >
           {panel.watchState}
         </Text>
       ) : null}
       {panel.okHint ? (
-        <Text testID="sports-ok-hint" style={{ fontSize: 13, color: "#F5F3EE" }}>
+        <Text
+          testID="sports-ok-hint"
+          style={{ fontSize: 13, color: "#F5F3EE" }}
+        >
           {panel.okHint}
         </Text>
       ) : null}
       {panel.fixtureStatus ? (
-        <Text testID="sports-fixture-status" style={{ fontSize: 13, color: "#F0B5AC" }}>
+        <Text
+          testID="sports-fixture-status"
+          style={{ fontSize: 13, color: "#F0B5AC" }}
+        >
           {panel.fixtureStatus}
         </Text>
       ) : null}

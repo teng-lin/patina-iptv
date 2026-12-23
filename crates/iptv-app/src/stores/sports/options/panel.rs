@@ -316,7 +316,13 @@ impl SportsStore {
                 tr("Previous channels").to_owned(),
             );
         }
-        if first_candidate {
+        // A confirmed listing may still be the wrong broadcast for this provider.
+        if first_candidate
+            || (crate::kit::layout::sports_spotlight()
+                && !finished
+                && !channels.is_empty()
+                && !(only_guesses && profile.prefer_guide_for_candidates))
+        {
             self.push_guide(&mut rows, &event);
         }
         actions.retain(|action| match action {

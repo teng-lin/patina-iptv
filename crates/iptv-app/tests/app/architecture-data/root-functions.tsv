@@ -563,6 +563,7 @@ root/sports_watch.rs	bind_replay	forwarder	-
 root/sports_watch.rs	channel_name	builder-or-workflow	-
 root/sports_watch.rs	confirm	forwarder	-
 root/sports_watch.rs	details_event	builder-or-workflow	-
+root/sports_watch.rs	expand_hint	builder-or-workflow	-
 root/sports_watch.rs	game_panel_hides_results	builder-or-workflow	-
 root/sports_watch.rs	hide	forwarder	-
 root/sports_watch.rs	hub_game	builder-or-workflow	-

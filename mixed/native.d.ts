@@ -340,6 +340,9 @@ export interface GameCheckCommand {
 }
 
 export interface GameCheckFrame {
+  hint: boolean;
+  matchday: boolean;
+  findLabel: string;
   mount: number;
   revision: number;
   visible: boolean;
@@ -541,6 +544,11 @@ export interface MenuCommand {
 }
 
 export interface MenuFrame {
+  game: boolean;
+  league: string;
+  gameState: string;
+  score: string;
+  backLabel: string;
   surface: number;
   mount: number;
   version: number;
@@ -558,6 +566,9 @@ export interface MenuFrame {
 }
 
 export interface MenuRowFrame {
+  well: string;
+  evidence: string;
+  tentative: boolean;
   action: number;
   hasAction: boolean;
   hasContext: boolean;
@@ -1278,6 +1289,10 @@ export interface SportsFrame {
   nextSchedule?: SportsScheduleLine | null;
   /** Set only when the existing Sports renderer is placed above the native grid. */
   bodyStyle?: SportsBodyStyle | null;
+  spotlight?: SportsSpotlight | null;
+  tabsFocused: boolean;
+  cardsFocused: boolean;
+  hourLabels: (string)[];
   scoresVisible: boolean;
   back: number;
   preview: SportsPreview;
@@ -1290,6 +1305,18 @@ export interface SportsFrame {
 }
 
 export interface SportsItem {
+  sides: (SportsSide)[];
+  followed: boolean;
+  feedCount: number;
+  startsIn?: number | null;
+  endsIn?: number | null;
+  startLabel: string;
+  slotRow: number;
+  slotCol: number;
+  focusAction: number;
+  live: boolean;
+  competition: string;
+  phase: string;
   id: string;
   title: string;
   subtitle: string;
@@ -1356,6 +1383,30 @@ export interface SportsScheduleLine {
   label: string;
   action: number;
   selected: boolean;
+}
+
+export interface SportsSide {
+  name: string;
+  initials: string;
+  badge?: string | ImageAsset | null;
+  identity: string;
+}
+
+export interface SportsSpotlight {
+  columns: number;
+  matchday: boolean;
+  timeline: boolean;
+  board: string;
+  inset: number;
+  width: number;
+  height: number;
+  scale: number;
+  accent: string;
+  main: string;
+  window: string;
+  panel: string;
+  alt: string;
+  fontFamily: string;
 }
 
 export interface UpdatesButton {

@@ -3391,6 +3391,98 @@ fn a_failed_saved_club_stays_focused_with_retry_in_mixed_today() {
 }
 
 #[test]
+fn spotlight_prefers_verified_then_ranked_current_candidates_then_the_games_guide() {
+    for expected in [Some("Verified"), Some("Favorite"), None] {
+        let played = Rc::new(RefCell::new(Vec::new()));
+        let log = Rc::clone(&played);
+        let guided = Rc::new(RefCell::new(None));
+        let opened = Rc::clone(&guided);
+        with_store(
+            Hooks {
+                play: Rc::new(move |option, intent, fullscreen| {
+                    log.borrow_mut().push((option.name, intent, fullscreen));
+                }),
+                open_guide: Rc::new(move |event| *opened.borrow_mut() = Some(event.key)),
+                favorite_channel: Rc::new(|option| option.name == "Favorite"),
+                ..Hooks::default()
+            },
+            |store| {
+                let mut fixture = event("generated-game", -600, EventStatus::Live);
+                fixture.league = LeagueKey("nba".into());
+                let possible = |name| {
+                    let mut feed = choice(&fixture, name);
+                    feed.option.status = WatchStatus::Possible;
+                    feed
+                };
+                let mut ended = possible("Ended");
+                ended.option.airing = interval(-600, 0);
+                let mut restricted = possible("Restricted");
+                restricted.option.status = WatchStatus::Restricted;
+                let mut absent = possible("Removed");
+                absent.in_schedule = false;
+                let mut options = vec![ended, restricted, absent];
+                if expected.is_some() {
+                    options.extend([possible("Other"), possible("Favorite")]);
+                }
+                if expected == Some("Verified") {
+                    options.push(choice(&fixture, "Verified"));
+                }
+                store.publish(Some(Snapshot {
+                    events: vec![fixture.clone()],
+                    options,
+                    ..Snapshot::default()
+                }));
+                assert!(store.focus_event(None, &fixture.key));
+                assert_eq!(store.activate_spotlight(&fixture.key), None);
+                assert!(store.surfaces().panel_untracked().is_none());
+                if let Some(name) = expected {
+                    assert_eq!(
+                        *played.borrow(),
+                        [(name.to_owned(), PlaybackIntent::Live, true)]
+                    );
+                    assert!(guided.borrow().is_none());
+                } else {
+                    assert!(played.borrow().is_empty());
+                    assert_eq!(guided.borrow().as_ref(), Some(&fixture.key));
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn spotlight_does_not_tune_pregame_coverage_or_open_details_implicitly() {
+    with_store(
+        Hooks {
+            play: Rc::new(|_, _, _| panic!("unexpected tune")),
+            open_guide: Rc::new(|_| panic!("unexpected guide")),
+            ..Hooks::default()
+        },
+        |store| {
+            let mut fixture = event("generated-game", 600, EventStatus::Scheduled);
+            fixture.league = LeagueKey("nba".into());
+            let mut feed = choice(&fixture, "Generated channel");
+            feed.option.airing = interval(-600, 4_200);
+            store.publish(Some(Snapshot {
+                events: vec![fixture.clone()],
+                options: vec![feed],
+                ..Snapshot::default()
+            }));
+            assert!(store.focus_event(None, &fixture.key));
+            store.panel.set(Pane::Grid);
+            assert!(store.activate_spotlight(&fixture.key).is_some());
+            assert_eq!(store.pane(), Pane::Grid);
+            assert!(store.surfaces().panel_untracked().is_none());
+            store.key(Action::ShowMenu);
+            assert!(matches!(
+                store.surfaces().panel_untracked(),
+                Some((Panel::Game { event, .. }, _)) if event == fixture.key
+            ));
+        },
+    );
+}
+
+#[test]
 fn hub_ok_takes_the_hubs_first_live_only_feed_in_every_league() {
     let played = Rc::new(RefCell::new(Vec::new()));
     let log = Rc::clone(&played);

@@ -372,7 +372,7 @@ mod tests {
             assert_eq!(store.focus().group, group);
 
             store.publish(Some(Snapshot::default()));
-            assert!(!store.groups().contains(&group));
+            assert!(!store.navigation().groups.contains(&group));
             let after = frame.get_untracked();
             assert!(
                 after

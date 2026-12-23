@@ -9,6 +9,9 @@ use nsh_core::prelude::*;
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct GameCheckFrame {
+    pub hint: bool,
+    pub matchday: bool,
+    pub find_label: String,
     pub mount: u32,
     pub revision: u32,
     pub visible: bool,
@@ -74,6 +77,8 @@ impl Panel for Model {
         };
         GameCheckFrame {
             visible: true,
+            hint: p.hint,
+            matchday: crate::kit::layout::sports_matchday(),
             stacked: p.stacked,
             caption: p.caption.clone(),
             question: p.question.clone(),
@@ -83,6 +88,11 @@ impl Panel for Model {
             later_label: p.later_label.clone(),
             yes_label: p.yes_label.clone(),
             no_label: p.no_label.clone(),
+            find_label: if crate::kit::layout::sports_spotlight() {
+                crate::kit::i18n::tr("Find channels").into()
+            } else {
+                String::new()
+            },
             focus: focus_name(p.focus).to_owned(),
             show_focus: p.show_focus,
             width: p.width,
@@ -118,9 +128,11 @@ pub(crate) fn bind(model: Model) {
 }
 
 fn dispatch(command: GameCheckCommand) -> bool {
-    let Some(choice) = parse_answer(&command.answer) else {
+    let choice = parse_answer(&command.answer);
+    let expand = command.answer == "expand";
+    if choice.is_none() && !expand && command.answer != "find" {
         return false;
-    };
+    }
     Sessions::<Actions>::send(
         Stamp {
             surface: 0,
@@ -129,7 +141,11 @@ fn dispatch(command: GameCheckCommand) -> bool {
         },
         |serial| {
             let serial = (*serial)?;
-            Some(move |actions: Actions| actions.0.answer(serial, choice))
+            Some(move |actions: Actions| match choice {
+                Some(answer) => actions.0.answer(serial, answer),
+                None if expand => actions.0.expand(serial),
+                None => actions.0.find_channels(serial),
+            })
         },
     )
 }

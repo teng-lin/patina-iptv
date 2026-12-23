@@ -35,7 +35,11 @@ SHIPPING = ROOT / "crates/iptv-app/nsh.json"
 MOBILE_SCREENS_TSX = (
     "Settings.tsx", "SettingsPageView.tsx", "TextEditor.tsx", "Vpn.tsx",
     "editorIdentity.ts", "settingsTheme.ts", "native.d.ts",
-    "MobileScreens.tsx", "Search.tsx", "Sports.tsx", "Recordings.tsx", "VodBrowse.tsx",
+    "MobileScreens.tsx", "Search.tsx", "Sports.tsx",
+    "SportsBoards.tsx",
+    "Spotlight.tsx",
+    "SpotlightAssets.ts",
+    "SpotlightArt.tsx", "Recordings.tsx", "VodBrowse.tsx",
     *LIBRARY_TSX, *EDITOR_TSX, *PLAYBACK_TSX, *NAVIGATION_TSX, *RECOVERY_TSX,
 )
 CARGO_PROFILE = {"opt_level": "0", "debug_assertions": True, "test": False}

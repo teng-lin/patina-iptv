@@ -119,6 +119,34 @@ pub fn run(here: &str) -> Option<Home> {
 
 /// Isolate a scenario with explicit synthetic runtime fixture overrides.
 pub fn run_with_env(here: &str, overrides: &[(&str, &str)]) -> Option<Home> {
+    // Existing scenarios describe Classic unless they explicitly select a
+    // newer Sports layout. Select the layout for the isolated child only.
+    let mut overrides = overrides.to_vec();
+    if !overrides
+        .iter()
+        .any(|(key, _)| matches!(*key, "PATINA_SPORTS_SPOTLIGHT" | "PATINA_SPORTS_MATCHDAY"))
+    {
+        overrides.push(("PATINA_SPORTS_SPOTLIGHT", "0"));
+    }
+    run_with_env_inner(here, &overrides, false)
+}
+
+#[cfg(feature = "mixed-pilot")]
+pub fn run_with_default_sports_layout(here: &str, overrides: &[(&str, &str)]) -> Option<Home> {
+    run_with_env_inner(here, overrides, true)
+}
+
+fn run_with_env_inner(
+    here: &str,
+    overrides: &[(&str, &str)],
+    default_sports: bool,
+) -> Option<Home> {
+    const SPORTS_LAYOUT_FLAGS: &[&str] = &[
+        "PATINA_SPORTS_SPOTLIGHT",
+        "PATINA_SPORTS_MATCHDAY",
+        "PATINA_SPORTS_BOARD",
+        "PATINA_SPORTS_TIMELINE",
+    ];
     initialize_key();
     let name = here
         .strip_suffix("::here")
@@ -140,6 +168,11 @@ pub fn run_with_env(here: &str, overrides: &[(&str, &str)]) -> Option<Home> {
         // SAFETY: this process runs this one test, which sets HOME before
         // anything reads the environment.
         unsafe {
+            if default_sports {
+                for key in SPORTS_LAYOUT_FLAGS {
+                    std::env::remove_var(key);
+                }
+            }
             for (key, value) in overrides {
                 std::env::set_var(key, value);
             }
@@ -190,6 +223,11 @@ pub fn run_with_env(here: &str, overrides: &[(&str, &str)]) -> Option<Home> {
     // scenario shows (docs/test-stability.md). Export the variable to keep it.
     if std::env::var_os("IPTV_TEST_QUERY_DEADLINE").is_none() {
         cmd.env("IPTV_TEST_QUERY_DEADLINE", "off");
+    }
+    if default_sports {
+        for key in SPORTS_LAYOUT_FLAGS {
+            cmd.env_remove(key);
+        }
     }
     cmd.envs(overrides.iter().copied());
     let started = Instant::now();
