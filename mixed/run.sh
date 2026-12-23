@@ -109,6 +109,7 @@ recovery=(
 )
 sports_workflows=(
     sports_watch::mixed_matchday_drawer_restores_the_game_and_preview
+    sports_watch::mixed_timeline_drawer_restores_the_game_and_preview
     sports_watch::mixed_matchday_remote_browses_then_watches_without_menu
     sports_watch::mixed_matchday_switch_hint_expires_without_blocking_player_details
     sports_watch::mixed_matchday_tries_both_candidates_then_opens_the_same_games_guide

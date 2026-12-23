@@ -116,6 +116,8 @@ pub struct SportsSide {
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct SportsItem {
     pub sides: Vec<SportsSide>,
+    pub slot_row: u32,
+    pub slot_col: u32,
     pub focus_action: u32,
     pub live: bool,
     pub competition: String,
@@ -153,6 +155,7 @@ pub struct SportsBodyStyle {
 pub struct SportsSpotlight {
     pub columns: u32,
     pub matchday: bool,
+    pub timeline: bool,
     pub inset: f32,
     pub width: f32,
     pub height: f32,
@@ -172,6 +175,7 @@ impl SportsSpotlight {
         kit.with_theme(|theme| Self {
             columns: crate::kit::layout::sports_columns() as u32,
             matchday: crate::kit::layout::sports_matchday(),
+            timeline: crate::kit::layout::sports_timeline(),
             inset: PREVIEW_MARGIN,
             width: viewport.width.0,
             height: viewport.height.0 - safe_area().top.0 - safe_area().bottom.0,
@@ -456,6 +460,13 @@ impl Model {
                 })
                 .collect()
         };
+        let slots = crate::kit::layout::sports_timeline().then(|| {
+            crate::kit::layout::sports_slots(
+                games.iter().map(|(_, _, _, e)| *e),
+                now,
+                crate::kit::layout::sports_columns(),
+            )
+        });
         for (row_index, event_index, row, event) in games {
             let scores = store.scores(Some(&event.key));
             if scores != global_scores {
@@ -487,6 +498,11 @@ impl Model {
                 ..Default::default()
             };
             if spotlight {
+                if let Some(slots) = &slots {
+                    let (r, c) = slots[event_index];
+                    item.slot_row = r as u32;
+                    item.slot_col = c as u32;
+                }
                 item.focus_action = register(Action::FocusEvent {
                     row: row.key.clone(),
                     key: event.key.clone(),
@@ -494,17 +510,31 @@ impl Model {
                 item.live = iptv_presentation::sports::live_now(event.status, event.interval, now);
                 item.competition = super::super::league_name(&event.league).to_owned();
                 item.phase = super::super::hub_event_time(event, Scores::Hidden, now);
-                item.sides = event
-                    .participants
-                    .iter()
-                    .take(2)
-                    .map(|team| SportsSide {
-                        name: team.name.clone(),
-                        initials: team.initials.clone(),
-                        identity: team.key.0.clone(),
-                        badge: None,
-                    })
-                    .collect();
+                if event.participants.len() != 2 {
+                    item.title = if event.participants.is_empty() {
+                        item.competition.clone()
+                    } else {
+                        event
+                            .participants
+                            .iter()
+                            .map(|p| p.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" · ")
+                    };
+                    item.score.clear();
+                } else {
+                    item.sides = event
+                        .participants
+                        .iter()
+                        .take(2)
+                        .map(|team| SportsSide {
+                            name: team.name.clone(),
+                            initials: team.initials.clone(),
+                            identity: team.key.0.clone(),
+                            badge: None,
+                        })
+                        .collect();
+                }
             }
             events.push(item);
         }

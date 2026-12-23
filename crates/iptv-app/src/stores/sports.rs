@@ -1841,6 +1841,46 @@ impl SportsStore {
                 .position(|(_, event)| Some(&event.key) == focus.event.as_ref());
             let cols = crate::kit::layout::sports_columns();
             let matchday = crate::kit::layout::sports_matchday();
+            if crate::kit::layout::sports_timeline() {
+                let slots = crate::kit::layout::sports_slots(
+                    games.iter().map(|(_, e)| *e),
+                    self.now.get_untracked(),
+                    cols,
+                );
+                let next = current
+                    .and_then(|i| {
+                        let (r, c) = slots[i];
+                        slots
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(j, &(y, x))| {
+                                let allowed = match direction {
+                                    Move::Up => y < r,
+                                    Move::Down => y > r,
+                                    Move::Left => y == r && x < c,
+                                    Move::Right => y == r && x > c,
+                                };
+                                allowed.then_some((r.abs_diff(y), c.abs_diff(x), j))
+                            })
+                            .min()
+                            .map(|(_, _, j)| j)
+                    })
+                    .or_else(|| current.is_none().then_some(0));
+                if let Some(&(row, event)) = next.and_then(|i| games.get(i)) {
+                    focus.select(row, event);
+                    self.focus.set(focus);
+                } else if direction == Move::Up {
+                    self.panel.set(
+                        self.controls()
+                            .into_iter()
+                            .next()
+                            .map_or(Pane::Groups, Pane::Controls),
+                    );
+                } else if direction == Move::Left {
+                    self.panel.set(Pane::Groups);
+                }
+                return;
+            }
             let next = match direction {
                 Move::Left if matchday && current.is_some_and(|i| i % cols == 0) => return,
                 Move::Right if matchday && current.is_some_and(|i| i % cols == cols - 1) => return,

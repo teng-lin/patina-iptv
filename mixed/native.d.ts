@@ -1305,6 +1305,8 @@ export interface SportsFrame {
 
 export interface SportsItem {
   sides: (SportsSide)[];
+  slotRow: number;
+  slotCol: number;
   focusAction: number;
   live: boolean;
   competition: string;
@@ -1387,6 +1389,7 @@ export interface SportsSide {
 export interface SportsSpotlight {
   columns: number;
   matchday: boolean;
+  timeline: boolean;
   inset: number;
   width: number;
   height: number;

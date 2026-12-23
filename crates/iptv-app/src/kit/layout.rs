@@ -49,3 +49,56 @@ pub(crate) fn sports_columns() -> usize {
         0
     }
 }
+
+pub(crate) fn sports_timeline() -> bool {
+    sports_matchday() && std::env::var("PATINA_SPORTS_TIMELINE").as_deref() == Ok("1")
+}
+
+/// The remote and renderer share the same sparse layout, including concurrent
+/// fixtures, unknown start times and the single-column phone fallback.
+pub(crate) fn sports_slots<'a>(
+    events: impl Iterator<Item = &'a iptv_core::sports::Event>,
+    now: i64,
+    columns: usize,
+) -> Vec<(usize, usize)> {
+    let mut leagues = Vec::new();
+    let mut counts = std::collections::BTreeMap::new();
+    let mut heights = Vec::new();
+    let mut slots = Vec::new();
+    for e in events {
+        let league = leagues
+            .iter()
+            .position(|l| *l == &e.league)
+            .unwrap_or_else(|| {
+                leagues.push(&e.league);
+                heights.push(0usize);
+                leagues.len() - 1
+            });
+        let offset = e.interval.map(|v| v.start().saturating_sub(now));
+        let col = if iptv_presentation::sports::live_now(e.status, e.interval, now) {
+            0
+        } else {
+            match offset {
+                Some(t) if t <= 0 => 0,
+                Some(t) if t < 3600 => 1,
+                Some(t) if t < 7200 => 2,
+                _ => 3,
+            }
+        }
+        .min(columns.saturating_sub(1));
+        let lane = counts.entry((league, col)).or_insert(0usize);
+        slots.push((league, *lane, col));
+        *lane += 1;
+        heights[league] = heights[league].max(*lane);
+    }
+    let mut start = 0;
+    for h in &mut heights {
+        let rows = *h;
+        *h = start;
+        start += rows;
+    }
+    slots
+        .into_iter()
+        .map(|(league, lane, col)| (heights[league] + lane, col))
+        .collect()
+}

@@ -3135,18 +3135,31 @@ fn sports_agenda_chrome_keeps_native_rows_and_routes_private_scores() {
 #[cfg(feature = "mixed-pilot")]
 #[test]
 fn mixed_matchday_drawer_restores_the_game_and_preview() {
+    fn here() {}
+    sports_navigation_case(std::any::type_name_of_val(&here), false);
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_timeline_drawer_restores_the_game_and_preview() {
+    fn here() {}
+    sports_navigation_case(std::any::type_name_of_val(&here), true);
+}
+
+#[cfg(feature = "mixed-pilot")]
+fn sports_navigation_case(name: &str, timeline: bool) {
     if std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
         || std::env::var_os("PATINA_LAB_SLOTS").is_none()
     {
         return;
     }
-    fn here() {}
     let Some(home) = crate::isolated::run_with_env(
-        std::any::type_name_of_val(&here),
+        name,
         &[
             ("PATINA_SPORTS_HUB", "1"),
             ("PATINA_SPORTS_SPOTLIGHT", "1"),
             ("PATINA_SPORTS_MATCHDAY", "1"),
+            ("PATINA_SPORTS_TIMELINE", if timeline { "1" } else { "0" }),
         ],
     ) else {
         return;
@@ -3163,7 +3176,10 @@ fn mixed_matchday_drawer_restores_the_game_and_preview() {
     step(app.wait_for("id:tsx-sports-matchday >> id:sports-preview"));
     step(app.wait_for("id:sports-focused-event >> text:/Northport/"));
     step(app.wait_for_gone(drawer, WAIT));
-    step(app.press_key("right"));
+    if timeline {
+        step(app.wait_for("id:sports-timeline"));
+    }
+    step(app.press_key(if timeline { "down" } else { "right" }));
     step(app.wait_for("id:sports-focused-event >> text:/Red Valley/"));
     let groups = "id:matchday-groups";
     let corner = "id:sports-corner-back";
