@@ -243,12 +243,32 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--coverage", action="store_true", help="retain cargo-llvm-cov profiles")
     parser.add_argument("--isolated", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--sudo-netns", action="store_true",
+                        help="create the private network namespace with sudo on a hosted runner")
     args = parser.parse_args()
     if not args.isolated:
-        command = ["unshare", "--user", "--map-root-user", "--net",
-                   sys.executable, __file__, *sys.argv[1:], "--isolated"]
+        fixture = [sys.executable, __file__, "--isolated"]
+        if args.coverage:
+            fixture.append("--coverage")
+        if args.sudo_netns:
+            # Hosted Ubuntu blocks unprivileged UID maps. Sudo only creates
+            # the isolated namespace and brings up loopback. The fixture,
+            # Cargo and synthetic peers all run as the original user.
+            preserve = ("CARGO_HOME,RUSTUP_HOME,RUSTUP_TOOLCHAIN,CARGO_TARGET_DIR,"
+                        "CARGO_INCREMENTAL,CARGO_TERM_COLOR,CARGO_PROFILE_DEV_DEBUG,CARGO_PROFILE_TEST_DEBUG")
+            command = ["sudo", "-n", f"--preserve-env={preserve}", "/usr/bin/unshare", "--net",
+                       "/usr/bin/bash", "-euc",
+                       '/usr/sbin/ip link set lo up; uid=$1; gid=$2; home=$3; path=$4; shift 4; '
+                       'exec /usr/bin/setpriv --reuid "$uid" --regid "$gid" --init-groups -- '
+                       '/usr/bin/env "HOME=$home" "PATH=$path" "$@"',
+                       "patina-proxy", str(os.getuid()), str(os.getgid()),
+                       os.environ["HOME"], os.environ["PATH"], *fixture]
+        else:
+            command = ["unshare", "--user", "--map-root-user", "--net", *fixture]
         os.execvp(command[0], command)
-    subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
+    loopback = json.loads(subprocess.check_output(["ip", "-j", "link", "show", "dev", "lo"], text=True))
+    if "UP" not in loopback[0]["flags"]:
+        subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
     with tempfile.TemporaryDirectory() as tmp, socketserver.UDPServer(
         ("127.0.0.1", 18053), DNS
     ) as dns, socketserver.TCPServer(("127.0.0.1", 18080), Echo) as echo, \

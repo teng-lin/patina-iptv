@@ -54,6 +54,8 @@ jobs:
           tar -xzf "$archive" -C "$fixture" sing-box-1.14.9-linux-amd64/sing-box
           echo "$fixture/sing-box-1.14.9-linux-amd64" >> "$GITHUB_PATH"
       - name: Measure library and headless application integration coverage
+        env:
+          PATINA_COVERAGE_SUDO_NETNS: 1
         run: bash tools/ci/coverage.sh
       - name: Show the summary
         run: |
