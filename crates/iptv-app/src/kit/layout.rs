@@ -19,14 +19,66 @@ pub(crate) fn sports_agenda() -> bool {
         && crate::wiring::device::reported_android_form() != Some(FormFactor::Tv)
 }
 
-/// Opt-in branch preview. A single geometry decision controls both the video and the hub.
+/// Whether the current shell has installed the Sports renderer. A native
+/// fallback or a bundle without that renderer keeps the Classic layout.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SportsRendererAvailable(pub(crate) bool);
+
+/// Matchday is the default for the mixed Sports renderer. Explicit legacy
+/// layout flags retain their original selection and allow Classic/Spotlight.
 pub(crate) fn sports_spotlight() -> bool {
-    cfg!(feature = "mixed-screens")
-        && std::env::var("PATINA_SPORTS_SPOTLIGHT").as_deref() == Ok("1")
+    #[cfg(feature = "mixed-screens")]
+    {
+        let available = nsh_core::element::try_global::<SportsRendererAvailable>()
+            .is_some_and(|state| state.get_untracked().0);
+        let (spotlight, _) = sports_layout(
+            available,
+            std::env::var("PATINA_SPORTS_SPOTLIGHT").ok().as_deref(),
+            std::env::var("PATINA_SPORTS_MATCHDAY").ok().as_deref(),
+        );
+        spotlight
+    }
+    #[cfg(not(feature = "mixed-screens"))]
+    false
 }
 
 pub(crate) fn sports_matchday() -> bool {
-    sports_spotlight() && std::env::var("PATINA_SPORTS_MATCHDAY").as_deref() == Ok("1")
+    #[cfg(feature = "mixed-screens")]
+    {
+        let available = nsh_core::element::try_global::<SportsRendererAvailable>()
+            .is_some_and(|state| state.get_untracked().0);
+        let (_, matchday) = sports_layout(
+            available,
+            std::env::var("PATINA_SPORTS_SPOTLIGHT").ok().as_deref(),
+            std::env::var("PATINA_SPORTS_MATCHDAY").ok().as_deref(),
+        );
+        matchday
+    }
+    #[cfg(not(feature = "mixed-screens"))]
+    false
+}
+
+#[cfg(feature = "mixed-screens")]
+fn sports_layout(available: bool, spotlight: Option<&str>, matchday: Option<&str>) -> (bool, bool) {
+    let show_spotlight = spotlight.map_or(available || matchday == Some("1"), |flag| flag == "1");
+    let show_matchday = show_spotlight && matchday.map_or(spotlight.is_none(), |flag| flag == "1");
+    (show_spotlight, show_matchday)
+}
+
+#[cfg(all(test, feature = "mixed-screens"))]
+mod sports_layout_tests {
+    use super::sports_layout;
+
+    #[test]
+    fn mixed_sports_defaults_to_matchday_and_preserves_explicit_layouts() {
+        assert_eq!(sports_layout(true, None, None), (true, true));
+        assert_eq!(sports_layout(false, None, None), (false, false));
+        assert_eq!(sports_layout(true, Some("0"), Some("1")), (false, false));
+        assert_eq!(sports_layout(true, Some("1"), None), (true, false));
+        assert_eq!(sports_layout(true, None, Some("0")), (true, false));
+        assert_eq!(sports_layout(true, Some("1"), Some("1")), (true, true));
+    }
 }
 
 /// Both full-page boards use the same Matchday drawer and playback policy.

@@ -262,10 +262,16 @@ mod screens {
 fn install_root_props(props: MixedRootProps) {
     let host = global::<Option<MixedRootProps>>();
     let installed = props.clone();
+    let sports = global::<crate::kit::layout::SportsRendererAvailable>();
+    sports.set(crate::kit::layout::SportsRendererAvailable(
+        props.supports_sports_schedule.get_untracked() == Some(true)
+            && props.render_sports.get_untracked().is_some(),
+    ));
     host.set(Some(props));
     cleanup(move || {
         if host.with_untracked(|current| current.as_ref() == Some(&installed)) {
             host.set(None);
+            sports.set(crate::kit::layout::SportsRendererAvailable(false));
         }
     });
 }
