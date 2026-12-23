@@ -976,16 +976,16 @@ fn name_sheet(store: OrganizationStore, kit: Kit, touch: TouchHook) -> View {
     )
 }
 
+// Keep the renderer and its ownership callback explicit at the shell boundary.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn layer(
     store: OrganizationStore,
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
     inline_layout: impl Fn() -> (f32, f32, f32) + Copy + 'static,
-    #[cfg(feature = "mixed-screens")] (slots, own_page): (
-        Option<OrganizationSlots>,
-        impl Fn() -> bool + Copy + 'static,
-    ),
+    #[cfg(feature = "mixed-screens")] slots: Option<OrganizationSlots>,
+    #[cfg(feature = "mixed-screens")] own_page: impl Fn() -> bool + Copy + 'static,
     #[cfg(feature = "mixed-screens")] bind: impl Fn(mixed::Model) + Copy + 'static,
 ) -> impl IntoElement {
     let size = Scale::new();
