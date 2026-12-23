@@ -87,14 +87,18 @@ fn project_item(
 pub(crate) struct Projection {
     pub(crate) frame: RecordingsFrame,
     actions: Vec<Action>,
-    /// Who draws the rows. Rust only: a change takes a new version, so row
-    /// commands from the bundle's list end when the native list takes over.
-    custom_list: bool,
+    /// Whether the bundle draws the rows. Rust only: a change takes a new
+    /// version, so row commands from the bundle's list end when the native list
+    /// takes over. The items stay in the frame either way, as API 3 shows them.
+    bundle_draws_rows: bool,
 }
 
 impl Projection {
     pub(crate) fn resolve(&self, index: u32) -> Option<impl FnOnce(Model) + use<>> {
         let action = self.actions.get(index.checked_sub(1)? as usize)?.clone();
+        if action.needs_bundle_rows() && !self.bundle_draws_rows {
+            return None;
+        }
         Some(move |model: Model| model.apply(action))
     }
 }
@@ -278,7 +282,7 @@ impl Model {
             return Projection {
                 frame,
                 actions,
-                custom_list: false,
+                bundle_draws_rows: false,
             };
         }
 
@@ -429,7 +433,7 @@ impl Model {
         Projection {
             frame,
             actions,
-            custom_list: self.is_custom_list(),
+            bundle_draws_rows: full_screen || self.is_custom_list(),
         }
     }
 }

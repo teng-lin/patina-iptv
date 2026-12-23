@@ -1046,7 +1046,8 @@ mod tests {
     ) -> (Owner, Memo<super::Frame>) {
         let store = library.store();
         create_root(move || {
-            let model = super::Model::mount(store, computed(|| false), computed(Default::default));
+            let model = super::Model::mount(store, computed(|| false), computed(Default::default))
+                .with_custom_list(computed(|| true));
             bind(surface, model, touch)
         })
     }
@@ -1529,6 +1530,66 @@ mod tests {
         library.dispose();
     }
 
+    #[test]
+    fn native_list_refuses_current_row_and_paging_commands_until_the_bundle_draws_rows() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let jobs = (1..=30)
+            .map(|id| sample_job(id, &format!("Episode {id}"), Status::Completed))
+            .collect();
+        let library = RecordingsHarness::open(jobs);
+        let (touch, touches) = RecordingsHarness::touch_hook();
+        let store = library.store();
+        let (owner, (listed, full, frame)) = create_root(move || {
+            let (listed, full) = (signal(false), signal(false));
+            let model = super::Model::mount(store, computed(|| false), computed(Default::default))
+                .with_full_screen(computed(move || full.get()))
+                .with_custom_list(computed(move || listed.get()));
+            (listed, full, bind(0, model, touch))
+        });
+
+        // API 3 draws a summary beside the native list, so it needs the items.
+        let native = frame.get();
+        assert_eq!(native.items.len(), 24);
+        let row = &native.items[1];
+        assert!(row.action > 0 && row.options_action > 0 && native.next_page > 0);
+
+        // Fresh stamps: only the list's owner can refuse these.
+        for action in [native.next_page, row.options_action, row.action] {
+            dispatch(command(&native, action));
+            assert_eq!(frame.get(), native);
+        }
+        assert_eq!(library.played_count(), 0);
+        assert_eq!(touches.get(), 0);
+
+        // Control: the bundle draws this menu over either list.
+        store.select_job(JobId(2));
+        let menu = frame.get();
+        let delete = menu.actions.iter().find(|a| a.destructive).unwrap();
+        dispatch(command(&menu, delete.action));
+        assert!(library.has_delete_confirmation());
+        let asking = frame.get();
+        let cancel = asking.confirm.as_ref().unwrap().cancel_action;
+        dispatch(command(&asking, cancel));
+        assert!(!library.has_delete_confirmation());
+        assert_eq!(touches.get(), 2);
+
+        // Controls: a full-screen page and a custom list may both send them.
+        full.set(true);
+        let page = frame.get();
+        dispatch(command(&page, page.next_page));
+        assert!(frame.get().items_offset > page.items_offset);
+        full.set(false);
+        listed.set(true);
+        let custom = frame.get();
+        dispatch(command(&custom, custom.items[0].action));
+        assert_eq!(library.played_count(), 1);
+        assert_eq!(touches.get(), 4);
+
+        owner.dispose();
+        library.dispose();
+    }
+
     /// Whether the fixture's bundle draws the rows.
     struct CustomList(Signal<bool>);
     impl Default for CustomList {
@@ -1646,6 +1707,10 @@ mod tests {
         app.wait_for(NATIVE).unwrap();
         app.press("id:test-replay").unwrap();
         app.wait_for("text:replay 1 played 0 menu false touches 0 same mount true")
+            .unwrap();
+        // Nor does a row command stamped by the current frame.
+        app.press("id:test-current").unwrap();
+        app.wait_for("text:current played 0 menu false touches 0 same mount true")
             .unwrap();
 
         // Giving the list back does not revive the old commands.

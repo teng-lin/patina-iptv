@@ -77,6 +77,8 @@ struct Nav {
     /// The capture session a Back went down in, until its release:
     /// Android's Back on that release closes only that one.
     back_in: Option<u64>,
+    #[cfg(feature = "mixed-screens")]
+    destination_back: Option<(usize, u32, u32)>,
 }
 
 /// What takes the keys: a PIN prompt (which one), the remote editor
@@ -235,6 +237,8 @@ impl Nav {
             capture: None,
             sessions: 0,
             back_in: None,
+            #[cfg(feature = "mixed-screens")]
+            destination_back: None,
         }
     }
 
@@ -334,6 +338,10 @@ impl Nav {
                 let back = key == RemoteKey::Back;
                 if back {
                     self.back_in = None;
+                    #[cfg(feature = "mixed-screens")]
+                    {
+                        self.destination_back = None;
+                    }
                 }
                 PressEnding {
                     // Android never calls platform Back for a cancelled release.
@@ -355,6 +363,10 @@ impl Nav {
                 self.raw.clear();
                 self.down_times.clear();
                 self.back_in = None;
+                #[cfg(feature = "mixed-screens")]
+                {
+                    self.destination_back = None;
+                }
                 self.presses.cancel();
                 PressEnding {
                     // A held Back's release goes to whatever covered the app,
@@ -733,14 +745,43 @@ pub(crate) fn bind(ui: nsh_core::prelude::Owner) -> InputScope {
     input
 }
 
-fn destination_open(ui: Owner) -> bool {
+pub(super) fn destination_open(ui: Owner) -> bool {
     #[cfg(feature = "mixed-screens")]
-    return crate::root::player::surface(ui).is_some_and(crate::mixed::destination_open);
+    return crate::root::player::surface(ui)
+        .and_then(crate::mixed::destination_open)
+        .is_some();
     #[cfg(not(feature = "mixed-screens"))]
     {
         let _ = ui;
         false
     }
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Debug, PartialEq, Eq)]
+enum DestinationBack {
+    Pass,
+    Consume,
+    Dismiss,
+}
+
+// A replacement may already be visible by key-up, even on the same rail.
+#[cfg(feature = "mixed-screens")]
+fn destination_back(
+    held: &mut Option<(usize, u32, u32)>,
+    phase: Phase,
+    current: Option<(usize, u32, u32)>,
+) -> DestinationBack {
+    if phase == Phase::Down {
+        *held = current;
+    }
+    if held.is_none() && current.is_none() {
+        return DestinationBack::Pass;
+    }
+    if phase == Phase::Up && held.take() == current {
+        return DestinationBack::Dismiss;
+    }
+    DestinationBack::Consume
 }
 
 fn key_event(
@@ -755,11 +796,34 @@ fn key_event(
         return;
     };
     #[cfg(feature = "mixed-screens")]
-    if crate::mixed::destination_open(window_surface) {
-        if key == RemoteKey::Back && phase == Phase::Up {
-            crate::mixed::dismiss_destination(window_surface);
+    {
+        let current = crate::mixed::destination_open(window_surface);
+        if key == RemoteKey::Back {
+            let route = destination_back(
+                &mut nav.borrow_mut().destination_back,
+                phase,
+                current.map(|(mount, ticket)| (window_surface, mount, ticket)),
+            );
+            if route != DestinationBack::Pass {
+                if phase == Phase::Down {
+                    crate::root::chrome::apply(
+                        ui,
+                        crate::root::chrome::ChromeCommand::BackGuardPressed,
+                    );
+                } else if phase == Phase::Up {
+                    if route == DestinationBack::Dismiss {
+                        crate::mixed::dismiss_destination(window_surface);
+                    }
+                    // Android follows the raw release with platform Back.
+                    if long_press() {
+                        swallow_release(ui);
+                    }
+                }
+                return;
+            }
+        } else if current.is_some() {
+            return;
         }
-        return;
     }
     crate::kit::toast::set_active(window_surface);
     // A compact window (any window's picture in picture) takes only the
@@ -1360,6 +1424,29 @@ pub(crate) fn synthetic_enter(ui: nsh_core::prelude::Owner) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn destination_back_releases_only_its_original_window_mount_and_ticket() {
+        use DestinationBack::{Consume, Dismiss, Pass};
+        use Phase::{Down, Repeat, Up};
+
+        let mut held = None;
+        let first = Some((0, 7, 41));
+        assert_eq!(destination_back(&mut held, Down, None), Pass);
+        assert_eq!(destination_back(&mut held, Up, first), Consume);
+        for changed in [None, Some((0, 7, 42)), Some((0, 8, 41)), Some((1, 7, 41))] {
+            assert_eq!(destination_back(&mut held, Down, first), Consume);
+            assert_eq!(destination_back(&mut held, Repeat, changed), Consume);
+            assert_eq!(destination_back(&mut held, Up, changed), Consume);
+            assert!(held.is_none());
+        }
+        assert_eq!(destination_back(&mut held, Down, first), Consume);
+        assert_eq!(destination_back(&mut held, Up, first), Dismiss);
+        assert_eq!(destination_back(&mut held, Up, first), Consume);
+        assert_eq!(destination_back(&mut held, Down, None), Pass);
+        assert_eq!(destination_back(&mut held, Up, None), Pass);
+    }
 
     #[component]
     fn PendingHandoff() -> impl IntoElement {

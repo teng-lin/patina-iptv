@@ -257,6 +257,7 @@ export function openDestination(
   const requested = signal<Request | null>(null);
   // The request the host may still hold. Cleanup must not read signals.
   let live: Request | null = null;
+  let alive = true;
 
   function release(request: Request) {
     if (live !== request) return;
@@ -265,7 +266,7 @@ export function openDestination(
   }
   function retire(request: Request) {
     release(request);
-    if (requested() === request) requested.set(null);
+    if (alive && requested() === request) requested.set(null);
   }
   function eligible({ d, command }: Request) {
     selection(); // Installed modules changed.
@@ -294,19 +295,24 @@ export function openDestination(
     else if (request.accepted || !eligible(request)) retire(request);
   });
   cleanup(() => {
+    alive = false;
     if (live) release(live);
   });
   return {
     open: (id: string, { surface, mount, version }: RailFrame) => {
+      if (!alive) return;
       const d = destinations().find((d) => d.id === id);
       if (!d) return;
       if (live) retire(live);
       const command = { surface, mount, version, action: ++tickets };
+      if (!alive) return;
+      const request = { d, command, accepted: false };
+      live = request;
       RailPilot.openDestination(command);
-      live = { d, command, accepted: false };
-      requested.set(live);
+      if (live === request) requested.set(request);
     },
     dialog: () => {
+      if (!alive) return null;
       const request = current();
       return request
         ? page(request.d, guide, () => retire(request))
