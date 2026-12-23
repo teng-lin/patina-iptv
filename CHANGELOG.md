@@ -35,6 +35,9 @@ installs, with stable and opted-in beta updates available when released.
 - Trusted desktop destination layouts keep Back and keyboard input with their
   owning window, refuse stale recording commands and keep replacement pages
   open when a held Back belonged to the previous page. <!-- #1418 #1419 #1421 -->
+- Preserve playback state when a Cast switch is refused, prevent repeated
+  recordings after PIN entry, ignore duplicate episode IDs and keep held keys
+  from acting on a hidden guide. <!-- #1423 -->
 
 Android version codes now support repeated alpha releases and preserve upgrade
 ordering into beta and stable releases.
@@ -51,6 +54,7 @@ ordering into beta and stable releases.
 #1417 CI coverage
 #1420 research documentation
 #1422 internal CI changes
+#1424 documentation
 -->
 
 ## [0.3.0-alpha.1] - 2026-12-22
