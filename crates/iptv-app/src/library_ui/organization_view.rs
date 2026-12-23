@@ -1020,33 +1020,35 @@ pub(crate) fn layer(
                 .inset_0()
                 .pointer_events(PointerEvents::BoxNone)
                 .child(when(page, move || {
-                    let slots = slots.expect("page requires organization slots");
+                    let slots = slots?;
                     let finish = crate::kit::presentation::finish();
                     let panel = move || rgb(finish.panel(kit.with_theme(|t| t.background.panel)));
-                    view()
-                        .absolute()
-                        .inset_0()
-                        .test_id("organization-screen")
-                        .accessibility_elements_hidden(covered)
-                        .bg(move || rgb(finish.panel(kit.with_theme(|t| t.background.window))))
-                        .items_center()
-                        .pt_safe_area()
-                        .child(
-                            view()
-                                .test_id("organization-page")
-                                .w_full()
-                                .max_w(move || size.px(840.0))
-                                .flex_1()
-                                .min_h(px(0.))
-                                .bg(panel)
-                                .px(move || size.px(16.))
-                                .py(move || size.px(10.))
-                                .gap(move || size.px(8.))
-                                .child(slots.header.place(|s| s))
-                                .child(editor_rows(store, kit, touch, size))
-                                .child(slots.controls.place(|s| s)),
-                        )
-                        .child(mixed_modal(slots))
+                    Some(
+                        view()
+                            .absolute()
+                            .inset_0()
+                            .test_id("organization-screen")
+                            .accessibility_elements_hidden(covered)
+                            .bg(move || rgb(finish.panel(kit.with_theme(|t| t.background.window))))
+                            .items_center()
+                            .pt_safe_area()
+                            .child(
+                                view()
+                                    .test_id("organization-page")
+                                    .w_full()
+                                    .max_w(move || size.px(840.0))
+                                    .flex_1()
+                                    .min_h(px(0.))
+                                    .bg(panel)
+                                    .px(move || size.px(16.))
+                                    .py(move || size.px(10.))
+                                    .gap(move || size.px(8.))
+                                    .child(slots.header.place(|s| s))
+                                    .child(editor_rows(store, kit, touch, size))
+                                    .child(slots.controls.place(|s| s)),
+                            )
+                            .child(mixed_modal(slots)),
+                    )
                 }))
                 .child(when(
                     move || {
