@@ -61,6 +61,10 @@ minus 0.5 percentage points, rounded down to one decimal. The ratchet only
 raises floors and requires a report with measured lines for every floored
 workspace crate. To use a local full Linux report, run
 `python3 tools/ci/check-coverage-floors.py --ratchet target/coverage/summary.txt`.
+Full Linux coverage also exercises the live synthetic proxy adapters in a private
+network namespace. For local full coverage, install sing-box 1.14.9, OpenSSL and
+iproute2, and enable unprivileged network namespaces as described in the
+[interoperability checks](../experiments/meow-rs/README.md#interoperability-checks).
 
 The PR native tier runs the full tier's workspace Clippy over every target with
 warnings denied, so a warning only macOS or Windows compiles (a field only
