@@ -75,6 +75,14 @@ def verify(directory, repository, commit, ref, runner=subprocess.run):
     release.provenance.verify(directory, repository, commit, ref, runner)
 
 
+def check_retained(directory, expected):
+    def inventory(source):
+        return {path.name: release.digest(path) for path in [*release.assets(source), *release.signatures(source)]}
+
+    if inventory(directory) != inventory(expected):
+        raise ValueError("published assets do not match the retained release inputs")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tag")
@@ -82,14 +90,19 @@ def main():
     parser.add_argument("ref")
     parser.add_argument("--update-record", type=Path)
     parser.add_argument("--signing-directory", type=Path)
+    parser.add_argument("--expected-directory", type=Path)
     args = parser.parse_args()
     if bool(args.update_record) != bool(args.signing_directory):
         parser.error("--update-record and --signing-directory must be used together")
     repository = os.environ["GH_REPO"]
+    if args.expected_directory and (not args.update_record or release.release_state(args.tag) != "public"):
+        raise ValueError("recovery verification requires a public release and signing records")
     with tempfile.TemporaryDirectory(prefix="patina-public-assets-") as temporary:
         directory = Path(temporary)
         subprocess.run(["gh", "release", "download", args.tag, "--repo", repository,
                         "--dir", str(directory)], check=True)
+        if args.expected_directory:
+            check_retained(directory, args.expected_directory)
         verify(directory, repository, args.commit, args.ref)
         if args.update_record:
             # Only for the release just published: those up to v0.2.2 lack the file.

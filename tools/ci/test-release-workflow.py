@@ -236,7 +236,7 @@ class Workflow(unittest.TestCase):
 
     def test_the_file_is_read_as_expected(self):
         self.assertEqual(set(self.jobs), {"plan", "tests", "windows-sign", "verify-windows", "verify-published", "package", "sign",
-                                          "alpha-seal", "manifest", "sign-manifest", "approve-publish", "publish"})
+                                          "development-seal", "manifest", "sign-manifest", "approve-publish", "publish"})
         self.assertGreaterEqual(len(SECRET_NAMES), 20)
         for name in ("ANDROID_KEYSTORE_BASE64", "ANDROID_STORE_PASSWORD", "ANDROID_KEY_PASSWORD", "ANDROID_KEY_ALIAS",
                      "MACOS_CERTIFICATE_BASE64", "APPLE_APP_PASSWORD", "AZURE_CLIENT_SECRET", "IOS_PROFILE_BASE64"):
@@ -416,12 +416,20 @@ class Workflow(unittest.TestCase):
         self.assertIn('--changelog "$RUNNER_TEMP/validated-changelog/CHANGELOG.md"', plan)
         # The manifest stages exactly that file, never its own checkout's.
         self.assertIn("plan", re.search(r"^    needs: \[(.*)\]$", manifest, re.M)[1].split(", "))
-        download = manifest.split("name: validated-changelog\n", 1)
-        self.assertEqual(len(download), 2)
-        self.assertIn("download-artifact@", download[0].rsplit("      - ", 1)[1])
+        self.assertLess(manifest.index("release-inputs.py capture"), manifest.index("sign-update-manifest.py stage"))
+        self.assertIn('--released "$RELEASED"', manifest)
         stage = manifest.split("sign-update-manifest.py stage", 1)[1].split("\n", 1)[0]
         self.assertEqual(stage.split()[3], "validated-changelog/CHANGELOG.md")
         self.assertNotIn(" CHANGELOG.md", without_comments(manifest))
+
+    def test_manifest_requires_candidate_evidence_for_the_current_plan(self):
+        capture = self.step("manifest", "release-inputs.py capture")
+        condition = re.search(r"REQUIRE_EVIDENCE: \$\{\{ (.*) \}\}", capture)[1]
+        for candidate, development, expected in (("", "", False), ("17", "", True), ("", "true", True)):
+            with self.subTest(candidate=candidate, development=development):
+                context = run(**TAG_PUSH)
+                context["needs"]["plan"]["outputs"] = {"candidate": candidate, "development": development, "commit": ""}
+                self.assertEqual(evaluate(condition, context), expected)
 
     def test_candidate_and_fallback_routes_preserve_every_signing_gate(self):
         def contexts(candidate='', tests='success', package='success', plan='success'):
@@ -621,7 +629,7 @@ class Workflow(unittest.TestCase):
 
     def test_the_manifest_signer_reads_only_and_gets_only_its_own_key(self):
         job = self.jobs["sign-manifest"]
-        self.assertEqual(re.search(r"^    permissions:\n((?:      .*\n)+)", job, re.M)[1], "      contents: read\n")
+        self.assertEqual(re.search(r"^    permissions:\n((?:      .*\n)+)", job, re.M)[1], "      contents: read\n      actions: read\n")
         self.assertNotIn("id-token", job)
         # The update manifest key and Sparkle's own appcast key, nothing else.
         self.assertEqual(set(re.findall(r"\bsecrets\.([A-Z0-9_]+)", job)), {"UPDATE_MANIFEST_KEY", "SPARKLE_ED_KEY"})
@@ -653,29 +661,52 @@ class Workflow(unittest.TestCase):
         for name in ("manifest", "publish"):
             self.assertNotIn("secrets", without_comments(self.jobs[name]), name)
 
-    def test_alpha_requires_approved_tag_and_complete_packages(self):
-        gate = self.step("plan", "bash tools/ci/alpha-release.sh")
-        self.assertIn("github.event_name == 'push' && github.ref == 'refs/tags/v0.3.0-alpha.1'", gate)
-        self.assertIn('bash tools/ci/alpha-release.sh', self.step("sign-manifest", "on-master"))
+    def test_development_prerelease_requires_approval_validation_and_sealed_packages(self):
+        gate = self.step("plan", "release-candidate.py approve-development")
+        self.assertIn("github.event_name == 'push'", gate)
+        self.assertIn('ALPHA_RELEASE_SHA: ${{ vars.ALPHA_RELEASE_SHA }}', gate)
+        self.assertIn('release-candidate.py check-development', self.step("sign-manifest", "on-master"))
+        self.assertIn('release-candidate.py check-development', self.step("publish", "on-master"))
         context = run(**TAG_PUSH)
-        context["needs"].update(plan={"result": "success", "outputs": {"alpha": "true", "candidate": ""}},
-                                tests={"result": "skipped"}, package={"result": "success"})
-        context["needs"]["alpha-seal"] = {"result": "success"}
-        for name, expected in (("tests", False), ("package", True)):
+        context["needs"].update(plan={"result": "success", "outputs": {"development": "true", "candidate": ""}},
+                                tests={"result": "success"}, package={"result": "success"})
+        context["needs"]["development-seal"] = {"result": "success"}
+        for name in ("tests", "package", "development-seal"):
             condition = re.search(r'^    if: (.*)$', self.jobs[name], re.M)[1]
-            self.assertEqual(truthy(evaluate(condition, context)), expected)
+            self.assertTrue(truthy(evaluate(condition, context)))
         for name in PACKAGE_SIGNING_JOBS:
             condition = re.search(r'^    if: (.*)$', self.jobs[name], re.M)[1]
-            context["needs"].update(package={"result": "success"}, tests={"result": "skipped"})
-            for seal in ("skipped", "failure", "cancelled"):
-                context["needs"]["alpha-seal"]["result"] = seal
-                self.assertFalse(truthy(evaluate(condition, context)))
-            context["needs"]["alpha-seal"]["result"] = "success"
-            for package, tests, allowed in (("success", "skipped", True), ("skipped", "skipped", False),
-                                            ("failure", "skipped", False), ("success", "failure", False)):
-                context["needs"]["package"]["result"] = package
-                context["needs"]["tests"]["result"] = tests
+            for package, tests, seal, allowed in (
+                ("success", "success", "success", True), ("success", "success", "failure", False),
+                ("success", "success", "skipped", False), ("success", "success", "cancelled", False),
+                ("success", "skipped", "success", False), ("skipped", "success", "success", False),
+                ("success", "failure", "success", False),
+            ):
+                context["needs"].update(package={"result": package}, tests={"result": tests})
+                context["needs"]["development-seal"]["result"] = seal
                 self.assertEqual(truthy(evaluate(condition, context)), allowed)
+
+    def test_published_retry_verifies_without_attesting_or_writing(self):
+        publish = self.jobs["publish"]
+        verify = self.step("publish", "verify-public-release.py")
+        self.assertIn('test "$GITHUB_RUN_ATTEMPT" -gt 1', verify)
+        self.assertIn("--expected-directory dist", verify)
+        for command in (" checksums ", "subject-checksums:", "subject-path:", " publish $rehearsal_flag"):
+            step = self.step("publish", command)
+            self.assertIn("if: steps.publication.outputs.state != 'public'", step)
+            self.assertLess(publish.index(verify), publish.index(step))
+        self.assertIn('MANIFEST_ID: ${{ needs.manifest.outputs.artifact }}', publish)
+        self.assertIn('SIGNATURE_ID: ${{ needs.sign-manifest.outputs.artifact }}', publish)
+        self.assertNotIn("resume_run:", WORKFLOW.read_text())
+
+    def test_public_verification_uses_the_published_checkpoint(self):
+        verify = self.jobs["verify-published"]
+        self.assertIn("needs: [plan, publish]", verify)
+        self.assertIn("manifest: ${{ needs.manifest.outputs.artifact }}", self.jobs["publish"])
+        self.assertIn("MANIFEST_ID: ${{ needs.publish.outputs.manifest }}", verify)
+        self.assertIn('--manifest-id "$MANIFEST_ID"', verify)
+        self.assertLess(verify.index("release-inputs.py verify"), verify.index("verify-public-release.py"))
+        self.assertNotIn("download-artifact@", verify)
 
     def test_the_key_requires_master_or_approved_alpha(self):
         job = self.jobs["sign-manifest"]

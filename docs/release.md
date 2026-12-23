@@ -1,20 +1,23 @@
 # Releases and CI
 
-## Development preview 0.3.0-alpha.1
+## Approved development prereleases
 
-For this tag only, the operator sets the repository variable `ALPHA_RELEASE_SHA`
-to the reviewed tip of `develop/0.3.0` and pushes the protected tag
-`v0.3.0-alpha.1` there. Remove the variable after publication. The plan and
-manifest signer both check that identity. Only documentation and the listed
-release tooling may differ from the [tested PR source](https://github.com/teng-lin/patina-iptv/actions/runs/51089684843).
-That PR did not seal shipping artifacts. Release skips the full Validation
-suite and builds fresh Android and desktop packages. Before signing, the
-alpha seal checks each uploaded archive against its GitHub SHA-256 digest
-and records the artifact IDs and PR evidence in `candidate-manifest.json`.
-It explicitly records the skipped suite and cannot serve as a master seal.
-Release retains the usual
-signing, package checks and prerelease publication. Other tags and manual
-promotions retain the normal policy.
+A protected alpha or beta tag on the current development train can be approved
+with the existing repository variable `ALPHA_RELEASE_SHA`. For a new approved
+prerelease, set it to the reviewed tip of `develop/0.3.0` before pushing the
+tag. The Release plan checks the protected ref, exact remote tag commit and
+development tip. Full release Validation and unsigned packaging then run on
+that tag. The development seal records the candidate SHA, Release run and
+attempt, build inputs, and exact unsigned archive IDs and digests.
+
+Later stages use the successful plan and the seal from the same run. They
+verify the tag still resolves to the approved commit and that commit is still
+an ancestor of the current development branch. Normal development commits
+can land while signing, approval or publication is pending. A moved tag,
+rewritten development history or changed artifact stops the release. Signing
+and publication still use the usual environment policies. After publication,
+remove the approval variable as usual. Master tags and promotions follow the
+master policy.
 
 [The validation guide](ci.md) is the authoritative matrix for PR, master, nightly
 and release-candidate checks, lane selection, required-check migration and retained
@@ -508,7 +511,7 @@ environment named `release-publish` (Settings, Environments) with:
 1. `plan`, `sign`, `windows-sign`, `verify-windows`, `manifest` and
    `sign-manifest` complete and upload the exact signed artifacts
    (`packages-android`, `packages-macos`, `packages-windows`, `packages-linux`,
-   `update-manifest`, `update-manifest-signature`).
+   `update-manifest-<attempt>`, `update-manifest-signature-<attempt>`).
 2. The workflow pauses at the `approve-publish` job in the `release-publish`
    environment (which holds read-only permissions and zero secrets).
 3. Download the signed packages from that workflow run and verify them on real
@@ -628,12 +631,12 @@ release that does not exist yet or is still a draft:
 3. It creates a draft (or reuses the draft an interrupted run left), uploads
    every file to it, checks that it is still a draft, and makes it public once.
 
-So a failed or canceled publish job can simply be rerun: the draft is completed
-and published. Nothing can be re-uploaded to a public release, because users may
-have downloaded its files and the checksums name those bytes. To fix a
-published release, bump the version and tag again; do not delete and recreate
-the release or move the tag. An error while reading the release state also
-fails the job rather than being read as "no release yet".
+A retry can complete an interrupted draft using its retained inputs. If the
+previous attempt already made the release public, the retry compares the public
+inventory and bytes with the retained inputs and verifies checksums,
+attestations and signatures without uploading or editing anything. A mismatch
+fails the retry. To fix a published release, bump the version and tag again.
+An error while reading the release state stops publication.
 
 ## Checksums, provenance and SBOM
 
@@ -957,6 +960,53 @@ version. A tag push also requires that section to cover every PR merged since
 the previous tag ([Release notes](#release-notes)). Record platform
 preview/signing state and known compatibility changes there. Do not move a public
 tag or publish manually while a job is still running.
+
+
+### Resume the original Release run
+
+Open the run and identify the first failed job from the specific attempt. Write
+down the run ID, attempt, candidate SHA and failed job ID. For example:
+
+```sh
+gh run view "$run_id" --attempt "$attempt" --json headSha,conclusion,jobs
+gh run view "$run_id" --job "$job_id" --log-failed
+```
+
+| Observed failure | Where to resume |
+| --- | --- |
+| Runner never assigned, or an identified transient fault in a package job | Re-run the failed package job. Its successful platform and Android ABI siblings are retained. |
+| Transient platform signing or validation fault | Re-run the failing signer or verifier. An installer already signed and retained by a successful job is reused when its verification is retried. |
+| Manifest staging or manifest signing failed | Re-run that stage. A signing retry uses the manifest bytes and package IDs from the successful staging job. |
+| Optional publish approval is pending | Review the staged artifacts in that run and use its existing approval gate. |
+| Publish failed with a partial draft, or after a public transition | Re-run `publish`. It uses the same manifest and signature IDs. A public release goes through verification only. |
+| Only `verify-published` failed | Re-run that verifier. It reads public bytes and retained signing records. |
+
+Use **Re-run job** or `gh run rerun "$run_id" --job "$job_id"`. The CLI
+expects the job's numeric database ID. GitHub also runs its dependents and
+carries forward outputs from successful jobs that do not rerun. Use **Re-run
+failed jobs** when several independent failures need retrying. Review
+deterministic failures first, including bad release notes, missing translations,
+a moved tag, rejected signing configuration or a real test failure on the
+candidate. Repeating unchanged inputs will not correct those failures.
+[GitHub Actions rerun behavior](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs).
+
+The successful manifest job stores a checkpoint beside the original
+`update.json`. It identifies the repository, original run, producing attempt,
+candidate and tag, plus the artifact IDs and SHA-256 digests for the exact
+package, signing-status and validated release-note inputs. The release date
+comes from attempt 1, so a retry across midnight does not change otherwise
+identical manifest bytes. Signing and publishing restore the checkpoint by its
+job output ID and check retained artifacts against the same run and candidate.
+Publish still validates the manifest and appcast against these packages, checks
+the tag and ancestry, and uses the original publish approval where required.
+
+Resume while GitHub still allows reruns (30 days from the initial run) and the
+required artifacts are retained. For example, intermediate Android ABI
+artifacts last seven days. The release fails closed on expired, missing,
+replaced or mismatched inputs. An older workflow without these checkpoints
+keeps the behavior it originally ran with. For an expired checkpoint or a
+deterministically broken candidate, stop and plan a new release with the normal
+validation and approval process.
 
 `publish-release.py` verifies checksums and **each final artifact's** SLSA predicate,
 repository release workflow, candidate commit and source ref before any draft
