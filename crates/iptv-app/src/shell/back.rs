@@ -116,6 +116,7 @@ pub(crate) fn bind_back(ui: nsh_core::prelude::Owner) {
     effect(move || {
         let top = crate::wiring::navigation::top_overlay(ui);
         let rail_root = top.is_none()
+            && !input::destination_open(ui)
             && !desktop::fullscreen()
             && match back_target.get() {
                 (ViewMode::Guide, Pane::Rail, false) => true,

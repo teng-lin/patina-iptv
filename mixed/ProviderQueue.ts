@@ -51,7 +51,15 @@ export class ProviderQueue {
   }
 
   pause() { this.player?.pause(); }
-  async resume() { await this.player?.play(); }
+  async resume() {
+    const id = this.generation;
+    try {
+      await this.player?.play();
+    } catch (error) {
+      // A stopped or replaced preview no longer owns this failure.
+      if (id === this.generation) throw error;
+    }
+  }
   seek(seconds: number) {
     if (!Number.isFinite(seconds) || seconds < 0) throw new Error("Invalid time");
     this.player?.seek(seconds);

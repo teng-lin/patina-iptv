@@ -72,14 +72,14 @@ fn eligible(stamp: Stamp) -> bool {
 
 impl Dialog {
     // Check the owner even during cleanup, before the session signal clears.
-    fn current(self) -> u32 {
+    fn current(self) -> Option<(u32, u32)> {
         self.0.with(|request| {
-            let Some(request) = request else { return 0 };
+            let request = request.as_ref()?;
             if request.retired.get() || !eligible(request.stamp) {
                 request.retired.set(true);
-                return 0;
+                return None;
             }
-            request.ticket
+            Some((request.stamp.mount, request.ticket))
         })
     }
 }
@@ -89,7 +89,7 @@ impl Default for Dialog {
         let slot = Self(signal(None));
         // Revalidate after the batch even without a JS frame subscriber.
         effect(move || {
-            if slot.current() == 0 && slot.0.with_untracked(Option::is_some) {
+            if slot.current().is_none() && slot.0.with_untracked(Option::is_some) {
                 slot.0.set(None);
             }
         });
@@ -131,15 +131,16 @@ fn set_destination(command: RailCommand, open: bool) {
     }
 }
 
-pub(crate) fn destination_open(surface: usize) -> bool {
-    dialog(surface).is_some_and(|slot| slot.current() != 0)
+/// The live rail mount and JS ticket. A key release must match both.
+pub(crate) fn destination_open(surface: usize) -> Option<(u32, u32)> {
+    dialog(surface)?.current()
 }
 
 pub(crate) fn dismiss_destination(surface: usize) -> bool {
     let Some(slot) = dialog(surface) else {
         return false;
     };
-    if untracked(|| slot.current()) == 0 {
+    if untracked(|| slot.current()).is_none() {
         return false;
     }
     slot.0.set(None);
@@ -163,7 +164,9 @@ fn frame_for(surface: u32) -> Memo<RailFrame> {
             surface: stamp.surface,
             mount: stamp.mount,
             version: stamp.version,
-            destination: slot.map_or(0, Dialog::current),
+            destination: slot
+                .and_then(Dialog::current)
+                .map_or(0, |(_, ticket)| ticket),
             ..visual.get()
         }
     })
@@ -297,7 +300,7 @@ mod tests {
         };
         let first = main.get_untracked();
         send(&first, 0, true);
-        assert!(!destination_open(0));
+        assert!(destination_open(0).is_none());
         send(&peer.get_untracked(), 41, true);
         send(&first, 1, true);
         assert_eq!(main.get_untracked().destination, 1);
@@ -311,20 +314,20 @@ mod tests {
             assert!(!dismiss_destination(0));
             let hidden = main.get_untracked();
             send(&hidden, 3, true);
-            assert!(!destination_open(0));
+            assert!(destination_open(0).is_none());
             covered.set(false);
         });
         send(&first, 4, true);
         assert_eq!(main.get_untracked().destination, 0);
         let current = main.get_untracked();
         send(&current, 5, true);
-        assert!(destination_open(0));
+        assert_eq!(destination_open(0), Some((current.mount, 5)));
         store.command(crate::stores::guide::GuideCommand::OpenGroups);
         let collapsed = main.get_untracked();
         assert!(!collapsed.expanded);
         assert_eq!(collapsed.destination, 0);
         send(&collapsed, 6, true);
-        assert!(!destination_open(0));
+        assert!(destination_open(0).is_none());
 
         let observed = Rc::new(std::cell::Cell::new(None));
         let (replacement, _) = create_root(|| {
@@ -336,7 +339,7 @@ mod tests {
         let fresh = main.get_untracked();
         assert_ne!(fresh.mount, current.mount);
         send(&current, 7, true);
-        assert!(!destination_open(0));
+        assert!(destination_open(0).is_none());
         send(&fresh, 8, true);
         old.dispose();
         send(&current, 8, false);
@@ -344,13 +347,13 @@ mod tests {
         assert!(dismiss_destination(0));
         assert!(!dismiss_destination(0));
         send(&fresh, 9, true);
-        assert!(destination_open(0));
+        assert_eq!(destination_open(0), Some((fresh.mount, 9)));
         replacement.dispose();
-        assert_eq!(observed.get(), Some(false));
-        assert!(!destination_open(0));
+        assert_eq!(observed.get(), Some(None));
+        assert!(destination_open(0).is_none());
         assert_eq!(peer.get_untracked().destination, 41);
         send(&peer.get_untracked(), 41, false);
-        assert!(!destination_open(1));
+        assert!(destination_open(1).is_none());
         assert!(hits.get_untracked().is_empty());
         other.dispose();
         text("Destination tickets verified")

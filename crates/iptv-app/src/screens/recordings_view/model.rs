@@ -24,6 +24,17 @@ pub(crate) enum Action {
     ConfirmDelete(DeleteChoice),
 }
 
+impl Action {
+    /// Pressed on a row or the pager, so only the list's owner may send it.
+    /// `Row` comes from the open action menu, which the bundle always draws.
+    fn needs_bundle_rows(&self) -> bool {
+        matches!(
+            self,
+            Self::Activate(_) | Self::Select(_) | Self::PageFocus(_)
+        )
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Model {
     pub(super) store: RecordingsStore,
@@ -203,7 +214,8 @@ mod test_support {
                         computed(move || covered.get()),
                         computed(Default::default),
                     )
-                    .with_full_screen(computed(move || full_screen.get())),
+                    .with_full_screen(computed(move || full_screen.get()))
+                    .with_custom_list(computed(|| true)),
                     covered,
                     full_screen,
                 )

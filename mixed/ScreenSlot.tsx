@@ -7,10 +7,26 @@ import { PATINA_THEME } from "./settingsTheme";
 
 const names = ["movies", "shows", "recordings", "guide"] as const;
 type Name = (typeof names)[number];
-const screens: Partial<{ [K in Name]: Screens[K] }> = {};
-const views: Partial<{ [K in Name]: Views[K] }> = {};
+type Renderers<T> = { -readonly [K in Name]?: K extends keyof T ? T[K] : never };
+// Everything one package draws. A host has one package at a time.
+type Installed = {
+  screens: Renderers<Screens>;
+  views: Renderers<Views>;
+  extensions: readonly Destination[];
+};
+let installed: Installed = { screens: {}, views: {}, extensions: [] };
 // A fresh identity also fences reinstalling the same renderer function.
 const registrations = new Map<Name, object>();
+// Each slot reads its own signal while drawing. The selection below holds only
+// names, so it does not change when a package replaces another's same screen.
+const redraws = {
+  movies: signal(0),
+  shows: signal(0),
+  recordings: signal(0),
+  guide: signal(0),
+};
+const extensionRedraw = signal(0);
+let revision = 0;
 
 export function slotSender(name: Name, send: (code: number) => void) {
   const registration = registrations.get(name);
@@ -28,12 +44,13 @@ export const palette: Palette = Object.freeze({
   background: "#141C21",
 });
 
-let extensions: Destination[] = [];
 export function destinations() {
-  return extensions;
+  extensionRedraw();
+  return installed.extensions;
 }
 
 function enabled() {
+  const { screens, views, extensions } = installed;
   return names
     .filter((name) => screens[name] || views[name])
     .map((name) => (views[name] ? "full-" + name : name))
@@ -53,108 +70,125 @@ export function screenSelection() {
   return selection;
 }
 
-export function installScreens(module: unknown) {
-  const item = module as { api?: number; screens?: Screens; views?: Views };
+function renderers<T>(source: T | undefined): Renderers<T> {
+  const entries = names
+    .map((name) => [name, (source as Record<string, unknown>)?.[name]] as const)
+    .filter(([, fn]) => typeof fn === "function");
+  return Object.fromEntries(entries) as Renderers<T>;
+}
+
+function readExtensions(
+  source: Record<string, Destination> | undefined,
+  hasLineup: boolean,
+) {
+  const known = new Set<string>();
+  return Object.values(source ?? {})
+    .map((d) => Object.freeze({ ...d })) // A new identity closes an open page.
+    .filter((d) => {
+      if (
+        typeof d.id !== "string" ||
+        !/^[a-z][a-z0-9-]{0,31}$/.test(d.id) ||
+        known.has(d.id) ||
+        typeof d.title !== "string" ||
+        !d.title.trim() ||
+        d.title.length > 48 ||
+        typeof d.render !== "function" ||
+        !Array.isArray(d.items) ||
+        d.items.length > 100 ||
+        (d.source === "lineup" && !hasLineup)
+      )
+        return false;
+      known.add(d.id);
+      return true;
+    })
+    .slice(0, 4);
+}
+
+function readPackage(module: unknown): Installed {
+  const item = module as {
+    api?: number;
+    screens?: Screens;
+    views?: Views;
+    destinations?: Record<string, Destination>;
+    lineup?: Views["guide"];
+  } | null | undefined;
+  const next: Installed = { screens: {}, views: {}, extensions: [] };
+  if (item?.api === 4) next.screens = renderers(item.screens);
+  if (item?.api === 5) next.views = renderers(item.views);
   if (item?.api === 6) {
-    const bundle = module as {
-      destinations?: Record<string, Destination>;
-      lineup?: Views["guide"];
-    };
-    const known = new Set<string>();
-    extensions = Object.values(bundle.destinations ?? {})
-      .filter((d) => {
-        if (
-          !d ||
-          typeof d.id !== "string" ||
-          !/^[a-z][a-z0-9-]{0,31}$/.test(d.id) ||
-          known.has(d.id) ||
-          typeof d.title !== "string" ||
-          !d.title.trim() ||
-          d.title.length > 48 ||
-          typeof d.render !== "function" ||
-          !Array.isArray(d.items) ||
-          d.items.length > 100 ||
-          (d.source === "lineup" && typeof bundle.lineup !== "function")
-        )
-          return false;
-        known.add(d.id);
-        return true;
-      })
-      .slice(0, 4);
-    if (extensions.some((d) => d.source === "lineup") && bundle.lineup) {
-      views.guide = bundle.lineup;
-      registrations.set("guide", {});
-    }
-    publish?.();
-    return;
+    const guide = item.lineup;
+    const hasLineup = typeof guide === "function";
+    next.extensions = readExtensions(item.destinations, hasLineup);
+    if (hasLineup && next.extensions.some((d) => d.source === "lineup"))
+      next.views = { guide };
   }
-  if (item?.api === 5 && item.views) {
-    const accepted = names.filter(
-      (name) => typeof item.views?.[name] === "function",
-    );
-    for (const name of accepted) {
-      Object.assign(views, { [name]: item.views[name] });
-      registrations.set(name, {});
-    }
-    publish?.();
-    return;
-  }
-  if (item?.api !== 4 || !item.screens) return;
-  const accepted = names.filter(
-    (name) => typeof item.screens?.[name] === "function",
-  );
-  for (const name of accepted) {
-    Object.assign(screens, { [name]: item.screens[name] });
-    registrations.set(name, {});
+  return next;
+}
+
+/** Replaces the whole installed package. Anything the new one does not offer
+ * returns to the host, so a module without API 4, 5 or 6 content uninstalls. */
+export function installScreens(module: unknown) {
+  // Read everything first. If the module throws, the old package stays whole.
+  const next = readPackage(module);
+  installed = next;
+  revision++;
+  for (const name of names) {
+    if (next.screens[name] || next.views[name]) registrations.set(name, {});
+    else registrations.delete(name);
   }
   publish?.();
+  extensionRedraw.set(revision);
+  for (const name of names) redraws[name].set(revision);
 }
 
 export function screen<K extends Name>(
   name: K,
   draw: (fn: NonNullable<Screens[K]>) => JSX.Element | null,
 ) {
-  const registration = registrations.get(name);
-  return renderSlot(screens[name], draw, "screen-" + name, () => {
-    if (registrations.get(name) !== registration) return;
-    registrations.set(name, {});
-    delete screens[name];
-  });
+  redraws[name]();
+  const fn = installed.screens[name] as Screens[K];
+  return renderSlot(name, fn, draw, "screen-" + name, "screens");
 }
 
 export function fullView<K extends Name>(
   name: K,
   draw: (fn: NonNullable<Views[K]>) => JSX.Element | null,
 ) {
-  const registration = registrations.get(name);
-  return renderSlot(views[name], draw, "full-" + name, () => {
-    if (registrations.get(name) !== registration) return;
-    registrations.set(name, {});
-    delete views[name];
-  });
+  redraws[name]();
+  const fn = installed.views[name] as Views[K];
+  return renderSlot(name, fn, draw, "full-" + name, "views");
 }
 
 function renderSlot<T>(
+  name: Name,
   fn: T | undefined,
   draw: (fn: NonNullable<T>) => JSX.Element | null,
   id: string,
-  withdraw: () => void,
+  kind: "screens" | "views",
 ) {
   if (!fn) return null;
+  const registration = registrations.get(name);
+  let content: JSX.Element | null = null;
   try {
-    const content = draw(fn);
-    if (content)
-      return (
-        <View testID={id} style={{ flex: 1, minHeight: 0 }}>
-          {content}
-        </View>
-      );
+    content = draw(fn);
   } catch {
     // Withdrawal is scoped to this collection. Do not log private frame values.
   }
-  withdraw();
+  // The draw replaced its own package. Its successor draws next.
+  if (registrations.get(name) !== registration) return null;
+  if (content)
+    return (
+      <View testID={id} style={{ flex: 1, minHeight: 0 }}>
+        {content}
+      </View>
+    );
+  registrations.delete(name);
+  delete installed[kind][name];
   // Avoid mutating the render tree while its children are being evaluated.
-  queueMicrotask(() => publish?.());
+  queueMicrotask(() => {
+    publish?.();
+    redraws[name].set(++revision);
+  });
   return null;
 }
 
