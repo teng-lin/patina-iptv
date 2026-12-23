@@ -726,6 +726,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
     def test_mobile_slot_bridge_deps_include_navigation_parity_and_missing_favorites(self):
         required_deps = (
             "/shell/mixed/guide_header.rs",
+            "/shell/mixed/group_browser.rs",
             "/shell/mixed/favorites.rs",
             "/shell/mixed/organization.rs",
             "/shell/mixed/chooser.rs",
