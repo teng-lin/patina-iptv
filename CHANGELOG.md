@@ -55,6 +55,7 @@ ordering into beta and stable releases.
 #1420 research documentation
 #1422 internal CI changes
 #1424 documentation
+#1426 release tooling
 -->
 
 ## [0.3.0-alpha.1] - 2026-12-22
