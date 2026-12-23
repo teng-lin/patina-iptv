@@ -29,10 +29,35 @@ pub(crate) fn sports_matchday() -> bool {
     sports_spotlight() && std::env::var("PATINA_SPORTS_MATCHDAY").as_deref() == Ok("1")
 }
 
+/// Both full-page boards use the same Matchday drawer and playback policy.
+pub(crate) fn sports_board() -> &'static str {
+    if !sports_matchday() || sports_timeline() {
+        return "";
+    }
+    match std::env::var("PATINA_SPORTS_BOARD").as_deref() {
+        Ok("desk") => "desk",
+        Ok("centre") => "centre",
+        _ => "",
+    }
+}
+
 /// Keep the renderer's card rows and remote Up/Down stride in lockstep.
 pub(crate) fn sports_columns() -> usize {
     let bounds = crate::kit::viewport::size();
     let (w, h) = (bounds.width.0, bounds.height.0);
+    match sports_board() {
+        "centre" => return 1,
+        "desk" => {
+            return if w < 620. {
+                1
+            } else if w < 1030. {
+                2
+            } else {
+                3
+            };
+        }
+        _ => {}
+    }
     if sports_matchday() {
         if w < 580. {
             1

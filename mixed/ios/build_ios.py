@@ -36,6 +36,7 @@ MOBILE_SCREENS_TSX = (
     "Settings.tsx", "SettingsPageView.tsx", "TextEditor.tsx", "Vpn.tsx",
     "editorIdentity.ts", "settingsTheme.ts", "native.d.ts",
     "MobileScreens.tsx", "Search.tsx", "Sports.tsx",
+    "SportsBoards.tsx",
     "Spotlight.tsx",
     "SpotlightAssets.ts",
     "SpotlightArt.tsx", "Recordings.tsx", "VodBrowse.tsx",

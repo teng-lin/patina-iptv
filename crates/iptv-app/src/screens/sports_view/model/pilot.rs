@@ -116,6 +116,11 @@ pub struct SportsSide {
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct SportsItem {
     pub sides: Vec<SportsSide>,
+    pub followed: bool,
+    pub feed_count: u32,
+    pub starts_in: Option<f32>,
+    pub ends_in: Option<f32>,
+    pub start_label: String,
     pub slot_row: u32,
     pub slot_col: u32,
     pub focus_action: u32,
@@ -156,6 +161,7 @@ pub struct SportsSpotlight {
     pub columns: u32,
     pub matchday: bool,
     pub timeline: bool,
+    pub board: String,
     pub inset: f32,
     pub width: f32,
     pub height: f32,
@@ -176,6 +182,7 @@ impl SportsSpotlight {
             columns: crate::kit::layout::sports_columns() as u32,
             matchday: crate::kit::layout::sports_matchday(),
             timeline: crate::kit::layout::sports_timeline(),
+            board: crate::kit::layout::sports_board().to_owned(),
             inset: PREVIEW_MARGIN,
             width: viewport.width.0,
             height: viewport.height.0 - safe_area().top.0 - safe_area().bottom.0,
@@ -211,6 +218,7 @@ pub struct SportsFrame {
     pub spotlight: Option<SportsSpotlight>,
     pub tabs_focused: bool,
     pub cards_focused: bool,
+    pub hour_labels: Vec<String>,
     pub scores_visible: bool,
     pub back: u32,
     pub preview: SportsPreview,
@@ -437,6 +445,19 @@ impl Model {
         }
 
         let now = store.now();
+        let board = crate::kit::layout::sports_board();
+        let followed = (!board.is_empty()).then(|| {
+            store
+                .group_events(&GroupKey::Following)
+                .into_iter()
+                .map(|event| event.key)
+                .collect::<std::collections::BTreeSet<_>>()
+        });
+        if board == "centre" {
+            frame.hour_labels = (0..=4)
+                .map(|hour| crate::kit::clock::time_only(now.saturating_add(hour * 3600)))
+                .collect();
+        }
         let group_events = store.group_events(&focus.group);
         let absences = store.absences(&focus.group);
         let mut replay_shielded = false;
@@ -508,6 +529,17 @@ impl Model {
                     key: event.key.clone(),
                 });
                 item.live = iptv_presentation::sports::live_now(event.status, event.interval, now);
+                if let Some(followed) = &followed {
+                    item.followed = followed.contains(&event.key);
+                    if item.live {
+                        item.feed_count = store.lineup(&event.key, now).len() as u32;
+                    }
+                    if let Some(interval) = event.interval {
+                        item.starts_in = Some(interval.start().saturating_sub(now) as f32 / 60.);
+                        item.ends_in = Some(interval.end().saturating_sub(now) as f32 / 60.);
+                        item.start_label = crate::kit::clock::time_only(interval.start());
+                    }
+                }
                 item.competition = super::super::league_name(&event.league).to_owned();
                 item.phase = super::super::hub_event_time(event, Scores::Hidden, now);
                 if event.participants.len() != 2 {

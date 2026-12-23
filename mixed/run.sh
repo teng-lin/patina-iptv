@@ -108,6 +108,10 @@ recovery=(
     corrupt_library_recovery::corrupt_library_restore_backup_rejects_bad_archive_then_restores_valid_library
 )
 sports_workflows=(
+    sports_watch::mixed_centre_remote_browses_then_watches_without_menu
+    sports_watch::mixed_centre_tries_both_candidates_then_opens_the_same_games_guide
+    sports_watch::mixed_desk_remote_browses_then_watches_without_menu
+    sports_watch::mixed_desk_tries_both_candidates_then_opens_the_same_games_guide
     sports_watch::mixed_matchday_drawer_restores_the_game_and_preview
     sports_watch::mixed_timeline_drawer_restores_the_game_and_preview
     sports_watch::mixed_matchday_remote_browses_then_watches_without_menu

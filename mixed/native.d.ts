@@ -1292,6 +1292,7 @@ export interface SportsFrame {
   spotlight?: SportsSpotlight | null;
   tabsFocused: boolean;
   cardsFocused: boolean;
+  hourLabels: (string)[];
   scoresVisible: boolean;
   back: number;
   preview: SportsPreview;
@@ -1305,6 +1306,11 @@ export interface SportsFrame {
 
 export interface SportsItem {
   sides: (SportsSide)[];
+  followed: boolean;
+  feedCount: number;
+  startsIn?: number | null;
+  endsIn?: number | null;
+  startLabel: string;
   slotRow: number;
   slotCol: number;
   focusAction: number;
@@ -1390,6 +1396,7 @@ export interface SportsSpotlight {
   columns: number;
   matchday: boolean;
   timeline: boolean;
+  board: string;
   inset: number;
   width: number;
   height: number;

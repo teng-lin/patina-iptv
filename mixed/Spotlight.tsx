@@ -1,3 +1,4 @@
+import { sportsBoards } from "./SportsBoards";
 import { Image, Scroll, Text, View, type ScrollRef } from "nsh";
 import type { SportsFrame, SportsItem, SportsSide } from "./native";
 import {
@@ -524,6 +525,35 @@ export function Spotlight(
     const axisHeight = t.timeline && columns > 1 ? Math.max(30, u(36)) : 0;
     const browsing =
       panel.rail.visible && (panel.rail.expanded || panel.tabsFocused);
+    if (t.board && !browsing) {
+      const tools = (
+        <Scroll
+          horizontal
+          scrollbar={false}
+          style={{ maxWidth: w * 0.52, height: Math.max(44, u(54)) }}
+        >
+          <View
+            style={{ flexDirection: "row", alignItems: "center", gap: u(4) }}
+          >
+            {toggle ? chip(toggle) : null}
+            {search ? chip(search) : null}
+            {refresh ? chip(refresh) : null}
+            {more.map(chip)}
+            {now ? chip(now) : null}
+          </View>
+        </Scroll>
+      );
+      return sportsBoards({
+        panel,
+        theme: t,
+        send,
+        tabs: tabs(),
+        tools,
+        actions: controls(),
+        crest,
+        scale,
+      });
+    }
     const close = panel.rail.rows.find((row) => row.selected);
     const groupHeight = Math.max(48, Math.round(50 * t.scale));
     const groupWidth = Math.min(
