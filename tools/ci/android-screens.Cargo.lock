@@ -3028,6 +3028,7 @@ dependencies = [
  "log",
  "nsh-base",
  "nsh-core",
+ "nsh-engine",
  "nsh-extra",
  "nsh-platform-ios",
  "nsh-platform-linux",
