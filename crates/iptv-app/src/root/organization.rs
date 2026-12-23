@@ -256,6 +256,12 @@ pub(crate) fn hooks(
         }),
         prepare_group_reorder: Rc::new(move |list| {
             leave_fullscreen();
+            // Standalone reordering edits a draft without changing the viewed list.
+            #[cfg(feature = "mixed-screens")]
+            if crate::root::player::surface(ui).is_some_and(crate::mixed::organization_page) {
+                crate::playback::browse_playback::hold(ui);
+                return;
+            }
             if let Some(entry) = list.resolve(&*crate::wiring::runtime_owner::schedule()) {
                 crate::guide::lists::preview(ui, entry);
             }

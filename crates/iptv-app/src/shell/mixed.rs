@@ -8,6 +8,7 @@ mod cast_pairing;
 mod device_sync;
 mod favorites;
 mod game_check;
+pub(crate) mod group_browser;
 mod guide_header;
 mod guide_inspect;
 mod guide_repair;
@@ -76,6 +77,20 @@ pub struct MixedRootProps {
     pub render_channel_preview:
         Prop<Option<Renderer<crate::kit::channel_preview::ChannelPreviewFrame>>>,
     pub render_player_info: Prop<Option<Renderer<player_panels::PlayerInfoFrame>>>,
+    pub render_transport: Prop<Option<Renderer<crate::playback::play_bar::TransportFrame>>>,
+    pub render_channel_row: Prop<Option<Renderer<crate::screens::channels_view::ChannelRowFrame>>>,
+    pub render_setup_steps: Prop<Option<Renderer<wizard_view::model::WizardFrame>>>,
+    pub render_media_info: Prop<Option<Renderer<crate::playback::player_panels::MediaInfoFrame>>>,
+    pub render_player_chrome:
+        Prop<Option<Renderer<crate::playback::player_panels::PlayerChromeFrame>>>,
+    pub render_group_browser: Prop<Option<Renderer<group_browser::GroupBrowserKey>>>,
+    pub render_group_row: Prop<Option<Renderer<crate::guide::panels::GroupRowFrame>>>,
+    pub surface_colors: Prop<Option<crate::kit::presentation::SurfaceColors>>,
+    pub render_display_row: Prop<Option<Renderer<crate::kit::presentation::DisplayRow>>>,
+    pub render_search_input: Prop<Option<Renderer<search::SearchInputKey>>>,
+    pub render_search_row: Prop<Option<Renderer<search::SearchRowFrame>>>,
+    pub render_player_banner:
+        Prop<Option<Renderer<crate::playback::player_panels::PlayerBannerFrame>>>,
     pub render_pip_controls: Prop<Option<Renderer<pip_controls::PipControlsFrame>>>,
     /// The renderer handles passive badge frames while the hover controls are closed.
     pub supports_pip_sound_badge: Prop<Option<bool>>,
@@ -209,6 +224,14 @@ mod screens {
         }
 
         let mut missing = screens_renderers::required_screens_renderers!(collect_missing);
+        if cfg!(patina_tsx_hub) {
+            if props.render_sports.get_untracked().is_none() {
+                missing.push("renderSports");
+            }
+            if props.supports_sports_schedule.get_untracked() != Some(true) {
+                missing.push("supportsSportsSchedule");
+            }
+        }
         if require_desktop_pip {
             if props.render_pip_controls.get_untracked().is_none() {
                 missing.push("renderPipControls");
@@ -282,6 +305,10 @@ fn install_root_props(props: MixedRootProps) {
 }
 
 fn mount_root(props: MixedRootProps) -> impl IntoElement {
+    provide_context(crate::kit::presentation::Finish::from(
+        props.surface_colors.get_untracked(),
+    ));
+    provide_context(crate::kit::presentation::RowSlot(props.render_display_row));
     provide_context(crate::screens::cast_pairing::CastPairingSlot(
         |model, touch, render_input, fallback| {
             cast_pairing_pin(
@@ -493,6 +520,7 @@ fn registry_with_root<C: Component>() -> Registry {
     r.register::<NativeCastPinInput>()
         .register::<NativeChannelList>()
         .register::<NativeGuideGrid>()
+        .register::<guide_header::NativeGuideLogo>()
         .register::<NativeParentalBody>()
         .register::<updates::NativeUpdatesScroll>()
         .module::<backup::BackupPilot>()
@@ -514,6 +542,7 @@ fn registry_with_root<C: Component>() -> Registry {
         .module::<recordings::RecordingsPilot>()
         .module::<remote_editor::RemoteEditorPilot>()
         .module::<favorites::FavoritesPilot>()
+        .module::<group_browser::GroupBrowserPilot>()
         .module::<guide_header::GuideHeaderPilot>()
         .module::<missing_favorites::MissingFavoritesPilot>()
         .module::<search::SearchPilot>()
@@ -528,6 +557,7 @@ fn registry_with_root<C: Component>() -> Registry {
         .module::<notifications::NotificationsPilot>()
         .module::<play_bar::PlayBarPilot>()
         .module::<recovery::RecoveryPilot>()
+        .register::<wizard::NativeWizardFields>()
         .register::<play_bar::NativePlayBarVolume>();
     r
 }
@@ -665,17 +695,30 @@ pub(crate) fn play_bar_controls(
 ) -> Option<crate::playback::play_bar::MixedControls> {
     surface_slot(surface, |p| {
         [
-            (p.play_bar, p.render_play_bar_header),
-            (p.peer_play_bar, p.render_play_bar_header),
-            (p.peer_play_bar_2, p.render_play_bar_header),
-            (p.peer_play_bar_3, p.render_play_bar_header),
+            (p.play_bar, p.render_play_bar_header, p.render_transport),
+            (
+                p.peer_play_bar,
+                p.render_play_bar_header,
+                p.render_transport,
+            ),
+            (
+                p.peer_play_bar_2,
+                p.render_play_bar_header,
+                p.render_transport,
+            ),
+            (
+                p.peer_play_bar_3,
+                p.render_play_bar_header,
+                p.render_transport,
+            ),
         ]
     })
     .map(
-        |(actions, header)| crate::playback::play_bar::MixedControls {
+        |(actions, header, transport)| crate::playback::play_bar::MixedControls {
             surface,
             actions,
             header,
+            transport,
         },
     )
 }
@@ -710,7 +753,13 @@ pub(crate) fn pip_controls_renderer() -> Option<crate::playback::pip_window::Pip
 pub(crate) fn player_info_body(surface: usize) -> crate::playback::player_panels::InfoBody {
     use crate::playback::player_panels::InfoBody;
     surface_route(surface, |props| {
-        InfoBody::mixed(surface, props.render_player_info)
+        InfoBody::mixed(
+            surface,
+            props.render_player_info,
+            props.render_player_banner,
+            props.render_media_info,
+            props.render_player_chrome,
+        )
     })
     .unwrap_or_default()
 }
@@ -728,6 +777,21 @@ fn player_panel_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     })
 }
 
+pub(crate) fn channel_rows(surface: usize) -> crate::screens::channels_view::ChannelRows {
+    surface_route(surface, |props| {
+        crate::screens::channels_view::ChannelRows::mixed(
+            surface,
+            props.render_channel_row,
+            group_browser::installed,
+        )
+    })
+    .unwrap_or_default()
+}
+
+pub(crate) fn group_row_renderer(surface: usize) -> Option<crate::guide::panels::GroupRowRenderer> {
+    surface_route(surface, |props| (surface, props.render_group_row))
+}
+
 pub(crate) fn search_renderers() -> Option<SearchRenderers> {
     global::<Option<MixedRootProps>>().with_untracked(|config| {
         config.as_ref().map(|props| SearchRenderers {
@@ -736,6 +800,9 @@ pub(crate) fn search_renderers() -> Option<SearchRenderers> {
             hint: props.render_search_hint,
             history: props.render_search_history,
             results: props.render_search_results,
+            row: props.render_search_row,
+            input: props.render_search_input,
+            bind_input: search::bind_input,
         })
     })
 }
@@ -854,8 +921,11 @@ pub(crate) fn backup_renderer() -> Option<crate::library_ui::backup::BackupRende
 
 pub(crate) use wizard::bind as bind_wizard;
 pub(crate) fn wizard_renderer() -> Option<crate::library_ui::wizard_view::WizardRenderer> {
-    global::<Option<MixedRootProps>>()
-        .with_untracked(|config| config.as_ref().map(|props| props.render_wizard))
+    global::<Option<MixedRootProps>>().with_untracked(|config| {
+        config
+            .as_ref()
+            .map(|props| (props.render_wizard, props.render_setup_steps))
+    })
 }
 /// The mounted bundle opts in per surface and can withdraw after a failed render.
 /// Older bundles leave this property unset and keep every native collection.
@@ -945,6 +1015,15 @@ pub(crate) fn picker_renderers(guide: bool) -> Option<crate::kit::picker_chrome:
 }
 
 pub(crate) use organization::{bind as bind_organization, forward_name_ok};
+pub(crate) fn organization_page(surface: usize) -> bool {
+    custom_surface("organization-page")
+        && custom_surface("full-guide")
+        && guide_renderers(surface).is_some_and(|r| r.lineup.get().is_some())
+        && organization_slots(surface).is_some_and(|s| {
+            s.header.get().is_some() && s.controls.get().is_some() && s.modal.get().is_some()
+        })
+}
+
 pub(crate) fn organization_slots(
     surface: usize,
 ) -> Option<crate::library_ui::organization_view::OrganizationSlots> {
@@ -1001,9 +1080,11 @@ mod tests {
                 "NativeCastPinInput",
                 "NativeChannelList",
                 "NativeGuideGrid",
+                "NativeGuideLogo",
                 "NativeParentalBody",
                 "NativePlayBarVolume",
                 "NativeUpdatesScroll",
+                "NativeWizardFields",
             ]
         );
         assert_eq!(
@@ -1017,6 +1098,7 @@ mod tests {
                 "DialogPilot",
                 "FavoritesPilot",
                 "GameCheckPilot",
+                "GroupBrowserPilot",
                 "GuideHeaderPilot",
                 "GuideInspectPilot",
                 "GuideRepairPilot",

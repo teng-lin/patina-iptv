@@ -1,6 +1,7 @@
 //! The play bar's interactive timeline (`line`) with start/end times for
 //! catch-up and on-demand playback (press or drag seeks, `seek.rs`).
 
+use super::{Transport, TransportFrame};
 use std::cell::Cell;
 
 use crate::kit::play_signal::{SeekAction, SeekContinuation, SeekIdentity, SeekPhase, SeekSpan};
@@ -40,7 +41,16 @@ pub(super) fn program(store: PlayBarStore) -> (usize, iptv_core::guide::Program)
 
 /// The progress line with its times; in catch-up a press or a drag on it
 /// seeks.
-pub(super) fn line(store: PlayBarStore, kit: Kit) -> impl IntoElement {
+#[cfg(test)]
+fn line(store: PlayBarStore, kit: Kit) -> impl IntoElement {
+    transport_line(store, kit, Transport::Native)
+}
+
+pub(super) fn transport_line(
+    store: PlayBarStore,
+    kit: Kit,
+    transport: Transport,
+) -> impl IntoElement {
     let hooks = store.hooks();
     let width = signal(0.0_f32);
     let playing_kind = hooks.playing_kind.clone();
@@ -102,6 +112,10 @@ pub(super) fn line(store: PlayBarStore, kit: Kit) -> impl IntoElement {
     } else {
         8.0
     };
+    let ends_paint = ends.clone();
+    let progress = fraction.clone();
+    let interactive = catch_up.clone();
+    let hovered = signal(false);
     let ends_start = ends.clone();
     let ends_label = ends.clone();
     let ends_end = ends;
@@ -116,43 +130,75 @@ pub(super) fn line(store: PlayBarStore, kit: Kit) -> impl IntoElement {
         .items_center()
         .gap(px(10.0))
         .px(px(6.0))
-        .child(time(Box::new(move || ends_start().0)))
+        .child(transport.paint(move || {
+            let (label, end) = ends_paint();
+            TransportFrame {
+                part: "timeline".into(),
+                label,
+                end,
+                fraction: progress().clamp(0.0, 1.0),
+                disabled: !interactive(),
+                focused: super::focused(store, Control::Timeline),
+                hovered: hovered.get(),
+                size: TIMELINE_HEIGHT,
+            }
+        }))
+        .child(
+            when(move || transport.active(), || view().w(px(64.0))).otherwise(move || {
+                let read = ends_start.clone();
+                time(Box::new(move || read().0))
+            }),
+        )
         .child(
             view()
                 .flex_1()
                 .h(px(TIMELINE_HEIGHT))
                 .justify_center()
                 .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
-                .child(
-                    view()
-                        .h(px(4.0))
-                        .rounded(px(2.0))
-                        .bg(tint(WHITE, RESTING_ALPHA * 2))
-                        .child(
-                            view()
-                                .h_full()
-                                .rounded(px(2.0))
-                                .w(move || percentage(fraction_w()))
-                                .bg(accent),
-                        ),
-                )
-                .child(
-                    // The playing place (catch-up: draggable).
-                    view()
-                        .absolute()
-                        .top(px((TIMELINE_HEIGHT - 12.0) / 2.0))
-                        .left(move || percentage(fraction_left()))
-                        .ml(px(-6.0))
-                        .w(px(12.0))
-                        .h(px(12.0))
-                        .rounded(px(6.0))
-                        .bg(rgb(WHITE))
-                        .opacity(move || if catch_up_dot() { 1.0_f32 } else { 0.0 }),
-                )
+                .child(when(
+                    move || !transport.active(),
+                    move || {
+                        let fraction_w = fraction_w.clone();
+                        let fraction_left = fraction_left.clone();
+                        let catch_up_dot = catch_up_dot.clone();
+                        view()
+                            .absolute()
+                            .inset_0()
+                            .justify_center()
+                            .child(
+                                view()
+                                    .h(px(4.0))
+                                    .rounded(px(2.0))
+                                    .bg(tint(WHITE, RESTING_ALPHA * 2))
+                                    .child(
+                                        view()
+                                            .h_full()
+                                            .rounded(px(2.0))
+                                            .w(move || percentage(fraction_w()))
+                                            .bg(accent),
+                                    ),
+                            )
+                            .child(
+                                // The playing place (catch-up: draggable).
+                                view()
+                                    .absolute()
+                                    .top(px((TIMELINE_HEIGHT - 12.0) / 2.0))
+                                    .left(move || percentage(fraction_left()))
+                                    .ml(px(-6.0))
+                                    .w(px(12.0))
+                                    .h(px(12.0))
+                                    .rounded(px(6.0))
+                                    .bg(rgb(WHITE))
+                                    .opacity(move || if catch_up_dot() { 1.0_f32 } else { 0.0 }),
+                            )
+                    },
+                ))
                 // On top, for presses and drags along the whole line.
                 .child(
                     view()
                         .test_id("play-bar-seek")
+                        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+                        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
                         .role(AccessibilityRole::Adjustable)
                         .label(move || {
                             let (a, b) = ends_label();
@@ -183,7 +229,9 @@ pub(super) fn line(store: PlayBarStore, kit: Kit) -> impl IntoElement {
                             kit.with_theme(|t| {
                                 tint(
                                     t.accent.light,
-                                    if super::focused(store, Control::Timeline) {
+                                    if !transport.active()
+                                        && super::focused(store, Control::Timeline)
+                                    {
                                         255
                                     } else {
                                         0
@@ -203,7 +251,12 @@ pub(super) fn line(store: PlayBarStore, kit: Kit) -> impl IntoElement {
                         .on_touch(seek),
                 ),
         )
-        .child(time(Box::new(move || ends_end().1)))
+        .child(
+            when(move || transport.active(), || view().w(px(64.0))).otherwise(move || {
+                let read = ends_end.clone();
+                time(Box::new(move || read().1))
+            }),
+        )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

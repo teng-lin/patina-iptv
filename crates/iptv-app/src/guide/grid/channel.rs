@@ -10,6 +10,7 @@ use crate::kit::guide_appearance::{
     self as appearance, CELL_H, CELL_RADIUS, FAVORITE_TARGET, LOGO_PAD, LOGO_W,
 };
 use crate::kit::i18n::trf;
+use crate::kit::presentation::{DisplayRow, finish, paint};
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit::icons::{self, Icon};
 use crate::stores::guide::{GuideCommand, GuideStore};
@@ -41,6 +42,11 @@ pub(super) fn cell(
     number_w: Memo<f32>,
     (editing, order_ready): (Memo<Option<bool>>, Memo<bool>),
 ) -> impl IntoElement {
+    // Only the edit cursor uses the package focus fill. Playback and the
+    // regular grid still use the viewer's guide colors.
+    let style = finish();
+    let edit_fill = rgb(style.focus(crate::theme::FOCUSED_CELL));
+    let edit_radius = style.radius(CELL_RADIUS);
     let playing =
         move || channel.get().is_some() && (store.hooks().playing_channel)() == channel.get();
     let color = move || {
@@ -93,6 +99,9 @@ pub(super) fn cell(
             }
     };
     let logo = move || {
+        if !show_logo() {
+            return no_logo();
+        }
         (store.hooks().guide_data)();
         channel
             .get()
@@ -120,6 +129,24 @@ pub(super) fn cell(
     let channel_label = move |ch| {
         let hooks = store.hooks();
         (hooks.channel_label)((hooks.catalog)().channel_name(ch))
+    };
+    // Position belongs to a recycled list slot. Read it when drawing, never
+    // capture the channel, draft key or playlist in the package frame.
+    let ordinal = move || {
+        if (store.hooks().show_channel_numbers)() {
+            (at.index() + 1).to_string()
+        } else {
+            String::new()
+        }
+    };
+    let native_number = move || {
+        text(ordinal)
+            .w(move || px(number_w.get()))
+            .number_of_lines(1)
+            .text_right()
+            .font_family(SANS)
+            .text_size(move || size.text_px(CHANNEL))
+            .text_color(color)
     };
     let body = view()
         .test_id("guide-channel")
@@ -167,7 +194,7 @@ pub(super) fn cell(
             let Some(row) = super::tapped_row(&view, key.get_untracked().as_deref()) else {
                 return;
             };
-            let now = store.focus_now_untracked();
+            let now = store.focus_untracked().now;
             store.command(GuideCommand::Tap {
                 row,
                 minute: now,
@@ -176,21 +203,28 @@ pub(super) fn cell(
             (store.hooks().watch_focused)();
         })
         .child(
-            // The place in the list on screen.
-            text(move || {
-                if (store.hooks().show_channel_numbers)() {
-                    (at.index() + 1).to_string()
-                } else {
-                    String::new()
-                }
-            })
-            .test_id("guide-channel-number")
-            .w(move || px(number_w.get()))
-            .number_of_lines(1)
-            .text_right()
-            .font_family(SANS)
-            .text_size(move || size.text_px(CHANNEL))
-            .text_color(color),
+            when(
+                move || order_ready.get() && number_w.get() > 0.0,
+                move || {
+                    view()
+                        .test_id("guide-channel-number")
+                        .w(move || px(number_w.get()))
+                        .items_end()
+                        .pointer_events(PointerEvents::None)
+                        .child(paint(
+                            move || DisplayRow {
+                                role: "guide-reorder-number".into(),
+                                title: ordinal(),
+                                focused: editing.get() == Some(false),
+                                selected: editing.get() == Some(true) || playing(),
+                                font_size: size.text_px(CHANNEL).0,
+                                ..Default::default()
+                            },
+                            native_number,
+                        ))
+                },
+            )
+            .otherwise(move || native_number().test_id("guide-channel-number")),
         )
         .child(
             appearance::logo_well(size, show_logo)
@@ -261,16 +295,35 @@ pub(super) fn cell(
                 .items_center()
                 .justify_center()
                 .cursor(Cursor::Grab)
-                .child(crate::kit::reorder_drag::grip(size))
+                // Only the three-bar mark changes. DragList still claims the
+                // entire native grip column and owns the moving overlay.
+                .accessibility_elements_hidden(true)
+                .child(paint(
+                    move || DisplayRow {
+                        role: "guide-reorder-grip".into(),
+                        title: "≡".into(),
+                        focused: editing.get() == Some(false),
+                        selected: editing.get() == Some(true),
+                        font_size: size.of(24.0),
+                        ..Default::default()
+                    },
+                    move || crate::kit::reorder_drag::grip(size),
+                ))
         }));
     view()
         .w(move || px(column()))
         .flex_row()
         .items_center()
-        .rounded(px(CELL_RADIUS))
+        .rounded(move || {
+            px(if editing.get() == Some(false) {
+                edit_radius
+            } else {
+                CELL_RADIUS
+            })
+        })
         .bg(move || {
             if editing.get() == Some(false) {
-                rgb(crate::theme::FOCUSED_CELL)
+                edit_fill
             } else {
                 crate::tint(0, 0)
             }

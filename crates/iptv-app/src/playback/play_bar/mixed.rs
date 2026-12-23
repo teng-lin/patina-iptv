@@ -64,6 +64,9 @@ pub struct PlayBarFrame {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Projection {
     pub(crate) frame: PlayBarFrame,
+    // Keep level changes out of action identity and the bar's render loop.
+    // Rebuilding the slider for every sample would lose its pointer capture.
+    pub(crate) volume: Option<Memo<u32>>,
     actions: Vec<Control>,
     target: Option<ActionTarget>,
     playing: (crate::PlayingKind, Option<usize>, Option<usize>),
@@ -98,6 +101,7 @@ pub(crate) struct Model {
     playing: Memo<(crate::PlayingKind, Option<usize>, Option<usize>)>,
     window: Stored<WindowRef>,
     items: Stored<ItemMemos>,
+    volume: Memo<u32>,
 }
 
 impl Model {
@@ -140,6 +144,7 @@ impl Model {
                 (hooks.pending_channel)(),
             )
         });
+        let volume = computed(move || u32::from((hooks.audible_volume)().min(100)));
         let items = stored(order::GROUPS.map(|group| {
             group
                 .iter()
@@ -162,6 +167,7 @@ impl Model {
             playing,
             window,
             items,
+            volume,
         }
     }
 
@@ -172,6 +178,20 @@ impl Model {
     pub(crate) fn volume_offered(self) -> bool {
         self.layout
             .with(|layout| layout.row.contains(&Control::Volume))
+    }
+
+    fn volume_enabled(self) -> bool {
+        let hooks = self.store.hooks();
+        (hooks.control_shown)(Control::Volume) && (hooks.control_enabled)(Control::Volume)
+    }
+
+    pub(crate) fn set_volume(self, level: i32) -> bool {
+        if !self.visible() || !self.volume_offered() || !self.volume_enabled() {
+            return false;
+        }
+        (self.store.hooks().set_volume)(level);
+        self.store.command(super::PlayBarCommand::Used);
+        true
     }
 
     pub(crate) fn render_volume(self, current: impl Fn() -> bool + 'static) -> AnyElement {
@@ -214,6 +234,8 @@ impl Model {
                 groups,
                 ..PlayBarFrame::default()
             },
+            volume: (layout.row.contains(&Control::Volume) && self.volume_enabled())
+                .then_some(self.volume),
             actions,
             target: self.target.get(),
             playing: self.playing.get(),
@@ -247,6 +269,9 @@ fn item(
         return PlayBarItem {
             id: control_id(control).into(),
             width: size.volume,
+            title: control_label_tr(control).into(),
+            disabled: !(store.hooks().control_shown)(control)
+                || !(store.hooks().control_enabled)(control),
             volume: true,
             ..PlayBarItem::default()
         };

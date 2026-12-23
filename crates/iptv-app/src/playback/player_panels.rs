@@ -24,6 +24,7 @@ use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{OSD_BADGE, OSD_DETAIL, OSD_TEXT};
 use crate::kit::i18n::{tr, trf};
 use crate::kit::playback_words;
+use crate::kit::presentation::finish;
 use crate::stores::panels::{PanelCommand, PanelsStore};
 use crate::theme::{FOCUS_ALPHA, RADIUS, RADIUS_LARGE, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
 use crate::{ViewMode, tint};
@@ -31,7 +32,7 @@ use crate::{ViewMode, tint};
 mod card;
 pub(crate) use card::InfoBody;
 #[cfg(feature = "mixed-screens")]
-pub use card::PlayerInfoFrame;
+pub use card::{MediaInfoFrame, PlayerBannerFrame, PlayerInfoFrame};
 #[cfg(feature = "mixed-screens")]
 pub(crate) mod pilot;
 mod status;
@@ -45,6 +46,38 @@ pub use status::status;
 pub(crate) use status::{
     PlayerStatusRenderer, StatusActionIdentity, StatusActionStamp, StatusModel, mixed_status,
 };
+
+/// Passive content only. A strip item has no command or position in JS.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct PlayerChromeFrame {
+    pub part: String,
+    pub label: String,
+    pub group: String,
+    pub clock: String,
+    pub sleep: String,
+    pub paused: bool,
+    pub focused: bool,
+    pub hovered: bool,
+    pub dim: bool,
+    pub text_size: f32,
+    pub detail_size: f32,
+    pub badge_size: f32,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl PlayerChromeFrame {
+    fn new(part: &str, label: String) -> Self {
+        Self {
+            part: part.to_owned(),
+            label,
+            text_size: OSD_TEXT,
+            detail_size: OSD_DETAIL,
+            badge_size: OSD_BADGE,
+            ..Self::default()
+        }
+    }
+}
 
 const WHITE: u32 = 0xFFFFFF;
 /// Panel fill over video: the theme's panel color, mostly opaque.
@@ -147,7 +180,8 @@ pub(crate) fn layer(
 ) -> impl IntoElement {
     let hooks = store.hooks();
     let shown = computed(move || shown(store));
-    let panel = move || kit.with_theme(|t| tint(t.background.panel, PANEL_ALPHA));
+    let style = finish();
+    let panel = move || kit.with_theme(|t| tint(style.panel(t.background.panel), PANEL_ALPHA));
     let hidden = move || shown.get() == Shown::Hidden;
     let banner = move || shown.get() == Shown::Banner;
     let card = move || matches!(shown.get(), Shown::Info | Shown::Card);
@@ -157,13 +191,8 @@ pub(crate) fn layer(
     let unverified_badge = hooks.unverified_badge.clone();
     let badge = computed(move || if banner() { None } else { unverified_badge() });
     let hide_top_bar = move || banner() || (hidden() && !badge.with(Option::is_some));
-    let recorded_a = hooks.recorded_info.clone();
-    let vod_a = hooks.playing_kind.clone();
-    let recorded_b = hooks.recorded_info.clone();
-    let vod_b = hooks.playing_kind.clone();
-    let vod_title = hooks.vod_title.clone();
-    let recorded_title = hooks.recorded_info.clone();
-    let recorded_ch = hooks.recorded_info.clone();
+    let recorded = hooks.recorded_info.clone();
+    let kind = hooks.playing_kind.clone();
     view()
         .absolute()
         .inset_0()
@@ -183,7 +212,7 @@ pub(crate) fn layer(
         })
         .pointer_events(move || events(hidden(), PointerEvents::BoxNone))
         .child(
-            top_bar(store, kit, panel, hidden, badge)
+            top_bar(store, kit, panel, hidden, badge, info_body)
                 .accessibility_elements_hidden(hide_top_bar)
                 .opacity(move || if hide_top_bar() { 0.0_f32 } else { 1.0 }),
         )
@@ -192,49 +221,36 @@ pub(crate) fn layer(
             view()
                 .gap(px(10.0))
                 .pointer_events(move || events(hidden(), PointerEvents::BoxNone))
-                .child(when(banner, move || card::banner(store, kit, panel)))
-                .child(when(
-                    move || card() && recorded_a().is_none() && vod_a() != PlayingKind::Vod,
-                    move || card::info_card(store, kit, panel, info_body),
-                ))
-                .child(when(
-                    move || card() && (recorded_b().is_some() || vod_b() == PlayingKind::Vod),
-                    move || {
-                        let vod_title = vod_title.clone();
-                        let recorded_title = recorded_title.clone();
-                        let recorded_ch = recorded_ch.clone();
-                        let size = crate::kit::scale::Scale::new();
-                        crate::kit::ui_kit::dialog_card_kit(kit, size, 620.0)
-                            .child(crate::kit::ui_kit::title(size, move || {
-                                if let Some(title) = vod_title() {
-                                    return title;
-                                }
-                                recorded_title().map(|(title, _)| title).unwrap_or_default()
-                            }))
-                            .child(crate::kit::ui_kit::body(size, move || {
-                                recorded_ch().map(|(_, ch)| ch).unwrap_or_default()
-                            }))
-                            .child(card::time_line(store, kit))
-                    },
-                ))
+                .child(when(banner, move || {
+                    card::banner(store, kit, panel, info_body)
+                }))
+                .child(when(card, move || {
+                    let recorded = recorded.clone();
+                    let kind = kind.clone();
+                    when(
+                        move || recorded().is_some() || kind() == PlayingKind::Vod,
+                        move || card::media_card(store, kit, info_body),
+                    )
+                    .otherwise(move || card::info_card(store, kit, panel, info_body))
+                }))
                 .child(when(cards, actions))
                 .child(
                     // Mounted while hidden: the strip keeps its scroll.
                     view()
                         .px(px(8.0))
                         .py(move || px(if controls() { 6.0 } else { 0.0 }))
-                        .rounded(px(RADIUS_LARGE))
+                        .rounded(px(style.radius(RADIUS_LARGE)))
                         .bg(panel)
                         .test_id("player-controls")
                         .accessibility_elements_hidden(move || !controls())
                         .opacity(move || if controls() { 1.0_f32 } else { 0.0 })
                         .pointer_events(move || events(!controls(), PointerEvents::Auto))
                         .child(
-                            strip(store, kit, touch, controls)
+                            strip(store, kit, touch, controls, info_body)
                                 .h(move || px(if controls() { 44.0 } else { 0.0 })),
                         ),
                 )
-                .child(hint_line(store, kit, shown)),
+                .child(hint_line(store, kit, shown, info_body)),
         )
 }
 
@@ -246,6 +262,7 @@ fn top_bar(
     panel: impl Fn() -> Rgba + Copy + 'static,
     badge_only: impl Fn() -> bool + Copy + 'static,
     badge: Memo<Option<String>>,
+    body: InfoBody,
 ) -> View {
     view()
         .test_id("player-top-bar")
@@ -256,10 +273,10 @@ fn top_bar(
         .gap(px(14.0))
         .px(move || px(if badge_only() { 0.0 } else { 20.0 }))
         .py(move || px(if badge_only() { 0.0 } else { 10.0 }))
-        .rounded(px(RADIUS_LARGE))
+        .rounded(px(finish().radius(RADIUS_LARGE)))
         .bg(move || if badge_only() { tint(0, 0) } else { panel() })
         .child(
-            top_bar_details(store, kit)
+            top_contents(store, kit, body)
                 .accessibility_elements_hidden(badge_only)
                 .opacity(move || if badge_only() { 0.0_f32 } else { 1.0 }),
         )
@@ -279,21 +296,78 @@ fn top_bar(
         ))
 }
 
-fn top_bar_details(store: PanelsStore, kit: Kit) -> View {
+#[derive(Clone, PartialEq)]
+struct TopLine {
+    group: String,
+    status: &'static str,
+    paused: bool,
+    sleep: String,
+    clock: String,
+}
+
+fn top_line(store: PanelsStore) -> TopLine {
     let hooks = store.hooks();
-    let is_paused = hooks.is_paused.clone();
-    let live = move || !is_paused();
-    let guide_data_group = hooks.guide_data.clone();
-    let playing_channel = hooks.playing_channel.clone();
-    let recorded_info = hooks.recorded_info.clone();
-    let playing_kind = hooks.playing_kind.clone();
-    let live_label = live.clone();
-    let live_color = live.clone();
-    let live_bg = live;
-    let sleep_remaining = hooks.sleep_remaining_minutes.clone();
-    let guide_data_clock = hooks.guide_data.clone();
-    let catalog = hooks.catalog.clone();
-    let focus_now = hooks.focus_now.clone();
+    (hooks.guide_data)();
+    let group = (hooks.playing_channel)().map_or_else(String::new, |ch| card::group_of(store, ch));
+    let paused = (hooks.is_paused)();
+    let kind = (hooks.playing_kind)();
+    let status = if kind == PlayingKind::Vod {
+        if paused { tr("Paused") } else { tr("Video") }
+    } else if (hooks.recorded_info)().is_some() {
+        if paused { tr("PAUSED") } else { tr("Recorded") }
+    } else {
+        match (kind, paused) {
+            (_, true) => tr("PAUSED"),
+            (PlayingKind::CatchUp, false) => tr("CATCH-UP"),
+            _ => tr("LIVE"),
+        }
+    };
+    let sleep = (hooks.sleep_remaining_minutes)().map_or_else(String::new, |m| {
+        trf("Sleep {minutes} min", &[("minutes", m.into())])
+    });
+    let unix = iptv_core::guide::unix_of(&*(hooks.catalog)(), (hooks.focus_now)());
+    let clock = date_time(
+        unix,
+        crate::kit::clock::offset_minutes(unix),
+        crate::kit::i18n::clock_style(),
+    );
+    TopLine {
+        group,
+        status,
+        paused,
+        sleep,
+        clock,
+    }
+}
+
+fn top_contents(store: PanelsStore, kit: Kit, _body: InfoBody) -> View {
+    let line = computed(move || top_line(store));
+    let native = move || top_bar_details(line, kit);
+    #[cfg(feature = "mixed-screens")]
+    if _body.chrome_renderer.is_some() {
+        return view().flex_1().min_w(px(0.0)).child(_body.place(
+            _body.chrome_renderer,
+            "top",
+            move || {
+                if matches!(shown(store), Shown::Hidden | Shown::Banner) {
+                    return None;
+                }
+                let t = line.get();
+                Some(PlayerChromeFrame {
+                    group: t.group,
+                    clock: t.clock,
+                    sleep: t.sleep,
+                    paused: t.paused,
+                    ..PlayerChromeFrame::new("top", t.status.to_owned())
+                })
+            },
+            move || view().flex_row().child(native()),
+        ));
+    }
+    native()
+}
+
+fn top_bar_details(line: Memo<TopLine>, kit: Kit) -> View {
     view()
         .flex_1()
         .min_w(px(0.0))
@@ -301,81 +375,43 @@ fn top_bar_details(store: PanelsStore, kit: Kit) -> View {
         .items_center()
         .gap(px(14.0))
         .child(
-            text(move || {
-                guide_data_group();
-                playing_channel().map_or(String::new(), |ch| card::group_of(store, ch))
-            })
-            .flex_1()
-            .number_of_lines(1)
-            .text_size(px(OSD_TEXT))
-            .text_color(rgb(WHITE)),
+            text(move || line.with(|t| t.group.clone()))
+                .flex_1()
+                .number_of_lines(1)
+                .text_size(px(OSD_TEXT))
+                .text_color(rgb(WHITE)),
         )
         .child(
-            text(move || {
-                let kind = playing_kind();
-                if kind == PlayingKind::Vod {
-                    if live_label() {
-                        tr("Video")
+            text(move || line.with(|t| t.status))
+                .px(px(8.0))
+                .py(px(2.0))
+                .rounded(px(4.0))
+                .text_size(px(OSD_BADGE))
+                .font_weight(FontWeight::BOLD)
+                .text_color(move || {
+                    if line.with(|t| t.paused) {
+                        rgb(WHITE)
                     } else {
-                        tr("Paused")
+                        rgb(crate::theme::FOCUSED_TEXT)
                     }
-                } else if recorded_info().is_some() {
-                    if live_label() {
-                        tr("Recorded")
-                    } else {
-                        tr("PAUSED")
-                    }
-                } else {
-                    match (kind, live_label()) {
-                        (PlayingKind::CatchUp, true) => tr("CATCH-UP"),
-                        (_, true) => tr("LIVE"),
-                        (_, false) => tr("PAUSED"),
-                    }
-                }
-            })
-            .px(px(8.0))
-            .py(px(2.0))
-            .rounded(px(4.0))
-            .text_size(px(OSD_BADGE))
-            .font_weight(FontWeight::BOLD)
-            .text_color(move || {
-                if live_color() {
-                    rgb(crate::theme::FOCUSED_TEXT)
-                } else {
-                    rgb(WHITE)
-                }
-            })
-            .bg(move || {
-                if live_bg() {
-                    kit.with_theme(|t| rgb(t.accent.light))
-                } else {
-                    tint(WHITE, RESTING_ALPHA * 3)
-                }
-            }),
-        )
-        .child(
-            // Sleep timer: minutes left as of the last redraw.
-            text(move || {
-                sleep_remaining().map_or(String::new(), |m| {
-                    trf("Sleep {minutes} min", &[("minutes", m.into())])
                 })
-            })
-            .text_size(px(OSD_DETAIL))
-            .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA)),
+                .bg(move || {
+                    if line.with(|t| t.paused) {
+                        tint(WHITE, RESTING_ALPHA * 3)
+                    } else {
+                        kit.with_theme(|t| rgb(t.accent.light))
+                    }
+                }),
         )
         .child(
-            text(move || {
-                guide_data_clock();
-                let s = catalog();
-                let unix = iptv_core::guide::unix_of(&*s, focus_now());
-                date_time(
-                    unix,
-                    crate::kit::clock::offset_minutes(unix),
-                    crate::kit::i18n::clock_style(),
-                )
-            })
-            .text_size(px(OSD_TEXT))
-            .text_color(rgb(WHITE)),
+            text(move || line.with(|t| t.sleep.clone()))
+                .text_size(px(OSD_DETAIL))
+                .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA)),
+        )
+        .child(
+            text(move || line.with(|t| t.clock.clone()))
+                .text_size(px(OSD_TEXT))
+                .text_color(rgb(WHITE)),
         )
 }
 
@@ -425,6 +461,7 @@ pub(crate) fn quick_row(store: PanelsStore, kit: Kit, touch: TouchHook) -> AnyEl
 }
 
 fn quick_row_frame(kit: Kit) -> View {
+    let style = finish();
     view()
         .test_id("player-actions")
         .flex_row()
@@ -433,8 +470,8 @@ fn quick_row_frame(kit: Kit) -> View {
         .gap(px(10.0))
         .px(px(8.0))
         .py(px(6.0))
-        .rounded(px(RADIUS_LARGE))
-        .bg(move || kit.with_theme(|t| tint(t.background.panel, PANEL_ALPHA)))
+        .rounded(px(style.radius(RADIUS_LARGE)))
+        .bg(move || kit.with_theme(|t| tint(style.panel(t.background.panel), PANEL_ALPHA)))
         .self_start()
 }
 
@@ -484,7 +521,7 @@ fn quick_card(
 }
 
 /// What the keys do now, under the panels (keys only).
-fn hint_line(store: PanelsStore, kit: Kit, shown: Memo<Shown>) -> impl IntoElement {
+fn hint_line(store: PanelsStore, kit: Kit, shown: Memo<Shown>, _body: InfoBody) -> AnyElement {
     let hooks = store.hooks();
     let keys_shown = hooks.keys_shown.clone();
     let playing_kind = hooks.playing_kind.clone();
@@ -500,23 +537,35 @@ fn hint_line(store: PanelsStore, kit: Kit, shown: Memo<Shown>) -> impl IntoEleme
         let seek = replay.then(|| seek_keys_choice());
         words::hint(crate::kit::input::PROFILE, shown.get(), focused, seek)
     };
-    let words_hidden = words.clone();
-    let words_opacity = words.clone();
-    text(words)
-        .px(px(8.0))
-        .rounded(px(RADIUS))
-        .bg(move || kit.with_theme(|t| tint(t.background.panel, PANEL_ALPHA)))
-        .text_size(px(OSD_DETAIL))
-        .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA))
-        .accessibility_elements_hidden(move || words_hidden().is_empty())
-        .opacity(move || {
-            if words_opacity().is_empty() {
-                0.0_f32
-            } else {
-                1.0
-            }
-        })
+    let hint = computed(words);
+    let native = move || {
+        view().child(
+            text(move || hint.get())
+                .px(px(8.0))
+                .rounded(px(RADIUS))
+                .bg(move || kit.with_theme(|t| tint(t.background.panel, PANEL_ALPHA)))
+                .text_size(px(OSD_DETAIL))
+                .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA)),
+        )
+    };
+    #[cfg(feature = "mixed-screens")]
+    let content = _body.place(
+        _body.chrome_renderer,
+        "hint",
+        move || {
+            let label = hint.get();
+            (!label.is_empty()).then(|| PlayerChromeFrame::new("hint", label.to_owned()))
+        },
+        native,
+    );
+    #[cfg(not(feature = "mixed-screens"))]
+    let content = native();
+    view()
+        .accessibility_elements_hidden(move || hint.get().is_empty())
+        .opacity(move || if hint.get().is_empty() { 0.0_f32 } else { 1.0 })
         .pointer_events(PointerEvents::None)
+        .child(content)
+        .into_element()
 }
 
 /// The control strip: a horizontal list of the controls offered here
@@ -526,6 +575,7 @@ fn strip(
     kit: Kit,
     touch: TouchHook,
     open: impl Fn() -> bool + Copy + 'static,
+    _body: InfoBody,
 ) -> List {
     let list = element_ref();
     let focus = computed(move || {
@@ -549,27 +599,102 @@ fn strip(
             let index = at.index();
             store.panels_snapshot().controls().nth(index)
         });
-        let focused = move || {
+        let focused = computed(move || {
             keys_shown()
                 && store
                     .focused_strip_control()
                     .is_some_and(|focused| control.get() == Some(focused))
+        });
+        let title = computed(move || control.get().map(|c| label(store, c)).unwrap_or_default());
+        let dim = computed(move || !control.get().is_some_and(|c| control_enabled(c)));
+        let press = move || {
+            let Some(control) = control.get_untracked() else {
+                return;
+            };
+            store.command(PanelCommand::FocusControl(control));
+            press_control(control);
         };
-        pill(
-            kit,
-            touch,
-            move || control.get().map(|c| label(store, c)).unwrap_or_default(),
-            focused,
-            move || !control.get().is_some_and(|c| control_enabled(c)),
-            move || {
-                let Some(control) = control.get_untracked() else {
-                    return;
-                };
-                store.command(PanelCommand::FocusControl(control));
-                press_control(control);
-            },
-        )
-        .mr(px(10.0))
+        let native_press = press.clone();
+        let native = move || {
+            pill(
+                kit,
+                touch,
+                move || title.get(),
+                move || focused.get(),
+                move || dim.get(),
+                native_press.clone(),
+            )
+            .mr(px(10.0))
+        };
+        #[cfg(feature = "mixed-screens")]
+        if let Some(renderer) = _body.chrome_renderer {
+            return when(
+                move || renderer.get().is_some(),
+                move || {
+                    let hovered = signal(false);
+                    let press = press.clone();
+                    // A horizontal virtual list needs a width before JS delivers
+                    // the child. Match the native 14-point insets and 2-point ring.
+                    let width = computed(move || {
+                        let measure = crate::kit::fonts::unscaled_text_width(
+                            OSD_DETAIL,
+                            crate::kit::fonts::SANS,
+                            400,
+                        );
+                        title.with(|label| measure(label)) + 32.0
+                    });
+                    let frame = computed(move || {
+                        if !open() {
+                            return None;
+                        }
+                        control.get()?;
+                        Some((
+                            at.index(),
+                            PlayerChromeFrame {
+                                focused: focused.get(),
+                                dim: dim.get(),
+                                hovered: hovered.get(),
+                                ..PlayerChromeFrame::new("control", title.get())
+                            },
+                        ))
+                    });
+                    view()
+                        .role(AccessibilityRole::Button)
+                        .accessible(true)
+                        .accessibility_elements_hidden(move || !open())
+                        .label(move || if open() { title.get() } else { String::new() })
+                        .accessibility_state(move || AccessibilityState {
+                            selected: focused.get(),
+                            ..Default::default()
+                        })
+                        .w(move || px(width.get()))
+                        .h(px(44.0))
+                        .mr(px(10.0))
+                        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+                        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+                        .on_press(move || {
+                            if open() {
+                                touch.notify();
+                                press();
+                            }
+                        })
+                        .child(dynamic(move || {
+                            let render = renderer.get()?;
+                            let (index, value) = frame.get()?;
+                            let key = format!("player-strip:{}:{index}", _body.surface);
+                            Some(
+                                render
+                                    .render(key, value)
+                                    .accessibility_elements_hidden(true)
+                                    .pointer_events(PointerEvents::None),
+                            )
+                        }))
+                },
+            )
+            .otherwise(native)
+            .into_element();
+        }
+        native().into_element()
     })
     .horizontal()
     .estimated_item_size(px(170.0))

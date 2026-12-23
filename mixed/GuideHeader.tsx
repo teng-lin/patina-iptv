@@ -7,6 +7,8 @@ import type {
   GuideHeaderCommand,
   GuideHeaderFrame,
   GuideSurface,
+  RailFrame,
+  RailCommand,
 } from "./native";
 import { PATINA_THEME } from "./settingsTheme";
 
@@ -354,6 +356,8 @@ export function GuideEmptyState(panel: GuideHeaderFrame, send: SendCommand) {
 export function guideHeaderRenderers(
   frames: readonly Accessor<GuideHeaderFrame>[],
   send: SendCommand,
+  rails?: readonly Accessor<RailFrame>[],
+  press?: (command: RailCommand) => void,
 ) {
   return {
     header: (lease: GuideSurface) => {
@@ -386,7 +390,12 @@ export function guideHeaderRenderers(
           {() => {
             const f = read();
             if (ownsFrame(f, lease) && f.full?.active)
-              return liveView(f, (action) => sendAction(f, action, send));
+              return liveView(
+                f,
+                (action) => sendAction(f, action, send),
+                rails?.[lease.surface]?.(),
+                press,
+              );
             if (!ownsFrame(f, lease) || !f.lineup?.length) return null;
             return screen("guide", (draw) =>
               draw(

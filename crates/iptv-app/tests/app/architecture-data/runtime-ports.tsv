@@ -56,6 +56,7 @@ cast	resolve_stream
 cast	retire_viewing_inputs
 cast	viewing_cast_format
 channels_list	browse_mode_is_preview
+channels_list	catalog_target
 channels_list	channel_logo
 channels_list	channel_row
 channels_list	channel_target
@@ -67,6 +68,7 @@ channels_list	group_rest_delay
 channels_list	list_len
 channels_list	list_name
 channels_list	preview_info
+channels_list	resolve_target
 channels_list	schedule_timeout
 channels_list	show_channel_logos
 channels_list	visible_entries

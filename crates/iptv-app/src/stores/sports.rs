@@ -56,6 +56,7 @@ pub(crate) struct Choice {
 pub(crate) struct ChannelFacts {
     pub candidates: usize,
     pub notice: Option<ChannelNotice>,
+    #[cfg(any(test, not(patina_tsx_hub)))]
     pub finished: Option<String>,
     pub replay_retention: Option<String>,
     pub first: Option<(String, &'static str)>,
@@ -197,6 +198,8 @@ pub(crate) struct SportsNavigation {
     pub time: SpotlightTime,
     #[cfg(feature = "mixed-screens")]
     pub back_leaves_layer: bool,
+    #[cfg(feature = "mixed-screens")]
+    pub can_open_home: bool,
 }
 
 pub(crate) struct GroupSelection {
@@ -240,6 +243,7 @@ pub(crate) struct ClubRowText {
     pub cup: Option<(String, bool)>,
 }
 
+#[cfg(any(test, not(patina_tsx_hub)))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TimelineFacts {
     pub window: Interval,
@@ -337,6 +341,7 @@ pub(crate) enum OpenEventFrom {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AgendaAction {
     Play,
+    #[cfg(any(test, not(patina_tsx_hub)))]
     Details,
 }
 
@@ -631,6 +636,18 @@ impl SportsStore {
 
     fn rail_items(self) -> Vec<RailItem> {
         self.hooks.with(|hooks| (hooks.rail_items)())
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    fn can_open_home(self) -> bool {
+        crate::wiring::navigation::guide_backdrop()
+            && !self.back_leaves_layer()
+            && self.surfaces.game().is_none()
+            && matches!(
+                self.pane(),
+                Pane::Grid | Pane::Controls(_) | Pane::Groups | Pane::Rail(_)
+            )
+            && self.rail_items().contains(&RailItem::Tv)
     }
 
     pub(crate) fn choose_destination(self, item: RailItem) {
@@ -959,6 +976,7 @@ impl SportsStore {
         self.reconcile();
     }
 
+    #[cfg(any(test, not(patina_tsx_hub)))]
     /// The visible schedule range and its latest navigation request.
     pub(crate) fn timeline_facts(self) -> TimelineFacts {
         let (pan_generation, pan_target) = self.pan_reset();
@@ -969,6 +987,7 @@ impl SportsStore {
         }
     }
 
+    #[cfg(any(test, not(patina_tsx_hub)))]
     fn pan_reset(self) -> (u64, Option<i64>) {
         self.reset_pan.get()
     }
@@ -980,6 +999,7 @@ impl SportsStore {
         });
     }
 
+    #[cfg(any(test, not(patina_tsx_hub)))]
     /// The displayed interval for the active Sports group.
     fn window(self) -> Interval {
         let schedule = match self.focus().group {
@@ -1251,6 +1271,8 @@ impl SportsStore {
             time: self.spotlight_time(),
             #[cfg(feature = "mixed-screens")]
             back_leaves_layer: self.back_leaves_layer(),
+            #[cfg(feature = "mixed-screens")]
+            can_open_home: self.can_open_home(),
         }
     }
 
@@ -2228,6 +2250,7 @@ impl SportsStore {
         }
     }
 
+    #[cfg(any(test, not(patina_tsx_hub)))]
     fn press_absence(self, team: &TeamKey) -> bool {
         let group = self.focus.get_untracked().group;
         let events = self.group_events(&group);
@@ -2977,6 +3000,16 @@ impl SportsStore {
                 if self.surfaces.contains_untracked(&Surface::Search) =>
             {
                 self.leave();
+            }
+            // A backdrop has its own Home. Back dismisses an existing drawer
+            // first, and never opens the legacy navigation on a second press.
+            #[cfg(feature = "mixed-screens")]
+            Pane::Groups | Pane::Rail(_) if self.can_open_home() => {
+                self.panel.set(self.drawer_return.get_untracked());
+            }
+            #[cfg(feature = "mixed-screens")]
+            Pane::Grid | Pane::Controls(_) if self.can_open_home() => {
+                self.choose_destination(RailItem::Tv);
             }
             Pane::Grid | Pane::Controls(_) if crate::kit::layout::sports_drawer() => {
                 self.drawer_return.set(self.pane());

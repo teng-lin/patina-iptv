@@ -228,7 +228,15 @@ fn launch_with_import(
 }
 
 fn wait_for_guide(mut fixture: Fixture, guide_programme: &str) -> Fixture {
-    step(fixture.app.wait_for_within(guide_programme, WAIT));
+    // Home exposes the same live programme in its guide, without a native row.
+    let home_programme = crate::personalization::experience_home()
+        .filter(|_| guide_programme == CURRENT_GUIDE_PROGRAMME)
+        .map(|design| guide_programme.replacen("id:guide-row", &format!("id:{design}-guide"), 1));
+    step(
+        fixture
+            .app
+            .wait_for_within(home_programme.as_deref().unwrap_or(guide_programme), WAIT),
+    );
     fixture
 }
 

@@ -17,6 +17,8 @@ use crate::stores::window::WindowSet;
 
 fn hooks(owner: Owner) -> GuideHooks {
     GuideHooks {
+        #[cfg(feature = "mixed-screens")]
+        add_playlist: None,
         rail_items: Rc::new(move || crate::guide::lists::rail(owner)),
         tap_rail: Rc::new(move |index| crate::guide::lists::tap_rail(owner, index)),
         guide_header: Rc::new(guide_header_now),
@@ -200,6 +202,11 @@ pub(crate) fn header_now() -> (f32, f32, f32) {
 /// The rectangle the video layer occupies in guide mode (x, y, width,
 /// height): the preview, below the status bar.
 pub(crate) fn preview_rect() -> (f32, f32, f32, f32) {
+    #[cfg(feature = "mixed-screens")]
+    if crate::wiring::navigation::guide_backdrop() {
+        let size = crate::kit::viewport::size();
+        return (0.0, 0.0, size.width.0, size.height.0);
+    }
     let top = safe_area().top.0;
     let (_, w, h) = header_now();
     (
@@ -221,7 +228,15 @@ pub(crate) fn build_guide_store(owner: Owner) -> GuideStore {
         &[],
         &[],
     ));
-    GuideStore::new(initial, hooks(owner))
+    let hooks = hooks(owner);
+    #[cfg(feature = "mixed-screens")]
+    let hooks = GuideHooks {
+        add_playlist: Some(Rc::new(move || {
+            crate::wiring::navigation::add_playlist(owner)
+        })),
+        ..hooks
+    };
+    GuideStore::new(initial, hooks)
 }
 
 pub(crate) fn build_secondary_guide_store(parent: Owner, local: Owner) -> GuideStore {
@@ -258,7 +273,7 @@ pub(crate) fn focus_now(owner: Owner) -> i32 {
 }
 
 pub(crate) fn focus_now_untracked(owner: Owner) -> i32 {
-    store(owner).map_or(0, |s| s.focus_now_untracked())
+    store(owner).map_or(0, |s| s.focus_untracked().now)
 }
 
 pub(crate) fn focus_channel(owner: Owner) -> usize {
@@ -266,7 +281,7 @@ pub(crate) fn focus_channel(owner: Owner) -> usize {
 }
 
 pub(crate) fn focus_channel_untracked(owner: Owner) -> usize {
-    store(owner).map_or(0, |s| s.focus_channel_untracked())
+    store(owner).map_or(0, |s| s.focus_untracked().channel)
 }
 
 pub(crate) fn focus_pane(owner: Owner) -> Pane {

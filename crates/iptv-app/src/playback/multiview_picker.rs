@@ -14,12 +14,13 @@ use nsh_base::input;
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
-use crate::kit::fonts::CONDENSED;
+use crate::kit::fonts::{CONDENSED, LIST_ITEM, LIST_SECONDARY};
 use crate::kit::i18n::{tr, trf};
 use crate::kit::list_rows::{self, Mark, ROW, ROW_TWO};
 use crate::kit::listing_labels::{
     browser_entry_name, entry_name, playlist_arrow, playlist_expanded,
 };
+use crate::kit::presentation::{DisplayRow, paint};
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 use crate::stores::multiview::{MultiviewStore, PickerCommand};
@@ -113,7 +114,9 @@ fn screen(
     let keys_shown_caption = hooks.keys_shown.clone();
     let data_version_heading = hooks.data_version.clone();
     let empty_favorites = hooks.picker_empty_favorites_text.clone();
+    let style = crate::kit::presentation::finish();
     ui_kit::screen_kit(kit, size)
+        .bg(move || rgb(style.panel(kit.with_theme(|t| t.background.window))))
         .accessibility_elements_hidden(covered)
         .test_id("multiview-picker")
         .child(header(store, kit, size, title, buttons))
@@ -282,6 +285,67 @@ fn buttons(store: MultiviewStore, kit: Kit, touch: TouchHook, size: Scale) -> Ve
     ]
 }
 
+#[derive(Clone, Default, PartialEq)]
+struct PickerCopy {
+    title: String,
+    detail: String,
+    is_key: bool,
+}
+
+impl PickerCopy {
+    // Provider labels may contain a location or key instead of a name.
+    fn can_paint(&self) -> bool {
+        !self.is_key
+            && [&self.title, &self.detail].into_iter().all(|text| {
+                !text.contains(['/', '\\', '@'])
+                    && !text
+                        .as_bytes()
+                        .windows(5)
+                        .any(|part| part.eq_ignore_ascii_case(b"data:"))
+            })
+    }
+}
+
+fn picker_copy<E: IntoElement + 'static>(
+    role: &'static str,
+    size: Scale,
+    mark: Memo<Mark>,
+    copy: Memo<PickerCopy>,
+    native: impl Fn() -> E + Copy + 'static,
+) -> AnyElement {
+    when(
+        move || copy.with(PickerCopy::can_paint),
+        move || {
+            paint(
+                move || {
+                    let row = copy.get();
+                    if !row.can_paint() {
+                        return DisplayRow::default();
+                    }
+                    let mark = mark.get();
+                    DisplayRow {
+                        role: role.into(),
+                        title: row.title,
+                        detail_size: if row.detail.is_empty() {
+                            0.0
+                        } else {
+                            size.text_px(LIST_SECONDARY).0
+                        },
+                        detail: row.detail,
+                        focused: mark == Mark::Focused,
+                        selected: role == "multiview-group" && mark != Mark::Plain,
+                        font_size: size.text_px(LIST_ITEM).0,
+                        ..Default::default()
+                    }
+                },
+                native,
+            )
+        },
+    )
+    .otherwise(native)
+    .into_element()
+}
+
 fn group_row(
     store: MultiviewStore,
     touch: TouchHook,
@@ -294,20 +358,24 @@ fn group_row(
     let picker_group = hooks.picker_group.clone();
     let visible = move || visible_entries(store).entry(at.index());
     let selected = move || visible() == Some(entry.get());
-    let mark = move || {
+    let mark = computed(move || {
         Mark::of(
             keys_shown() && focused(store, Pane::Groups) && selected(),
             selected(),
         )
-    };
-    let name = move || {
-        visible().map_or_else(String::new, |entry| {
+    });
+    let copy = computed(move || {
+        let title = visible().map_or_else(String::new, |entry| {
             browser_entry_name(entry, &*catalog(store))
-        })
-    };
+        });
+        PickerCopy {
+            title,
+            ..Default::default()
+        }
+    });
+    let name = move || copy.with(|c| c.title.clone());
     let expanded = move || playlist_expanded(visible()?, &*catalog(store));
-    let mark_name = mark.clone();
-    list_rows::row(size, ROW, mark.clone())
+    list_rows::row(size, ROW, move || mark.get())
         .flex_row()
         .items_center()
         .gap(move || size.px(8.0))
@@ -324,19 +392,20 @@ fn group_row(
                 picker_group(entry, true);
             }
         })
-        .child(
-            list_rows::name(size, name)
-                .flex_1()
-                .text_color(move || mark_name().text()),
-        )
+        .child(view().flex_1().min_w(px(0.0)).child(picker_copy(
+            "multiview-group",
+            size,
+            mark,
+            copy,
+            move || list_rows::name(size, name).text_color(move || mark.get().text()),
+        )))
         .child(when(
             move || expanded().is_some(),
             move || {
-                let mark = mark.clone();
                 list_rows::triangle(size, move || playlist_arrow(expanded()))
                     .test_id("playlist-disclosure")
                     .flex_shrink_0()
-                    .text_color(move || mark().text())
+                    .text_color(move || mark.get().text())
             },
         ))
 }
@@ -354,58 +423,66 @@ fn channel_row(
     let picker_choose = hooks.picker_choose.clone();
     let focus_now = hooks.focus_now.clone();
     let channel_number = hooks.channel_number.clone();
-    let channel = move || state(store, |p| p.channels().get(at.index()).cloned()).flatten();
-    let mark = move || {
+    let mark = computed(move || {
         Mark::of(
             keys_shown() && focused(store, Pane::Channels) && row.get() == Some(at.index()),
             false,
         )
-    };
-    let in_history = move || entry.get() == iptv_presentation::lists::RECENT;
-    let mark_name = mark.clone();
-    list_rows::row(size, ROW_TWO, mark.clone())
+    });
+    let copy = computed(move || {
+        let Some(channel) = state(store, |p| p.channels().get(at.index()).cloned()).flatten()
+        else {
+            return PickerCopy::default();
+        };
+        let in_history = entry.get() == iptv_presentation::lists::RECENT;
+        let privacy = (store.hooks().score_privacy)();
+        // Use the unfiltered position only when guide numbers are enabled.
+        let number = channel_number(channel.index).map(|_| channel.number);
+        let title = crate::kit::listing_labels::list_channel_label(
+            &channel.name,
+            number,
+            in_history,
+            privacy,
+        );
+        let catalog = catalog(store);
+        let program = catalog.program_at(channel.index, focus_now());
+        let detail = format!(
+            "{}  {}",
+            clock(program.start),
+            crate::kit::listing_labels::listing_with_privacy(
+                catalog.listing(channel.index, program),
+                in_history,
+                privacy,
+            )
+        );
+        PickerCopy {
+            title,
+            detail,
+            is_key: channel.name.trim() == channel.key.trim(),
+        }
+    });
+    list_rows::row(size, ROW_TWO, move || mark.get())
+        .label(move || copy.with(|c| c.title.clone()))
+        .accessibility_description(move || copy.with(|c| c.detail.clone()))
         .on_press(move || {
             touch.notify();
             picker_choose(at.index());
         })
-        .child(
-            list_rows::name(size, move || {
-                channel().map_or(String::new(), |c| {
-                    // Its place in the picker's list, shown where the guide
-                    // shows numbers (the hook has none while they are hidden).
-                    let number = channel_number(c.index).map(|_| c.number);
-                    crate::kit::listing_labels::list_channel_label(
-                        &c.name,
-                        number,
-                        in_history(),
-                        (store.hooks().score_privacy)(),
+        .child(picker_copy(
+            "multiview-channel",
+            size,
+            mark,
+            copy,
+            move || {
+                view()
+                    .child(
+                        list_rows::name(size, move || copy.with(|c| c.title.clone()))
+                            .text_color(move || mark.get().text()),
                     )
-                })
-            })
-            .text_color(move || mark_name().text()),
-        )
-        .child(
-            list_rows::second(
-                size,
-                move || {
-                    let Some(channel) = channel() else {
-                        return String::new();
-                    };
-                    let now = focus_now();
-                    let catalog = catalog(store);
-                    let program = catalog.program_at(channel.index, now);
-                    format!(
-                        "{}  {}",
-                        clock(program.start),
-                        crate::kit::listing_labels::listing_with_privacy(
-                            catalog.listing(channel.index, program),
-                            in_history(),
-                            (store.hooks().score_privacy)(),
-                        )
+                    .child(
+                        list_rows::second(size, move || copy.with(|c| c.detail.clone()), CONDENSED)
+                            .text_color(move || mark.get().secondary()),
                     )
-                },
-                CONDENSED,
-            )
-            .text_color(move || mark().secondary()),
-        )
+            },
+        ))
 }

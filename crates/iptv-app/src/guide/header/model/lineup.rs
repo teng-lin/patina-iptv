@@ -44,7 +44,10 @@ pub struct GuideLineupRow {
     pub state: String,
     /// Airing now, which can differ from the cursor's minute.
     pub live: bool,
+    pub playing: bool,
     pub focused: bool,
+    pub start_offset_minutes: Option<i32>,
+    pub end_offset_minutes: Option<i32>,
     pub next: GuideLineupNext,
     /// Plays the row or opens its details. On an `unavailable` row it asks
     /// for the PIN or says it is blocked. 0 outside a full-screen layout.
@@ -56,6 +59,8 @@ pub struct GuideLineupRow {
 /// The programme after a row's own. Empty when it is not known.
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct GuideLineupNext {
+    pub start_offset_minutes: Option<i32>,
+    pub end_offset_minutes: Option<i32>,
     pub title: String,
     pub time_span: String,
 }
@@ -66,6 +71,7 @@ pub(super) struct Lineup {
     pub(super) next: GuideLineupNext,
     pub(super) rows: Vec<GuideLineupRow>,
     /// What each row stood for. None where it cannot be told apart safely.
+    pub(super) logos: Vec<Option<String>>,
     pub(super) targets: Vec<Option<ProgramTarget>>,
 }
 
@@ -158,7 +164,7 @@ pub(super) fn read(
         Extent::Beside(visible) => shown(place.row, visible),
         Extent::Page => page(place.row, view.channel_count()),
     };
-    let (rows, targets): (Vec<_>, Vec<_>) = range
+    let (rows, metadata): (Vec<_>, Vec<_>) = range
         .filter_map(|row| {
             let channel = view.channel(row)?;
             let refused = || {
@@ -168,7 +174,7 @@ pub(super) fn read(
                         focused: true,
                         ..GuideLineupRow::default()
                     };
-                    (row, None)
+                    (row, (None, None))
                 })
             };
             if !catalog.channel_usable(channel)
@@ -190,6 +196,8 @@ pub(super) fn read(
                         next = GuideLineupNext {
                             title,
                             time_span: span(after),
+                            start_offset_minutes: Some(after.start.saturating_sub(place.cursor)),
+                            end_offset_minutes: Some(after.end.saturating_sub(place.cursor)),
                         };
                     }
                 }
@@ -200,7 +208,10 @@ pub(super) fn read(
                 start: unix_of(catalog, program.start),
                 end: unix_of(catalog, program.end),
             });
+            let timed = state == "title" && !title.is_empty();
             let row = GuideLineupRow {
+                start_offset_minutes: timed.then(|| program.start.saturating_sub(place.cursor)),
+                end_offset_minutes: timed.then(|| program.end.saturating_sub(place.cursor)),
                 channel: listing_labels::history_channel(
                     label(catalog.channel_name(channel)),
                     true,
@@ -208,19 +219,28 @@ pub(super) fn read(
                 title,
                 time_span: span(program),
                 state: state.to_owned(),
+                playing: false,
                 live: program.airing(place.now) == Airing::Live,
                 focused: row == place.row,
                 next,
                 select: 0,
                 menu: 0,
             };
-            Some((row, target))
+            Some((
+                row,
+                (
+                    target,
+                    crate::kit::content_image::channel_logo(catalog, channel),
+                ),
+            ))
         })
         .unzip();
     if rows.is_empty() {
         return Lineup::default();
     }
+    let (targets, logos) = metadata.into_iter().unzip();
     Lineup {
+        logos,
         time: clock(place.cursor),
         next: rows
             .iter()
@@ -377,6 +397,12 @@ mod tests {
             // An hour on, the long programme still airs now and the first does not.
             let later = lineup(&view, place(0, 60), Some((0, 1)));
             assert_eq!(later.time, clock(60));
+            let long = &later.rows[1];
+            assert_eq!(long.start_offset_minutes, Some(-60));
+            assert_eq!(long.end_offset_minutes, Some(60));
+            assert_eq!(long.next.start_offset_minutes, Some(60));
+            assert_eq!(long.next.end_offset_minutes, Some(120));
+            assert_eq!(later.rows[0].start_offset_minutes, Some(0));
             assert_eq!(
                 titles(&later),
                 [("Birch".into(), false, true), ("Cedar".into(), true, false)]
@@ -520,6 +546,10 @@ mod tests {
             let states: Vec<_> = lineup.rows.iter().map(|r| r.state.as_str()).collect();
             assert_eq!(states, ["title", "hidden", "gap"]);
             assert_eq!(lineup.rows[1].title, "");
+            for row in &lineup.rows[1..] {
+                assert_eq!(row.start_offset_minutes, None);
+                assert_eq!(row.end_offset_minutes, None);
+            }
         });
     }
 

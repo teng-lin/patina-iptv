@@ -20,6 +20,8 @@ link to it instead of repeating it.
 | Subsystem owners, checks and the NSH pin | [Development](development.md), [contribution policy](../CONTRIBUTING.md) |
 | Worked examples for settings, menus, play-bar buttons, pages and source types | [Feature recipes](recipes.md) |
 | Choosing, watching and returning on every input | [Interaction contract](interaction.md) |
+| Comparing keyboard, remote, pointer and touch | [Default interaction reference](interaction-reference.md) |
+| Evaluating a new layout | [Priority journeys](priority-journeys.md) · [Viewer task bank](viewer-journeys.md) |
 | Platform capabilities, limits and casting | [Platform support](platform-support.md) |
 | Android, iOS, accessibility and performance verification | [Testing](testing.md) |
 | Writing flake-free tests, wait patterns and boundary delays | [Test stability](test-stability.md) · [Helpers](test-helper-catalog.md) · [Audit and evidence](test-stability-audit.md) |

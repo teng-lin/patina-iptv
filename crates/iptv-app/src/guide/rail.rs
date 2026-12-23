@@ -39,6 +39,8 @@ fn item_height(store: GuideStore) -> f32 {
 pub(crate) fn width(store: GuideStore) -> f32 {
     match store.focus().layout_pane() {
         Pane::Guide | Pane::Preview => 0.0,
+        #[cfg(feature = "mixed-screens")]
+        Pane::Groups if crate::wiring::navigation::guide_backdrop() => 0.0,
         Pane::Groups => RAIL_W,
         Pane::Rail => RAIL_W + (RAIL_OPEN_W - RAIL_W) * crate::kit::scale::now(),
     }
@@ -116,12 +118,13 @@ pub(crate) fn mixed_column(
     touch: TouchHook,
     slot: Prop<Option<Slot>>,
     can_press: impl Fn() -> bool + Copy + 'static,
+    full: impl Fn() -> bool + Copy + 'static,
     bind: impl Fn(Model) + Copy + 'static,
 ) -> impl IntoElement {
     when(
         move || slot.get().is_some(),
         move || {
-            bind(Model::mount(store, kit, can_press));
+            bind(Model::mount(store, kit, can_press, full));
             column_frame(store, kit).child(slot.place(|s| s))
         },
     )
@@ -142,11 +145,20 @@ fn column_frame(store: GuideStore, kit: Kit) -> View {
     view()
         .test_id("navigation-rail")
         .pointer_events(move || pointer_events())
+        .accessibility_elements_hidden(move || width(store) == 0.0)
         .w(move || px(width(store)))
         .overflow_hidden()
         .py(px(8.0))
         .pb_safe_area()
-        .bg(move || surface_bg(kit.with_theme(|t| t.background.panel)))
+        .bg(move || {
+            surface_bg({
+                #[cfg(feature = "mixed-screens")]
+                if crate::wiring::navigation::guide_backdrop() {
+                    return rgb(0x101117);
+                }
+                kit.with_theme(|t| t.background.panel)
+            })
+        })
 }
 
 fn native_part(store: GuideStore, kit: Kit, touch: TouchHook, size: Scale, bottom: bool) -> View {

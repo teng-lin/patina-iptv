@@ -25,6 +25,7 @@ pub(crate) mod play_signal;
 pub(crate) mod playback_schedule;
 pub(crate) mod playback_words;
 pub(crate) mod playlists_words;
+pub(crate) mod presentation;
 pub(crate) mod qr_scanner;
 pub(crate) mod reminder_words;
 pub(crate) mod remote_keys;

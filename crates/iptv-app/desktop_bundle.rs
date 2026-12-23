@@ -230,6 +230,16 @@ pub fn read_verified(input: &Path) -> io::Result<String> {
             ));
         }
     }
+    if std::env::var_os("PATINA_TSX_HUB").is_some() {
+        for prop in ["renderSports", "supportsSportsSchedule"] {
+            if renderer_binding(&payload, prop) != Binding::Present {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("TSX Sports requires {prop}"),
+                ));
+            }
+        }
+    }
     for &stale in STALE_LIBRARY_SLOT_PROPS {
         if renderer_binding(&payload, stale) != Binding::Missing {
             return Err(io::Error::new(

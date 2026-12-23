@@ -1383,12 +1383,46 @@ fn ui_layers(
             #[cfg(feature = "mixed-screens")]
             {
                 crate::mixed::channels(primary_surface, move || {
-                    channels_view::layer(channels_list, kit, touch, preview_body).into_element()
+                    channels_view::mixed_layer(
+                        channels_list,
+                        kit,
+                        touch,
+                        preview_body,
+                        crate::mixed::channel_rows(surface),
+                    )
+                    .into_element()
                 })
             }
             #[cfg(not(feature = "mixed-screens"))]
             {
                 channels_view::layer(channels_list, kit, touch, preview_body)
+            }
+        })
+        .child({
+            #[cfg(feature = "mixed-screens")]
+            {
+                let guide = stores.guide;
+                let visible = computed(move || {
+                    if !crate::mixed::group_browser::installed(surface) {
+                        return false;
+                    }
+                    if let Some(s) = channels_list.state() {
+                        return s.pane == iptv_presentation::channel_list::ListPane::Groups
+                            && !channels_list.is_accessibility_hidden();
+                    }
+                    guide.focus().layout_pane() == iptv_presentation::guide::Pane::Groups
+                        && (guide.hooks().mode)() != crate::ViewMode::Fullscreen
+                        && !crate::root::sports::visible(ui)
+                        && !crate::root::organization::is_open(ui)
+                        && !crate::wiring::navigation::any_overlay_open(ui)
+                });
+                crate::mixed::group_browser::layer(surface, touch, visible, move || {
+                    crate::shell::group_browser::Browser::new(guide, channels_list, visible)
+                })
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                ()
             }
         })
         .child({
@@ -1659,6 +1693,8 @@ fn ui_layers(
             #[cfg(feature = "mixed-screens")]
             crate::mixed::organization_slots(surface),
             #[cfg(feature = "mixed-screens")]
+            move || crate::mixed::organization_page(surface),
+            #[cfg(feature = "mixed-screens")]
             move |model| crate::mixed::bind_organization(surface, model, touch),
         ))
         .child({
@@ -1853,7 +1889,20 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
     #[cfg(feature = "mixed-screens")]
     let primary_surface = guide_surface == Some(0);
     #[cfg(feature = "mixed-screens")]
-    let ruler_binding = header::model::RulerBinding::new();
+    let ruler_binding = {
+        let mut binding = header::model::RulerBinding::new();
+        binding.independent_order = Some(computed(move || {
+            guide_surface.is_some_and(crate::mixed::organization_page)
+        }));
+        binding
+    };
+    let inline_drag = move || {
+        #[cfg(feature = "mixed-screens")]
+        if ruler_binding.independent_order.is_some_and(|own| own.get()) {
+            return false;
+        }
+        crate::root::organization::guide_order_accessible(ui)
+    };
     let (guide_store, shared, chrome) = match stores {
         WindowSet::Regular(stores) => (stores.guide, stores.shared, stores.chrome),
         #[cfg(test)]
@@ -1936,6 +1985,41 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
     let full_slot = ruler_binding.lineup_slot();
     #[cfg(feature = "mixed-screens")]
     let full = computed(move || full_slot.is_some_and(|slot| slot.full.get()));
+    // A backdrop layout opens on the lineup. Track entry, not the focus
+    // itself, so explicitly opening a column still leaves it interactive.
+    #[cfg(feature = "mixed-screens")]
+    {
+        // Reconcile both navigation modes once per ownership change.
+        // A withdrawn renderer must never consume the next Back.
+        let owner = computed(move || {
+            (
+                full.get(),
+                full.get() && crate::mixed::custom_surface("guide-shelf"),
+            )
+        });
+        effect(move || {
+            let (active, shelf) = owner.get();
+            if !active || shelf {
+                guide_store.command(crate::stores::guide::GuideCommand::TimelinePage(false));
+            }
+            guide_store.command(crate::stores::guide::GuideCommand::Shelf(
+                shelf.then_some(crate::stores::guide::Shelf::Home),
+            ));
+        });
+        let entering = computed(move || {
+            full.get()
+                && crate::wiring::navigation::guide_backdrop()
+                && guide_store.list_len() > 0
+                && !hidden()
+                && !crate::wiring::navigation::any_overlay_open(ui)
+        });
+        effect(move || {
+            if entering.get() {
+                guide_store
+                    .command(crate::stores::guide::GuideCommand::CloseColumns { clear_hint: true });
+            }
+        });
+    }
     #[cfg(feature = "mixed-screens")]
     let set_aside = move |native: View| {
         native
@@ -1953,7 +2037,13 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
             })
     };
     #[cfg(feature = "mixed-screens")]
-    let guide_header = set_aside(view().child(guide_header));
+    let guide_header = set_aside(view().child(guide_header)).max_h(move || {
+        px(if full.get() {
+            0.0
+        } else {
+            crate::kit::viewport::size().height.0
+        })
+    });
     let browse = view().flex_1().flex_row();
     #[cfg(feature = "mixed-screens")]
     let browse = browse.pointer_events(move || {
@@ -1963,20 +2053,46 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
             PointerEvents::Auto
         }
     });
+    // Keep the column bindings mounted. Only an open drawer shades the guide.
+    #[cfg(feature = "mixed-screens")]
+    let browse = browse.child(when(
+        move || {
+            full.get()
+                && crate::wiring::navigation::guide_backdrop()
+                && (rail::width(guide_store) > 0.0
+                    || (panels::groups_width(guide_store) > 0.0
+                        && !guide_surface.is_some_and(crate::mixed::group_browser::installed)))
+        },
+        move || {
+            view()
+                .absolute()
+                .inset_0()
+                .bg(rgba(0x030409bd))
+                .accessibility_elements_hidden(true)
+                .on_press(move || {
+                    guide_store.command(crate::stores::guide::GuideCommand::CloseColumns {
+                        clear_hint: true,
+                    })
+                })
+                .child(
+                    view()
+                        .h_full()
+                        .w(move || px(rail::width(guide_store) + panels::groups_width(guide_store)))
+                        .bg(rgb(0x101117)),
+                )
+        },
+    ));
     let guide_ui = view()
         .test_id("guide-ui")
         .flex_1()
         .accessibility_elements_hidden(move || {
-            hidden()
-                || (crate::wiring::navigation::any_overlay_open(ui)
-                    && !crate::root::organization::guide_order_accessible(ui))
+            hidden() || (crate::wiring::navigation::any_overlay_open(ui) && !inline_drag())
         })
         .opacity(move || if hidden() { 0.0_f32 } else { 1.0 })
         .pointer_events(move || {
             if hidden()
                 || (crate::root::organization::is_open(ui)
-                    && !(crate::root::organization::guide_order_accessible(ui)
-                        && crate::drag_editing()))
+                    && !(inline_drag() && crate::drag_editing()))
             {
                 PointerEvents::None
             } else {
@@ -2009,6 +2125,7 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                         touch,
                         slot,
                         move || !hidden() && !crate::wiring::navigation::any_overlay_open(ui),
+                        move || full.get(),
                         move |model| crate::mixed::bind_rail(surface, model, touch),
                     )
                     .into_element()
@@ -2023,7 +2140,26 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                     move || crate::root::organization::group_column_order_open(ui),
                     move || view().w(move || px(panels::groups_width(guide_store))),
                 )
-                .otherwise(move || panels::group_column(guide_store, kit, touch, groups)),
+                .otherwise(move || {
+                    let native = move || {
+                        panels::group_column(
+                            guide_store,
+                            kit,
+                            touch,
+                            groups,
+                            #[cfg(feature = "mixed-screens")]
+                            guide_surface.and_then(crate::mixed::group_row_renderer),
+                        )
+                    };
+                    #[cfg(feature = "mixed-screens")]
+                    return when(
+                        move || !guide_surface.is_some_and(crate::mixed::group_browser::installed),
+                        native,
+                    )
+                    .into_element();
+                    #[cfg(not(feature = "mixed-screens"))]
+                    native().into_element()
+                }),
             )
             .child({
                 #[cfg(feature = "mixed-screens")]

@@ -609,7 +609,7 @@ fn scroll_to_focus_on_new_list(
 }
 
 fn scroll_to_focused_row(store: GuideStore, list: ElementRef) {
-    let row = store.focus_channel_untracked();
+    let row = store.focus_untracked().channel;
     list.scroll_to_index(
         row.saturating_sub(2) as u32,
         percentage(0.0),

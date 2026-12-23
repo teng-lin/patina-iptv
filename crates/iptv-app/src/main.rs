@@ -29,6 +29,20 @@ fn embedded_bundle() -> platform::Bundle {
         && let Some(path) = std::env::var_os("PATINA_LOCAL_VIEW")
         && let Some(js) = local_sports_view(path)
     {
+        // A complete desktop shell is a separately trusted development
+        // input. Never take its path from a view manifest or provider.
+        #[cfg(not(feature = "provider-lab"))]
+        let bundle = if std::env::var("PATINA_TRUST_LOCAL_EXPERIENCE").as_deref() == Ok("1") {
+            let Some(source) = std::env::var_os("PATINA_LOCAL_EXPERIENCE")
+                .and_then(local_sports_view)
+                .filter(|source| !source.trim().is_empty())
+            else {
+                return bundle;
+            };
+            platform::Bundle::source(source)
+        } else {
+            bundle
+        };
         #[cfg(all(target_os = "linux", feature = "provider-lab"))]
         let (bundle, js) = iptv_app::provider::install(bundle, js);
         #[cfg(not(all(target_os = "linux", feature = "provider-lab")))]

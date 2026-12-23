@@ -8,7 +8,7 @@
 use iptv_core::guide::Airing;
 use iptv_presentation::guide::timeline::MARGIN;
 use iptv_presentation::guide::{PAST, Pane, STEP};
-use iptv_presentation::lists::{FAVORITES, RECENT};
+use iptv_presentation::lists::{ALL, FAVORITES, RECENT};
 use nsh_core::prelude::*;
 
 use super::super::{PREVIEW_MARGIN, channel_labels, left, program_description, span};
@@ -24,6 +24,7 @@ fn hex_rgb(color: u32) -> String {
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Projection {
     pub(crate) frame: GuideHeaderFrame,
+    pub(crate) logos: Vec<Option<String>>,
     actions: Vec<Action>,
 }
 
@@ -72,8 +73,23 @@ pub struct GuideFullFrame {
     pub open_player: u32,
     /// Leaves an open game guide first.
     pub open_groups: u32,
+    pub favorites_label: String,
+    pub open_favorites: u32,
+    pub timeline: bool,
+    pub switch_page: u32,
+    pub home: u32,
+    pub add_playlist: u32,
+    pub add_label: String,
+    pub add_focused: bool,
+    /// One-based rail row, or zero outside the destination list.
+    pub destination_focus: u32,
+    pub list_focus: bool,
+    pub all_label: String,
+    pub open_all: u32,
     pub open_rail: u32,
     pub close_columns: u32,
+    pub row_up: u32,
+    pub row_down: u32,
     pub rows_up: u32,
     pub rows_down: u32,
     pub earlier: u32,
@@ -354,7 +370,13 @@ impl Model {
         };
 
         let full = if full {
+            let playing_channel = (hooks.playing_channel)()
+                .and_then(|index| catalog.channel_key(index))
+                .map(super::ChannelTarget::Key);
             for (row, target) in lineup.rows.iter_mut().zip(lineup.targets) {
+                row.playing = target
+                    .as_ref()
+                    .is_some_and(|t| Some(&t.channel) == playing_channel.as_ref());
                 if let Some(target) = target.filter(|_| !covered) {
                     row.select = register(Action::Watch(target.clone()));
                     row.menu = register(Action::RowMenu(target));
@@ -385,8 +407,53 @@ impl Model {
             // the rows have the focus.
             let timed = len > 0 && facts.game_guide.is_none() && store.focus_pane() == Pane::Guide;
             let (preview_width, preview_height) = (hooks.guide_header)().preview;
+            let entries = (hooks.visible_entries)();
+            let list_label = |entry| {
+                if !covered && facts.game_guide.is_none() && entries.position(entry).is_some() {
+                    crate::kit::listing_labels::entry_name(entry, &*catalog)
+                } else {
+                    String::new()
+                }
+            };
+            use crate::stores::guide::Shelf;
+            let shelf = facts.shelf.filter(|_| facts.game_guide.is_none());
+            let timeline = shelf == Some(Shelf::Timeline)
+                || (shelf.is_none() && facts.timeline_page && facts.game_guide.is_none());
+            let destination_focus = match shelf {
+                Some(Shelf::Destination(item)) => (hooks.rail_items)()
+                    .iter()
+                    .position(|v| *v == item)
+                    .map_or(0, |i| i as u32 + 1),
+                _ => 0,
+            };
+            let favorites_label = list_label(FAVORITES);
+            let all_label = list_label(ALL);
             GuideFullFrame {
                 active: true,
+                timeline,
+                home: offer(
+                    shelf.is_some() || (timeline && crate::wiring::navigation::guide_backdrop()),
+                    Action::Timeline(false),
+                ),
+                add_playlist: offer(
+                    shelf.is_some() && hooks.add_playlist.is_some(),
+                    Action::AddPlaylist,
+                ),
+                add_label: tr("Add playlist").to_owned(),
+                add_focused: shelf == Some(Shelf::AddPlaylist),
+                switch_page: offer(facts.game_guide.is_none(), Action::Timeline(!timeline)),
+                destination_focus,
+                list_focus: matches!(shelf, Some(Shelf::List(_))),
+                open_favorites: offer(
+                    !favorites_label.is_empty() && store.list_entry() != FAVORITES,
+                    Action::OpenList(FAVORITES),
+                ),
+                favorites_label,
+                open_all: offer(
+                    !all_label.is_empty() && store.list_entry() != ALL,
+                    Action::OpenList(ALL),
+                ),
+                all_label,
                 state: if len == 0 {
                     "empty"
                 } else if lineup.rows.is_empty() {
@@ -410,6 +477,8 @@ impl Model {
                 open_groups: offer(true, Action::OpenGroups),
                 open_rail: offer(true, Action::OpenRail),
                 close_columns: offer(columns_open, Action::CloseColumns),
+                row_up: offer(row > 0, Action::Rows(-1)),
+                row_down: offer(row + 1 < len, Action::Rows(1)),
                 rows_up: offer(row > 0, Action::Rows(-page)),
                 rows_down: offer(row + 1 < len, Action::Rows(page)),
                 earlier: offer(timed, Action::Minutes(-STEP)),
@@ -453,6 +522,14 @@ impl Model {
             ..GuideHeaderFrame::default()
         };
 
-        Projection { frame, actions }
+        Projection {
+            frame,
+            actions,
+            logos: if (hooks.show_channel_logos)() {
+                lineup.logos
+            } else {
+                Vec::new()
+            },
+        }
     }
 }

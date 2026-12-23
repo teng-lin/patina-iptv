@@ -52,6 +52,12 @@ export interface BackupRow {
   action: number;
 }
 
+export interface BrowserGroup {
+  name: string;
+  expanded?: boolean | null;
+  options: boolean;
+}
+
 export interface CastPairingFrame {
   mount: number;
   revision: number;
@@ -77,6 +83,19 @@ export interface ChannelPreviewFrame {
   textColor: string;
   secondaryColor: string;
   fontFamily: string;
+}
+
+export interface ChannelRowFrame {
+  part: string;
+  heading: string;
+  detail: string;
+  focused: boolean;
+  current: boolean;
+  overlay: boolean;
+  leading: number;
+  trailing: number;
+  headingSize: number;
+  detailSize: number;
 }
 
 export interface ChooserChoice {
@@ -268,6 +287,19 @@ export interface DialogFrame {
   buttons: (DialogButton)[];
 }
 
+export interface DisplayRow {
+  role: string;
+  title: string;
+  detail: string;
+  badge: string;
+  focused: boolean;
+  selected: boolean;
+  disabled: boolean;
+  destructive: boolean;
+  fontSize: number;
+  detailSize: number;
+}
+
 export interface FavoritesButton {
   action: number;
   label: string;
@@ -363,6 +395,54 @@ export interface GameCheckFrame {
   marginBottom: number;
 }
 
+export interface GroupBrowserFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  player: boolean;
+  selected: number;
+  title: string;
+  closeLabel: string;
+  optionsLabel: string;
+  rows: (BrowserGroup)[];
+  inputs: (GroupInput)[];
+}
+
+export interface GroupBrowserKey {
+  surface: number;
+  mount: number;
+}
+
+export interface GroupCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  index: number;
+  options: boolean;
+  close: boolean;
+  keyboard: boolean;
+}
+
+export interface GroupInput {
+  sequence: number;
+  step: number;
+  page: boolean;
+  choose: boolean;
+  options: boolean;
+}
+
+/** Display only. The virtual tab resolves its live entry on every gesture. */
+export interface GroupRowFrame {
+  name: string;
+  focused: boolean;
+  current: boolean;
+  disclosure?: string | null;
+  inset: number;
+  gap: number;
+  fontSize: number;
+  arrowSize: number;
+}
+
 /** What a layout for the whole browsing screen needs beside the header and the lineup. The view fills the guide from the window's top left, and the video lies behind it. An action of 0 is not offered. */
 export interface GuideFullFrame {
   active: boolean;
@@ -384,8 +464,23 @@ export interface GuideFullFrame {
   openPlayer: number;
   /** Leaves an open game guide first. */
   openGroups: number;
+  favoritesLabel: string;
+  openFavorites: number;
+  timeline: boolean;
+  switchPage: number;
+  home: number;
+  addPlaylist: number;
+  addLabel: string;
+  addFocused: boolean;
+  /** One-based rail row, or zero outside the destination list. */
+  destinationFocus: number;
+  listFocus: boolean;
+  allLabel: string;
+  openAll: number;
   openRail: number;
   closeColumns: number;
+  rowUp: number;
+  rowDown: number;
   rowsUp: number;
   rowsDown: number;
   earlier: number;
@@ -467,6 +562,8 @@ export interface GuideInspectFrame {
 
 /** The programme after a row's own. Empty when it is not known. */
 export interface GuideLineupNext {
+  startOffsetMinutes?: number | null;
+  endOffsetMinutes?: number | null;
   title: string;
   timeSpan: string;
 }
@@ -481,7 +578,10 @@ export interface GuideLineupRow {
   state: string;
   /** Airing now, which can differ from the cursor's minute. */
   live: boolean;
+  playing: boolean;
   focused: boolean;
+  startOffsetMinutes?: number | null;
+  endOffsetMinutes?: number | null;
   next: GuideLineupNext;
   /** Plays the row or opens its details. On an `unavailable` row it asks for the PIN or says it is blocked. 0 outside a full-screen layout. */
   select: number;
@@ -594,6 +694,20 @@ export interface Item {
   hold: number;
   more: number;
   delete: number;
+}
+
+/** Read-only VOD or recording card. The sibling quick actions keep their existing player identity, focus and command validation. */
+export interface MediaInfoFrame {
+  title: string;
+  channel?: string | null;
+  startLabel: string;
+  endLabel: string;
+  progress: number;
+  seek: boolean;
+  scale: number;
+  titleSize: number;
+  channelSize: number;
+  timeSize: number;
 }
 
 export interface MenuCommand {
@@ -944,6 +1058,31 @@ export interface PlayBarSelection {
   action: number;
 }
 
+/** Approved display strings only. A game has a status even when its wording is empty. The native card owns the timeline, remote hints and lifetime. */
+export interface PlayerBannerFrame {
+  channel: string;
+  title: string;
+  gameStatus?: string | null;
+  textSize: number;
+  detailSize: number;
+}
+
+/** Passive content only. A strip item has no command or position in JS. */
+export interface PlayerChromeFrame {
+  part: string;
+  label: string;
+  group: string;
+  clock: string;
+  sleep: string;
+  paused: boolean;
+  focused: boolean;
+  hovered: boolean;
+  dim: boolean;
+  textSize: number;
+  detailSize: number;
+  badgeSize: number;
+}
+
 export interface PlayerInfoFooter {
   next?: string | null;
   rates?: string | null;
@@ -1102,6 +1241,7 @@ export interface RailFrame {
   mount: number;
   version: number;
   destination: number;
+  canNavigate: boolean;
   expanded: boolean;
   gap: number;
   margin: number;
@@ -1317,6 +1457,14 @@ export interface SearchCommand {
   action: number;
 }
 
+export interface SearchEdit {
+  surface: number;
+  mount: number;
+  revision: number;
+  event: string;
+  value: string;
+}
+
 export interface SearchHeaderFrame {
   surface: number;
   mount: number;
@@ -1336,6 +1484,40 @@ export interface SearchHeaderFrame {
   sectionTextSize: number;
   compact: boolean;
   accent: string;
+}
+
+export interface SearchInputFrame {
+  mount: number;
+  revision: number;
+  value: string;
+  label: string;
+  editing: boolean;
+  highlighted: boolean;
+  fontSize: number;
+  scale: number;
+  padY: number;
+  radius: number;
+}
+
+export interface SearchInputKey {
+  surface: number;
+  mount: number;
+}
+
+/** Display-only content of one mounted list cell. The list owns its position, accessibility and activation. No query, channel key or command crosses here. */
+export interface SearchRowFrame {
+  kind: string;
+  title: string;
+  detail: string;
+  badge: string;
+  live: boolean;
+  focused: boolean;
+  scale: number;
+  minHeight: number;
+  inset: number;
+  titleSize: number;
+  detailSize: number;
+  badgeSize: number;
 }
 
 export interface SettingsSurface {
@@ -1382,6 +1564,7 @@ export interface SportsFrame {
   hourLabels: (string)[];
   scoresVisible: boolean;
   back: number;
+  home: number;
   preview: SportsPreview;
   rail: SportsRail;
   groups: (SportsItem)[];
@@ -1494,6 +1677,26 @@ export interface SportsSpotlight {
   panel: string;
   alt: string;
   fontFamily: string;
+}
+
+/** Mount-time paint for native hit targets. No coordinates, visibility, action ownership or text from the host cross this boundary. */
+export interface SurfaceColors {
+  panel: number;
+  focus: number;
+  accent: number;
+  radius: number;
+}
+
+/** Decorative surfaces only. Neither player identity nor command handles cross this renderer. The native parent remains mounted throughout a drag. */
+export interface TransportFrame {
+  part: string;
+  label: string;
+  end: string;
+  fraction: number;
+  focused: boolean;
+  hovered: boolean;
+  disabled: boolean;
+  size: number;
 }
 
 export interface UpdatesButton {
@@ -1744,6 +1947,9 @@ export interface WizardFrame {
   version: number;
   open: boolean;
   screenId: string;
+  status: string;
+  warning: string;
+  percent: number;
   kicker: string;
   title: string;
   subtitle: string;
@@ -1789,6 +1995,18 @@ export interface MixedRootProps extends ComponentHostProps {
   renderPlayerStatus?: (value: PlayerStatusFrame) => JSX.Element;
   renderChannelPreview?: (value: ChannelPreviewFrame) => JSX.Element;
   renderPlayerInfo?: (value: PlayerInfoFrame) => JSX.Element;
+  renderTransport?: (value: TransportFrame) => JSX.Element;
+  renderChannelRow?: (value: ChannelRowFrame) => JSX.Element;
+  renderSetupSteps?: (value: WizardFrame) => JSX.Element;
+  renderMediaInfo?: (value: MediaInfoFrame) => JSX.Element;
+  renderPlayerChrome?: (value: PlayerChromeFrame) => JSX.Element;
+  renderGroupBrowser?: (value: GroupBrowserKey) => JSX.Element;
+  renderGroupRow?: (value: GroupRowFrame) => JSX.Element;
+  surfaceColors?: SurfaceColors | null;
+  renderDisplayRow?: (value: DisplayRow) => JSX.Element;
+  renderSearchInput?: (value: SearchInputKey) => JSX.Element;
+  renderSearchRow?: (value: SearchRowFrame) => JSX.Element;
+  renderPlayerBanner?: (value: PlayerBannerFrame) => JSX.Element;
   renderPipControls?: (value: PipControlsFrame) => JSX.Element;
   /** The renderer handles passive badge frames while the hover controls are closed. */
   supportsPipSoundBadge?: boolean | null;
@@ -1901,6 +2119,15 @@ export interface NativeGuideGridProps extends ComponentHostProps {
 
 export declare const NativeGuideGrid: ((props: NativeGuideGridProps) => JSX.Element);
 
+export interface NativeGuideLogoProps extends ComponentHostProps {
+  surface: number;
+  mount: number;
+  version: number;
+  index: number;
+}
+
+export declare const NativeGuideLogo: ((props: NativeGuideLogoProps) => JSX.Element);
+
 export interface NativeParentalBodyProps extends ComponentHostProps {
 }
 
@@ -1920,6 +2147,13 @@ export interface NativeUpdatesScrollProps extends ComponentHostProps {
 }
 
 export declare const NativeUpdatesScroll: ((props: NativeUpdatesScrollProps) => JSX.Element);
+
+export interface NativeWizardFieldsProps extends ComponentHostProps {
+  surface: number;
+  mount: number;
+}
+
+export declare const NativeWizardFields: ((props: NativeWizardFieldsProps) => JSX.Element);
 
 export interface BackupPilotModule {
   send(command: BackupCommand): void;
@@ -1977,6 +2211,13 @@ export interface GameCheckPilotModule {
 }
 
 export declare const GameCheckPilot: GameCheckPilotModule;
+
+export interface GroupBrowserPilotModule {
+  frame(surface: number): Promise<Accessor<GroupBrowserFrame>>;
+  send(command: GroupCommand): void;
+}
+
+export declare const GroupBrowserPilot: GroupBrowserPilotModule;
 
 export interface GuideHeaderPilotModule {
   frame(surface: number): Promise<Accessor<GuideHeaderFrame>>;
@@ -2067,6 +2308,8 @@ export declare const PipControlsPilot: PipControlsPilotModule;
 
 export interface PlayBarPilotModule {
   frame(surface: number): Promise<Accessor<PlayBarFrame>>;
+  volumeLevel(surface: number): Promise<Accessor<number>>;
+  setVolume(surface: number, mount: number, version: number, level: number): Promise<boolean>;
   send(selection: PlayBarSelection): Promise<boolean>;
 }
 
@@ -2090,6 +2333,7 @@ export interface RailPilotModule {
   frame(surface: number): Promise<Accessor<RailFrame>>;
   openDestination(command: RailCommand): void;
   closeDestination(command: RailCommand): void;
+  navigate(command: RailCommand): void;
   press(command: RailCommand): void;
 }
 
@@ -2114,6 +2358,8 @@ export interface RemoteEditorPilotModule {
 export declare const RemoteEditorPilot: RemoteEditorPilotModule;
 
 export interface SearchPilotModule {
+  inputFrame(surface: number): Promise<Accessor<SearchInputFrame>>;
+  edit(command: SearchEdit): Promise<number>;
   send(command: SearchCommand): void;
 }
 

@@ -1,5 +1,4 @@
-//! Versioned ordinary Play Bar slots. The slider's native view is placed
-//! inside the TSX group at its native layout position.
+//! Versioned Play Bar actions. Older bundles can still place the native slider.
 use super::session::{NativeView, Panel, Sessions, Stamp};
 use crate::playback::play_bar::mixed::{Model, PlayBarFrame, Projection};
 use nsh_core::prelude::*;
@@ -69,6 +68,43 @@ impl PlayBarPilot {
     pub fn frame(surface: u32, _cx: &mut ModuleCx) -> Memo<PlayBarFrame> {
         Sessions::<Model>::frame(surface)
     }
+    // Subscribe to the current binding before following its level. A closed or
+    // replaced surface cannot keep reading a retired player's volume memo.
+    pub fn volume_level(surface: u32, _cx: &mut ModuleCx) -> Memo<u32> {
+        let frame = Sessions::<Model>::frame(surface);
+        computed(move || {
+            if !frame.with(|f| f.open) {
+                return 0;
+            }
+            Sessions::<Model>::inspect(surface as usize, |p| p.volume)
+                .flatten()
+                .map_or(0, |level| level.get())
+        })
+    }
+
+    pub fn set_volume(
+        surface: u32,
+        mount: u32,
+        version: u32,
+        level: f64,
+        _cx: &mut ModuleCx,
+    ) -> bool {
+        if !(0.0..=100.0).contains(&level) || level.fract() != 0.0 {
+            return false;
+        }
+        Sessions::<Model>::send(
+            Stamp {
+                surface,
+                mount,
+                version,
+            },
+            |p| {
+                p.volume?;
+                Some(move |model: Model| model.set_volume(level as i32))
+            },
+        )
+    }
+
     pub fn send(selection: PlayBarSelection, _cx: &mut ModuleCx) -> bool {
         Sessions::<Model>::send(
             Stamp {
@@ -184,6 +220,7 @@ mod tests {
             )
         };
         assert!(first.open);
+        assert!(!send_volume(&first, 50.0)); // No volume in this row.
         let initial_header = header_frame.get();
         let start = Instant::now();
         for tick in 1..=1000 {
@@ -299,6 +336,16 @@ mod tests {
         )
     }
 
+    fn send_volume(frame: &PlayBarFrame, level: f64) -> bool {
+        PlayBarPilot::set_volume(
+            frame.surface,
+            frame.mount,
+            frame.version,
+            level,
+            &mut ModuleCx::default(),
+        )
+    }
+
     fn pause_action(frame: &PlayBarFrame) -> u32 {
         frame
             .groups
@@ -318,6 +365,7 @@ mod tests {
     ) -> Owner {
         nsh_core::element::create_root(move || {
             crate::kit::viewport::provide(Size::new(px(1280.0), px(720.0)));
+            let audible = signal(100u8);
             let store = PlayBarStore::new(
                 FakePlayBarPort {
                     state: Rc::new(FakePlayBarState::default()),
@@ -327,7 +375,11 @@ mod tests {
                         assert_eq!(control, Control::PlayPause);
                         actions.update(|n| *n += 1);
                     }),
-                    set_volume: Rc::new(move |_| writes.update(|n| *n += 1)),
+                    audible_volume: Rc::new(move || audible.get()),
+                    set_volume: Rc::new(move |level| {
+                        audible.set(level.try_into().unwrap());
+                        writes.update(|n| *n += 1);
+                    }),
                     ..hooks()
                 },
             );
@@ -368,7 +420,9 @@ mod tests {
         cleanup(move || peer_owner.dispose());
         let second_owner = stored(None::<Owner>);
         let frame = PlayBarPilot::frame(1, &mut ModuleCx::default());
-        let first_mount = frame.get_untracked().mount;
+        let level = PlayBarPilot::volume_level(1, &mut ModuleCx::default());
+        let initial = frame.get_untracked();
+        let first_mount = initial.mount;
         let phase = signal("first mounted");
         let late = signal(false);
         let late_mount = signal(first_mount);
@@ -426,6 +480,19 @@ mod tests {
                         .flat_map(|g| &g.items)
                         .any(|item| item.volume && item.action == 0)
                 );
+                let before = first_writes.get_untracked();
+                for invalid in [-1.0, 101.0, 0.5, f64::NAN, f64::INFINITY] {
+                    assert!(!send_volume(&current, invalid));
+                }
+                let mut wrong = current.clone();
+                wrong.surface = 0;
+                assert!(!send_volume(&wrong, 50.0));
+                assert_eq!(first_writes.get_untracked(), before);
+                for sample in [0u32, 62, 100] {
+                    assert!(send_volume(&current, f64::from(sample)));
+                    assert_eq!(level.get_untracked(), sample);
+                }
+                assert_eq!(first_writes.get_untracked(), before + 3);
                 for _ in 0..3 {
                     assert!(!send_frame(&current, 0));
                     assert!(!send_frame(&current, 99));
@@ -439,6 +506,7 @@ mod tests {
                 first_baseline.replace(first_writes.get_untracked());
                 let old = frame.get_untracked();
                 shown.set(false);
+                assert!(!send_volume(&old, 77.0));
                 assert!(!send_frame(&old, pause_action(&old)));
                 late.set(true);
                 phase.set("hidden");
@@ -451,6 +519,7 @@ mod tests {
                 late.set(false);
                 shown.set(true);
                 assert_eq!(frame.get_untracked().mount, first_mount);
+                assert!(!send_volume(&initial, 23.0));
                 phase.set("shown again");
             }))
             .child(button("check-restored").on_press(move || {
@@ -471,6 +540,7 @@ mod tests {
                 first_owner.dispose();
                 let current = frame.get_untracked();
                 assert_ne!(current.mount, old.mount);
+                assert!(!send_volume(&old, 77.0));
                 assert!(!send_frame(&old, pause_action(&old)));
                 assert_eq!(first_actions.get_untracked(), 0);
                 assert_eq!(first_touches.get_untracked(), 0);
@@ -483,6 +553,8 @@ mod tests {
             .child(button("dispose").on_press(move || {
                 let current = frame.get_untracked();
                 second_owner.replace(None).unwrap().dispose();
+                assert!(!send_volume(&current, 42.0));
+                assert_eq!(level.get_untracked(), 0);
                 assert!(!send_frame(&current, pause_action(&current)));
                 assert_eq!(second_actions.get_untracked(), 1);
                 assert_eq!(second_touches.get_untracked(), 1);

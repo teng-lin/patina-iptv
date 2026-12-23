@@ -23,6 +23,112 @@ pub struct GuideHeaderCommand {
 
 use super::session::{Panel, Sessions, Stamp};
 
+// Only the host sees the reference. A stale page cannot select a new row's logo.
+#[derive(Debug, Clone, PartialEq, Props)]
+pub struct NativeGuideLogoProps {
+    pub surface: Prop<u32>,
+    pub mount: Prop<u32>,
+    pub version: Prop<u32>,
+    pub index: Prop<u32>,
+}
+
+#[component]
+pub fn NativeGuideLogo(props: NativeGuideLogoProps) -> impl IntoElement {
+    use crate::kit::content_image;
+    let shown = computed(content_image::source(move || {
+        let surface = props.surface.get();
+        let valid = Sessions::<Model>::frame(surface).with(|f| {
+            f.visible
+                && f.full.active
+                && f.mount == props.mount.get()
+                && f.version == props.version.get()
+        });
+        if !valid {
+            return String::new();
+        }
+        let index = props.index.get() as usize;
+        Sessions::<Model>::inspect(surface as usize, |p| p.logos.get(index).cloned().flatten())
+            .flatten()
+            .unwrap_or_default()
+    }));
+    logo_overlay(shown)
+}
+
+/// Fingerprints of logos that decoded, newest last. A step in the guide
+/// remounts every logo, and NSH reports even a decoded one only after its
+/// new node was drawn. This is a guess that the logo is still decoded: NSH
+/// may have let it go, and says so with a load start. It holds no address,
+/// image or channel, and never decides which logo a row may show.
+#[derive(Default)]
+struct DecodedLogos(std::cell::RefCell<std::collections::VecDeque<u64>>);
+
+impl DecodedLogos {
+    const MOST: usize = 128;
+
+    fn fingerprint(source: &str) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        source.hash(&mut hasher);
+        hasher.finish()
+    }
+    fn holds(&self, logo: u64) -> bool {
+        self.0.borrow().contains(&logo)
+    }
+    fn set(&self, logo: u64, decoded: bool) {
+        let mut held = self.0.borrow_mut();
+        held.retain(|known| *known != logo);
+        if decoded {
+            if held.len() == Self::MOST {
+                held.pop_front();
+            }
+            held.push_back(logo);
+        }
+    }
+}
+
+fn logo_overlay(shown: Memo<String>) -> impl IntoElement {
+    // A valid header doesn't guarantee a decodable image. Give every new
+    // source its own node and load state so late events target the old node.
+    // A logo that decoded before covers the name from its first frame.
+    let revision = std::cell::Cell::new(0_u64);
+    dynamic(move || {
+        let source = shown.get();
+        if source == crate::kit::content_image::no_logo() {
+            return None;
+        }
+        let logo = DecodedLogos::fingerprint(&source);
+        let known = global::<DecodedLogos>();
+        let decoded = signal(known.with_untracked(|k| k.holds(logo)));
+        let settle = move |ready: bool| {
+            known.with_untracked(|k| k.set(logo, ready));
+            decoded.set(ready);
+        };
+        revision.set(revision.get().wrapping_add(1));
+        Some(
+            view()
+                .key(revision.get().to_string())
+                .absolute()
+                .inset_0()
+                .opacity(move || if decoded.get() { 1.0_f32 } else { 0.0 })
+                .bg(rgb(0x242731))
+                .p(px(4.0))
+                .pointer_events(PointerEvents::None)
+                .accessibility_elements_hidden(true)
+                .child(
+                    image(source)
+                        // Sent only when the logo is not decoded any more
+                        // (or not at this size): the name shows meanwhile.
+                        .on_load_start(move |_: &()| settle(false))
+                        .on_load(move |_: &Size<DevicePixels>| settle(true))
+                        .on_error(move |_: &str| settle(false))
+                        .w_full()
+                        .h_full()
+                        .object_fit(ResizeMode::Contain),
+                ),
+        )
+    })
+}
+
 impl Panel for Model {
     type Projection = Projection;
     type Frame = Frame;
@@ -111,6 +217,205 @@ mod tests {
     use crate::stores::guide::{GuideHooks, GuideStore};
 
     const NOW_UNIX: i64 = 1_800_000_000;
+
+    #[component]
+    fn LogoFixture() -> impl IntoElement {
+        use crate::kit::content_image::data_uri;
+        let source = signal(data_uri(
+            b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x10\x08\x06\0\0\0\0\0\0\0",
+        ));
+        view()
+            .child(view().w(px(120.0)).h(px(64.0))
+                .child(text("Channel One"))
+                .child(super::logo_overlay(computed(move || source.get()))))
+            .child(text("Replace").on_press(move || {
+                source.set(data_uri(br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2"/></svg>"#));
+            }))
+    }
+
+    #[test]
+    fn only_the_current_decoded_logo_can_cover_the_channel_name() {
+        use crate::test_support::headless::Headless;
+        use nsh_core::{EventKind, EventPayload, ViewKind};
+
+        let config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<LogoFixture>());
+        let mut app = Headless::start_controlled(config).unwrap();
+        app.wait_for("text:Channel One").unwrap();
+        let logo = |app: &Headless| {
+            let image = app
+                .screen()
+                .layout_nodes()
+                .into_iter()
+                .find(|n| n.kind == ViewKind::Image)
+                .unwrap();
+            let panel = app
+                .screen()
+                .view_style(&format!("view:{}", image.parent))
+                .unwrap()
+                .unwrap();
+            (image.id, panel.effective_opacity)
+        };
+        let (old, opacity) = logo(&app);
+        assert_eq!(opacity, 0.0);
+        let failed = || EventPayload::Error {
+            message: "invalid image".into(),
+        };
+        let loaded = || EventPayload::Image(Size::new(DevicePixels(2), DevicePixels(2)));
+        app.engine()
+            .control()
+            .dispatch_event(old, EventKind::Error, failed());
+        app.settle();
+        assert_eq!(logo(&app), (old, 0.0));
+        app.press_now("text:Replace").unwrap();
+        app.settle();
+        let (new, opacity) = logo(&app);
+        assert_ne!(old, new);
+        assert_eq!(opacity, 0.0);
+        app.engine()
+            .control()
+            .dispatch_event(old, EventKind::Load, loaded());
+        app.settle();
+        assert_eq!(logo(&app), (new, 0.0));
+        app.engine()
+            .control()
+            .dispatch_event(new, EventKind::Load, loaded());
+        app.settle();
+        assert_eq!(logo(&app), (new, 1.0));
+        app.engine()
+            .control()
+            .dispatch_event(old, EventKind::Error, failed());
+        app.settle();
+        assert_eq!(logo(&app), (new, 1.0));
+        app.engine()
+            .control()
+            .dispatch_event(new, EventKind::Error, failed());
+        app.settle();
+        assert_eq!(logo(&app), (new, 0.0));
+        assert!(app.screen().shows("Channel One"));
+    }
+
+    #[component]
+    fn LogoStepFixture() -> impl IntoElement {
+        use crate::kit::content_image::{data_uri, no_logo};
+        let logo = |side: u32| {
+            data_uri(
+                format!(
+                    r#"<svg xmlns="http://www.w3.org/2000/svg" width="{side}" height="{side}"/>"#
+                )
+                .as_bytes(),
+            )
+        };
+        let source = signal(no_logo());
+        view()
+            .child(
+                view()
+                    .w(px(120.0))
+                    .h(px(64.0))
+                    .child(text("Channel One"))
+                    .child(super::logo_overlay(computed(move || source.get()))),
+            )
+            .child(text("First").on_press(move || source.set(logo(2))))
+            .child(text("Second").on_press(move || source.set(logo(3))))
+            .child(text("Retire").on_press(move || source.set(no_logo())))
+    }
+
+    #[test]
+    fn a_logo_decoded_before_covers_the_name_at_once_until_it_reloads_or_fails() {
+        use crate::test_support::headless::Headless;
+        use nsh_core::{EventKind, EventPayload, ViewKind};
+
+        let config =
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<LogoStepFixture>());
+        let mut app = Headless::start_controlled(config).unwrap();
+        app.wait_for("text:Channel One").unwrap();
+        // The drawn logo's node and its panel's opacity, None without a logo.
+        let logo = |app: &Headless| {
+            let image = app
+                .screen()
+                .layout_nodes()
+                .into_iter()
+                .find(|n| n.kind == ViewKind::Image)?;
+            let panel = app
+                .screen()
+                .view_style(&format!("view:{}", image.parent))
+                .unwrap()
+                .unwrap();
+            Some((image.id, panel.effective_opacity))
+        };
+        let show = |app: &mut Headless, name: &str| {
+            app.press_now(&format!("text:{name}")).unwrap();
+            app.settle();
+            logo(app)
+        };
+        let report = |app: &mut Headless, node, kind| {
+            let payload = match kind {
+                EventKind::Load => EventPayload::Image(Size::new(DevicePixels(2), DevicePixels(2))),
+                EventKind::Error => EventPayload::Error {
+                    message: "invalid image".into(),
+                },
+                _ => EventPayload::None,
+            };
+            app.engine().control().dispatch_event(node, kind, payload);
+            app.settle();
+            logo(app)
+        };
+
+        // Never decoded: the name shows until each logo loads.
+        let (first, opacity) = show(&mut app, "First").unwrap();
+        assert_eq!(opacity, 0.0);
+        report(&mut app, first, EventKind::LoadStart);
+        assert_eq!(report(&mut app, first, EventKind::Load), Some((first, 1.0)));
+        let (second, opacity) = show(&mut app, "Second").unwrap();
+        assert_eq!(opacity, 0.0, "another logo's load says nothing of this one");
+        report(&mut app, second, EventKind::Load);
+
+        // Stepping back: a new node, opaque with no event of its own.
+        let (again, opacity) = show(&mut app, "First").unwrap();
+        assert_ne!(again, first);
+        assert_eq!(opacity, 1.0);
+
+        // Withdrawn: no node, whatever was decoded or arrives late.
+        assert_eq!(show(&mut app, "Retire"), None);
+        assert_eq!(report(&mut app, again, EventKind::Load), None);
+
+        // NSH let the bitmap go: the name shows until it is back.
+        let (reloaded, opacity) = show(&mut app, "First").unwrap();
+        assert_eq!(opacity, 1.0);
+        assert_eq!(
+            report(&mut app, reloaded, EventKind::LoadStart),
+            Some((reloaded, 0.0))
+        );
+        assert_eq!(
+            report(&mut app, reloaded, EventKind::Load),
+            Some((reloaded, 1.0))
+        );
+
+        // A failure is forgotten for this logo only.
+        assert_eq!(
+            report(&mut app, reloaded, EventKind::Error),
+            Some((reloaded, 0.0))
+        );
+        assert_eq!(show(&mut app, "Second").unwrap().1, 1.0);
+        assert_eq!(show(&mut app, "First").unwrap().1, 0.0);
+        assert!(app.screen().shows("Channel One"));
+    }
+
+    #[test]
+    fn decoded_logos_are_bounded_and_the_oldest_goes_first() {
+        let known = super::DecodedLogos::default();
+        let most = super::DecodedLogos::MOST as u64;
+        for logo in 0..most {
+            known.set(logo, true);
+        }
+        // Loading again makes it the newest without a second entry.
+        known.set(0, true);
+        known.set(most, true);
+        assert_eq!(known.0.borrow().len(), super::DecodedLogos::MOST);
+        assert!(known.holds(0) && known.holds(most));
+        assert!(!known.holds(1));
+        known.set(0, false);
+        assert!(!known.holds(0));
+    }
 
     fn sample_schedule(channel_key: &str) -> Rc<EpgSchedule> {
         let key = ChannelKey::new(channel_key);
@@ -652,6 +957,8 @@ mod tests {
         let rt = Runtime::default();
         let _entered = rt.enter();
         let watched = Rc::new(Cell::new(0usize));
+        let opened = Rc::new(Cell::new(0usize));
+        let opened_for_hook = Rc::clone(&opened);
         let watched_for_hook = Rc::clone(&watched);
         // As in the app, the check itself is not reactive.
         let allowed = Rc::new(Cell::new(true));
@@ -674,6 +981,7 @@ mod tests {
                 }),
                 list_name: Rc::new(|| "News".to_owned()),
                 parental_allows: Rc::new(move |_| allowed_for_hook.get()),
+                open_menu: Rc::new(move || opened_for_hook.set(opened_for_hook.get() + 1)),
                 watch_focused: Rc::new(move || watched_for_hook.set(watched_for_hook.get() + 1)),
                 guide_order_open: Rc::new(move || ordering.get()),
                 ..GuideHooks::default()
@@ -735,10 +1043,21 @@ mod tests {
         send(&ready, ready.lineup[0].select);
         assert_eq!(watched.get(), 1);
 
+        assert_ne!(ready.open_menu, 0);
+        send(&ready, ready.open_menu);
+        assert_eq!(opened.get(), 1);
+
         // Locked since the frame was drawn: refused with no new frame.
         allowed.set(false);
         send(&ready, ready.lineup[0].select);
         assert_eq!(watched.get(), 1);
+
+        send(&ready, ready.open_menu);
+        assert_eq!(
+            opened.get(),
+            1,
+            "a lapsed grant must retire the header menu"
+        );
 
         // A prompt covers the guide: nothing to press, old frames included.
         covered.set(true);

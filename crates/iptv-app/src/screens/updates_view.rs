@@ -10,10 +10,11 @@ use nsh_core::prelude::*;
 
 use crate::host::updates::PromptAction;
 use crate::kit::facts::{Kit, TouchHook};
-use crate::kit::fonts::{LIST_ITEM, LIST_SECONDARY};
+use crate::kit::fonts::{LIST_ITEM, LIST_SECONDARY, TITLE};
 
 pub(crate) mod model;
 use crate::kit::i18n::tr;
+use crate::kit::presentation::{DisplayRow, paint};
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 use crate::stores::updates::{PendingPrompt, UpdatesStore};
@@ -140,7 +141,10 @@ fn prompt_view(
     let title = pending.prompt.title;
     let dismiss_label = pending.prompt.dismiss;
     let dismiss_prompt = Rc::clone(&pending);
+    let style = crate::kit::presentation::finish();
     let card = ui_kit::card_kit(kit, size, 680.0)
+        .rounded(move || size.px(style.radius(16.0)))
+        .bg(move || rgb(style.panel(kit.with_theme(|t| t.background.panel))))
         .max_w(percentage(1.0))
         .max_h(percentage(1.0))
         .test_id("app-update-prompt")
@@ -242,6 +246,44 @@ fn panel(
         })
 }
 
+// Keep the focus target in Rust across renderer changes. Measure the localized
+// native heading so the fill-sized renderer gets the same wrapping height.
+fn update_heading(
+    size: Scale,
+    role: &'static str,
+    title: impl Fn() -> &'static str + Copy + 'static,
+    sp: f32,
+    native: impl Fn() -> Text + Copy + 'static,
+) -> View {
+    view()
+        .role(AccessibilityRole::Header)
+        .label(title)
+        .flex_shrink_0()
+        .w_full()
+        .child(
+            view()
+                .accessibility_elements_hidden(true)
+                .opacity(0.0_f32)
+                .child(native()),
+        )
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .accessibility_elements_hidden(true)
+                .pointer_events(PointerEvents::None)
+                .child(paint(
+                    move || DisplayRow {
+                        role: role.to_owned(),
+                        title: title().to_owned(),
+                        font_size: size.text_px(sp).0,
+                        ..Default::default()
+                    },
+                    native,
+                )),
+        )
+}
+
 fn native_panel(
     store: UpdatesStore,
     kit: Kit,
@@ -280,6 +322,8 @@ fn native_panel(
             },
         )
     });
+    let title = move || projection.with(|p| p.title);
+    let notes_title = move || projection.with(|p| p.notes_title);
     ui_kit::card_kit(kit, size, 1040.0)
         .max_w(percentage(1.0))
         .h(move || px(projection.with(|p| p.layout.height)))
@@ -289,12 +333,10 @@ fn native_panel(
         .test_id("app-update-panel")
         .items_stretch()
         .child(
-            ui_kit::question(size, move || projection.with(|p| p.title))
-                .element_ref(&title_ref)
-                .role(AccessibilityRole::Header)
-                .flex_shrink_0()
-                .w_full()
-                .text_left(),
+            update_heading(size, "updates-title", title, TITLE, move || {
+                ui_kit::question(size, title).w_full().text_left()
+            })
+            .element_ref(&title_ref),
         )
         .child(
             ui_kit::heading(size, move || projection.with(|p| p.fact.status.clone()))
@@ -308,12 +350,18 @@ fn native_panel(
                 .text_left(),
         )
         .child(
-            ui_kit::heading(size, move || projection.with(|p| p.notes_title))
-                .role(AccessibilityRole::Header)
-                .flex_shrink_0()
-                .mt(move || px(size.text_scaled(LIST_SECONDARY)))
-                .text_size(move || size.text_px(LIST_ITEM))
-                .text_left(),
+            update_heading(
+                size,
+                "updates-notes-title",
+                notes_title,
+                LIST_ITEM,
+                move || {
+                    ui_kit::heading(size, notes_title)
+                        .text_size(move || size.text_px(LIST_ITEM))
+                        .text_left()
+                },
+            )
+            .mt(move || px(size.text_scaled(LIST_SECONDARY))),
         )
         .child(
             store
@@ -345,11 +393,12 @@ fn notice(store: UpdatesStore, kit: Kit, touch: TouchHook) -> View {
     const ANSWER_WIDTH: f32 = 120.0;
     let size = Scale::new();
     let colors = move || kit.with_theme(|t| t.notice());
+    let style = crate::kit::presentation::finish();
     let card = ui_kit::card_kit(kit, size, 560.0)
         .test_id("app-update-notice")
         .role(AccessibilityRole::Alert)
         .max_w(percentage(1.0))
-        .rounded(move || size.px(RADIUS_LARGE))
+        .rounded(move || size.px(style.radius(RADIUS_LARGE)))
         .bg(move || rgb(colors().surface))
         .border(move || size.px(NOTICE_EDGE))
         .border_color(move || rgb(colors().edge))

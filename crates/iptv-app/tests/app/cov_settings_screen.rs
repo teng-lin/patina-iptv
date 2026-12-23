@@ -817,8 +817,12 @@ fn mixed_settings_editors_preserve_text_focus_validation_and_parity() {
     let app = &mut fixture.app;
     step(app.set_viewport(Size::new(px(1280.0), px(720.0))));
 
-    step(app.open_guide_groups());
-    step(app.press("id:navigation-rail >> role:tab[Settings]"));
+    if crate::personalization::experience_home().is_some() {
+        crate::desktop_workflows::open_window_rail_item(app, "id:app-ui", "Settings");
+    } else {
+        step(app.open_guide_groups());
+        step(app.press("id:navigation-rail >> role:tab[Settings]"));
+    }
     step(app.wait_for("id:tsx-settings >> id:settings-content"));
 
     // 1. Text editor (Sports -> Channel mappings -> All channels -> Search):

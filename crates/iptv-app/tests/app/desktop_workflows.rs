@@ -2352,6 +2352,19 @@ fn close_while_recorder_starts_yields_to_system_shutdown() {
 /// Opens the guide's navigation rail in `root` (`id:app-ui` or
 /// `id:auxiliary-player-1`) and presses `label` (`Settings`, `Movies`, ...).
 pub(super) fn open_window_rail_item(app: &mut Headless, root: &str, label: &str) {
+    if std::env::var_os("PATINA_TEST_TOP_NAV").is_some() {
+        let view = std::env::var("PATINA_TEST_VIEW").unwrap();
+        let item = format!("{root} >> id:{view}-top-navigation >> label:{label}");
+        step(app.wait_for(&item));
+        step(app.press(&item));
+        return;
+    }
+    if let Ok(home) = std::env::var("PATINA_TEST_HOME") {
+        let shortcut = format!("{root} >> id:{home}-guide >> role:button[{label}]");
+        step(app.wait_for(&shortcut));
+        step(app.press(&shortcut));
+        return;
+    }
     if let Ok(view) = std::env::var("PATINA_TEST_VIEW") {
         let button = format!("{root} >> id:{view}-guide-open-rail");
         step(app.wait_for(&button));
@@ -3614,22 +3627,35 @@ fn mixed_guide_header_and_choosers_cover_all_four_desktop_surfaces() {
         |screen| screen.id(replacement).is_ok_and(|node| node != retired),
     ));
 
-    // Tune on the reused surface 2 (`auxiliary-player-4`), open the Picture size chooser
-    // and verify the TSX chooser mounts and cancels cleanly on the reused slot.
-    step(app.press(&format!(
+    // Wait for the preview before expanding it on the reused surface.
+    let row = format!(
         "id:auxiliary-player-4 >> id:guide-ui >> text:{}",
         channel(1)
-    )));
-    step(app.press_key("enter"));
+    );
+    step(app.press(&row));
     step(app.run_for(SWITCH_DELAY));
-    step(app.wait_for("id:auxiliary-player-4 >> text:/Picture size/"));
-    step(app.press("id:auxiliary-player-4 >> text:/Picture size/"));
-    step(app.wait_for("id:auxiliary-player-4 >> id:tsx-chooser-items >> text:/Normal/"));
-    step(app.press_key("escape"));
-    step(app.wait_for_gone(
-        "id:auxiliary-player-4 >> id:chooser-panel >> text:Picture size",
+    fixture.seen.wait(
+        app,
+        "the replacement window plays Desk 01 on surface 2",
         Duration::from_secs(5),
-    ));
+        |s| surface_stream(s, 2).ends_with("/1.m3u8"),
+    );
+    step(app.press(&row));
+    // Reveal the pointer bar. Its picture button may be an icon labelled Display.
+    let video = "id:auxiliary-player-4 >> label:Video";
+    let picture = "id:auxiliary-player-4 >> id:play-bar-picture";
+    step(app.hover(video));
+    if !app.screen().matches(picture).unwrap() {
+        step(app.press(video));
+    }
+    step(app.wait_for(picture));
+    step(app.press(picture));
+    let chooser = "id:auxiliary-player-4 >> id:chooser-panel >> id:tsx-chooser-items";
+    let normal = format!("{chooser} >> role:option[Normal]");
+    step(app.wait_for(&normal));
+    assert!(app.screen().accessibility_state(&normal).unwrap().selected);
+    step(app.press_key("escape"));
+    step(app.wait_for_gone(chooser, Duration::from_secs(5)));
 }
 
 #[test]
@@ -4764,7 +4790,13 @@ fn search_chrome_is_independent_across_desktop_windows_and_surface_reuse() {
         &format!("{main} >> id:search-screen"),
         Duration::from_secs(5),
     ));
-    step(app.press(&format!("{main} >> text:All channels")));
+    if std::env::var_os("PATINA_TEST_TOP_NAV").is_some() {
+        // The selected All channels chip is intentionally disabled.
+        step(app.press("id:app-ui >> id:cinema-home-guide"));
+        step(app.wait_for("id:app-ui >> id:cinema-home-open"));
+    } else {
+        step(app.press(&format!("{main} >> text:All channels")));
+    }
     step(app.press_key("mod+n"));
     step(app.wait_for(&format!("{reused} >> id:guide-ui")));
     open(app, reused);
@@ -4829,7 +4861,13 @@ fn mixed_settings_covers_all_desktop_window_slots_and_reuses_closed_peer_surface
     // Focus main (whose guide is open, not Settings) before opening a replacement window.
     // The new window gets monotonic session ID 4 (`auxiliary-player-4`) while reusing
     // freed surface 2 (`tsx-peer-2`).
-    step(app.press("id:app-ui >> text:All channels"));
+    if std::env::var_os("PATINA_TEST_TOP_NAV").is_some() {
+        // The selected All channels chip is intentionally disabled.
+        step(app.press("id:app-ui >> id:cinema-home-guide"));
+        step(app.wait_for("id:app-ui >> id:cinema-home-open"));
+    } else {
+        step(app.press("id:app-ui >> text:All channels"));
+    }
     step(app.press_key("mod+n"));
     step(app.wait_for("id:auxiliary-player-4 >> id:guide-ui"));
     open_window_rail_item(app, "id:auxiliary-player-4", "Settings");
@@ -5554,7 +5592,23 @@ fn mixed_menus_playlist_menu_and_description_route_across_windows_and_preserve_g
 
     // 1. Ordinary Menu on main window: verify mounted TSX body, native menu-panel width,
     //    action dispatch, and keyboard dismissal.
-    step(app.right_click(&format!("id:app-ui >> id:guide-ui >> text:{}", channel(3))));
+    let channel_target = |window: &str, number: usize, reopened: bool| {
+        if std::env::var_os("PATINA_TEST_TOP_NAV").is_some() {
+            // Home also shows the programme in its timeline. Target the card by identity.
+            format!(
+                "{window} >> id:cinema-channel-{} >> text:{}",
+                number - 1,
+                channel(number)
+            )
+        } else {
+            let qualifier = if reopened { " >> nth=1" } else { "" };
+            format!(
+                "{window} >> id:guide-ui >> text:{}{qualifier}",
+                channel(number)
+            )
+        }
+    };
+    step(app.right_click(&channel_target("id:app-ui", 3, false)));
     step(app.wait_for("id:app-ui >> id:menu-panel >> text:Add to favorites"));
     if lab {
         step(app.wait_for("id:app-ui >> id:menu-panel >> id:tsx-menu >> id:menu-scroll-viewport"));
@@ -5580,10 +5634,7 @@ fn mixed_menus_playlist_menu_and_description_route_across_windows_and_preserve_g
     ));
 
     // Reopen ordinary menu and verify keyboard Escape closes it.
-    step(app.right_click(&format!(
-        "id:app-ui >> id:guide-ui >> text:{} >> nth=1",
-        channel(3)
-    )));
+    step(app.right_click(&channel_target("id:app-ui", 3, true)));
     step(app.wait_for("id:app-ui >> id:menu-panel >> text:Remove from favorites"));
     step(app.press_key("escape"));
     step(app.wait_for_gone(
@@ -5594,10 +5645,7 @@ fn mixed_menus_playlist_menu_and_description_route_across_windows_and_preserve_g
     // 2. Secondary window Menu routing: independent TSX menu slot on surface 1.
     step(app.press_key("mod+n"));
     step(app.wait_for("id:auxiliary-player-1 >> id:guide-ui"));
-    step(app.right_click(&format!(
-        "id:auxiliary-player-1 >> id:guide-ui >> text:{}",
-        channel(4)
-    )));
+    step(app.right_click(&channel_target("id:auxiliary-player-1", 4, false)));
     step(app.wait_for("id:auxiliary-player-1 >> id:menu-panel >> text:Add to favorites"));
     if lab {
         step(app.wait_for(
@@ -5892,6 +5940,198 @@ fn mixed_collection_recording_opens_and_returns_to_the_same_list() {
 }
 
 #[cfg(feature = "mixed-pilot")]
+fn shelf_exit_from_home(app: &mut Headless, prefix: &str) {
+    use nsh_tv::RemoteKey;
+    let live = format!("id:{prefix}-nav-focus >> text:Live TV");
+    let leave = "id:leave-panel >> text:Close Patina?";
+    assert!(!iptv_app::player_has_source(0));
+    assert!(!app.screen().matches(&live).unwrap());
+    // One physical press delivers both raw phases and one platform Back.
+    step(app.remote_tap(RemoteKey::Back));
+    step(app.back());
+    step(app.wait_for(&live));
+    assert!(!app.screen().matches(leave).unwrap());
+    step(app.remote_tap(RemoteKey::Back));
+    step(app.back());
+    // A second press must reach host policy, not Home or Groups again.
+    step(app.wait_for(leave));
+}
+
+/// Optional API 5 contract for layouts with a Home shelf and guide switch.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_guide_shortcuts_return_to_the_focused_channel() {
+    let case = std::env::var("PATINA_TEST_SHELF_CASE").ok();
+    let shelf = std::env::var_os("PATINA_TEST_SHELF").is_some();
+    if let Some(case) = case.as_deref() {
+        assert!(
+            matches!(case, "back" | "menu" | "red"),
+            "unknown shelf case {case}"
+        );
+        assert!(shelf && std::env::var_os("PATINA_TEST_HOME").is_some());
+    }
+    let Ok(prefix) = std::env::var("PATINA_TEST_HOME") else {
+        return;
+    };
+    let Some(home) = isolated!() else { return };
+    iptv_app::use_remote_key_phases();
+    if shelf {
+        iptv_app::confirm_leaving(|| panic!("the journey never confirms exit"));
+    }
+    let mut fixture = start_with(
+        home,
+        |settings| {
+            if shelf {
+                use iptv_settings::{KeyBinding, PressKind, keys};
+                settings
+                    .set(
+                        keys::KEY_OVERRIDES.as_str(),
+                        Setting::KeyBindings(vec![KeyBinding::new(
+                            Some("guide"),
+                            "red",
+                            PressKind::Short,
+                            "show_menu",
+                        )]),
+                    )
+                    .unwrap();
+            }
+        },
+        3,
+        0,
+    );
+    let app = &mut fixture.app;
+    let tunes = iptv_app::tune_requests(0);
+    let home_button = format!("id:{prefix}-home-open");
+    let guide_button = format!("id:{prefix}-home-guide");
+    let search = format!("id:{prefix}-guide >> role:button[Search]");
+    let focused = format!("id:{prefix}-home-focus >> text:{}", channel(2));
+    step(app.wait_for(&format!("id:{prefix}-guide-0")));
+    step(app.wait_for(&guide_button));
+    if shelf {
+        use nsh_tv::RemoteKey;
+        if case.as_deref() == Some("back") {
+            shelf_exit_from_home(app, &prefix);
+            assert_eq!(iptv_app::tune_requests(0), tunes);
+            return;
+        }
+        let keys: &[RemoteKey] = match case.as_deref() {
+            Some("menu") => &[RemoteKey::Menu],
+            Some("red") => &[RemoteKey::Red],
+            _ => &[RemoteKey::Menu, RemoteKey::Red],
+        };
+        // Positive control on the same eligible channel before moving Left.
+        for &key in keys {
+            step(app.remote_tap(key));
+            step(app.wait_for("id:menu-panel >> text:Add to favorites"));
+            step(app.back());
+            menu_closed(app);
+            step(app.wait_for_gone(
+                "id:menu-panel >> text:Add to favorites",
+                Duration::from_secs(5),
+            ));
+        }
+        step(app.remote_tap(RemoteKey::Left));
+        step(app.wait_for(&format!("id:{prefix}-nav-focus >> text:Live TV")));
+        for &key in keys {
+            step(app.remote_tap(key));
+            app.settle();
+            let menu = app.screen().view_style("id:menu-panel").unwrap();
+            assert!(
+                menu.is_none_or(|style| style.effective_opacity == 0.0)
+                    && !app
+                        .screen()
+                        .matches("id:menu-panel >> text:Add to favorites")
+                        .unwrap(),
+                "{key:?} on Live TV opened the background channel menu"
+            );
+        }
+        // OK must still activate the shortcut, even if menu animation has not started.
+        step(app.remote_tap(RemoteKey::Ok));
+        step(app.wait_for(&home_button));
+        if case.is_some() {
+            assert_eq!(iptv_app::tune_requests(0), tunes);
+            return;
+        }
+        step(app.remote_tap(RemoteKey::Back));
+        // The remote sends raw phases before the platform invokes Back.
+        step(app.back());
+        step(app.wait_for(&guide_button));
+        step(app.remote_tap(RemoteKey::Right));
+        step(app.wait_for(&focused));
+    } else {
+        step(app.remote_tap(nsh_tv::RemoteKey::Down));
+        step(app.wait_for(&focused));
+        step(app.run_for(SWITCH_DELAY));
+        assert_eq!(
+            iptv_app::tune_requests(0),
+            tunes,
+            "browsing must stay silent"
+        );
+    }
+    step(app.hover(&search));
+    step(app.press(&search));
+    step(app.wait_for("id:app-ui >> id:search-field"));
+    step(app.remote_tap(nsh_tv::RemoteKey::Back));
+    step(app.back_until("guide shortcut closes Search", 2, |screen| {
+        screen.matches("id:app-ui >> id:search-screen") == Ok(false)
+    }));
+    step(app.wait_for(&focused));
+    step(app.press(&guide_button));
+    step(app.wait_for(&home_button));
+    if std::env::var_os("PATINA_TEST_SHELF").is_none() {
+        step(app.remote_tap(nsh_tv::RemoteKey::Back));
+        step(app.back());
+        step(app.wait_for(&guide_button));
+        step(app.wait_for(&focused));
+        step(app.press(&guide_button));
+        step(app.wait_for(&home_button));
+    }
+    step(app.press(&home_button));
+    step(app.wait_for_gone(&home_button, Duration::from_secs(5)));
+    step(app.wait_for(&focused));
+    if shelf {
+        step(app.press(&format!("id:{prefix}-add-playlist")));
+        step(app.wait_for("id:wizard-form >> id:wizard-source-type"));
+        step(app.back_until("cancel add playlist", 2, |screen| {
+            screen.matches("id:wizard-form") == Ok(false)
+        }));
+        step(app.wait_for(&focused));
+    }
+    step(app.press(&format!("id:{prefix}-home-favorites")));
+    step(app.wait_for(&format!(
+        "id:{prefix}-guide >> text:/No favorite channels yet/"
+    )));
+    step(app.press(&format!("id:{prefix}-schedule-all")));
+    step(app.wait_for(&guide_button));
+    if shelf {
+        step(app.wait_for(&format!("id:{prefix}-guide-0")));
+        shelf_exit_from_home(app, &prefix);
+    }
+    assert_eq!(iptv_app::tune_requests(0), tunes);
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_channels_spotlight_returns_without_tuning() {
+    if std::env::var("PATINA_TEST_VIEW").as_deref() != Ok("channels") {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let tunes = iptv_app::tune_requests(0);
+    step(app.wait_for("id:channels-current"));
+    step(app.press("id:change-page"));
+    step(app.wait_for("id:spotlight-current"));
+    step(app.press_key("down"));
+    step(app.wait_for("id:spotlight-current >> text:/Desk 02/"));
+    step(app.back());
+    step(app.wait_for("id:channels-current >> text:/Desk 02/"));
+    step(app.wait_for_gone("id:spotlight-current", Duration::from_secs(2)));
+    assert_eq!(iptv_app::tune_requests(0), tunes);
+}
+
+#[cfg(feature = "mixed-pilot")]
 #[test]
 fn mixed_full_guide_routes_pointer_and_keeps_the_player() {
     let Ok(design) = std::env::var("PATINA_TEST_VIEW") else {
@@ -5922,11 +6162,21 @@ fn mixed_full_guide_routes_pointer_and_keeps_the_player() {
     assert_eq!(iptv_app::tune_requests(0), tunes + 1);
     let playing = iptv_app::player_opens(0);
     assert!(playing > opens);
-    if !video_full_screen(app) {
+    if std::env::var_os("PATINA_TEST_HOME").is_some() {
+        assert!(
+            video_full_screen(app),
+            "Watch should open the selected stream directly"
+        );
+    } else if !video_full_screen(app) {
         step(app.press(&format!("id:{design}-guide-preview")));
     }
     assert!(video_full_screen(app));
-    step(app.back_until("custom guide returns", 3, |screen| {
+    let steps = if std::env::var_os("PATINA_TEST_DIRECT_RETURN").is_some() {
+        1
+    } else {
+        3
+    };
+    step(app.back_until("custom guide returns", steps, |screen| {
         screen.matches(&row) == Ok(true)
     }));
     assert!(!video_full_screen(app));

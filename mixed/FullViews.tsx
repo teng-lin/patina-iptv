@@ -1,11 +1,16 @@
-import { action, fullView, palette, slotSender } from "./ScreenSlot";
+import { nativeModule, windowSize } from "nsh";
+import { action, fullView, palette, slotSender, guideBackdrop } from "./ScreenSlot";
 import type { Control } from "./ViewSDK";
 import type {
   GuideHeaderFrame,
+  RailFrame,
+  RailCommand,
   RecordingsFrame,
   VodBrowseFrame,
   VodFrame,
 } from "./native";
+
+const { NativeGuideLogo } = nativeModule<typeof import("./native")>("patina/desktop");
 
 type Send = (code: number) => void;
 
@@ -224,14 +229,34 @@ export function libraryView(f: RecordingsFrame, dispatch: Send) {
   );
 }
 
-export function liveView(f: GuideHeaderFrame, dispatch: Send) {
+export function liveView(
+  f: GuideHeaderFrame,
+  dispatch: Send,
+  rail?: RailFrame,
+  press?: (command: RailCommand) => void,
+) {
   const send = slotSender("guide", dispatch);
   const g = f.full;
+  const backdrop = guideBackdrop() ? windowSize() : undefined;
   const control = controls(send);
+  // Rail action zero is valid. Keep its own mount and revision, and also
+  // retire these shortcuts when the rendering guide slot goes away.
+  const navigate = rail && press && rail.canNavigate && rail.mount &&
+    rail.surface === f.surface && !rail.destination && !g.covered
+      ? slotSender("guide", action => press({
+          surface: rail.surface, mount: rail.mount, version: rail.version, action,
+        }))
+      : undefined;
   return fullView("guide", (draw) =>
     draw(
       Object.freeze({
         kind: "guide",
+        compact: g.timeline,
+        toggleLayout: g.covered ? undefined : action(send, g.switchPage),
+        navigation: navigate && rail ? Object.freeze(rail.rows.map(
+          ({ label, icon, selected, action }) =>
+            Object.freeze({ label, icon, selected, run: () => navigate(action) }),
+        )) : undefined,
         theme: palette,
         keys: f.lineupKeys,
         time: f.lineupTime || f.rulerDateTime,
@@ -249,21 +274,36 @@ export function liveView(f: GuideHeaderFrame, dispatch: Send) {
         menu: control(f.menuLabel, f.openMenu),
         now: control(f.rulerNowLabel, f.rulerNow),
         groups: control(g.listName, g.openGroups),
+        timeline: g.timeline,
+        switchPage: action(send, g.switchPage),
+        home: action(send, g.home),
+        addPlaylist: g.addPlaylist ? control(g.addLabel, g.addPlaylist, g.addFocused) : undefined,
+        destinationFocus: g.destinationFocus || undefined,
+        listFocus: g.listFocus,
+        favorite: f.favorite,
+        favorites: g.favoritesLabel
+          ? control(g.favoritesLabel, g.openFavorites, false, !g.openFavorites)
+          : undefined,
+        allChannels: g.allLabel
+          ? control(g.allLabel, g.openAll, false, !g.openAll)
+          : undefined,
         state: g.state,
         covered: g.covered,
         columnsOpen: g.columnsOpen,
-        columnsWidth: g.columnsWidth,
+        columnsWidth: backdrop ? 0 : g.columnsWidth,
         preview: Object.freeze({
-          x: g.previewX,
-          y: g.previewY,
-          width: g.previewWidth,
-          height: g.previewHeight,
+          x: backdrop ? 0 : g.previewX,
+          y: backdrop ? 0 : g.previewY,
+          width: backdrop?.width ?? g.previewWidth,
+          height: backdrop?.height ?? g.previewHeight,
           playing: g.playing,
           focused: g.previewFocused,
           open: action(send, g.openPlayer),
         }),
         openRail: action(send, g.openRail),
         closeColumns: action(send, g.closeColumns),
+        rowUp: action(send, g.rowUp),
+        rowDown: action(send, g.rowDown),
         rowsUp: action(send, g.rowsUp),
         rowsDown: action(send, g.rowsDown),
         earlier: action(send, g.earlier),
@@ -275,6 +315,8 @@ export function liveView(f: GuideHeaderFrame, dispatch: Send) {
         rows: Object.freeze(
           f.lineup.map(
             ({
+              startOffsetMinutes,
+              endOffsetMinutes,
               channel,
               title,
               timeSpan,
@@ -284,17 +326,26 @@ export function liveView(f: GuideHeaderFrame, dispatch: Send) {
               next,
               select,
               menu,
-            }) =>
+            }, index) =>
               Object.freeze({
+                playing: f.lineup[index]?.playing,
+                logo: state === "unavailable" || !NativeGuideLogo ? undefined : () => (
+                  <NativeGuideLogo surface={f.surface} mount={f.mount} version={f.version} index={index} />
+                ),
+                startOffsetMinutes: startOffsetMinutes ?? undefined,
+                endOffsetMinutes: endOffsetMinutes ?? undefined,
                 channel,
                 title,
                 timeSpan,
                 state,
                 live,
                 focused,
+                favorite: focused && f.favorite,
                 select: action(send, select),
                 menu: action(send, menu),
                 next: Object.freeze({
+                  startOffsetMinutes: next.startOffsetMinutes ?? undefined,
+                  endOffsetMinutes: next.endOffsetMinutes ?? undefined,
                   title: next.title,
                   timeSpan: next.timeSpan,
                 }),

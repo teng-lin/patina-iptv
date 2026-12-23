@@ -9,8 +9,10 @@ use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
 #[cfg(feature = "mixed-screens")]
-use crate::kit::fonts::{LIST_ITEM, LIST_SECONDARY, TITLE};
+use crate::kit::fonts::LIST_ITEM;
+use crate::kit::fonts::{LIST_SECONDARY, TITLE};
 use crate::kit::i18n::{tr, trf};
+use crate::kit::presentation::{DisplayRow, paint};
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 use crate::kit::ui_kit::entry::{frame_kit, sheet_buttons_kit, sheet_field_kit};
@@ -263,6 +265,46 @@ fn firewall_card(store: CastStore, kit: Kit, touch: TouchHook, scale: Scale) -> 
         )
 }
 
+// Only fixed localized instructions belong here. Keep receiver warnings,
+// commands, pairing state and the input itself in the native dialog.
+fn pairing_label(scale: Scale, role: &'static str, title: &'static str, heading: bool) -> View {
+    let native = move || {
+        if heading {
+            ui_kit::title(scale, title)
+        } else {
+            ui_kit::body(scale, title)
+        }
+    };
+    view()
+        .role(AccessibilityRole::Text)
+        .label(title)
+        // Reserve the native line breaks, including at larger text scales.
+        .child(
+            view()
+                .accessibility_elements_hidden(true)
+                .opacity(0.0_f32)
+                .child(native()),
+        )
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .accessibility_elements_hidden(true)
+                .pointer_events(PointerEvents::None)
+                .child(paint(
+                    move || DisplayRow {
+                        role: role.to_owned(),
+                        title: title.to_owned(),
+                        font_size: scale
+                            .text_px(if heading { TITLE } else { LIST_SECONDARY })
+                            .0,
+                        ..Default::default()
+                    },
+                    native,
+                )),
+        )
+}
+
 fn forget_card(store: CastStore, kit: Kit, touch: TouchHook, scale: Scale) -> View {
     let wants_forget = move || {
         matches!(
@@ -286,9 +328,11 @@ fn forget_card(store: CastStore, kit: Kit, touch: TouchHook, scale: Scale) -> Vi
                 tr("The AirPlay receiver identity changed.")
             }
         }))
-        .child(ui_kit::body(
+        .child(pairing_label(
             scale,
+            "cast-forget-help",
             tr("Forget this pairing to choose the receiver again."),
+            false,
         ))
         .child(
             view()
@@ -334,10 +378,17 @@ fn pin_input(store: CastStore, kit: Kit, scale: Scale) -> Input {
 fn native_pin_card(store: CastStore, kit: Kit, touch: TouchHook, scale: Scale) -> View {
     view()
         .gap(move || scale.px(14.0))
-        .child(ui_kit::title(scale, tr("Pair with AirPlay")))
-        .child(ui_kit::body(
+        .child(pairing_label(
             scale,
+            "cast-pairing-title",
+            tr("Pair with AirPlay"),
+            true,
+        ))
+        .child(pairing_label(
+            scale,
+            "cast-pairing-help",
             tr("Approve pairing on the receiver and enter the four-digit code it shows."),
+            false,
         ))
         .child(pin_input(store, kit, scale))
         .child(sheet_buttons_kit(

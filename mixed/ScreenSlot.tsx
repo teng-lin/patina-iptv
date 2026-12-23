@@ -17,6 +17,9 @@ type Installed = {
   screens: Renderers<Screens>;
   views: Renderers<Views>;
   extensions: readonly Destination[];
+  backdrop?: boolean;
+  shelf?: boolean;
+  directReturn?: boolean;
 };
 let installed: Installed = { screens: {}, views: {}, extensions: [] };
 // A fresh identity also fences reinstalling the same renderer function.
@@ -59,11 +62,18 @@ export function destinations() {
   return installed.extensions;
 }
 
+export function guideBackdrop() {
+  return installed.backdrop && !!installed.views.guide;
+}
+
 function enabled() {
   const { screens, views, extensions } = installed;
   return names
     .filter((name) => screens[name] || views[name])
     .map((name) => (views[name] ? "full-" + name : name))
+    .concat(guideBackdrop() ? ["guide-backdrop"] : [])
+    .concat(guideBackdrop() && installed.shelf ? ["guide-shelf"] : [])
+    .concat(installed.directReturn && views.guide ? ["guide-return-direct"] : [])
     .concat(extensions.map((d) => "extension-" + d.id))
     .join(",");
 }
@@ -119,12 +129,20 @@ function readPackage(module: unknown): Installed {
     api?: number;
     screens?: Screens;
     views?: Views;
+    guideLayout?: string;
+    guideNavigation?: string;
+    guideReturn?: string;
     destinations?: Record<string, Destination>;
     lineup?: Views["guide"];
   } | null | undefined;
   const next: Installed = { screens: {}, views: {}, extensions: [] };
   if (item?.api === 4) next.screens = renderers(item.screens);
-  if (item?.api === 5) next.views = renderers(item.views);
+  if (item?.api === 5) {
+    next.views = renderers(item.views);
+    next.shelf = item.guideNavigation === "shelf";
+    next.directReturn = item.guideReturn === "direct";
+    next.backdrop = item.guideLayout === "backdrop";
+  }
   if (item?.api === 6) {
     const guide = item.lineup;
     const hasLineup = typeof guide === "function";

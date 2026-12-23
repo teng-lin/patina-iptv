@@ -289,6 +289,15 @@ fn sports_layout(available: bool, spotlight: Option<&str>, matchday: Option<&str
 /// An explicit geometry wins, including an empty value for Classic.
 /// With no override the active renderer selects its built-in default.
 pub(crate) fn sports_geometry() -> Option<SportsGeometry> {
+    // A desktop host built without Classic can still read a saved Classic
+    // preference. Resolve it to the embedded layout instead of a blank page.
+    if cfg!(patina_tsx_hub) {
+        return configured_geometry().or(Some(SportsGeometry::Grid));
+    }
+    configured_geometry()
+}
+
+fn configured_geometry() -> Option<SportsGeometry> {
     if !cfg!(feature = "mixed-screens") {
         return None;
     }

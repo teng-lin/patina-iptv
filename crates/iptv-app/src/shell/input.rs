@@ -1396,6 +1396,12 @@ fn apply(ui: nsh_core::prelude::Owner, key: RemoteKey, press: Press, action: Act
         crate::playback::multiview::key(ui, action);
         return;
     }
+    #[cfg(feature = "mixed-screens")]
+    if crate::root::player::surface(ui)
+        .is_some_and(|surface| crate::mixed::group_browser::key(surface, action))
+    {
+        return;
+    }
     if modal_actions::apply(
         ui,
         action,

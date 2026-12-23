@@ -31,6 +31,16 @@ pub const GROUPS_W: f32 = 260.0;
 
 /// The groups column's width now (0 while the guide has the focus).
 pub(crate) fn groups_width(store: GuideStore) -> f32 {
+    #[cfg(feature = "mixed-screens")]
+    if crate::wiring::navigation::guide_backdrop() {
+        return if store.focus().layout_pane() == Pane::Groups {
+            (320.0 * crate::kit::scale::now())
+                .max(252.0)
+                .min(crate::kit::viewport::size().width.0)
+        } else {
+            0.0
+        };
+    }
     if (store.hooks().columns_shown)() {
         (GROUPS_W * crate::kit::scale::now()).round()
     } else {
@@ -76,6 +86,23 @@ pub(crate) fn backdrop(store: GuideStore, kit: Kit) -> impl IntoElement {
         )
 }
 
+/// Display only. The virtual tab resolves its live entry on every gesture.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct GroupRowFrame {
+    pub name: String,
+    pub focused: bool,
+    pub current: bool,
+    pub disclosure: Option<String>,
+    pub inset: f32,
+    pub gap: f32,
+    pub font_size: f32,
+    pub arrow_size: f32,
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) type GroupRowRenderer = (usize, Prop<Option<Renderer<GroupRowFrame>>>);
+
 /// The groups column: Favorites, Recently watched, All channels, then the
 /// playlist's groups, in the guide's type on the window color; the focus
 /// is the guide's light pill. Moving over (or tapping) one shows its list.
@@ -84,9 +111,10 @@ pub(crate) fn group_column(
     kit: Kit,
     touch: TouchHook,
     groups: ElementRef,
+    #[cfg(feature = "mixed-screens")] renderer: Option<GroupRowRenderer>,
 ) -> impl IntoElement {
     let size = Scale::new();
-    list(
+    let entries = list(
         move || (store.hooks().visible_entries)().len(),
         move |at| {
             let entry = move || (store.hooks().visible_entries)().entry(at.index());
@@ -117,40 +145,43 @@ pub(crate) fn group_column(
                 Mark::Current => rgb(kit.with_theme(|t| t.accent.light)),
                 m => m.text(),
             };
-            list_rows::row(size, ROW, mark)
-                .flex_row()
-                .items_center()
-                .gap(move || size.px(8.0))
-                .role(AccessibilityRole::Tab)
-                .label(move || name().trim_start().to_owned())
-                .accessibility_state(move || AccessibilityState {
-                    selected: current(),
-                    expanded: expanded(),
-                    ..Default::default()
-                })
-                .mx(px(8.0))
-                .on_press(move || {
-                    touch.notify();
-                    if let Some(entry) = entry() {
-                        if idiom() == nsh_core::platform::Idiom::Desktop {
-                            (store.hooks().activate_entry)(entry);
-                        } else {
-                            (store.hooks().tap_entry)(entry);
+            let tab = move |row: View| {
+                row.role(AccessibilityRole::Tab)
+                    .label(move || name().trim_start().to_owned())
+                    .accessibility_state(move || AccessibilityState {
+                        selected: current(),
+                        expanded: expanded(),
+                        ..Default::default()
+                    })
+                    .mx(px(8.0))
+                    .on_press(move || {
+                        touch.notify();
+                        if let Some(entry) = entry() {
+                            if idiom() == nsh_core::platform::Idiom::Desktop {
+                                (store.hooks().activate_entry)(entry);
+                            } else {
+                                (store.hooks().tap_entry)(entry);
+                            }
                         }
-                    }
-                })
-                .on_long_press(move || {
-                    touch.notify();
-                    if let Some(entry) = entry() {
-                        (store.hooks().open_group_options)(entry);
-                    }
-                })
-                .on_context_menu(move |_: &nsh_core::ContextMenuEvent| {
-                    touch.notify();
-                    if let Some(entry) = entry() {
-                        (store.hooks().open_group_options)(entry);
-                    }
-                })
+                    })
+                    .on_long_press(move || {
+                        touch.notify();
+                        if let Some(entry) = entry() {
+                            (store.hooks().open_group_options)(entry);
+                        }
+                    })
+                    .on_context_menu(move |_: &nsh_core::ContextMenuEvent| {
+                        touch.notify();
+                        if let Some(entry) = entry() {
+                            (store.hooks().open_group_options)(entry);
+                        }
+                    })
+            };
+            let native = move || {
+                tab(list_rows::row(size, ROW, mark)
+                    .flex_row()
+                    .items_center()
+                    .gap(move || size.px(8.0)))
                 .child(list_rows::name(size, name).flex_1().text_color(color))
                 .child(when(
                     move || expanded().is_some(),
@@ -163,14 +194,104 @@ pub(crate) fn group_column(
                         .text_color(color)
                     },
                 ))
+            };
+            #[cfg(feature = "mixed-screens")]
+            if let Some((surface, renderer)) = renderer {
+                return when(
+                    move || renderer.get().is_some(),
+                    move || {
+                        // Only the rows whose focus or current state changes need
+                        // new JS content during a run of Up/Down key repeats.
+                        let state = computed(move || (focused(), current()));
+                        let pitch = list_rows::pitch(size, ROW);
+                        let gap = move || size.whole(list_rows::GAP);
+                        tab(view()
+                            .my(move || px(gap()))
+                            .h(move || px(pitch().0 - 2.0 * gap())))
+                        .child(dynamic(move || {
+                            let render = renderer.get()?;
+                            let (focused, current) = state.get();
+                            let frame = GroupRowFrame {
+                                name: name(),
+                                focused,
+                                current,
+                                disclosure: expanded().map(|open| {
+                                    crate::kit::listing_labels::playlist_arrow(Some(open))
+                                        .to_owned()
+                                }),
+                                inset: size.of(list_rows::INSET),
+                                gap: size.of(8.0),
+                                font_size: size.text_px(crate::kit::fonts::LIST_ITEM).0,
+                                arrow_size: size.text_px(crate::kit::fonts::CHANNEL * 0.6).0,
+                            };
+                            Some(
+                                render
+                                    .render(format!("guide-group:{surface}:{}", at.index()), frame)
+                                    .flex_1()
+                                    .pointer_events(PointerEvents::None),
+                            )
+                        }))
+                    },
+                )
+                .otherwise(native)
+                .into_element();
+            }
+            native().into_element()
         },
     )
     .test_id("guide-groups")
     .pointer_events(move || (store.hooks().guide_chrome_pointer_events)())
-    .accessibility_elements_hidden(move || !(store.hooks().columns_shown)())
+    .accessibility_elements_hidden(move || groups_width(store) == 0.0)
     .estimated_item_size(list_rows::pitch(size, ROW))
     .element_ref(&groups)
     .w(move || px(groups_width(store)))
     .py(px(6.0))
-    .bg(move || (store.hooks().surface_bg)(kit.with_theme(|t| t.background.window)))
+    .bg(move || {
+        (store.hooks().surface_bg)({
+            #[cfg(feature = "mixed-screens")]
+            if crate::wiring::navigation::guide_backdrop() {
+                return rgb(0x101117);
+            }
+            kit.with_theme(|t| t.background.window)
+        })
+    });
+    view()
+        .w(move || px(groups_width(store)))
+        .overflow_hidden()
+        .child(when(
+            move || {
+                #[cfg(feature = "mixed-screens")]
+                return groups_width(store) > 0.0 && crate::wiring::navigation::guide_backdrop();
+                #[cfg(not(feature = "mixed-screens"))]
+                false
+            },
+            move || {
+                view()
+                    .flex_row()
+                    .items_center()
+                    .px(px(18.0))
+                    .h(px(62.0))
+                    .child(
+                        text(crate::kit::i18n::tr("Groups"))
+                            .flex_1()
+                            .font_weight(crate::kit::fonts::MEDIUM)
+                            .text_size(px(19.0))
+                            .text_color(rgb(0xFFFFFF)),
+                    )
+                    .child(
+                        view()
+                            .role(AccessibilityRole::Button)
+                            .label(crate::kit::i18n::tr("Close"))
+                            .on_press(move || {
+                                touch.notify();
+                                store.command(crate::stores::guide::GuideCommand::CloseColumns {
+                                    clear_hint: true,
+                                });
+                            })
+                            .p(px(10.0))
+                            .child(text("×").text_size(px(22.0)).text_color(rgb(0xDDDEE6))),
+                    )
+            },
+        ))
+        .child(entries.flex_1())
 }

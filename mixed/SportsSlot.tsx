@@ -15,7 +15,9 @@ import("./Plugin")
   .then((module) => {
     installSurface(module);
     installScreens(module);
-    const candidate = module as unknown as Extension;
+    const loaded = module as unknown as {api: number; sports?: Extension};
+    const candidate = loaded.api === 5 ? loaded.sports : module as unknown as Extension;
+    if (!candidate) return;
     if (
       (candidate.api === 1 || candidate.api === 2) &&
       typeof candidate.render === "function"

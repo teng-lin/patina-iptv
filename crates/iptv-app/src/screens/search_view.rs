@@ -69,11 +69,14 @@ fn compact_header(size: Scale) -> bool {
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Copy)]
 pub(crate) struct SearchRenderers {
+    pub(crate) input: Prop<Option<Renderer<model::SearchInputKey>>>,
+    pub(crate) bind_input: fn(u32, model::InputModel) -> model::SearchInputKey,
     pub(crate) title: Prop<Option<Renderer<model::SearchHeaderFrame>>>,
     pub(crate) controls: Prop<Option<Renderer<model::SearchHeaderFrame>>>,
     pub(crate) hint: Prop<Option<Renderer<model::SearchHeaderFrame>>>,
     pub(crate) history: Prop<Option<Renderer<model::SearchHeaderFrame>>>,
     pub(crate) results: Prop<Option<Renderer<model::SearchHeaderFrame>>>,
+    pub(crate) row: Prop<Option<Renderer<model::SearchRowFrame>>>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -82,6 +85,8 @@ struct Chrome {
     renderers: Option<SearchRenderers>,
     #[cfg(feature = "mixed-screens")]
     frame: Option<Memo<model::SearchHeaderFrame>>,
+    #[cfg(feature = "mixed-screens")]
+    covered: Option<Memo<bool>>,
 }
 
 #[derive(Clone, Copy)]
@@ -137,6 +142,54 @@ impl PartSlice {
                 ..
             } => (s, m),
         }
+    }
+}
+
+#[cfg(feature = "mixed-screens")]
+impl Chrome {
+    // Only a mounted cell projects data. Re-read Position inside the memo: list
+    // recycling can change both its index and its contents without a remount.
+    fn paint_row(
+        self,
+        at: Position,
+        content: impl Fn() -> Option<model::SearchRowFrame> + Copy + 'static,
+        custom: impl Fn(AnyElement) -> View + 'static,
+        native: impl Fn() -> View + 'static,
+    ) -> AnyElement {
+        let (Some(renderers), Some(header), Some(covered)) =
+            (self.renderers, self.frame, self.covered)
+        else {
+            return native().into_element();
+        };
+        let render = renderers.row;
+        when(
+            move || render.get().is_some(),
+            move || {
+                let cell = computed(move || {
+                    let (surface, mount) = header.with(|f| (f.surface, f.mount));
+                    if mount == 0 || covered.get() {
+                        return None;
+                    }
+                    Some((surface, mount, at.index(), content()?))
+                });
+                custom(
+                    view()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .accessibility_elements_hidden(true)
+                        .child(dynamic(move || {
+                            let render = render.get()?;
+                            let (surface, mount, index, value) = cell.get()?;
+                            let key =
+                                format!("search-row:{surface}:{mount}:{}:{index}", value.kind);
+                            Some(render.render(key, value))
+                        }))
+                        .into_element(),
+                )
+            },
+        )
+        .otherwise(native)
+        .into_element()
     }
 }
 
@@ -250,10 +303,11 @@ pub(crate) fn mixed_layer(
         move || store.is_open(),
         move || {
             let size = Scale::new();
+            let row_cover = computed(covered);
             let frame = bind(model::HeaderModel::new(
                 store,
                 touch,
-                computed(covered),
+                row_cover,
                 model::Affordances {
                     controls: computed(move || renderers.controls.get().is_some()),
                     results: computed(move || renderers.results.get().is_some()),
@@ -279,6 +333,7 @@ pub(crate) fn mixed_layer(
                 Chrome {
                     renderers: Some(renderers),
                     frame: Some(frame),
+                    covered: Some(row_cover),
                 },
             )
         },
@@ -402,6 +457,14 @@ fn native_controls(
         ))
 }
 
+fn query_label(store: SearchStore) -> &'static str {
+    if store.sports_only() {
+        tr("Team or league")
+    } else {
+        tr("Channel, number or program")
+    }
+}
+
 fn header(
     store: SearchStore,
     kit: Kit,
@@ -409,13 +472,11 @@ fn header(
     size: Scale,
     chrome: Chrome,
 ) -> impl IntoElement {
-    let field = element_ref();
     let want_keyboard = computed(move || {
         store
             .read_screen(|s| s.state.keyboard_visible() && *s.state.focus() == Focus::Input)
             .unwrap_or(false)
     });
-    crate::kit::input::bind_field_focus(field, move || want_keyboard.get());
     crate::kit::keyboard::on_dismissed(
         move || want_keyboard.get(),
         move || store.apply(SearchAction::KeyboardHidden),
@@ -426,13 +487,95 @@ fn header(
             .unwrap_or(false)
     };
     let compact = move || compact_header(size);
-    let query_label = move || {
-        if store.sports_only() {
-            tr("Team or league")
-        } else {
-            tr("Channel, number or program")
-        }
+    let query_label = move || query_label(store);
+    let native = move || {
+        let field = element_ref();
+        crate::kit::input::bind_field_focus(field, move || want_keyboard.get());
+        ui_kit::field(size, input())
+            .element_ref(&field)
+            .label(query_label)
+            .value(move || {
+                store
+                    .read_screen(|s| s.state.query().to_owned())
+                    .unwrap_or_default()
+            })
+            .placeholder(query_label)
+            .auto_focus(want_keyboard.get_untracked())
+            .auto_capitalize(AutoCapitalize::None)
+            .auto_correct(false)
+            .return_key_type(ReturnKeyType::Search)
+            .submit_behavior(SubmitBehavior::Submit)
+            .test_id("search-field")
+            .bg(move || ui_kit::field_fill_on(kit, field_focused()))
+            .border(move || size.px(2.0))
+            .px(move || size.px(12.0))
+            .py(move || size.px(ui_kit::FIELD_PAD_Y - 2.0))
+            .border_color(move || ui_kit::field_border_on(kit, field_focused()))
+            .on_change(move |text: &str| {
+                let same = store
+                    .read_screen(|s| s.state.query() == text)
+                    .unwrap_or(true);
+                if !same {
+                    store.apply(SearchAction::Type(text.to_owned()));
+                }
+            })
+            .on_submit(move |_: &str| store.apply(SearchAction::Ok))
+            .on_focus(move || {
+                if !store
+                    .read_screen(|s| s.state.keyboard_visible())
+                    .unwrap_or(true)
+                {
+                    store.apply(SearchAction::ShowKeyboard);
+                }
+            })
+            .on_blur(move || {
+                if store
+                    .read_screen(|s| s.state.keyboard_visible())
+                    .unwrap_or(false)
+                {
+                    store.apply(SearchAction::KeyboardHidden);
+                }
+            })
     };
+    #[cfg(feature = "mixed-screens")]
+    let query = if let (Some(renderers), Some(frame), Some(covered)) =
+        (chrome.renderers, chrome.frame, chrome.covered)
+    {
+        when(
+            move || renderers.input.get().is_some(),
+            move || {
+                let surface = frame.with_untracked(|f| f.surface);
+                let key = (renderers.bind_input)(
+                    surface,
+                    model::InputModel {
+                        search: store,
+                        kit,
+                        size,
+                        covered,
+                    },
+                );
+                let editing = std::cell::Cell::new(false);
+                effect(move || {
+                    let active = want_keyboard.get();
+                    if editing.replace(active) && !active && !covered.get() {
+                        crate::kit::input::focus_remote_root();
+                    }
+                });
+                dynamic(move || {
+                    let render = renderers.input.get()?;
+                    Some(
+                        render.render(format!("search-input:{surface}:{}", key.mount), key.clone()),
+                    )
+                })
+            },
+        )
+        .otherwise(native)
+        .into_element()
+    } else {
+        native().into_element()
+    };
+    #[cfg(not(feature = "mixed-screens"))]
+    let query = native();
     view()
         .grid()
         .grid_template_columns(move || {
@@ -450,55 +593,12 @@ fn header(
             }),
         ))
         .child(
-            ui_kit::field(size, input())
-                .element_ref(&field)
+            view()
                 .row_start(move || if compact() { 2_i16 } else { 1 })
                 .col_start(move || if compact() { 1_i16 } else { 2 })
                 .col_end(move || if compact() { -1_i16 } else { 3 })
                 .min_w(px(0.0))
-                .label(query_label)
-                .value(move || {
-                    store
-                        .read_screen(|s| s.state.query().to_owned())
-                        .unwrap_or_default()
-                })
-                .placeholder(query_label)
-                .auto_focus(want_keyboard.get_untracked())
-                .auto_capitalize(AutoCapitalize::None)
-                .auto_correct(false)
-                .return_key_type(ReturnKeyType::Search)
-                .submit_behavior(SubmitBehavior::Submit)
-                .test_id("search-field")
-                .bg(move || ui_kit::field_fill_on(kit, field_focused()))
-                .border(move || size.px(2.0))
-                .px(move || size.px(12.0))
-                .py(move || size.px(ui_kit::FIELD_PAD_Y - 2.0))
-                .border_color(move || ui_kit::field_border_on(kit, field_focused()))
-                .on_change(move |text: &str| {
-                    let same = store
-                        .read_screen(|s| s.state.query() == text)
-                        .unwrap_or(true);
-                    if !same {
-                        store.apply(SearchAction::Type(text.to_owned()));
-                    }
-                })
-                .on_submit(move |_: &str| store.apply(SearchAction::Ok))
-                .on_focus(move || {
-                    if !store
-                        .read_screen(|s| s.state.keyboard_visible())
-                        .unwrap_or(true)
-                    {
-                        store.apply(SearchAction::ShowKeyboard);
-                    }
-                })
-                .on_blur(move || {
-                    if store
-                        .read_screen(|s| s.state.keyboard_visible())
-                        .unwrap_or(false)
-                    {
-                        store.apply(SearchAction::KeyboardHidden);
-                    }
-                }),
+                .child(query),
         )
         .child(
             view()
@@ -555,17 +655,49 @@ fn history(
                 .unwrap_or(false)
         };
         let mark = move || mark(kit, focused());
-        list_rows::row(size, ROW, mark)
-            .on_press(move || {
-                touch.notify();
-                if let Some(e) = entry(at.index()) {
-                    store.apply(SearchAction::Pick(Focus::History(e)));
-                }
-            })
-            .child(
+        let press = move || {
+            touch.notify();
+            if let Some(e) = entry(at.index()) {
+                store.apply(SearchAction::Pick(Focus::History(e)));
+            }
+        };
+        let native = move || {
+            list_rows::row(size, ROW, mark).on_press(press).child(
                 list_rows::name(size, move || entry(at.index()).unwrap_or_default())
                     .text_color(move || mark().text()),
             )
+        };
+        #[cfg(feature = "mixed-screens")]
+        {
+            chrome.paint_row(
+                at,
+                move || {
+                    Some(model::SearchRowFrame::new(
+                        size,
+                        "history",
+                        entry(at.index())?,
+                        mark(),
+                    ))
+                },
+                move |body| {
+                    view()
+                        .role(AccessibilityRole::Row)
+                        .accessible(true)
+                        .label(move || entry(at.index()).unwrap_or_default())
+                        .accessibility_state(move || AccessibilityState {
+                            selected: focused(),
+                            ..Default::default()
+                        })
+                        .my(move || px(size.whole(list_rows::GAP)))
+                        .h(move || px(model::row_height(size, ROW)))
+                        .on_press(press)
+                        .child(body)
+                },
+                native,
+            )
+        }
+        #[cfg(not(feature = "mixed-screens"))]
+        native()
     };
     view()
         .flex_1()
@@ -765,7 +897,7 @@ fn results(
         }))
         .child(
             nsh_core::element::list(count, move |at| {
-                result_row(store, kit, touch, at, focused_index, size)
+                result_row(store, kit, touch, at, focused_index, size, chrome)
             })
             .estimated_item_size(list_rows::pitch(size, ROW_TWO))
             .element_ref(&list)
@@ -782,6 +914,7 @@ fn result_row(
     at: Position,
     focused_index: Memo<Option<usize>>,
     size: Scale,
+    _chrome: Chrome,
 ) -> impl IntoElement {
     let item = move || store.result_at(at.index());
     let sports = move || store.sports_result_at(at.index());
@@ -851,32 +984,46 @@ fn result_row(
         Some((_, Some(h))) => badge(&h),
         _ => String::new(),
     };
-    list_rows::row(size, ROW_TWO, mark)
-        .style_when(is_sports, move |style| {
-            let pitch = list_rows::pitch(size, ROW_TWO);
-            style
-                .h(nsh_core::geometry::auto())
-                .min_h(move || px(pitch().0 - 2.0 * size.whole(list_rows::GAP)))
-        })
-        .test_id("search-result")
-        .role(AccessibilityRole::Button)
-        .accessible(true)
-        .label(line1)
-        .hint(line2)
-        .accessibility_state(move || AccessibilityState {
-            selected: focused(),
-            ..Default::default()
-        })
+    let title_size = move || {
+        if sports().is_some_and(|hit| hit.event.participants.len() == 2) {
+            visible_title
+                .with(|text| text_size_to_fit(size, LIST_ITEM, SANS, 400, text, title_width.get()))
+        } else {
+            size.text_px(LIST_ITEM)
+        }
+    };
+    // Keep activation and accessibility on the native virtual row even when
+    // its visual children are rendered by the bundle.
+    let interactive = move |row: View| {
+        row.test_id("search-result")
+            .role(AccessibilityRole::Button)
+            .accessible(true)
+            .label(line1)
+            .hint(line2)
+            .accessibility_state(move || AccessibilityState {
+                selected: focused(),
+                ..Default::default()
+            })
+            .on_press(move || {
+                touch.notify();
+                if let Some((id, _)) = item() {
+                    store.apply(SearchAction::Pick(Focus::Result(id)));
+                }
+            })
+    };
+    let native = move || {
+        interactive(
+            list_rows::row(size, ROW_TWO, mark).style_when(is_sports, move |style| {
+                let pitch = list_rows::pitch(size, ROW_TWO);
+                style
+                    .h(nsh_core::geometry::auto())
+                    .min_h(move || px(pitch().0 - 2.0 * size.whole(list_rows::GAP)))
+            }),
+        )
         .flex_row()
         .items_center()
         .justify_start()
         .gap(px(16.0))
-        .on_press(move || {
-            touch.notify();
-            if let Some((id, _)) = item() {
-                store.apply(SearchAction::Pick(Focus::Result(id)));
-            }
-        })
         .child(
             view()
                 .flex_1()
@@ -887,22 +1034,7 @@ fn result_row(
                     list_rows::name(size, move || visible_title.get())
                         .font_family(family)
                         .number_of_lines(move || if is_sports() { 2_u32 } else { 1 })
-                        .text_size(move || {
-                            if sports().is_some_and(|hit| hit.event.participants.len() == 2) {
-                                visible_title.with(|text| {
-                                    text_size_to_fit(
-                                        size,
-                                        LIST_ITEM,
-                                        SANS,
-                                        400,
-                                        text,
-                                        title_width.get(),
-                                    )
-                                })
-                            } else {
-                                size.text_px(LIST_ITEM)
-                            }
-                        })
+                        .text_size(title_size)
                         .text_color(move || mark().text()),
                 )
                 .child(
@@ -926,6 +1058,45 @@ fn result_row(
                     })
             },
         ))
+    };
+    #[cfg(feature = "mixed-screens")]
+    {
+        _chrome.paint_row(
+            at,
+            move || {
+                let (id, hit) = item()?;
+                let kind = match id {
+                    ResultId::Sports(_) => "sports",
+                    ResultId::Channel(_) => "channel",
+                    ResultId::Program { .. } => "program",
+                };
+                let mut frame = model::SearchRowFrame::new(size, kind, visible_title.get(), mark());
+                frame.title_size = title_size().0;
+                frame.detail = line2();
+                if let Some(hit) = hit {
+                    frame.badge = badge(&hit);
+                    frame.live = hit.airing == Airing::Live;
+                }
+                Some(frame)
+            },
+            move |body| {
+                interactive(
+                    view()
+                        .my(move || px(size.whole(list_rows::GAP)))
+                        .min_h(move || px(model::row_height(size, ROW_TWO)))
+                        .on_layout(move |bounds: &Bounds<Points>| {
+                            title_width.set(
+                                (bounds.size.width.0 - 2.0 * size.of(list_rows::INSET)).max(0.0),
+                            );
+                        }),
+                )
+                .child(body)
+            },
+            native,
+        )
+    }
+    #[cfg(not(feature = "mixed-screens"))]
+    native()
 }
 
 fn sports_watch_label(watch: SportsWatch) -> Option<&'static str> {

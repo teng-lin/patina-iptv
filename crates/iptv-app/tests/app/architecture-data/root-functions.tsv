@@ -124,7 +124,7 @@ root/guide.rs	list_rc	builder-or-workflow	-
 root/guide.rs	list_rc_untracked	builder-or-workflow	-
 root/guide.rs	pan_anchor	fact	-
 root/guide.rs	pan_anchor_untracked	fact	-
-root/guide.rs	preview_rect	forwarder	-
+root/guide.rs	preview_rect	builder-or-workflow	-
 root/guide.rs	preview_wait_matches	decision	-
 root/guide.rs	rail_width	entry-point	Organization is mounted for both windows and its edits/settings hooks can outlive a surface callback.
 root/guide.rs	settle_opening	command	-

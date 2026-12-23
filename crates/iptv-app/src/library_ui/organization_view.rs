@@ -15,9 +15,11 @@ use iptv_presentation::reorder::LeaveChoice;
 use nsh_core::{Checked, prelude::*};
 
 use crate::kit::facts::{Kit, TouchHook};
+use crate::kit::fonts::{LIST_ITEM, LIST_SECONDARY};
 use crate::kit::i18n::{tr, trf};
 use crate::kit::list_rows::{self, Mark, ROW};
 use crate::kit::organization_words::sort_label;
+use crate::kit::presentation::{DisplayRow, paint};
 use crate::kit::reorder_drag::{self, DragCallbacks, DragList, order_outline_kit};
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
@@ -265,7 +267,12 @@ fn item_row(
             })
             .unwrap_or(false)
     };
+    let name = move || item().map(|i| i.name).unwrap_or_default();
     list_rows::row(size, ROW, mark)
+        .label(move || match status().filter(|s| !s.is_empty()) {
+            Some(state) => format!("{} · {state}", name()),
+            None => name(),
+        })
         .test_id(&format!("organization-row-{}", at.index()))
         .role(move || {
             if visibility() {
@@ -296,24 +303,62 @@ fn item_row(
             }
         })
         .child(
-            ui_kit::label(size, move || item().map(|i| i.name).unwrap_or_default())
+            ui_kit::label(size, name)
                 .flex_1()
                 .text_color(move || mark().text()),
         )
         .child(when(visibility, move || {
             visibility_switch(kit, size, shown)
         }))
-        .child(
-            ui_kit::detail(size, move || status().unwrap_or_default())
-                .text_color(move || mark().secondary()),
-        )
+        // Channel/group names and the drag target never leave the native row.
+        .child(paint(
+            move || DisplayRow {
+                role: "organization".into(),
+                title: status().unwrap_or_default(),
+                focused: mark() == Mark::Focused,
+                selected: is_selected() || grabbed(),
+                font_size: size.text_px(LIST_SECONDARY).0,
+                ..Default::default()
+            },
+            move || {
+                ui_kit::detail(size, move || status().unwrap_or_default())
+                    .text_color(move || mark().secondary())
+            },
+        ))
         .child(when(
             move || {
                 reordering(store)
                     && (store.view_meta().drag_editing
                         || store.read_screen(|s| s.scope.is_none()).unwrap_or(false))
             },
-            move || reorder_drag::handle(size, at.index()),
+            move || {
+                // Only the inline guide group column shares the guide grip.
+                // The viewport responder still owns every drag and cancellation.
+                when(
+                    move || placement(store) == Placement::Groups,
+                    move || {
+                        view()
+                            .test_id(&format!("reorder-handle-{}", at.index()))
+                            .cursor(Cursor::Grab)
+                            .accessibility_elements_hidden(true)
+                            .w(move || size.px(reorder_drag::GRIP_COLUMN - 2.0 * list_rows::INSET))
+                            .items_center()
+                            .justify_center()
+                            .child(paint(
+                                move || DisplayRow {
+                                    role: "guide-reorder-grip".into(),
+                                    title: "≡".into(),
+                                    focused: mark() == Mark::Focused,
+                                    selected: grabbed(),
+                                    font_size: size.of(24.0),
+                                    ..Default::default()
+                                },
+                                move || reorder_drag::grip(size),
+                            ))
+                    },
+                )
+                .otherwise(move || reorder_drag::handle(size, at.index()))
+            },
         ))
         .child(order_outline_kit(kit, grabbed))
 }
@@ -425,46 +470,56 @@ fn action_row(
             .read_screen(|s| s.editor.actions().get(at.index()).copied())
             .flatten()
     };
-    ui_kit::action_kit(
-        kit,
-        touch,
-        size,
-        move || {
-            store
-                .read_screen(|s| {
-                    let current_edit = s.editor.actions().get(at.index()).copied()?;
-                    let item = s.editor.focused()?;
-                    s.kind()?;
-                    let reading = block_reading(s, &item.id);
-                    if reading == BlockReading::ByGroup && current_edit == Edit::Blocking {
-                        return Some(tr("Blocked by group"));
-                    }
-                    let blocked = reading != BlockReading::Unblocked;
-                    Some(label(
-                        current_edit,
-                        item.hidden,
-                        blocked,
-                        s.kind() == Some(&Kind::Groups),
-                    ))
-                })
-                .flatten()
-                .unwrap_or("")
-        },
-        move || {
-            store
-                .read_screen(|s| {
-                    s.editor.action.is_some()
-                        && s.editor.action == s.editor.actions().get(at.index()).copied()
-                })
-                .unwrap_or(false)
-        },
-        0xFFFFFF,
-        move || {
+    let title = move || {
+        store
+            .read_screen(|s| {
+                let current_edit = s.editor.actions().get(at.index()).copied()?;
+                let item = s.editor.focused()?;
+                s.kind()?;
+                let reading = block_reading(s, &item.id);
+                if reading == BlockReading::ByGroup && current_edit == Edit::Blocking {
+                    return Some(tr("Blocked by group"));
+                }
+                let blocked = reading != BlockReading::Unblocked;
+                Some(label(
+                    current_edit,
+                    item.hidden,
+                    blocked,
+                    s.kind() == Some(&Kind::Groups),
+                ))
+            })
+            .flatten()
+            .unwrap_or("")
+    };
+    let focused = move || {
+        store
+            .read_screen(|s| {
+                s.editor.action.is_some()
+                    && s.editor.action == s.editor.actions().get(at.index()).copied()
+            })
+            .unwrap_or(false)
+    };
+    let mark = move || Mark::of(focused() && kit.keys_shown(), false);
+    list_rows::row(size, ROW, mark)
+        .role(AccessibilityRole::Button)
+        .accessible(true)
+        .label(title)
+        .on_press(move || {
+            touch.notify();
             if let Some(edit) = edit() {
                 store.perform(edit);
             }
-        },
-    )
+        })
+        .child(paint(
+            move || DisplayRow {
+                role: "organization-action".into(),
+                title: title().to_owned(),
+                focused: mark() == Mark::Focused,
+                font_size: size.text_px(LIST_ITEM).0,
+                ..Default::default()
+            },
+            move || list_rows::name(size, title).text_color(move || mark().text()),
+        ))
 }
 
 fn modal(
@@ -859,9 +914,12 @@ fn editor_rows(
         rows,
         DragCallbacks {
             can_grab: Rc::new(move || {
-                store.view_meta().drag_editing && reordering(store) && !contents_hidden(store)
+                store.view_meta().drag_editing
+                    && store.view_meta().is_top_overlay
+                    && reordering(store)
+                    && !contents_hidden(store)
             }),
-            guide_closed: Rc::new(|| false),
+            guide_closed: Rc::new(move || !store.view_meta().is_top_overlay),
             contents_hidden: Rc::new(move || contents_hidden(store)),
             rows_len: Rc::new(move || store.read_screen(|s| s.editor.rows().len()).unwrap_or(0)),
             start: Rc::new(move |from| store.drag_start(from)),
@@ -925,17 +983,31 @@ pub(crate) fn layer(
     covered: impl Fn() -> bool + Copy + 'static,
     inline_layout: impl Fn() -> (f32, f32, f32) + Copy + 'static,
     #[cfg(feature = "mixed-screens")] slots: Option<OrganizationSlots>,
+    #[cfg(feature = "mixed-screens")] own_page: impl Fn() -> bool + Copy + 'static,
     #[cfg(feature = "mixed-screens")] bind: impl Fn(mixed::Model) + Copy + 'static,
 ) -> impl IntoElement {
     let size = Scale::new();
     #[cfg(not(feature = "mixed-screens"))]
     let slots: Option<OrganizationSlots> = None;
+    #[cfg(not(feature = "mixed-screens"))]
+    let own_page = || false;
     #[cfg(feature = "mixed-screens")]
     let slots = slots.filter(|s| {
         s.header.get_untracked().is_some()
             && s.controls.get_untracked().is_some()
             && s.modal.get_untracked().is_some()
     });
+    let page = move || {
+        slots.is_some()
+            && own_page()
+            && matches!(
+                placement(store),
+                Placement::Groups
+                    | Placement::Guide { .. }
+                    | Placement::Panel(_)
+                    | Placement::Screen
+            )
+    };
     when(
         move || store.is_open(),
         move || {
@@ -947,17 +1019,47 @@ pub(crate) fn layer(
                 .absolute()
                 .inset_0()
                 .pointer_events(PointerEvents::BoxNone)
+                .child(when(page, move || {
+                    let slots = slots.expect("page requires organization slots");
+                    let finish = crate::kit::presentation::finish();
+                    let panel = move || rgb(finish.panel(kit.with_theme(|t| t.background.panel)));
+                    view()
+                        .absolute()
+                        .inset_0()
+                        .test_id("organization-screen")
+                        .accessibility_elements_hidden(covered)
+                        .bg(move || rgb(finish.panel(kit.with_theme(|t| t.background.window))))
+                        .items_center()
+                        .pt_safe_area()
+                        .child(
+                            view()
+                                .test_id("organization-page")
+                                .w_full()
+                                .max_w(move || size.px(840.0))
+                                .flex_1()
+                                .min_h(px(0.))
+                                .bg(panel)
+                                .px(move || size.px(16.))
+                                .py(move || size.px(10.))
+                                .gap(move || size.px(8.))
+                                .child(slots.header.place(|s| s))
+                                .child(editor_rows(store, kit, touch, size))
+                                .child(slots.controls.place(|s| s)),
+                        )
+                        .child(mixed_modal(slots))
+                }))
                 .child(when(
                     move || {
-                        matches!(
-                            placement(store),
-                            Placement::Groups | Placement::Guide { .. }
-                        )
+                        !page()
+                            && matches!(
+                                placement(store),
+                                Placement::Groups | Placement::Guide { .. }
+                            )
                     },
                     move || inline_order(store, kit, touch, size, covered, inline_layout, slots),
                 ))
                 .child(when(
-                    move || matches!(placement(store), Placement::Panel(_)),
+                    move || !page() && matches!(placement(store), Placement::Panel(_)),
                     move || reorder_panel(store, kit, touch, size, covered, slots),
                 ))
                 .child(when(
@@ -982,7 +1084,7 @@ pub(crate) fn layer(
                     },
                 ))
                 .child(when(
-                    move || placement(store) == Placement::Screen,
+                    move || !page() && placement(store) == Placement::Screen,
                     move || {
                         if let Some(slots) = slots {
                             return ui_kit::screen_kit(kit, size)

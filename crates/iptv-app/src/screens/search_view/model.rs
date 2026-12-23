@@ -222,3 +222,141 @@ pub struct SearchHeaderFrame {
     pub compact: bool,
     pub accent: String,
 }
+
+/// Display-only content of one mounted list cell. The list owns its position,
+/// accessibility and activation. No query, channel key or command crosses here.
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct SearchRowFrame {
+    pub kind: String,
+    pub title: String,
+    pub detail: String,
+    pub badge: String,
+    pub live: bool,
+    pub focused: bool,
+    pub scale: f32,
+    pub min_height: f32,
+    pub inset: f32,
+    pub title_size: f32,
+    pub detail_size: f32,
+    pub badge_size: f32,
+}
+
+use crate::kit::{
+    fonts::{CAPTION, LIST_ITEM, LIST_SECONDARY},
+    list_rows::{self, Mark, ROW, ROW_TWO},
+    scale::Scale,
+};
+
+pub(super) fn row_height(size: Scale, pitch: f32) -> f32 {
+    list_rows::pitch(size, pitch)().0 - 2.0 * size.whole(list_rows::GAP)
+}
+
+impl SearchRowFrame {
+    pub(super) fn new(size: Scale, kind: &str, title: String, mark: Mark) -> Self {
+        Self {
+            kind: kind.to_owned(),
+            title,
+            detail: String::new(),
+            badge: String::new(),
+            live: false,
+            focused: mark == Mark::Focused,
+            scale: size.get(),
+            min_height: row_height(size, if kind == "history" { ROW } else { ROW_TWO }),
+            inset: size.of(list_rows::INSET),
+            title_size: size.text_px(LIST_ITEM).0,
+            detail_size: size.text_px(LIST_SECONDARY).0,
+            badge_size: size.text_px(CAPTION).0,
+        }
+    }
+}
+
+// The renderer key is constant for one placement. Editing the query updates
+// the accessor, never the renderer props or the native text field's identity.
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct SearchInputKey {
+    pub surface: u32,
+    pub mount: u32,
+}
+
+#[derive(Clone, Default, PartialEq, JsObject)]
+pub struct SearchInputFrame {
+    pub mount: u32,
+    pub revision: u32,
+    pub value: String,
+    pub label: String,
+    pub editing: bool,
+    pub highlighted: bool,
+    pub font_size: f32,
+    pub scale: f32,
+    pub pad_y: f32,
+    pub radius: f32,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct InputModel {
+    pub(super) search: SearchStore,
+    pub(super) covered: Memo<bool>,
+    pub(super) size: crate::kit::scale::Scale,
+    pub(super) kit: crate::kit::facts::Kit,
+}
+
+// A change of query (even back to the same string), focus or cover retires
+// commands. Layout, theme and arriving results do not interrupt typing.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct InputState {
+    revision: u32,
+    focused: bool,
+    keyboard: bool,
+}
+
+impl InputModel {
+    pub(crate) fn open(self) -> bool {
+        self.search.is_open()
+    }
+    pub(crate) fn state(self) -> Option<InputState> {
+        if !self.search.is_open() || self.covered.get() {
+            return None;
+        }
+        self.search.read_screen(|s| InputState {
+            revision: s.clear_revision,
+            focused: *s.state.focus() == Focus::Input,
+            keyboard: s.state.keyboard_visible(),
+        })
+    }
+
+    pub(crate) fn paint(self, frame: &mut SearchInputFrame) {
+        let Some(state) = self.state() else { return };
+        frame.label = super::query_label(self.search).to_owned();
+        frame.value = self
+            .search
+            .read_screen(|s| s.state.query().to_owned())
+            .unwrap_or_default();
+        frame.editing = state.focused && state.keyboard;
+        frame.highlighted = state.focused && self.kit.keys_shown();
+        frame.font_size = self.size.text_px(super::LIST_ITEM).0;
+        frame.scale = self.size.get();
+        frame.pad_y = self.size.of(super::ui_kit::FIELD_PAD_Y - 2.0);
+        frame.radius = crate::theme::RADIUS;
+    }
+
+    pub(crate) fn edit(self, expected: InputState, event: &str, value: String) -> bool {
+        if untracked(|| self.state()) != Some(expected) {
+            return false;
+        }
+        let action = match event {
+            "focus" if !expected.keyboard || !expected.focused => SearchAction::ShowKeyboard,
+            "blur" if expected.keyboard => SearchAction::KeyboardHidden,
+            "focus" | "blur" => return true,
+            "change" if expected.focused => {
+                if self.search.read_screen(|s| s.state.query() == value) == Some(true) {
+                    return true;
+                }
+                SearchAction::Type(value)
+            }
+            "submit" if expected.focused => SearchAction::Ok,
+            _ => return false,
+        };
+        self.search.apply(action);
+        true
+    }
+}

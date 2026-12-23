@@ -10,6 +10,7 @@ use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::list_rows::{self, ROW};
+use crate::kit::presentation::{Finish, finish};
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 
@@ -215,10 +216,11 @@ impl DragList {
 
     pub(crate) fn with_grips(self, content: View) -> View {
         let size = self.size;
+        let style = finish();
         let viewport = element_ref();
         effect(move || {
             let cb = self.cb();
-            let closed = self.column.is_some() && (cb.guide_closed)();
+            let closed = (cb.guide_closed)();
             if (closed || (cb.contents_hidden)()) && self.active() {
                 untracked(|| self.finish(closed));
             }
@@ -307,8 +309,8 @@ impl DragList {
                         })
                         .h(move || px(self.pitch()))
                         .px(move || size.px(list_rows::INSET))
-                        .rounded(px(crate::theme::RADIUS))
-                        .bg(move || rgb(self.kit.with_theme(|t| t.background.panel)))
+                        .rounded(px(style.radius(crate::theme::RADIUS)))
+                        .bg(move || rgb(style.panel(self.kit.with_theme(|t| t.background.panel))))
                         .pointer_events(PointerEvents::None)
                         .accessibility_elements_hidden(true)
                         .flex_row()
@@ -323,8 +325,13 @@ impl DragList {
                             })
                             .flex_1(),
                         )
-                        .child(grip(size))
-                        .child(order_outline_kit(self.kit, || true))
+                        // The floating row always has a dark panel. Keep the
+                        // normal grip independent of that background.
+                        .child(grip_with_color(
+                            size,
+                            crate::tint(style.accent(0xFFFFFF), crate::theme::TEXT_SECONDARY_ALPHA),
+                        ))
+                        .child(outline(self.kit, style, || true))
                 },
             ))
     }
@@ -337,28 +344,30 @@ pub(crate) fn handle(size: Scale, row: usize) -> impl IntoElement {
 }
 
 pub(crate) fn grip(size: Scale) -> View {
+    grip_with_color(size, ui_kit::secondary())
+}
+
+fn grip_with_color(size: Scale, color: Rgba) -> View {
     view()
         .w(move || size.px(GRIP_COLUMN - 2.0 * list_rows::INSET))
         .gap(px(3.0))
         .items_center()
         .justify_center()
         .accessibility_elements_hidden(true)
-        .children((0..3).map(|_| {
-            view()
-                .w(px(14.0))
-                .h(px(2.0))
-                .rounded(px(1.0))
-                .bg(ui_kit::secondary())
-        }))
+        .children((0..3).map(|_| view().w(px(14.0)).h(px(2.0)).rounded(px(1.0)).bg(color)))
 }
 
 pub(crate) fn order_outline_kit(kit: Kit, shown: impl Fn() -> bool + 'static) -> View {
+    outline(kit, finish(), shown)
+}
+
+fn outline(kit: Kit, style: Finish, shown: impl Fn() -> bool + 'static) -> View {
     view()
         .absolute()
         .inset_0()
-        .rounded(px(crate::theme::RADIUS))
+        .rounded(px(style.radius(crate::theme::RADIUS)))
         .border(px(2.0))
-        .border_color(move || rgb(kit.with_theme(|t| t.accent.light)))
+        .border_color(move || rgb(style.accent(kit.with_theme(|t| t.accent.light))))
         .opacity(move || if shown() { 1.0_f32 } else { 0.0 })
         .pointer_events(PointerEvents::None)
 }

@@ -12,7 +12,7 @@ use super::*;
 use crate::kit::i18n::{tr, trf};
 use crate::kit::reminder_words;
 use crate::kit::sports_words::{
-    StartWording, empty_fixture_window, finished_label, game_details, label_with_lock, league_name,
+    StartWording, empty_fixture_window, game_details, label_with_lock, league_name,
     loading_fixtures, look_for_game, panel_state_for_league, score_safe_channel, sport_title,
     watch_label,
 };
@@ -1199,6 +1199,7 @@ impl SportsStore {
                 .filter(|_| !use_viewer_channel)
                 .and_then(|event| self.channel_notice(event)),
             first,
+            #[cfg(any(test, not(patina_tsx_hub)))]
             finished: None,
             replay_retention: None,
         }
@@ -1220,15 +1221,20 @@ impl SportsStore {
             || Some(tr("No replay kept").to_owned()),
             |choice| self.finished_replay_text(choice),
         );
-        let finished = replay_retention
-            .as_ref()
-            .filter(|_| order == ChoiceOrder::SNAPSHOT)
-            .map(|replay| format!("{} · {replay}", finished_label(Some(&event.league))));
         ChannelFacts {
             candidates: 0,
             notice: None,
             first,
-            finished,
+            #[cfg(any(test, not(patina_tsx_hub)))]
+            finished: replay_retention
+                .as_ref()
+                .filter(|_| order == ChoiceOrder::SNAPSHOT)
+                .map(|replay| {
+                    format!(
+                        "{} · {replay}",
+                        crate::kit::sports_words::finished_label(Some(&event.league))
+                    )
+                }),
             replay_retention,
         }
     }

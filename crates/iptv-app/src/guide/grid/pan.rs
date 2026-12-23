@@ -183,7 +183,7 @@ impl Pan {
         if self.slid.with(|s| std::mem::replace(s, slide)) != slide {
             self.offset.set(slide);
         }
-        let now = self.store.focus_now_untracked();
+        let now = self.store.focus_untracked().now;
         let away = self.model.with(|m| m.away_from_now(now));
         if self.away.get_untracked() != away {
             self.away.set(away);

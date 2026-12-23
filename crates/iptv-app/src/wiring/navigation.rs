@@ -105,3 +105,9 @@ pub(crate) use crate::shell::keymap::media_toggle_override;
 
 pub(crate) use crate::shell::overlays::{any_overlay_open, overlay_open, top_overlay};
 pub(crate) use crate::shell::startup_view::set_restore_available;
+
+/// Whether the active guide uses the video plane as a backdrop instead of a preview.
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn guide_backdrop() -> bool {
+    crate::mixed::custom_surface("guide-backdrop")
+}

@@ -134,15 +134,18 @@ fn ends(store: PanelsStore) -> (String, String) {
 /// The time line: a track with the program's progress; a replay's seek
 /// bar has a dot where it plays.
 pub(super) fn time_line(store: PanelsStore, kit: Kit) -> View {
-    let accent = move || kit.with_theme(|t| rgb(t.accent.light));
+    let style = crate::kit::presentation::finish();
+    let accent = move || kit.with_theme(|t| rgb(style.accent(t.accent.light)));
     let dot = move || line_kind(store) == Line::Seek;
+    let labels = computed(move || ends(store));
+    let position = computed(move || progress(store));
     view()
         .test_id("player-time-line")
         .flex_row()
         .items_center()
         .gap(px(12.0))
         .child(
-            text(move || ends(store).0)
+            text(move || labels.with(|pair| pair.0.clone()))
                 .text_size(px(OSD_DETAIL))
                 .text_color(rgb(WHITE)),
         )
@@ -160,25 +163,24 @@ pub(super) fn time_line(store: PanelsStore, kit: Kit) -> View {
                             view()
                                 .h_full()
                                 .rounded(px(2.0))
-                                .w(move || percentage(progress(store)))
+                                .w(move || percentage(position.get()))
                                 .bg(accent),
                         ),
                 )
-                .child(
+                .child(when(dot, move || {
                     view()
                         .absolute()
                         .top(px(0.0))
-                        .left(move || percentage(progress(store)))
+                        .left(move || percentage(position.get()))
                         .ml(px(-6.0))
                         .w(px(12.0))
                         .h(px(12.0))
                         .rounded(px(6.0))
                         .bg(rgb(WHITE))
-                        .opacity(move || if dot() { 1.0_f32 } else { 0.0 }),
-                ),
+                })),
         )
         .child(
-            text(move || ends(store).1)
+            text(move || labels.with(|pair| pair.1.clone()))
                 .text_size(px(OSD_DETAIL))
                 .text_color(secondary()),
         )
@@ -262,31 +264,76 @@ impl PlayerInfoFrame {
     }
 }
 
+/// Approved display strings only. A game has a status even when its wording
+/// is empty. The native card owns the timeline, remote hints and lifetime.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, PartialEq, JsObject)]
+pub struct PlayerBannerFrame {
+    pub channel: String,
+    pub title: String,
+    pub game_status: Option<String>,
+    pub text_size: f32,
+    pub detail_size: f32,
+}
+
+/// Read-only VOD or recording card. The sibling quick actions keep their
+/// existing player identity, focus and command validation.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, PartialEq, JsObject)]
+pub struct MediaInfoFrame {
+    pub title: String,
+    pub channel: Option<String>,
+    pub start_label: String,
+    pub end_label: String,
+    pub progress: f32,
+    pub seek: bool,
+    pub scale: f32,
+    pub title_size: f32,
+    pub channel_size: f32,
+    pub time_size: f32,
+}
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct InfoBody {
     #[cfg(feature = "mixed-screens")]
     renderer: Option<Prop<Option<Renderer<PlayerInfoFrame>>>>,
     #[cfg(feature = "mixed-screens")]
-    surface: usize,
+    banner_renderer: Option<Prop<Option<Renderer<PlayerBannerFrame>>>>,
+    #[cfg(feature = "mixed-screens")]
+    media_renderer: Option<Prop<Option<Renderer<MediaInfoFrame>>>>,
+    #[cfg(feature = "mixed-screens")]
+    pub(super) chrome_renderer: Option<Prop<Option<Renderer<super::PlayerChromeFrame>>>>,
+    #[cfg(feature = "mixed-screens")]
+    pub(super) surface: usize,
 }
 
 impl InfoBody {
     #[cfg(feature = "mixed-screens")]
-    pub(crate) fn mixed(surface: usize, renderer: Prop<Option<Renderer<PlayerInfoFrame>>>) -> Self {
+    pub(crate) fn mixed(
+        surface: usize,
+        renderer: Prop<Option<Renderer<PlayerInfoFrame>>>,
+        banner_renderer: Prop<Option<Renderer<PlayerBannerFrame>>>,
+        media_renderer: Prop<Option<Renderer<MediaInfoFrame>>>,
+        chrome_renderer: Prop<Option<Renderer<super::PlayerChromeFrame>>>,
+    ) -> Self {
         Self {
             renderer: Some(renderer),
+            banner_renderer: Some(banner_renderer),
+            media_renderer: Some(media_renderer),
+            chrome_renderer: Some(chrome_renderer),
             surface,
         }
     }
 
     #[cfg(feature = "mixed-screens")]
-    fn place(
+    pub(super) fn place<T: JsValue + Clone + PartialEq + 'static>(
         self,
+        renderer: Option<Prop<Option<Renderer<T>>>>,
         part: &'static str,
-        frame: impl Fn() -> PlayerInfoFrame + Copy + 'static,
+        frame: impl Fn() -> Option<T> + Copy + 'static,
         native: impl Fn() -> View + 'static,
     ) -> AnyElement {
-        let Some(renderer) = self.renderer else {
+        let Some(renderer) = renderer else {
             return native().into_element();
         };
         when(
@@ -294,11 +341,12 @@ impl InfoBody {
             move || {
                 let key = format!("player-info:{part}:{}", self.surface);
                 dynamic(move || {
-                    renderer.get().map(|render| {
+                    let render = renderer.get()?;
+                    Some(
                         render
-                            .render(key.clone(), frame())
-                            .pointer_events(PointerEvents::None)
-                    })
+                            .render(key.clone(), frame()?)
+                            .pointer_events(PointerEvents::None),
+                    )
                 })
             },
         )
@@ -311,8 +359,9 @@ impl InfoBody {
         #[cfg(feature = "mixed-screens")]
         {
             self.place(
+                self.renderer,
                 "header",
-                move || PlayerInfoFrame::new(Some(copy.get()), None),
+                move || Some(PlayerInfoFrame::new(Some(copy.get()), None)),
                 native,
             )
         }
@@ -327,8 +376,9 @@ impl InfoBody {
         #[cfg(feature = "mixed-screens")]
         {
             self.place(
+                self.renderer,
                 "footer",
-                move || PlayerInfoFrame::new(None, Some(copy.get())),
+                move || Some(PlayerInfoFrame::new(None, Some(copy.get()))),
                 native,
             )
         }
@@ -336,6 +386,74 @@ impl InfoBody {
         {
             native().into_element()
         }
+    }
+}
+
+/// Read both labels together so a retune cannot reuse a previous channel.
+/// None retires the media renderer when the player returns to a live source.
+fn media_labels(store: PanelsStore) -> Option<(String, Option<String>)> {
+    let hooks = store.hooks();
+    let recording = (hooks.recorded_info)();
+    if recording.is_none() && (hooks.playing_kind)() != crate::PlayingKind::Vod {
+        return None;
+    }
+    let (title, channel) = recording.unzip();
+    Some(((hooks.vod_title)().or(title).unwrap_or_default(), channel))
+}
+
+pub(super) fn media_card(store: PanelsStore, kit: Kit, body: InfoBody) -> AnyElement {
+    use crate::kit::{scale::Scale, ui_kit};
+
+    let size = Scale::new();
+    let labels = computed(move || media_labels(store));
+    let native = move || {
+        ui_kit::dialog_card_kit(kit, size, 620.0)
+            .child(ui_kit::title(size, move || {
+                labels.with(|pair| {
+                    pair.as_ref()
+                        .map(|(title, _)| title.clone())
+                        .unwrap_or_default()
+                })
+            }))
+            .child(ui_kit::body(size, move || {
+                labels.with(|pair| {
+                    pair.as_ref()
+                        .and_then(|(_, channel)| channel.clone())
+                        .unwrap_or_default()
+                })
+            }))
+            .child(time_line(store, kit))
+    };
+    #[cfg(feature = "mixed-screens")]
+    {
+        use crate::kit::fonts::{LIST_SECONDARY, TITLE};
+
+        body.place(
+            body.media_renderer,
+            "media",
+            move || {
+                let (title, channel) = labels.get()?;
+                let (start_label, end_label) = ends(store);
+                Some(MediaInfoFrame {
+                    title,
+                    channel,
+                    start_label,
+                    end_label,
+                    progress: progress(store).clamp(0.0, 1.0),
+                    seek: line_kind(store) == Line::Seek,
+                    scale: size.get(),
+                    title_size: size.text_px(TITLE).0,
+                    channel_size: size.text_px(LIST_SECONDARY).0,
+                    time_size: OSD_DETAIL,
+                })
+            },
+            native,
+        )
+    }
+    #[cfg(not(feature = "mixed-screens"))]
+    {
+        let _ = body;
+        native().into_element()
     }
 }
 
@@ -541,7 +659,7 @@ pub(super) fn info_card(
         .gap(px(20.0))
         .px(px(22.0))
         .py(px(16.0))
-        .rounded(px(RADIUS_LARGE))
+        .rounded(px(crate::kit::presentation::finish().radius(RADIUS_LARGE)))
         .bg(panel)
         .child(when(
             move || game.with(Option::is_none) || logo_url.with(Option::is_some),
@@ -595,22 +713,26 @@ pub(super) fn banner(
     store: PanelsStore,
     kit: Kit,
     panel: impl Fn() -> Rgba + Copy + 'static,
+    body: InfoBody,
 ) -> impl IntoElement {
     let hooks = store.hooks();
     let game = computed(move || panel_game(store));
     let keys_shown = hooks.keys_shown.clone();
-    view()
-        .child(when(
+    view().child(
+        when(
             move || game.with(Option::is_some),
-            move || game_view(store, kit, panel, game, keys_shown.clone()),
-        ))
-        .child(when(
-            move || game.with(Option::is_none),
-            move || channel_banner(store, kit, panel),
-        ))
+            move || game_view(store, kit, panel, game, keys_shown.clone(), body),
+        )
+        .otherwise(move || channel_banner(store, kit, panel, body)),
+    )
 }
 
-fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy + 'static) -> View {
+fn channel_banner(
+    store: PanelsStore,
+    kit: Kit,
+    panel: impl Fn() -> Rgba + Copy + 'static,
+    body: InfoBody,
+) -> View {
     let hooks = store.hooks();
     let keys_shown = hooks.keys_shown.clone();
     let verified_live_listing = hooks.verified_live_listing.clone();
@@ -620,66 +742,89 @@ fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy 
         replay.with(|replay| replay.as_ref().and_then(|replay| replay.verification_hint))
     });
     let channel = move || program(store).0;
+    let name = move || {
+        replay.with(|replay| {
+            number_and_name(
+                store,
+                channel(),
+                replay.as_ref().map(|replay| replay.channel.as_str()),
+            )
+        })
+    };
+    let title = move || {
+        let listing = current_listing(store);
+        use crate::kit::listing_labels::FixtureReplayStart;
+        use crate::kit::sports_words::StartWording;
+
+        replay.with(|replay| {
+            let Some(replay) = replay else {
+                return crate::kit::listing_labels::listing_with_privacy(
+                    listing,
+                    false,
+                    (store.hooks().score_privacy)(),
+                );
+            };
+            let wording = match replay.fixture_replay {
+                Some(FixtureReplayStart::Kickoff) => replay
+                    .league
+                    .as_ref()
+                    .map_or(StartWording::Generic, StartWording::for_league),
+                Some(FixtureReplayStart::Programme) => StartWording::Programme,
+                None => {
+                    return replay.listing(listing);
+                }
+            };
+            wording.watching_replay(&replay.title)
+        })
+    };
+    let native = move || {
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(14.0))
+            .child(
+                text(name)
+                    .number_of_lines(1)
+                    .text_size(px(OSD_TEXT))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(WHITE)),
+            )
+            .child(
+                text(title)
+                    .flex_1()
+                    .number_of_lines(1)
+                    .text_size(px(OSD_TEXT))
+                    .text_color(rgb(WHITE)),
+            )
+    };
+    #[cfg(feature = "mixed-screens")]
+    let header = body.place(
+        body.banner_renderer,
+        "banner-channel",
+        move || {
+            Some(PlayerBannerFrame {
+                channel: name(),
+                title: title(),
+                game_status: None,
+                text_size: OSD_TEXT,
+                detail_size: OSD_DETAIL,
+            })
+        },
+        native,
+    );
+    #[cfg(not(feature = "mixed-screens"))]
+    let header = {
+        let _ = body;
+        native()
+    };
     view()
         .test_id("player-banner")
         .gap(px(6.0))
         .px(px(20.0))
         .py(px(12.0))
-        .rounded(px(RADIUS_LARGE))
+        .rounded(px(crate::kit::presentation::finish().radius(RADIUS_LARGE)))
         .bg(panel)
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(14.0))
-                .child(
-                    text(move || {
-                        replay.with(|replay| {
-                            number_and_name(
-                                store,
-                                channel(),
-                                replay.as_ref().map(|replay| replay.channel.as_str()),
-                            )
-                        })
-                    })
-                    .number_of_lines(1)
-                    .text_size(px(OSD_TEXT))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(WHITE)),
-                )
-                .child(
-                    text(move || {
-                        let listing = current_listing(store);
-                        use crate::kit::listing_labels::FixtureReplayStart;
-                        use crate::kit::sports_words::StartWording;
-
-                        replay.with(|replay| {
-                            let Some(replay) = replay else {
-                                return crate::kit::listing_labels::listing_with_privacy(
-                                    listing,
-                                    false,
-                                    (store.hooks().score_privacy)(),
-                                );
-                            };
-                            let wording = match replay.fixture_replay {
-                                Some(FixtureReplayStart::Kickoff) => replay
-                                    .league
-                                    .as_ref()
-                                    .map_or(StartWording::Generic, StartWording::for_league),
-                                Some(FixtureReplayStart::Programme) => StartWording::Programme,
-                                None => {
-                                    return replay.listing(listing);
-                                }
-                            };
-                            wording.watching_replay(&replay.title)
-                        })
-                    })
-                    .flex_1()
-                    .number_of_lines(1)
-                    .text_size(px(OSD_TEXT))
-                    .text_color(rgb(WHITE)),
-                ),
-        )
+        .child(header)
         .child(time_line(store, kit))
         .child(when(
             move || {
@@ -788,9 +933,58 @@ fn game_view(
     panel: impl Fn() -> Rgba + Copy + 'static,
     game: Memo<Option<PanelGame>>,
     keys_shown: std::rc::Rc<dyn Fn() -> bool>,
+    body: InfoBody,
 ) -> View {
     let read = move |f: fn(&PanelGame) -> String| {
         move || game.with(|g| g.as_ref().map(f).unwrap_or_default())
+    };
+    let native = move || {
+        view()
+            .gap(px(4.0))
+            .child(
+                text(read(|game| game.fixture.title.clone()))
+                    .test_id("player-banner-game")
+                    .number_of_lines(2)
+                    .text_size(px(OSD_TEXT))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(WHITE)),
+            )
+            .child(
+                text(read(|game| game.fixture.channel.clone()))
+                    .test_id("player-banner-channel")
+                    .number_of_lines(2)
+                    .text_size(px(OSD_DETAIL))
+                    .text_color(secondary()),
+            )
+            .child(
+                text(read(banner_status))
+                    .test_id("player-banner-where")
+                    .number_of_lines(2)
+                    .text_size(px(OSD_DETAIL))
+                    .text_color(rgb(WHITE)),
+            )
+    };
+    #[cfg(feature = "mixed-screens")]
+    let header = body.place(
+        body.banner_renderer,
+        "banner-game",
+        move || {
+            game.with(|game| {
+                game.as_ref().map(|game| PlayerBannerFrame {
+                    channel: game.fixture.channel.clone(),
+                    title: game.fixture.title.clone(),
+                    game_status: Some(banner_status(game)),
+                    text_size: OSD_TEXT,
+                    detail_size: OSD_DETAIL,
+                })
+            })
+        },
+        native,
+    );
+    #[cfg(not(feature = "mixed-screens"))]
+    let header = {
+        let _ = body;
+        native()
     };
     view()
         .test_id("player-banner")
@@ -806,30 +1000,9 @@ fn game_view(
         .gap(px(4.0))
         .px(px(20.0))
         .py(px(12.0))
-        .rounded(px(RADIUS_LARGE))
+        .rounded(px(crate::kit::presentation::finish().radius(RADIUS_LARGE)))
         .bg(panel)
-        .child(
-            text(read(|game| game.fixture.title.clone()))
-                .test_id("player-banner-game")
-                .number_of_lines(2)
-                .text_size(px(OSD_TEXT))
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(WHITE)),
-        )
-        .child(
-            text(read(|game| game.fixture.channel.clone()))
-                .test_id("player-banner-channel")
-                .number_of_lines(2)
-                .text_size(px(OSD_DETAIL))
-                .text_color(secondary()),
-        )
-        .child(
-            text(read(banner_status))
-                .test_id("player-banner-where")
-                .number_of_lines(2)
-                .text_size(px(OSD_DETAIL))
-                .text_color(rgb(WHITE)),
-        )
+        .child(header)
         .child(time_line(store, kit))
         .child(when(
             move || shows_game_hint(&*keys_shown),
@@ -985,6 +1158,54 @@ mod tests {
                 );
             });
         }
+    }
+
+    #[test]
+    fn media_labels_follow_recording_vod_and_live_without_cached_copy() {
+        use crate::stores::fakes::panels::{FakePanelsPort, FakePanelsState, hooks};
+        use crate::stores::panels::{PanelsHooks, PanelsStore};
+        use nsh_core::element::{Runtime, create_root};
+        use nsh_core::prelude::*;
+
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let (owner, ()) = create_root(|| {
+            let recording = signal(None::<(String, String)>);
+            let vod = signal(false);
+            let title = signal(None::<String>);
+            let store = PanelsStore::new(
+                FakePanelsPort {
+                    state: Rc::new(FakePanelsState::default()),
+                },
+                PanelsHooks {
+                    recorded_info: Rc::new(move || recording.get()),
+                    playing_kind: Rc::new(move || {
+                        if vod.get() {
+                            crate::PlayingKind::Vod
+                        } else {
+                            crate::PlayingKind::Nothing
+                        }
+                    }),
+                    vod_title: Rc::new(move || title.get()),
+                    ..hooks()
+                },
+            );
+            let labels = computed(move || super::media_labels(store));
+            assert_eq!(labels.get(), None);
+            recording.set(Some(("Episode".into(), "Station".into())));
+            assert_eq!(
+                labels.get(),
+                Some(("Episode".into(), Some("Station".into())))
+            );
+            recording.set(None);
+            vod.set(true);
+            assert_eq!(labels.get(), Some((String::new(), None)));
+            title.set(Some("Film".into()));
+            assert_eq!(labels.get(), Some(("Film".into(), None)));
+            vod.set(false);
+            assert_eq!(labels.get(), None);
+        });
+        owner.dispose();
     }
 
     #[test]

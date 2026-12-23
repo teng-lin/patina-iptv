@@ -3,13 +3,15 @@
 use super::session::{Panel, Sessions, Stamp};
 use crate::screens::search_view::{
     self,
-    model::{ActionState, Choice, Control, Header, HeaderModel},
+    model::{ActionState, Choice, Control, Header, HeaderModel, InputModel, InputState},
 };
 use iptv_presentation::search::Tab;
 use nsh_core::prelude::*;
 
 pub(crate) use search_view::SearchRenderers;
-pub use search_view::model::{SearchChoice, SearchHeaderFrame};
+pub use search_view::model::{
+    SearchChoice, SearchHeaderFrame, SearchInputFrame, SearchInputKey, SearchRowFrame,
+};
 
 const CONTROLS: [Control; 6] = [
     Control::Clear,
@@ -145,10 +147,80 @@ fn send(command: SearchCommand) {
     );
 }
 
+impl Panel for InputModel {
+    type Projection = Option<InputState>;
+    type Frame = SearchInputFrame;
+
+    fn visible(self) -> bool {
+        self.open()
+    }
+
+    fn project(self) -> Self::Projection {
+        self.state()
+    }
+
+    fn frame(state: &Self::Projection, stamp: Stamp) -> Self::Frame {
+        SearchInputFrame {
+            mount: stamp.mount,
+            revision: if state.is_some() { stamp.version } else { 0 },
+            ..Default::default()
+        }
+    }
+
+    fn paint(self, frame: &mut Self::Frame) {
+        InputModel::paint(self, frame);
+    }
+}
+
+pub(crate) fn bind_input(surface: u32, model: InputModel) -> SearchInputKey {
+    Sessions::bind(surface as usize, model, None);
+    let mount = Sessions::<InputModel>::frame(surface).with_untracked(|f| f.mount);
+    SearchInputKey { surface, mount }
+}
+
+#[derive(JsObject)]
+pub struct SearchEdit {
+    pub surface: u32,
+    pub mount: u32,
+    pub revision: u32,
+    pub event: String,
+    pub value: String,
+}
+
+fn edit(command: SearchEdit) -> u32 {
+    let stamp = Stamp {
+        surface: command.surface,
+        mount: command.mount,
+        version: command.revision,
+    };
+    let accepted = Sessions::<InputModel>::send(stamp, |state| {
+        let expected = (*state)?;
+        Some(move |model: InputModel| model.edit(expected, &command.event, command.value))
+    });
+    if !accepted {
+        return 0;
+    }
+    Sessions::<InputModel>::frame(stamp.surface).with_untracked(|frame| {
+        if frame.mount == stamp.mount {
+            frame.revision
+        } else {
+            0
+        }
+    })
+}
+
 #[module]
 pub struct SearchPilot;
 #[module]
 impl SearchPilot {
+    pub fn input_frame(surface: u32, _cx: &mut ModuleCx) -> Memo<SearchInputFrame> {
+        Sessions::<InputModel>::frame(surface)
+    }
+
+    pub fn edit(command: SearchEdit, _cx: &mut ModuleCx) -> u32 {
+        edit(command)
+    }
+
     pub fn send(command: SearchCommand, _cx: &mut ModuleCx) {
         send(command);
     }
