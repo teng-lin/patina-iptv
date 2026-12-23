@@ -982,8 +982,10 @@ pub(crate) fn layer(
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
     inline_layout: impl Fn() -> (f32, f32, f32) + Copy + 'static,
-    #[cfg(feature = "mixed-screens")] slots: Option<OrganizationSlots>,
-    #[cfg(feature = "mixed-screens")] own_page: impl Fn() -> bool + Copy + 'static,
+    #[cfg(feature = "mixed-screens")] (slots, own_page): (
+        Option<OrganizationSlots>,
+        impl Fn() -> bool + Copy + 'static,
+    ),
     #[cfg(feature = "mixed-screens")] bind: impl Fn(mixed::Model) + Copy + 'static,
 ) -> impl IntoElement {
     let size = Scale::new();

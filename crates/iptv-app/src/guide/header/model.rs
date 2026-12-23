@@ -529,10 +529,10 @@ impl Model {
                 {
                     use crate::stores::guide::Shelf;
                     (hooks.activate_entry)(entry);
-                    if let Some(page) = store.facts().shelf {
-                        if page != Shelf::Timeline {
-                            store.command(GuideCommand::Shelf(Some(Shelf::Home)));
-                        }
+                    if let Some(page) = store.facts().shelf
+                        && page != Shelf::Timeline
+                    {
+                        store.command(GuideCommand::Shelf(Some(Shelf::Home)));
                     }
                     // Direct shortcuts must leave the empty-list recovery controls reachable.
                     if store.facts().shelf.is_some() || crate::wiring::navigation::guide_backdrop()

@@ -1691,9 +1691,9 @@ fn ui_layers(
             move || Overlay::Organization.accessibility_covered(ui),
             move || crate::root::organization::inline_layout(ui),
             #[cfg(feature = "mixed-screens")]
-            crate::mixed::organization_slots(surface),
-            #[cfg(feature = "mixed-screens")]
-            move || crate::mixed::organization_page(surface),
+            (crate::mixed::organization_slots(surface), move || {
+                crate::mixed::organization_page(surface)
+            }),
             #[cfg(feature = "mixed-screens")]
             move |model| crate::mixed::bind_organization(surface, model, touch),
         ))
