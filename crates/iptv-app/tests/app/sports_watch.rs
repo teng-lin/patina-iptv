@@ -3153,20 +3153,19 @@ fn sports_navigation_case(name: &str, timeline: bool) {
     {
         return;
     }
-    let home = if timeline {
-        crate::isolated::run_with_env(
-            name,
-            &[
-                ("PATINA_SPORTS_HUB", "1"),
-                ("PATINA_SPORTS_SPOTLIGHT", "1"),
-                ("PATINA_SPORTS_MATCHDAY", "1"),
-                ("PATINA_SPORTS_TIMELINE", "1"),
-            ],
-        )
+    let overrides: &[(&str, &str)] = if timeline {
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_SPORTS_SPOTLIGHT", "1"),
+            ("PATINA_SPORTS_MATCHDAY", "1"),
+            ("PATINA_SPORTS_TIMELINE", "1"),
+        ]
     } else {
-        crate::isolated::run_with_default_sports_layout(name, &[("PATINA_SPORTS_HUB", "1")])
+        &[("PATINA_SPORTS_HUB", "1")]
     };
-    let Some(home) = home else { return };
+    let Some(home) = crate::isolated::run_with_default_sports_layout(name, overrides) else {
+        return;
+    };
 
     let server = streams();
     let mut fixture = launch_configured(&server, home, true, |config| {
