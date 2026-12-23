@@ -1,0 +1,63 @@
+"""Exercise the provider and SDK in the Linux app job, reusing the mixed-pilot harness."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+SDK = ROOT / "tools/screen-sdk"
+PROVIDER = "host::native::provider::"
+SUMMARY = re.compile(r"^test result: ok\. (\d+) passed; 0 failed; 0 ignored; ", re.M)
+
+
+def launcher_tests():
+    suite = unittest.defaultTestLoader.discover(str(SDK), pattern="test_launch_view.py")
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    if not result.wasSuccessful() or not result.testsRun or result.skipped:
+        raise RuntimeError("launcher suite failed, skipped or empty")
+
+
+def checked_output(command, env):
+    result = subprocess.run(command, cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE, timeout=780)
+    print(result.stdout, end="", flush=True)
+    result.check_returncode()
+    return result.stdout
+
+
+def check_provider(output):
+    # The module disappears outside Linux debug builds with provider-lab.
+    counts = SUMMARY.findall(output)
+    passed = re.findall(r"^test (\S+) \.\.\. ok$", output, re.M)
+    if (counts != [str(len(passed))] or len(set(passed)) != len(passed)
+            or not all(name.startswith(PROVIDER) for name in passed)
+            or PROVIDER + "tests::credential_only_reaches_an_exact_get_including_query" not in passed):
+        raise RuntimeError("missing provider tests or authenticated GET regression")
+
+
+def check_layouts(output):
+    # test.sh checks the named workflows with --list before running four groups.
+    if SUMMARY.findall(output) != ["3"] * 4:
+        raise RuntimeError("expected three passing cases each for Atlas, withdrawal, Beacon and builtin")
+
+
+def main(manifest):
+    app = Path(json.loads(manifest.read_text(encoding="utf-8"))["app"])
+    if not app.is_file():
+        raise FileNotFoundError(app)
+    env = dict(os.environ, NSH_CLI=os.environ["NSH"], PATINA_MPV_LIB=os.environ["IPTV_RS_MPV_LIB_DIR"])
+    launcher_tests()
+    # Settings uses a monolithic bundle. Local Plugin.js imports need the split build.
+    subprocess.run(["bash", "mixed/run.sh", "--split-desktop"], cwd=ROOT, env=env, check=True, timeout=120)
+    bundle = ROOT / "target/mixed/split-desktop/bundle.js"
+    check_layouts(checked_output(["bash", "tools/screen-sdk/test.sh", str(app), str(bundle)], env))
+    check_provider(checked_output([
+        "cargo", "test", "--locked", "-p", "iptv-app", "--lib", "--features",
+        "mixed-pilot,provider-lab", PROVIDER, "--", "--format=pretty", "--color=never",
+    ], env))
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))
