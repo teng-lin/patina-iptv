@@ -87,6 +87,11 @@ selection to publication.
 | Accepting writer | Recheck the grant, source incarnation and original listing in the transaction. | Changed capture padding leaves the original airing identity intact. Reject a replacement even if it reused the ID. |
 | Store and view | Apply the result to its pending request and restore focus by job ID. | Closing a window retires its interaction. An accepted recording can continue. |
 
+For Record now, keep the end chosen at selection. After PIN approval, advance the start
+and recheck whether another recording has begun on that channel. Applying
+the fallback again with 59 seconds left would request a full hour and
+could fail the free-space check.
+
 **Regression test.** Hold the write, replace the source under the same ID,
 then release it. Assert that the replacement remains untouched. Repeat with
 the original source intact and require one successful write. Exercise grant
@@ -276,6 +281,13 @@ the press and the corresponding release. A hidden layer must let input
 through. Keep the context menu's order in presentation, availability and
 dispatch in `MenuStore`, and cross-feature hooks in `root/menu.rs`.
 
+Trace delivery through the platform callback. In the
+[Back regression](../crates/iptv-app/tests/app/desktop_workflows.rs),
+hold Back on Songs, close it by touch and open Mixes. Mixes must survive
+both key release and the platform Back that follows. A fresh Back closes
+it. The window owns that decision. An overlay that dismisses itself first
+bypasses the window's guard.
+
 **Time.** Use monotonic deadlines for gestures, debounce and retries.
 Use wall-clock instants for schedules and expiry. Recheck the current
 deadline when a timer fires. A newer action may have replaced it. Derive
@@ -321,16 +333,23 @@ operation generation when the final display state cannot distinguish these
 cases. After an await, check the resource being changed again. The panel
 stamp only established which command was current at dispatch.
 
-Review a migration by changing one thing. Add a window, replace a row under
-a pending action, or change the refusal order shared by two entry points.
-Count the independent decisions, registrations and synchronization steps
-that must change. Check the following in a mounted workflow.
+**Test an extension against a frozen host.** Keep the host binary, bundled
+renderers and public SDK fixed. Add a second destination in a trusted
+package using only the [destination API](../mixed/DestinationSDK.ts).
+Run the package with the [desktop launcher](../tools/screen-sdk/README.md).
+In a lifecycle test harness, replace the package with a page still open.
+Replay an old command and verify that it has no effect. The launcher
+itself switches packages on restart. If the exercise
+requires a new native branch or a host registration, record that work as
+a change to the host contract.
+
+For a renderer migration, check the following in a mounted workflow.
 
 - Observe a control specific to the intended renderer and exercise it.
   Remove its binding and verify that the same test detects the omission.
 - Open two windows with different targets. Cover one, close it, reuse its
   surface and replay its old command. Only a fresh command may affect the
-  replacement. Late cleanup must leave the new binding intact.
+  replacement.
 - Run the native fallback separately. Check keyboard focus, Back, accessibility
   and that each action has one active control. Verify the packaged host and
   [rollback procedure](../mixed/rollout.md) before changing a default.
@@ -392,6 +411,10 @@ absence, tracking and disposal in the Rust companion test. For work that
 outlives the call, use the accepting window’s runtime and its schedule,
 including the clock derived from it. A missing runtime ends the operation.
 
+A retiring instance may remove only its own registration. Match the
+registration before removal and check owner liveness before delivery.
+To test this, bind Search twice on the same surface. Run the first
+binding's cleanup and verify that the second still receives updates.
 
 Two app roots can share a profile while each owns its runtime and player
 bindings. Host stop drains registered roots under one deadline. Closing one
@@ -702,6 +725,14 @@ Pause are idempotent. Only Toggle inverts state. Carry destination identity
 separately from its display name. Before returning locally, wait for remote
 relay retirement. A newer Stop cancels the reopen.
 
+In a [Cast cleanup experiment](plans/2026-12-23-extension-campaign.md),
+stopping a pending switch could leave a one-use PIN grant active.
+The Cast ticket identifies the attempt. To release the grant safely,
+the runtime also needs to identify the exact activation and any handoff
+to a receiver or back to local playback. Test a renewed grant for the
+same channel and a peer already playing it live or from a recording.
+Cleanup by channel alone can revoke either viewer's access.
+
 - **Apple AirPlay.** The runtime owns authorization, claim and relay.
   The native port uses a main-thread mailbox and weak registrations.
   Keep the remote player mounted independently of the bar. Check callback
@@ -861,6 +892,14 @@ An authorization regression rules out adoption regardless of the call count.
 | **Decision ownership** | Name the business question. Count independent implementations that can produce different answers for the same inputs. Record required enforcement sites separately. | One authoritative rule per meaning. Every writer and delayed continuation still checks the facts it owns. |
 | **Boundary correctness** | Define cases before editing. Report passed, failed and unverified cases out of all planned cases, separately for each platform and test level. | All required cases pass. Replacement, denial, expiry and cancellation leave no unintended effect. |
 | **Independent testability** | Count distinct eligible rules exercised directly without NSH over all eligible rules identified. Also report deliberate rule changes caught by the intended tests over changes tried. | More policy failures can be reproduced without starting a window. Integration checks still cover the real caller. |
+
+In the [Back experiment](plans/2026-12-23-back-ownership-experiment.md),
+centralizing guard resets cut write sites from three to one. Ten of
+eleven sites still had to report events. Compare changing the
+reset rule with adding a destination. The second exercise reveals who
+still has to route events and which paths can bypass the decision.
+See the [extension campaign](plans/2026-12-23-extension-campaign.md)
+for the results.
 
 ### How to run a matched comparison
 

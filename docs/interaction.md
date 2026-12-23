@@ -334,25 +334,28 @@ use the guide's context menu.
   finished fixtures in kickoff order, with team names breaking ties.
   Scores do not affect row order. The league tab keeps idle clubs only
   when they are saved.
-- The hub header gives the local start time, adding the date when the
-  start falls outside today. A single OK hint describes the focused
-  cell's preview, full-screen, channels, reminder or replay action.
-  The preview label tells the viewer when a second OK fills the screen.
-- OK on a live game previews it, and a second OK goes full screen, as in the
-  guide. From ten minutes after the fixture starts, when scores are hidden
-  and a verified feed has catch-up, OK opens **How would you like to watch?**
-  and uses that feed for either choice. **Watch live** has focus in every
-  league, including the NFL. Left reaches **Watch from kickoff** (**Watch
-  from tip-off** for NBA). With scores shown, OK previews live playback.
-  Either named choice opens full screen. Back returns to the game in the hub
-  while playback continues. OK on an unsure, unavailable, upcoming or finished
-  game opens its panel. OK on a covered empty row opens its panel too. Menu, Hold OK,
-  right-click, long press and **⋯** open the panel on any game. Back closes
-  the game panel. Touch and pointer get a visible **‹ Back**, and a remote
-  gets a one-line hint that says what OK does
-  (`stores::sports::options::panel`, `shell/menu_view.rs`). When a game
-  panel came from Search, dismissing it or losing its game to a refresh
-  returns to Search.
+- **Matchday** shows the selected matchup beside the preview. Select a
+  live game with OK, a click or a tap to request full-screen playback.
+  Patina tries the preferred live feed, then an eligible possible match.
+  A possible match can require confirmation. With no candidate, the
+  game guide opens so you can find the channel. Selecting a game outside
+  its live window gives timing information. Use **Details** for options.
+- **Start over.** From ten minutes after kickoff, when scores are hidden
+  and the verified feed offers catch-up, the viewer can choose **Watch
+  live** or **Watch from kickoff** (**Watch from tip-off** for NBA).
+  Watch live has focus first. Back returns to the game while playback
+  continues.
+- **Classic** retains the preview-first interaction. OK can preview a
+  live channel and a second OK fills the screen. Games without a playable
+  choice can open their panel.
+- **Navigation.** In Matchday, Back from the game grid reveals the groups.
+  Back again opens the main destinations. The top-left arrow provides a
+  pointer target. A panel consumes Back before the hub does. Menu, Hold OK,
+  right-click and long press open game options. Closing a panel opened
+  from Search returns to Search.
+
+![Matchday with the Sports groups and main destinations open, using generated fixtures on Linux](screenshots/sports-navigation.png)
+
 - **Now:** the fixed game header shows the league, matchup and a short local
   game state. A score explicitly revealed for this game appears below the
   matchup. **Where to watch** shows up to three channels with their number,
