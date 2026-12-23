@@ -2,6 +2,9 @@
 
 This is the P81 baseline and protocol for an experiment, anchored at `a1b3cd02d`. The [structural coupling review](2026-12-22-structural-coupling-cost.md#eight-questions-for-the-next-change) asks how much a specific change costs. Use one operation with multiple real entry paths. Run the same changes on two isolated trees.
 
+**Outcome.** The [campaign review](2026-12-23-extension-campaign.md#a-smaller-graph-can-conceal-the-same-work)
+records the paired trials and the Back fix selected for the app.
+
 ## What to count
 
 The platform can send Back after the app has handled a physical key. The app must swallow that delivery once in certain cases. A *write site* emits a command. A *decision site* determines which outcome applies. Count independent branches even when they share a helper. Two branches in the same function can impose different obligations on callers.

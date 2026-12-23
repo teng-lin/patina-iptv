@@ -257,10 +257,13 @@ DESKTOP_PIP_MARKERS = ("renderPipControls", "PipControlsPilot", "pipControlsChro
 DESKTOP_BUNDLE_MARKERS = (
     *DESKTOP_PIP_MARKERS,
     "nsh/desktop", "peerSettings", "peerRecordings", "peerSearch", "NativeGuideGrid",
-    "NativeChannelList", "renderSportsPreview", "renderSportsRail", "tsx-sports-preview",
-    "tsx-sports-rail", *PLAYBACK_PEER_MARKERS, *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
+    "NativeChannelList", "renderSportsPreview", "renderSportsRail",
+    *PLAYBACK_PEER_MARKERS, *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
     *DESKTOP_NAVIGATION_MARKERS, *SPORTS_STALE_MARKERS,
 )
+# Shared Sports.tsx draws these inside its custom layouts, on mobile too. The
+# mobile entry must still not mount them itself, as desktop does.
+SHARED_SPORTS_MARKERS = ("tsx-sports-preview", "tsx-sports-rail")
 
 
 # The exit toast is a renderer on Android Screens only. The shared iOS root
@@ -274,7 +277,7 @@ ANDROID_UPDATES_MARKERS = ("UpdatesPilot", "NativeUpdatesScroll", "tsx-update-pa
 # import and prop markers used by the existing packaging checks. Keep
 # playlistMenu source-only: it is still a live renderer helper key in JS.
 MOBILE_SOURCE_FORBIDDEN = (
-    *DESKTOP_BUNDLE_MARKERS, "<Window", "guide=", "channels=",
+    *DESKTOP_BUNDLE_MARKERS, *SHARED_SPORTS_MARKERS, "<Window", "guide=", "channels=",
     *(f"{prop}=" for prop in (
         *STALE_RENDERER_PROPS, "settings", "recordings", "sports", "backup", "wizard",
         "menu", "playlistMenu", "description",

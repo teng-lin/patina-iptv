@@ -5,6 +5,18 @@ and release-candidate checks. Reusable workflows have no independent PR/push
 subscriptions, so each selected lane runs once. Selection and the aggregate use
 [the same tested plan](../tools/ci/validation-plan.py).
 
+**Does a UI change need a binary build?** Check what consumes the file.
+A plugin author can iterate with a fixed split desktop host. Changes to the
+embedded TSX or to the host SDK can require rebuilding the app. A text file
+such as `tools/ci/update-manifest-keys.txt` also feeds the compiled runtime.
+Only explicitly listed helper tests in `HELPER_TEST_PATHS` get the targeted
+test-only shortcut. Keep their executing suite when adding a new exception.
+
+The Linux app job uses the existing test executable and a split bundle for
+[screen SDK checks](../tools/screen-sdk/ci.py). It verifies the provider relay
+and the Atlas, withdrawal, Beacon and built-in cases. See the
+[local SDK commands](../tools/screen-sdk/README.md#verification).
+
 | Validation | PR | Nightly | Release candidate (master while a release is pending) |
 |---|---|---|---|
 | Formatting, lint, dependency policy and CI helper tests | Relevant code/build changes; documentation-only changes run tier-contract tests | Full | Full |

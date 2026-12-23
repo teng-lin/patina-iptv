@@ -9,6 +9,9 @@ if a generated inventory changed. Review its diff and run the architecture
 and catalog checks again without bless mode. If a ratchet increases, look
 for an existing route through the owner or bring the exception to review.
 
+For a personal layout, try the [plugin tutorial](plugin-development.md)
+first. The recipes below change the application for everyone.
+
 ## Change a packaged view
 
 1. Check which [entry point](../mixed/README.md#build-paths) renders the

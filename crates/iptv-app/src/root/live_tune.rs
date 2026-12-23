@@ -1013,15 +1013,27 @@ pub(crate) fn cast_return(
 ) {
     #[cfg(feature = "test-support")]
     let _prep_hint = iptv_runtime::Runtime::source_preparation_hint(0, "cast_return");
-    tune(ui, channel, Playback::Live, TuneGroup::Continue);
-    if let Some(old_paused) = restore_paused
-        && crate::root::player::playing_untracked(ui) == Some(channel)
-    {
-        crate::root::player::command(
-            ui,
-            crate::root::player::PlayerCommand::SetPaused(old_paused),
-        );
+    let Some(request) = begin(ui, LiveHistoryTiming::OnStart) else {
+        return;
+    };
+    // A PIN can defer the local start, which resets pause when it begins.
+    let reply = restore_paused.map(|paused| AdmissionReply {
+        current: Rc::new(|| true),
+        admitted: Rc::new(move |row| {
+            if crate::root::player::playing_untracked(ui) == Some(row) {
+                crate::root::player::command(
+                    ui,
+                    crate::root::player::PlayerCommand::SetPaused(paused),
+                );
+            }
+        }),
+    });
+    Tune {
+        request,
+        group: TuneGroup::Continue,
+        reply,
     }
+    .dispatch(ui, channel, Playback::Live, None, true);
 }
 
 /// Plays a recent channel live, full screen, focusing it in the guide and showing its banner.

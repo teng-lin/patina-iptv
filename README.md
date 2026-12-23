@@ -2,23 +2,36 @@
 
 <img src="art/icon/banner.svg" width="100%" alt="Patina — the patina wordmark on a vintage TV set with rabbit-ear antennas">
 
-**Keep watching. Find what’s next.**
+**Your channels. Your way to watch.**
 
-Browse the guide over live TV, keep your favorites close, and make your
-own IPTV playlists feel at home. Pick up a remote, tap the screen, or
-reach for your mouse and keyboard.
+Patina is a cross-platform IPTV and media player you can use out of the box
+or make your own. Bring your playlist, browse live TV while the video keeps
+playing, follow a game, or pick up a series where you left off. Use a remote
+on the sofa, touch on a tablet, or a mouse and keyboard at your desk.
 
-For Android TV, Android phones and tablets, Linux, macOS, Windows (experimental) and
-iPad. Built in Rust with
-[Native Shell (NSH)](https://github.com/longbridge/nsh).
+Want your own IPTV app? Start with the part you care about. A coding agent
+can help you design a movie shelf with bigger titles or a Sports page
+built around your teams. Patina already handles the work underneath, from
+playback and guide data to recording, parental controls and remote input.
 
-Inspired by TiviMate’s TV guide experience, Patina is an independent
-project with its own design, code and artwork, and no affiliation with
-TiviMate.
+Our goal is to let anyone shape their viewing experience without rebuilding
+the player. Today you can [personalize the app in Settings](#make-it-yours)
+or [build a TypeScript plugin](docs/plugin-development.md) for a trusted
+desktop development build.
+
+[Install Patina](#install) · [Features](#features) · [Controls](#controls) ·
+[Build a plugin](docs/plugin-development.md)
 
 ![The TV guide on Linux: the playing channel in the preview, its program description beside it, and the channel rows on a timeline below](docs/screenshots/guide.webp)
 
-<p align="center"><sub>The TV guide, with the playing channel in the preview</sub></p>
+<p align="center"><sub>Browse the guide without losing the channel you're watching.</sub></p>
+
+![Matchday in the Sports hub with a live matchup, Watch live and Details, and a grid of today's games with scores hidden](docs/screenshots/matchday.png)
+
+<p align="center"><sub>Matchday on Linux with generated teams and fixtures. Scores stay hidden until you ask to see them.</sub></p>
+
+<details>
+<summary>See the play bar and channel list</summary>
 
 ![Full-screen playback with the play bar: sound and picture on the left, playback in the middle, the program and the ways to watch on the right](docs/screenshots/play-bar.webp)
 
@@ -28,7 +41,9 @@ TiviMate.
 
 <p align="center"><sub>The channel list over the video</sub></p>
 
-<sub>Captured on Linux with a curated M3U playlist of public-domain videos
+</details>
+
+<sub>The guide, play bar and channel list were captured on Linux with a curated M3U playlist of public-domain videos
 and a local XMLTV guide.
 The player shows <a href="https://oceanexplorer.noaa.gov/expedition-feature/okeanos-ex1903-logs-june28/">Ghostly Octopus</a>,
 courtesy of the NOAA Office of Ocean Exploration and Research, 2016 Hohonu
@@ -43,6 +58,25 @@ your IPTV provider gave you.
 
 On Android TV and Fire TV, install it with the Downloader code **8871993**
 ([steps](#android-tv-and-fire-tv-with-downloader)).
+
+## Make it yours
+
+- **In Settings**, choose the colors and text size, change how much time
+  the guide shows and put frequently used actions on the play bar.
+- **For sports**, turn on **Settings → Sports → Sports Hub**, follow your
+  teams and choose preferred channels. [See how Matchday works](docs/interaction.md#sports-hub).
+- **With a coding agent**, try asking “Make in-progress movies easy to spot
+  from across the room. Keep my remote controls working.” Start with the
+  [Movies shelf tutorial](docs/plugin-development.md) or explore the
+  [Sports layout kit](https://github.com/teng-lin/patina-plugins).
+  These experiments use reviewed code in a local development host. The
+  packaged player does not install external plugins.
+
+Patina runs on Android TV, Android phones and tablets, Linux, macOS,
+Windows (experimental) and iPad. It uses Rust and
+[Native Shell (NSH)](https://github.com/longbridge/nsh) with TSX views.
+TiviMate inspired the original guide. Patina is an independent project
+with its own design, code and artwork and no affiliation with TiviMate.
 
 ### Why "Patina"
 
@@ -63,12 +97,14 @@ custom groups and history.
 - **Guide:** XMLTV EPG (plain, gzip or xz) with automatic channel matching,
   per-channel guide choice, customizable current-time line, option to open on
   Favorites or All channels, and catch-up playback where the provider offers it.
-- **Sports (alpha):** opt-in **Sports Hub** (**Settings → Sports → Sports Hub**, off
-  by default) covering NFL, NBA, college football and Premier League. Loads
-  ESPN schedules and team logos, matches games to channels in your guide with
-  preferred/fallback channel and group mappings, hides scores by default for
-  spoiler-free watching, and offers a **Live games** strip in the play bar,
-  kickoff reminders, and favorite or hidden teams and leagues.
+- **Sports (alpha):** Matchday brings live and upcoming games together
+  for NFL, NBA, college football and Premier League. Sports is off by
+  default. With Sports enabled, Patina uses ESPN schedules and team logos
+  and matches games against your guide. Check the channel in **Details**
+  or use **Find channels** when the guide cannot identify a feed. Follow
+  teams, hide leagues and keep scores hidden. The play bar includes a
+  **Live games** strip. Kickoff reminders work while the app is in the
+  foreground on desktop and Android.
 - **Watching:** guide over live video, channel list beside the video,
   multiview (up to four tiles on desktop, two on Android TV, Android tablets,
   Android phones in landscape and iPad), picture in picture on the desktops,
@@ -454,6 +490,9 @@ replace an existing installed copy.
 
 ### Run
 
+For the TSX interface used in packages, follow the [Screens build paths](mixed/README.md#build-paths).
+The plain desktop Cargo command below runs the native interface.
+
 ```sh
 cargo run -p iptv-app            # Linux or macOS desktop
 ```
@@ -677,6 +716,10 @@ directory stays playable.
 
 ## Development
 
+Start with the [development map](docs/development.md), the
+[architecture guide](docs/architecture.md) or the
+[extension campaign review](docs/plans/2026-12-23-extension-campaign.md).
+
 | Path | What |
 | --- | --- |
 | `crates/iptv-core` | Domain types and rules for guide, playback, recording and user data |
@@ -702,6 +745,8 @@ directory stays playable.
 | `crates/iptv-test-headless` | Dev-only headless test wrapper shared by `iptv-app` unit and scenario tests |
 | `vendor/nsh-tv` | Vendored Android TV raw key-event adapter for NSH |
 | `hosts/android` | Kotlin host with the Media3 player |
+| `mixed/` | Embedded TSX screens, host bindings and typed extension contracts |
+| [`tools/screen-sdk/`](tools/screen-sdk/README.md) | Example layouts, package builder, launcher and verification |
 | `tools/` | Bootstrap, mock servers, fixtures, packaging and CI scripts |
 
 All crates under `crates/` except `iptv-app`, `iptv-cast`, `iptv-net`,

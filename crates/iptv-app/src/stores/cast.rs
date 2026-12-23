@@ -1473,7 +1473,14 @@ impl CastStore {
                             store.state.update(|state| state.local_pending = None);
                         }
                         if let Some(ch) = resolved {
-                            (hooks.handoff_return)(ch, Some(old_paused));
+                            // A press during the switch is newer than the
+                            // pause it began with. A return that waits for a
+                            // PIN outlives the intent, so carry it along.
+                            let paused = store
+                                .state
+                                .with_untracked(|state| state.paused_intent)
+                                .unwrap_or(old_paused);
+                            (hooks.handoff_return)(ch, Some(paused));
                             #[cfg(feature = "test-support")]
                             record_handoff_write(CastHandoffWrite::ReturnAfterFailure(ch));
                             if transferred

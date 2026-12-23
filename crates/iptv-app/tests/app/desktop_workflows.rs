@@ -6103,3 +6103,59 @@ fn mixed_destination_release_shares_the_ordinary_back_guard() {
     leaves(app);
     eprintln!("F1 replacement survived the stale release");
 }
+
+/// A press that began on a destination page belongs to that page until its
+/// release: closing the page mid-hold must not hand it to the guide.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn a_key_held_as_a_destination_closes_does_nothing_in_the_guide() {
+    use crate::headless::KeyPhase::{Down, Repeat, Up};
+    use nsh_tv::RemoteKey;
+
+    if std::env::var_os("PATINA_TEST_DESTINATIONS").is_none() {
+        eprintln!("requires the PATINA_TEST_DESTINATIONS music fixture");
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    iptv_app::use_remote_key_phases();
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    const SONGS: &str = "id:destination-songs";
+    const PAGE: &str = "id:music-page";
+    step(app.wait_for("id:remote-input-root"));
+    if app.screen().matches("id:orbit-guide-open-rail").unwrap() {
+        step(app.press("id:orbit-guide-open-rail"));
+    }
+    step(app.wait_for(SONGS));
+
+    let look = |app: &Headless| app.screen().texts().join("|");
+    // The key goes down on the page. Touch closes the page before the release.
+    let hold = |app: &mut Headless, key, at| {
+        step(app.press(SONGS));
+        step(app.wait_for(PAGE));
+        step(app.remote_phase_timed(key, Down, at));
+        assert!(app.screen().matches(PAGE).unwrap(), "{key:?} left the page");
+        step(app.press("id:destination-close"));
+        step(app.wait_for_gone(PAGE, Duration::from_secs(2)));
+        let exposed = look(app);
+        step(app.remote_phase_timed(key, Repeat, at + 400));
+        step(app.remote_phase_timed(key, Up, at + 450));
+        assert_eq!(look(app), exposed, "a held {key:?} acted on the guide");
+    };
+    let tap = |app: &mut Headless, at| {
+        step(app.remote_phase_timed(RemoteKey::Ok, Down, at));
+        step(app.remote_phase_timed(RemoteKey::Ok, Up, at + 40));
+    };
+
+    // The rail is on Live TV. OK there enters the channels and closes it.
+    let rail = look(app);
+    hold(app, RemoteKey::Ok, 1_000);
+    // Down has no text of its own: a fresh OK shows which row it left.
+    hold(app, RemoteKey::Down, 2_000);
+    tap(app, 3_000);
+    assert_ne!(look(app), rail, "a fresh OK acts");
+    assert!(
+        app.screen().matches("text:Desk 01").unwrap(),
+        "a held Down moved the rail"
+    );
+}

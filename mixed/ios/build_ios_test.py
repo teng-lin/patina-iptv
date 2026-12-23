@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -152,7 +153,11 @@ class ArtifactIdentity(unittest.TestCase):
         # iOS can carry the shared exit-renderer prop without Android's visual marker.
         js.write_text(screens + ";({playlistMenu:() => null,renderExitConfirmation:undefined});")
         build_ios.check_bundle(bundle)
+        # The shared Sports layouts draw the preview and rail on mobile too.
+        js.write_text(screens + '"tsx-sports-preview"; "tsx-sports-rail";')
+        build_ios.check_bundle(bundle)
         for token in (
+            "renderSportsPreview", "renderSportsRail",
             ANDROID_EXIT_MARKER, *ANDROID_UPDATES_MARKERS, "nsh/desktop", "peerSettings", "NativeGuideGrid",
             "peerGuideInspect", "peerGuideSources", "guideAssignPeer", "channelPickerPeer",
             "peerPlayBar", "peerPlayerPanel", "peerToast",
@@ -312,7 +317,8 @@ class PinnedCompiler(unittest.TestCase):
             for mutation in ("<Window />", "peerPlayBar={null}", "guideAssignTitle={null}",
                              "missingFavoritesBanner={null}", "vodBrowse={null}", "exitConfirmation={null}",
                              "guideHeaderDetails={null}", "guideRulerLabel={null}", "guideEmptyState={null}",
-                             "playerStatus={null}", "startupRecovery={null}"):
+                             "playerStatus={null}", "startupRecovery={null}",
+                             "renderSportsRail={null}", '<View testID="tsx-sports-rail" />'):
                 with self.subTest(mutation=mutation):
                     source.write_text(original + "\n" + mutation)
                     with self.assertRaisesRegex(ValueError, "must not include"):
@@ -386,6 +392,22 @@ class BundleCli(unittest.TestCase):
                 build_ios.main()
         self.assertEqual(exited.exception.code, 2)
         build.assert_not_called()
+
+    def test_staged_sources_cover_every_mobile_import(self):
+        mixed = build_ios.ROOT / "mixed"
+        seen, pending = set(), ["MobileScreens.tsx"]
+        while pending:
+            name = pending.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            source = (mixed / name).read_text(encoding="utf-8")
+            for module in re.findall(r'(?:from\s+|import\()"\./([^"]+)"', source):
+                found = [module + ext for ext in (".tsx", ".ts", ".d.ts") if (mixed / (module + ext)).is_file()]
+                self.assertTrue(found, f"{name} imports ./{module}")
+                pending.append(found[0])
+        self.assertIn("ScreenSlot.tsx", seen)
+        self.assertEqual(sorted(seen - set(build_ios.MOBILE_SCREENS_TSX)), [])
 
     def test_obsolete_screens_keyword_is_rejected_before_staging(self):
         with tempfile.TemporaryDirectory() as scratch:
