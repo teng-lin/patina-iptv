@@ -29,9 +29,32 @@ fn embedded_bundle() -> platform::Bundle {
         && let Some(path) = std::env::var_os("PATINA_LOCAL_VIEW")
         && let Some(js) = local_sports_view(path)
     {
+        #[cfg(all(target_os = "linux", feature = "provider-lab"))]
+        let (bundle, js) = iptv_app::provider::install(bundle, js);
+        #[cfg(not(all(target_os = "linux", feature = "provider-lab")))]
+        let bundle = restrict_plugin(bundle);
         return bundle.with_chunks([nsh_engine::Chunk::source("Plugin.js", js)]);
     }
+    #[cfg(all(target_os = "linux", feature = "provider-lab"))]
+    return restrict_plugin(bundle);
+    #[cfg(not(all(target_os = "linux", feature = "provider-lab")))]
     bundle
+}
+
+#[cfg(all(
+    patina_embedded_ui,
+    any(target_os = "linux", target_os = "macos", windows),
+    feature = "mixed-screens",
+    any(debug_assertions, feature = "provider-lab")
+))]
+fn restrict_plugin(bundle: platform::Bundle) -> platform::Bundle {
+    let mut grants = nsh_core::access::Capabilities::default();
+    grants.application = true;
+    grants.windows = Some(Default::default());
+    bundle.with_policy(nsh_engine::Policy {
+        granted: Some(grants),
+        ..Default::default()
+    })
 }
 
 #[cfg(all(
@@ -230,6 +253,8 @@ fn main() -> impl std::process::Termination {
     let code = platform::run_app(
         app_source(),
         platform::AppOptions {
+            #[cfg(all(feature = "provider-lab", debug_assertions))]
+            asset_base: iptv_app::provider::audio_directory().map(platform::AssetBase::Directory),
             title: "Patina".to_owned(),
             app_id: "com.hantekllc.iptvrs".to_owned(),
             size: (960, 540),

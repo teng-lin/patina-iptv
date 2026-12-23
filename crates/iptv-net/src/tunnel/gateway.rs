@@ -40,7 +40,7 @@ pub(crate) fn select(explicit: Option<Route>) -> Result<Option<Route>, FetchErro
 
 /// A client or playback session opened before a switch cannot start
 /// fresh work against its old listener or fall back to host DNS.
-pub(crate) fn ensure_current(route: &Option<Route>) -> Result<(), FetchError> {
+pub fn ensure_current(route: &Option<Route>) -> Result<(), FetchError> {
     if let Some(slot) = CURRENT.get() {
         let current = slot.read().map_err(|_| blocked())?;
         if current.is_none() || *current != *route {

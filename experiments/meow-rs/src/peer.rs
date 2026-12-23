@@ -134,6 +134,14 @@ fn canary_syn(packet: &[u8]) -> Option<u16> {
 }
 
 fn serve(socket: UdpSocket, mut tunnel: Tunn, state: &State) -> io::Result<()> {
+    // The namespace deliberately removes the peer's local route during
+    // handoff. A pending retransmission must not kill the synthetic peer.
+    let handoff = std::env::var_os("PATINA_TEST_HANDOFF").is_some();
+    let deliver = |packet: &[u8], dest| match socket.send_to(packet, dest) {
+        Ok(_) => Ok(()),
+        Err(e) if handoff && e.kind() == ErrorKind::NetworkUnreachable => Ok(()),
+        Err(e) => Err(e),
+    };
     let local = socket.local_addr()?.ip();
     let mut origin = origin::Origin::new();
     let mut client = None;
@@ -150,7 +158,7 @@ fn serve(socket: UdpSocket, mut tunnel: Tunn, state: &State) -> io::Result<()> {
                 loop {
                     match tunnel.decapsulate(Some(from.ip()), input, &mut scratch) {
                         TunnResult::WriteToNetwork(reply) => {
-                            socket.send_to(reply, from)?;
+                            deliver(reply, from)?;
                             // WireGuard may have queued packets pending the handshake.
                             input = &[];
                         }
@@ -179,13 +187,13 @@ fn serve(socket: UdpSocket, mut tunnel: Tunn, state: &State) -> io::Result<()> {
         let Some(remote) = client else { continue };
         if last_tick.elapsed() >= Duration::from_millis(100) {
             if let TunnResult::WriteToNetwork(packet) = tunnel.update_timers(&mut scratch) {
-                socket.send_to(packet, remote)?;
+                deliver(packet, remote)?;
             }
             last_tick = Instant::now();
         }
         for reply in origin.poll(state) {
             if let TunnResult::WriteToNetwork(packet) = tunnel.encapsulate(&reply, &mut scratch) {
-                socket.send_to(packet, remote)?;
+                deliver(packet, remote)?;
             }
         }
     }

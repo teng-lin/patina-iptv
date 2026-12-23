@@ -637,3 +637,15 @@ iptv-app/src/host/vpn_handoff.rs	422 Unprocessable Entity
 iptv-app/src/host/vpn_handoff.rs	431 Request Header Fields Too Large
 iptv-app/src/host/vpn_handoff.rs	text/html; charset=utf-8
 iptv-app/src/host/vpn_handoff.rs	text/plain; charset=utf-8
+
+# Local provider relay HTTP protocol values and non-UI transport errors.
+iptv-app/src/host/native/provider.rs	Accept
+iptv-app/src/host/native/provider.rs	Authorization
+iptv-app/src/host/native/provider.rs	Content-Security-Policy
+iptv-app/src/host/native/provider.rs	X-Content-Type-Options
+iptv-app/src/host/native/provider.rs	default-src 'none'
+iptv-app/src/host/native/provider.rs	no-store
+iptv-app/src/host/native/provider.rs	nosniff
+iptv-app/src/host/native/provider.rs	provider read failed
+iptv-app/src/host/native/provider.rs	provider route retired
+iptv-app/src/host/native/provider.rs	route retired
