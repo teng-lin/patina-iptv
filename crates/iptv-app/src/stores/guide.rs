@@ -174,6 +174,7 @@ pub(crate) struct GuideHooks {
     pub(crate) game_guide_includes: Rc<dyn Fn(usize, Program) -> bool>,
     /// Whether parental controls let this catalog channel play now. False when
     /// that is not known.
+    #[cfg(feature = "mixed-screens")]
     pub(crate) parental_allows: Rc<dyn Fn(usize) -> bool>,
     pub(crate) guide_pages: Rc<dyn Fn() -> u64>,
     pub(crate) data_version: Rc<dyn Fn() -> u64>,
@@ -248,6 +249,7 @@ impl Default for GuideHooks {
             now_ms: Rc::new(|| 0),
             guide_data: Rc::new(|| 0),
             game_guide_includes: Rc::new(|_, _| true),
+            #[cfg(feature = "mixed-screens")]
             parental_allows: Rc::new(|_| false),
             guide_pages: Rc::new(|| 0),
             data_version: Rc::new(|| 0),
