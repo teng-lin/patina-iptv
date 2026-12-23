@@ -64,12 +64,13 @@ pub(super) fn write(id: &str) -> io::Result<()> {
         let mut sibling = name.clone();
         sibling.push(format!("{attempt}.tmp"));
         let temp = path.with_file_name(sibling);
-        let mut file = match std::fs::File::create_new(&temp) {
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            result => result?,
+        let written = {
+            let mut file = match std::fs::File::create_new(&temp) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                result => result?,
+            };
+            writeln!(file, "{id}")
         };
-        let written = writeln!(file, "{id}");
-        drop(file);
         let result = written.and_then(|()| std::fs::rename(&temp, &path));
         if result.is_err() {
             let _ = std::fs::remove_file(&temp);
