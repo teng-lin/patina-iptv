@@ -400,6 +400,11 @@ export interface GuideHeaderFrame {
   emptyActionLabel: string;
   emptyActionFocused: boolean;
   emptyAction: number;
+  /** The guide cursor's time, over `lineup`. */
+  lineupTime: string;
+  lineupNext: GuideLineupNext;
+  /** The focused row and the visible rows beside it at that time, in list order. Display only. */
+  lineup: (GuideLineupRow)[];
 }
 
 export interface GuideInspectCommand {
@@ -426,6 +431,25 @@ export interface GuideInspectFrame {
   close: number;
   backLabel: string;
   back: number;
+}
+
+/** The programme after the focused one. Empty when it is not known. */
+export interface GuideLineupNext {
+  title: string;
+  timeSpan: string;
+}
+
+/** One channel at the cursor's minute. */
+export interface GuideLineupRow {
+  channel: string;
+  /** Empty when `state` is `hidden`. */
+  title: string;
+  timeSpan: string;
+  /** `title`, `gap`, `loading` or `hidden` (a score the viewer keeps hidden). */
+  state: string;
+  /** Airing now, which can differ from the cursor's minute. */
+  live: boolean;
+  focused: boolean;
 }
 
 export interface GuideRepairAction {
@@ -1104,11 +1128,28 @@ export interface RecordingsFrame {
   focusedTitle: string;
   focusedStatus: string;
   focusedBusy: boolean;
+  itemsOffset: number;
+  items: (RecordingsItem)[];
   actions: (RecordingsActionItem)[];
   confirm?: RecordingsDeleteConfirm | null;
   nowPlaying?: RecordingsNowPlaying | null;
   retiredNotice?: RecordingsRetiredNotice | null;
   sectionStyle: RecordingsSectionStyle;
+}
+
+export interface RecordingsItem {
+  title: string;
+  channelName: string;
+  statusKind: string;
+  statusLabel: string;
+  dateLabel: string;
+  timeSpan: string;
+  durationSecs: number;
+  capturedMib?: number | null;
+  reason: string;
+  focused: boolean;
+  busy: boolean;
+  playing: boolean;
 }
 
 export interface RecordingsNowPlaying {
@@ -1473,6 +1514,16 @@ export interface VodActionItem {
   action: number;
 }
 
+export interface VodBrowseCard {
+  title: string;
+  isSeries: boolean;
+  focused: boolean;
+  positionSecs?: number | null;
+  durationSecs?: number | null;
+  completed: boolean;
+  action: number;
+}
+
 export interface VodBrowseCommand {
   surface: number;
   mount: number;
@@ -1507,6 +1558,7 @@ export interface VodBrowseFrame {
   navWidth: number;
   tabs: (VodBrowseTab)[];
   tools: (VodBrowseTool)[];
+  catalog: (VodBrowseCard)[];
 }
 
 export interface VodBrowseTab {

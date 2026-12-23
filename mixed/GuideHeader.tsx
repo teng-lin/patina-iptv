@@ -1,3 +1,4 @@
+import { guideSlot } from "./SurfaceSlot";
 import { cleanup, computed, Text, View, type Accessor } from "nsh";
 
 import type { GuideHeaderCommand, GuideHeaderFrame, GuideSurface } from "./native";
@@ -198,6 +199,7 @@ function GuideHeaderDetails(read: Accessor<GuideHeaderFrame>, lease: GuideSurfac
         </Text>
       </View>
 
+      {() => guideSlot(read()) ?? (
       <Text
         testID="guide-header-description"
         style={{
@@ -207,7 +209,7 @@ function GuideHeaderDetails(read: Accessor<GuideHeaderFrame>, lease: GuideSurfac
         }}
       >
         {read().description}
-      </Text>
+      </Text>)}
     </View>
   );
 }

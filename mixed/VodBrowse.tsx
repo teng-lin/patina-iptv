@@ -1,3 +1,4 @@
+import { catalogSlot } from "./SurfaceSlot";
 import { Image, nativeModule, Text, View } from "nsh";
 
 import type { VodBrowseFrame, VodBrowseTab, VodBrowseTool } from "./native";
@@ -119,6 +120,7 @@ export function vodBrowseText(value: VodBrowseFrame) {
         testID="tsx-vod-browse-tools"
         style={{ flexDirection: "row", gap: Math.round(12 * scale) }}
       >
+        {catalogSlot(value, send)}
         {value.tools.map(renderTool)}
       </View>
     );

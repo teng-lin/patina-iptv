@@ -8,7 +8,7 @@
 use std::cell::Cell;
 
 #[cfg(feature = "mixed-screens")]
-use iptv_core::vod::{Kind, Sort};
+use iptv_core::vod::{Key, Kind, Sort};
 #[cfg(feature = "mixed-screens")]
 use iptv_presentation::browse::RailItem;
 #[cfg(feature = "mixed-screens")]
@@ -22,7 +22,7 @@ use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::i18n::tr;
 use crate::kit::{fonts, scale::Scale, ui_kit};
 #[cfg(feature = "mixed-screens")]
-use crate::stores::vod::VodStore;
+use crate::stores::vod::{VodCatalogView, VodStore};
 use crate::theme;
 
 #[cfg(feature = "mixed-screens")]
@@ -130,6 +130,17 @@ pub struct VodBrowseTool {
     pub action: u32,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, JsObject)]
+pub struct VodBrowseCard {
+    pub title: String,
+    pub is_series: bool,
+    pub focused: bool,
+    pub position_secs: Option<u32>,
+    pub duration_secs: Option<u32>,
+    pub completed: bool,
+    pub action: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, JsObject)]
 pub struct VodBrowseFrame {
     pub part: String,
@@ -158,6 +169,7 @@ pub struct VodBrowseFrame {
     pub nav_width: f32,
     pub tabs: Vec<VodBrowseTab>,
     pub tools: Vec<VodBrowseTool>,
+    pub catalog: Vec<VodBrowseCard>,
 }
 
 impl Default for VodBrowseFrame {
@@ -189,8 +201,29 @@ impl Default for VodBrowseFrame {
             nav_width: 70.0,
             tabs: Vec::new(),
             tools: Vec::new(),
+            catalog: Vec::new(),
         }
     }
+}
+
+#[cfg(feature = "mixed-screens")]
+const PAGE_SIZE: usize = 6;
+#[cfg(feature = "mixed-screens")]
+const ACTION_CARD_BASE: u32 = 100;
+
+#[cfg(feature = "mixed-screens")]
+fn card_action(index: usize) -> u32 {
+    ACTION_CARD_BASE + (index % PAGE_SIZE) as u32
+}
+
+// Only the slot action crosses the bridge. Keep both index and key in the
+// stamped projection so even same-title replacements invalidate pending taps.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, PartialEq, Eq)]
+struct CatalogEntry {
+    index: usize,
+    key: Key,
+    card: VodBrowseCard,
 }
 
 /// Semantic command projection for VOD browse controls. Focus and paint-only
@@ -199,6 +232,7 @@ impl Default for VodBrowseFrame {
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct BrowseProjection {
+    catalog: Vec<CatalogEntry>,
     generation: u64,
     authorization_intent: u64,
     kind: Kind,
@@ -225,6 +259,7 @@ pub(crate) struct BrowseProjection {
 #[derive(Clone, Copy)]
 pub(crate) struct BrowseModel {
     store: VodStore,
+    catalog: Memo<VodCatalogView>,
     kit: Kit,
     size: Scale,
     covered: Memo<bool>,
@@ -236,6 +271,8 @@ impl BrowseModel {
     pub(crate) fn mount(store: VodStore, kit: Kit, size: Scale, covered: Memo<bool>) -> Self {
         Self {
             store,
+            // Share the native focus lookup between projection and paint.
+            catalog: computed(move || store.catalog()),
             kit,
             size,
             covered,
@@ -256,8 +293,38 @@ impl BrowseModel {
 
     pub(crate) fn project(self) -> BrowseProjection {
         let chrome = self.store.chrome();
-        let catalog = self.store.catalog();
+        let catalog = self.catalog.get();
+        let start = catalog.focused_index.unwrap_or_default() / PAGE_SIZE * PAGE_SIZE;
+        let page = (start..catalog.cards_len)
+            .take(PAGE_SIZE)
+            .filter_map(|index| {
+                let card = self.store.card_at(index)?;
+                if card.key.kind == Kind::Episode {
+                    return None;
+                }
+                let seconds = |ms: u64| u32::try_from(ms / 1000).ok();
+                Some(CatalogEntry {
+                    index,
+                    card: VodBrowseCard {
+                        title: card.name,
+                        is_series: card.key.kind == Kind::Series,
+                        focused: false,
+                        position_secs: seconds(card.progress.position_ms),
+                        duration_secs: card
+                            .progress
+                            .duration_ms
+                            .and_then(seconds)
+                            .filter(|&s| s > 0)
+                            .or(card.duration_secs.filter(|&s| s > 0)),
+                        completed: card.progress.completed,
+                        action: card_action(index),
+                    },
+                    key: card.key,
+                })
+            })
+            .collect();
         BrowseProjection {
+            catalog: page,
             generation: catalog.generation,
             authorization_intent: self.store.authorization_intent(),
             kind: chrome.kind,
@@ -358,6 +425,7 @@ impl BrowseModel {
             nav_width: 70.0 * scale,
             tabs,
             tools,
+            catalog: p.catalog.iter().map(|entry| entry.card.clone()).collect(),
         }
     }
 
@@ -368,6 +436,12 @@ impl BrowseModel {
         frame.nav_width = self.size.of(if expanded { 275.0 } else { 70.0 });
         frame.panel_bg = format!("#{:06X}", self.kit.with_theme(|t| t.background.panel));
         frame.source_focused = chrome.control == Control::Source;
+        let focused = self
+            .catalog
+            .with(|catalog| catalog.focused_index.map(card_action));
+        for card in &mut frame.catalog {
+            card.focused = chrome.control == Control::Catalog && Some(card.action) == focused;
+        }
         for tab in &mut frame.tabs {
             tab.focused = chrome.control == Control::Navigation
                 && dest_for_action(tab.action) == Some(chrome.destination);
@@ -389,6 +463,14 @@ impl BrowseModel {
             }
         };
         match action {
+            BrowseAction::Select { index, key } => {
+                if self.store.card_at(index).is_none_or(|card| card.key != key) {
+                    return false;
+                }
+                notify();
+                self.store.select(key);
+                true
+            }
             BrowseAction::Close => {
                 notify();
                 self.store.close();
@@ -434,8 +516,8 @@ impl BrowseModel {
 }
 
 #[cfg(feature = "mixed-screens")]
-#[derive(Clone, Copy)]
 enum BrowseAction {
+    Select { index: usize, key: Key },
     Close,
     Destination(Destination),
     OpenCategories,
@@ -453,6 +535,16 @@ impl BrowseProjection {
             ACTION_CYCLE_SOURCE if self.shows_categories => BrowseAction::CycleSource,
             ACTION_SEARCH => BrowseAction::Search,
             ACTION_SORT => BrowseAction::Sort,
+            code if code >= ACTION_CARD_BASE => {
+                let entry = self
+                    .catalog
+                    .iter()
+                    .find(|entry| entry.card.action == code)?;
+                BrowseAction::Select {
+                    index: entry.index,
+                    key: entry.key.clone(),
+                }
+            }
             code => {
                 let dest = dest_for_action(code)?;
                 if !self.shows_navigation || !self.destinations.contains(&dest) {
@@ -530,9 +622,13 @@ impl BrowseCopy {
             move || {
                 let tag = part.tag();
                 let key: SharedString = format!("{}:{tag}", self.mount).into();
-                let frame = computed(move || VodBrowseFrame {
-                    part: tag.to_owned(),
-                    ..controls.get()
+                let frame = computed(move || {
+                    let mut frame = controls.get();
+                    frame.part = tag.to_owned();
+                    if !matches!(part, Part::Tools) {
+                        frame.catalog.clear();
+                    }
+                    frame
                 });
                 dynamic(move || Some(renderer.get()?.render(key.clone(), frame.get())))
             },

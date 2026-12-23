@@ -100,6 +100,8 @@ SCREENS_TSX_SOURCES = (
     "Sports.tsx",
     "SportsBoards.tsx",
     "SportsSlot.tsx",
+    "SurfaceSlot.tsx",
+    "SurfaceSDK.ts",
     "SlotSDK.ts",
     "Plugin.tsx",
     "Spotlight.tsx",

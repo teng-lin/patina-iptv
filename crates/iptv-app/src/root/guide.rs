@@ -50,6 +50,13 @@ fn hooks(owner: Owner) -> GuideHooks {
         game_guide_includes: Rc::new(move |channel, program| {
             crate::guide::lists::game_guide_option(owner, channel, program).is_some()
         }),
+        parental_allows: Rc::new(move |channel| {
+            // The check itself is not reactive: ask again when settings change.
+            crate::root::shared::settings_version(owner);
+            crate::wiring::viewing::live_target(owner, channel).is_some_and(|target| {
+                crate::wiring::runtime_owner::runtime().parental_allowed(&target)
+            })
+        }),
         guide_pages: Rc::new(move || crate::root::shared::guide_pages(owner)),
         data_version: Rc::new(move || crate::root::shared::data_version(owner)),
         library_version: Rc::new(move || crate::root::shared::library_version(owner)),

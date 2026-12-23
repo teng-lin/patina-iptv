@@ -1,3 +1,4 @@
+import { recordingSlot } from "./SurfaceSlot";
 import { Image, nativeModule, Text, View } from "nsh";
 
 import type { RecordingsActionItem, RecordingsFrame } from "./native";
@@ -131,6 +132,7 @@ export function Recordings(panel: RecordingsFrame) {
           </Text>
         </View>
 
+        {recordingSlot(panel)}
         {panel.error ? (
           <Text testID="recordings-error" style={{ fontSize: 15, color: "#F28B82" }}>
             {panel.error}

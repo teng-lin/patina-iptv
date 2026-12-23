@@ -3325,6 +3325,14 @@ fn mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions() 
         step(app.wait_for(&format!("{detail} >> id:guide-header-times")));
         step(app.wait_for("id:tsx-guide-ruler-label >> id:guide-ruler-datetime"));
         step(app.wait_for("id:native-guide-host >> id:guide-row"));
+        if let Ok(design) = std::env::var("PATINA_TEST_SURFACE") {
+            let marker = format!("id:{design}-guide");
+            step(app.run_until(
+                "the guide settles and renders the extension",
+                Duration::from_secs(3),
+                |screen| screen.matches(&marker).unwrap(),
+            ));
+        }
     }
 
     step(app.right_click(&title));
@@ -3757,6 +3765,9 @@ fn mixed_recording_return_banner_preserves_native_list_and_player() {
     step(app.wait_for(&format!("{peer} >> id:guide-ui")));
     open_window_rail_item(app, main, "Recordings");
     step(app.wait_for(&format!("{library} >> id:recording-job")));
+    if let Ok(design) = std::env::var("PATINA_TEST_SURFACE") {
+        step(app.wait_for(&format!("id:{design}-recordings")));
+    }
     assert!(
         !app.screen()
             .matches("id:recording-return-to-player")

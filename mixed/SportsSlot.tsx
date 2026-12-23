@@ -1,3 +1,4 @@
+import { installSurface } from "./SurfaceSlot";
 import { View } from "nsh";
 import { Spotlight } from "./Spotlight";
 import type { Screen } from "./SlotSDK";
@@ -11,6 +12,7 @@ type Extension =
 let plugin: Extension | undefined;
 import("./Plugin")
   .then((module) => {
+    installSurface(module);
     const candidate = module as unknown as Extension;
     if (
       (candidate.api === 1 || candidate.api === 2) &&

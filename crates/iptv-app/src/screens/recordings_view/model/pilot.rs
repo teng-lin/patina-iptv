@@ -3,12 +3,81 @@
 //! Action indices are scoped to one projection; `JobId` and `DeleteChoice`
 //! stay private on the Rust side.
 
-use iptv_core::recording::Status;
+use std::ops::Range;
+
+use iptv_core::recording::{Job, Status};
 use nsh_core::prelude::*;
 
-use super::super::{action_label, action_selected, retired_lines, status, translated_reason};
+use super::super::{
+    action_label, action_selected, format_date_only, format_time_only, retired_lines, status,
+    translated_reason,
+};
 use super::{Action, Model};
 use crate::kit::i18n::tr;
+use crate::stores::recordings::RecordingsStore;
+
+pub(crate) const MAX_VISIBLE_ITEMS: usize = 24;
+
+fn status_kind(status: Status) -> &'static str {
+    match status {
+        Status::Scheduled => "scheduled",
+        Status::Recording => "recording",
+        Status::Completed => "completed",
+        Status::Partial => "partial",
+        Status::Failed => "failed",
+        Status::Canceled => "canceled",
+        Status::Missed => "missed",
+    }
+}
+
+fn visible_window(len: usize, focused_index: Option<usize>, limit: usize) -> Range<usize> {
+    if len <= limit || limit == 0 {
+        return 0..len.min(limit);
+    }
+    let focus = focused_index.unwrap_or(0).min(len - 1);
+    let start = focus.saturating_sub(limit / 2).min(len - limit);
+    start..(start + limit)
+}
+
+fn duration_secs(job: &Job) -> u32 {
+    let secs = job.request.end.saturating_sub(job.request.start);
+    if secs <= 0 {
+        0
+    } else {
+        u32::try_from(secs).unwrap_or(u32::MAX)
+    }
+}
+
+fn captured_mib(bytes: u64) -> Option<f32> {
+    (bytes > 0).then(|| (bytes as f64 / (1024.0 * 1024.0)) as f32)
+}
+
+fn project_item(
+    store: RecordingsStore,
+    job: &Job,
+    focused: bool,
+    busy: bool,
+    playing: bool,
+) -> RecordingsItem {
+    RecordingsItem {
+        title: job.request.title.clone(),
+        channel_name: job.request.channel_name.clone(),
+        status_kind: status_kind(job.status).to_owned(),
+        status_label: status(store, job).to_owned(),
+        date_label: format_date_only(store, job.request.start),
+        time_span: format!(
+            "{} – {}",
+            format_time_only(store, job.request.start),
+            format_time_only(store, job.request.end)
+        ),
+        duration_secs: duration_secs(job),
+        captured_mib: captured_mib(job.bytes),
+        reason: translated_reason(&job.message).to_owned(),
+        focused,
+        busy,
+        playing,
+    }
+}
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Projection {
@@ -21,6 +90,22 @@ impl Projection {
         let action = self.actions.get(index.checked_sub(1)? as usize)?.clone();
         Some(move |model: Model| model.apply(action))
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct RecordingsItem {
+    pub title: String,
+    pub channel_name: String,
+    pub status_kind: String,
+    pub status_label: String,
+    pub date_label: String,
+    pub time_span: String,
+    pub duration_secs: u32,
+    pub captured_mib: Option<f32>,
+    pub reason: String,
+    pub focused: bool,
+    pub busy: bool,
+    pub playing: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
@@ -95,6 +180,8 @@ pub struct RecordingsFrame {
     pub focused_title: String,
     pub focused_status: String,
     pub focused_busy: bool,
+    pub items_offset: u32,
+    pub items: Vec<RecordingsItem>,
     pub actions: Vec<RecordingsActionItem>,
     pub confirm: Option<RecordingsDeleteConfirm>,
     pub now_playing: Option<RecordingsNowPlaying>,
@@ -174,20 +261,46 @@ impl Model {
         }
 
         let close = register(Action::Close);
-        let (total, active, error, focused, actions_open) = store.read_screen(|s| {
-            let total = s.visible().count() as u32;
-            let active = s
-                .visible()
-                .filter(|job| job.status == Status::Recording)
-                .count() as u32;
-            let error = s
-                .error
-                .as_ref()
-                .map(|message| translated_reason(message).to_owned())
-                .unwrap_or_default();
-            let focused = s.focused().map(|job| (job.clone(), s.row_busy(job.id)));
-            (total, active, error, focused, s.actions)
-        });
+        let (total, active, error, focused, actions_open, items_offset, visible_slice) = store
+            .read_screen(|s| {
+                let mut total = 0usize;
+                let mut active = 0usize;
+                let mut focused_index = None;
+                for (index, job) in s.visible().enumerate() {
+                    total += 1;
+                    if job.status == Status::Recording {
+                        active += 1;
+                    }
+                    if s.focus == Some(job.id) {
+                        focused_index = Some(index);
+                    }
+                }
+                let window = visible_window(total, focused_index, MAX_VISIBLE_ITEMS);
+                let slice: Vec<(Job, bool, bool)> = s
+                    .visible()
+                    .skip(window.start)
+                    .take(window.len())
+                    .map(|job| (job.clone(), s.focus == Some(job.id), s.row_busy(job.id)))
+                    .collect();
+                let error = s
+                    .error
+                    .as_ref()
+                    .map(|message| translated_reason(message).to_owned())
+                    .unwrap_or_default();
+                let focused = s.focused().map(|job| (job.clone(), s.row_busy(job.id)));
+                (
+                    total as u32,
+                    active as u32,
+                    error,
+                    focused,
+                    s.actions,
+                    window.start as u32,
+                    slice,
+                )
+            });
+
+        let playing_recorded = store.playing_recorded();
+        let playing_id = playing_recorded.as_ref().map(|(id, _)| *id);
 
         let status_summary = if active > 0 {
             format!(
@@ -199,6 +312,13 @@ impl Model {
             format!("{total} {}", tr("Recordings"))
         };
 
+        let items = visible_slice
+            .iter()
+            .map(|(job, is_focused, busy)| {
+                project_item(store, job, *is_focused, *busy, playing_id == Some(job.id))
+            })
+            .collect();
+
         let mut frame = RecordingsFrame {
             open: true,
             close,
@@ -207,6 +327,8 @@ impl Model {
             active,
             status_summary,
             error,
+            items_offset,
+            items,
             ..RecordingsFrame::default()
         };
 
@@ -235,7 +357,7 @@ impl Model {
             }
         }
 
-        if let Some((id, title)) = store.playing_recorded() {
+        if let Some((id, title)) = playing_recorded {
             frame.now_playing = Some(RecordingsNowPlaying {
                 title,
                 return_label: tr("Return to playback").to_owned(),
@@ -244,5 +366,45 @@ impl Model {
         }
 
         Projection { frame, actions }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iptv_core::recording::Status;
+
+    use super::{MAX_VISIBLE_ITEMS, captured_mib, duration_secs, status_kind, visible_window};
+    use crate::screens::recordings_view::model::sample_job;
+
+    #[test]
+    fn visible_window_centers_around_focus_and_clamps_to_bounds() {
+        assert_eq!(visible_window(0, None, MAX_VISIBLE_ITEMS), 0..0);
+        assert_eq!(visible_window(5, Some(2), MAX_VISIBLE_ITEMS), 0..5);
+        assert_eq!(visible_window(40, None, MAX_VISIBLE_ITEMS), 0..24);
+        assert_eq!(visible_window(40, Some(0), MAX_VISIBLE_ITEMS), 0..24);
+        assert_eq!(visible_window(40, Some(20), MAX_VISIBLE_ITEMS), 8..32);
+        assert_eq!(visible_window(40, Some(39), MAX_VISIBLE_ITEMS), 16..40);
+        assert_eq!(visible_window(40, Some(99), MAX_VISIBLE_ITEMS), 16..40);
+    }
+
+    #[test]
+    fn status_kind_and_capture_facts_map_real_fields_without_fake_values() {
+        assert_eq!(status_kind(Status::Scheduled), "scheduled");
+        assert_eq!(status_kind(Status::Recording), "recording");
+        assert_eq!(status_kind(Status::Completed), "completed");
+        assert_eq!(status_kind(Status::Partial), "partial");
+        assert_eq!(status_kind(Status::Failed), "failed");
+        assert_eq!(status_kind(Status::Canceled), "canceled");
+        assert_eq!(status_kind(Status::Missed), "missed");
+
+        let mut job = sample_job(1, "Match", Status::Completed);
+        assert_eq!(duration_secs(&job), 3600);
+        assert_eq!(captured_mib(job.bytes), Some(1.0));
+        assert_eq!(captured_mib(0), None);
+
+        job.request.end = job.request.start;
+        assert_eq!(duration_secs(&job), 0);
+        job.request.end = job.request.start - 10;
+        assert_eq!(duration_secs(&job), 0);
     }
 }

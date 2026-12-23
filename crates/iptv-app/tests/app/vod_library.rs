@@ -3027,7 +3027,13 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
             assert_eq!(app.screen().count("id:tsx-vod-browse-tools").unwrap(), 0);
         }
     };
-    step(app.press(&aurora));
+    if let Ok(design) = std::env::var("PATINA_TEST_SURFACE") {
+        let selector = format!("{main} >> id:{design}-movies");
+        step(app.wait_for(&selector));
+        step(app.press(&selector));
+    } else {
+        step(app.press(&aurora));
+    }
     step(app.wait_for_gone(&main_heading, Duration::from_secs(5)));
 
     if mounted_tsx {
@@ -3285,9 +3291,15 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
         Duration::from_secs(5),
     ));
     crate::desktop_workflows::open_window_rail_item(&mut app, replacement, "Shows");
-    step(app.press(&format!(
-        "{replacement} >> id:vod-title >> text:/Generated Voyage/"
-    )));
+    if let Ok(design) = std::env::var("PATINA_TEST_SURFACE") {
+        let selector = format!("{replacement} >> id:{design}-shows");
+        step(app.wait_for(&selector));
+        step(app.press(&selector));
+    } else {
+        step(app.press(&format!(
+            "{replacement} >> id:vod-title >> text:/Generated Voyage/"
+        )));
+    }
     let season = if mounted_tsx {
         "id:vod-season"
     } else {

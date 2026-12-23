@@ -28,6 +28,7 @@ impl Panel for Model {
     type Frame = Frame;
     fn paint(self, frame: &mut Self::Frame) {
         self.paint_focus(frame);
+        self.paint_lineup(frame);
     }
     fn visible(self) -> bool {
         Model::visible(self)
@@ -91,7 +92,7 @@ mod tests {
         SourceBuilder, StoreOptions,
     };
     use iptv_guide::{EpgSchedule, GuideChannel};
-    use iptv_presentation::lists::ChannelList;
+    use iptv_presentation::lists::{ChannelList, ListView};
     use nsh_core::element::{Runtime, create_root};
     use nsh_core::prelude::*;
 
@@ -352,6 +353,96 @@ mod tests {
         program.set(None);
         empty_mode.set(true);
         let _ = empty_settings_calls;
+
+        owner.dispose();
+    }
+
+    #[test]
+    fn lineup_changes_keep_the_stamp_and_ask_the_parental_check_again_after_a_cover() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let menu_opens = Rc::new(Cell::new(0usize));
+        let menu_for_hook = Rc::clone(&menu_opens);
+        // As in the app, the check itself is not reactive.
+        let allowed = Rc::new(Cell::new(true));
+        let allowed_for_hook = Rc::clone(&allowed);
+        let schedule = sample_schedule("synthetic-ch-lineup");
+
+        let (owner, (unlocked, settled, covered)) = create_root(move || {
+            let unlocked = signal(true);
+            let covered = signal(false);
+            let list = Rc::new(ChannelList::new(0, vec![0]));
+            let list_for_view = Rc::clone(&list);
+            let schedule_for_view = Rc::clone(&schedule);
+            let program = schedule.program_at(0, 0);
+            let hooks = GuideHooks {
+                catalog: Rc::new(move || Rc::clone(&schedule) as Rc<dyn Schedule>),
+                list_view: Rc::new(move || {
+                    ListView::new(
+                        Rc::clone(&schedule_for_view) as Rc<dyn Schedule>,
+                        Rc::clone(&list_for_view),
+                    )
+                }),
+                parental_allows: Rc::new(move |_| unlocked.get() && allowed_for_hook.get()),
+                open_menu: Rc::new(move || menu_for_hook.set(menu_for_hook.get() + 1)),
+                ..GuideHooks::default()
+            };
+            let focused = Some((1_u64, 0_i32, 0_usize, 0_usize, program));
+            let settled = signal(focused);
+            let model = Model::mount(
+                GuideStore::new(list, hooks),
+                computed(move || focused),
+                settled,
+                computed(|| false),
+                computed(move || covered.get()),
+                computed(|| true),
+                computed(|| 0x8EC0E4_u32),
+                computed(|| 0xC8DDEB_u32),
+                RulerBinding::new(),
+            );
+            bind(0, model, TouchHook::new(|| {}));
+            (unlocked, settled, covered)
+        });
+
+        let open = current_frame(0);
+        assert_eq!(open.lineup.len(), 1);
+        assert_eq!(open.lineup[0].channel, "Channel One");
+        assert_eq!(open.lineup[0].title, "Synthetic Headline News");
+        assert_eq!(open.lineup[0].state, "title");
+        assert!(open.lineup[0].live && open.lineup[0].focused);
+        assert!(!open.lineup_time.is_empty());
+
+        // Rows are display only: losing them neither changes the version nor
+        // retires a press that began before.
+        unlocked.set(false);
+        let locked = current_frame(0);
+        assert!(locked.lineup.is_empty() && locked.lineup_time.is_empty());
+        assert_eq!(locked.version, open.version);
+        assert_eq!(locked.program_target, open.program_target);
+        dispatch(GuideHeaderCommand {
+            surface: open.surface,
+            mount: open.mount,
+            version: open.version,
+            action: open.open_menu,
+        });
+        assert_eq!(menu_opens.get(), 1);
+        unlocked.set(true);
+        assert_eq!(current_frame(0).lineup, open.lineup);
+
+        // Blank while keys repeat.
+        let focused = settled.get_untracked();
+        settled.set(None);
+        assert!(current_frame(0).lineup.is_empty());
+        settled.set(focused);
+        assert_eq!(current_frame(0).lineup, open.lineup);
+
+        // Locking happens under a prompt. Closing it asks again.
+        covered.set(true);
+        assert_eq!(current_frame(0).lineup, open.lineup);
+        allowed.set(false);
+        covered.set(false);
+        assert!(current_frame(0).lineup.is_empty());
 
         owner.dispose();
     }

@@ -12,6 +12,7 @@ use iptv_presentation::lists::{FAVORITES, RECENT};
 use nsh_core::prelude::*;
 
 use super::super::{channel_labels, left, program_description, span};
+use super::lineup::{GuideLineupNext, GuideLineupRow};
 use super::{Action, Model, ProgramTarget};
 use crate::clock;
 use crate::kit::i18n::tr;
@@ -78,11 +79,29 @@ pub struct GuideHeaderFrame {
     pub empty_action_label: String,
     pub empty_action_focused: bool,
     pub empty_action: u32,
+    /// The guide cursor's time, over `lineup`.
+    pub lineup_time: String,
+    pub lineup_next: GuideLineupNext,
+    /// The focused row and the visible rows beside it at that time, in list
+    /// order. Display only.
+    pub lineup: Vec<GuideLineupRow>,
 }
 
 impl Model {
     pub(crate) fn paint_focus(self, frame: &mut GuideHeaderFrame) {
         frame.empty_action_focused &= self.keys_shown.get();
+    }
+
+    /// Fills the rows after the command stamp. They offer no action, so a
+    /// neighbour's change must not retire a press on the focused programme.
+    pub(crate) fn paint_lineup(self, frame: &mut GuideHeaderFrame) {
+        if frame.visible {
+            self.lineup.with(|lineup| {
+                frame.lineup_time.clone_from(&lineup.time);
+                frame.lineup_next.clone_from(&lineup.next);
+                frame.lineup.clone_from(&lineup.rows);
+            });
+        }
     }
 
     pub(crate) fn project(self) -> Projection {

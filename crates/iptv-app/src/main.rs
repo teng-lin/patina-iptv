@@ -34,7 +34,12 @@ fn embedded_bundle() -> platform::Bundle {
     bundle
 }
 
-#[cfg(all(debug_assertions, feature = "mixed-screens"))]
+#[cfg(all(
+    patina_embedded_ui,
+    any(target_os = "linux", target_os = "macos", windows),
+    debug_assertions,
+    feature = "mixed-screens"
+))]
 fn local_sports_view(path: std::ffi::OsString) -> Option<String> {
     use std::io::Read;
 

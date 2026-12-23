@@ -13,6 +13,7 @@ use nsh_core::prelude::*;
 use super::Focused;
 use crate::stores::guide::GuideStore;
 
+mod lineup;
 pub(crate) mod pilot;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,6 +101,46 @@ impl RulerBinding {
     }
 }
 
+/// The rows around the cursor, read once per place rather than per frame.
+/// Blank while keys repeat, like the description.
+fn lineup_of(
+    store: GuideStore,
+    program: Memo<Focused>,
+    settled: Signal<Focused>,
+    hidden: Memo<bool>,
+    covered: Memo<bool>,
+) -> Memo<lineup::Lineup> {
+    let place = computed(move || lineup::Place::from(store.focus()));
+    computed(move || {
+        // Parental prompts and settings open over the guide. Reading `covered`
+        // asks the parental check again when they close.
+        covered.get();
+        let at = |focused: Focused| focused.map(|(_, _, row, channel, p)| (row, channel, p));
+        let focused = at(program.get());
+        let hooks = store.hooks();
+        if hidden.get()
+            || focused.is_none()
+            || focused != at(settled.get())
+            || (hooks.guide_order_open)()
+            || (hooks.inline_order_open)()
+        {
+            return lineup::Lineup::default();
+        }
+        (hooks.guide_data)();
+        (hooks.guide_pages)();
+        (hooks.data_version)();
+        let game = store.facts().game_guide.is_some();
+        lineup::read(
+            &(hooks.list_view)(),
+            place.get(),
+            store.visible_rows(),
+            |channel| (hooks.parental_allows)(channel),
+            |channel, program| !game || (hooks.game_guide_includes)(channel, program),
+            |name| (hooks.channel_label)(name),
+        )
+    })
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Model {
     pub(super) store: GuideStore,
@@ -112,6 +153,7 @@ pub(crate) struct Model {
     pub(super) ruler_date_color: Memo<u32>,
     pub(super) ruler: RulerBinding,
     pub(super) program_target: Stored<(Option<ProgramTarget>, u32)>,
+    lineup: Memo<lineup::Lineup>,
 }
 
 impl Model {
@@ -138,6 +180,7 @@ impl Model {
             ruler_date_color,
             ruler,
             program_target: stored((None, 0)),
+            lineup: lineup_of(store, program, settled, hidden, covered),
         }
     }
 

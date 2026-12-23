@@ -687,4 +687,88 @@ mod tests {
 
         harness.dispose();
     }
+
+    #[test]
+    fn frame_projects_bounded_visible_items_around_focus_and_retires_when_covered_or_confirming() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let jobs: Vec<_> = (0..30)
+            .map(|i| {
+                let status = match i {
+                    0 => Status::Recording,
+                    1 => Status::Scheduled,
+                    2 => Status::Failed,
+                    _ => Status::Completed,
+                };
+                let mut job = sample_job(i + 1, &format!("Recording {i}"), status);
+                if i == 1 {
+                    job.bytes = 0;
+                }
+                if i == 2 {
+                    job.message = "raw/internal/path/secret.ts".to_owned();
+                }
+                job
+            })
+            .collect();
+
+        let harness = RecordingsHarness::open(jobs);
+        let (touch, _) = RecordingsHarness::touch_hook();
+        harness.owner.run(|| bind(0, harness.model, touch));
+
+        let initial = current_frame(0);
+        assert!(initial.open);
+        assert_eq!(initial.total, 30);
+        assert_eq!(initial.items_offset, 0);
+        assert_eq!(initial.items.len(), 24);
+        assert_eq!(initial.items[0].title, "Recording 0");
+        assert_eq!(initial.items[0].channel_name, "Alpha");
+        assert_eq!(initial.items[0].status_kind, "recording");
+        assert_eq!(initial.items[0].duration_secs, 3600);
+        assert_eq!(initial.items[0].captured_mib, Some(1.0));
+        assert!(initial.items[0].focused);
+        assert_eq!(initial.items.iter().filter(|item| item.focused).count(), 1);
+        assert_eq!(initial.items[1].status_kind, "scheduled");
+        assert_eq!(initial.items[1].captured_mib, None);
+        assert_eq!(initial.items[2].status_kind, "failed");
+        assert!(
+            !initial.items[2].reason.contains("secret.ts"),
+            "uncataloged raw paths/messages must never leak into projected items"
+        );
+
+        // Move focus deep into the list; bounded window shifts to keep focus inside.
+        for _ in 0..25 {
+            harness.store().key(iptv_nav::Action::MoveDown);
+        }
+        let shifted = current_frame(0);
+        assert_eq!(shifted.total, 30);
+        assert_eq!(shifted.items.len(), 24);
+        assert_eq!(shifted.items_offset, 6);
+        assert_eq!(shifted.items.iter().filter(|item| item.focused).count(), 1);
+        assert!(shifted.items[25 - shifted.items_offset as usize].focused);
+        assert_eq!(
+            shifted.items[25 - shifted.items_offset as usize].title,
+            "Recording 25"
+        );
+
+        // Covered screen hides all projected recordings.
+        harness.set_covered(true);
+        let covered = current_frame(0);
+        assert!(!covered.open);
+        assert!(covered.items.is_empty());
+        assert_eq!(covered.items_offset, 0);
+
+        // Uncover and enter delete confirmation: confirmation owns the frame and retires items.
+        harness.set_covered(false);
+        harness
+            .store()
+            .row_action(JobId(26), RecordingAction::Delete);
+        let confirming = current_frame(0);
+        assert!(confirming.open);
+        assert!(confirming.confirm.is_some());
+        assert!(confirming.items.is_empty());
+        assert_eq!(confirming.items_offset, 0);
+
+        harness.dispose();
+    }
 }
