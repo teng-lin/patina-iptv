@@ -5926,15 +5926,10 @@ fn mixed_full_guide_routes_pointer_and_keeps_the_player() {
         step(app.press(&format!("id:{design}-guide-preview")));
     }
     assert!(video_full_screen(app));
-    // Dismiss any open player panel before leaving full screen, as in play_then_guide.
-    for _ in 0..3 {
-        if !video_full_screen(app) {
-            break;
-        }
-        step(app.back());
-    }
+    step(app.back_until("custom guide returns", 3, |screen| {
+        screen.matches(&row) == Ok(true)
+    }));
     assert!(!video_full_screen(app));
-    step(app.wait_for(&row));
     assert_eq!(iptv_app::player_opens(0), playing);
     assert_eq!(iptv_app::tune_requests(0), tunes + 1);
 }
