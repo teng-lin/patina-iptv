@@ -210,7 +210,7 @@ class DevelopmentApproval(unittest.TestCase):
             root = Path(tmp)
 
             def git(*args):
-                return subprocess.check_output(["git", "-C", tmp, *args], text=True, stderr=subprocess.DEVNULL).strip()
+                return subprocess.check_output(["git", "-C", tmp, *args], text=True, stderr=subprocess.DEVNULL, timeout=30).strip()
 
             git("init", "-q")
             git("config", "user.email", "synthetic@example.invalid")
