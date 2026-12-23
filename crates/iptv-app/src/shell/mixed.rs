@@ -311,7 +311,18 @@ type Native<T> = (T, Rc<dyn Fn() -> AnyElement>);
 
 fn install<T: Clone + 'static>(kind: T, render: impl Fn() -> AnyElement + 'static) {
     let host = global::<Option<Native<T>>>();
-    let binding: Native<T> = (kind, Rc::new(render));
+    let placement = Owner::current();
+    let binding: Native<T> = (
+        kind,
+        Rc::new(move || {
+            // JS can retain the component after the window drops its stores.
+            // Retire its subscriptions with this placement, even if JS releases
+            // the node later. Disposing an already released owner is a no-op.
+            let component = Owner::current();
+            placement.run(|| cleanup(move || component.dispose()));
+            render()
+        }),
+    );
     host.set(Some(binding.clone()));
     cleanup(move || {
         if host
@@ -1196,6 +1207,43 @@ mod tests {
 
         global::<Option<MixedRootProps>>().set(None);
         owner.dispose();
+    }
+
+    #[test]
+    fn native_slot_stops_observing_environment_when_its_window_goes_first() {
+        use nsh_core::element::{Runtime, create_root};
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (app, environment) = create_root(|| signal(0));
+        let observed = Rc::new(std::cell::Cell::new(0));
+        let (window, ()) = create_root(|| {
+            let state = signal(10);
+            let observed = observed.clone();
+            install(Channels, move || {
+                let observed = observed.clone();
+                effect(move || {
+                    let next = environment.get();
+                    observed.set(next);
+                    let _ = state.get();
+                });
+                view().into_element()
+            });
+        });
+        // JS retains the native component independently of the window.
+        let (component, ()) = create_root(|| {
+            let (_, render) = global::<Option<Native<Channels>>>()
+                .get_untracked()
+                .unwrap();
+            render();
+        });
+        environment.set(1);
+        assert_eq!(observed.get(), 1);
+        window.dispose();
+        environment.set(2);
+        assert_eq!(observed.get(), 1);
+        component.dispose();
+        app.dispose();
     }
 
     #[test]

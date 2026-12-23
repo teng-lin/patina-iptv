@@ -1058,6 +1058,49 @@ fn keys_follow_the_focused_window_and_focus_never_moves_the_sound() {
 }
 
 #[test]
+fn closing_main_while_the_new_play_bar_window_is_still_on_its_guide() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    play_then_guide(app, &fixture.seen, 3);
+    step(app.press(&format!("id:guide-ui >> text:{}", channel(3))));
+    step(app.hover("id:app-ui >> label:Video"));
+    step(app.play_bar_option("New window"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:guide-ui"));
+
+    step(app.press_window_close("main"));
+    wait_main_visible(app, false);
+    step(app.wait_outside(
+        "main playback stopped on close",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(0),
+    ));
+    let row = format!(
+        "id:auxiliary-player-1 >> id:guide-row >> text:{}",
+        channel(6)
+    );
+    step(app.wait_for(&row));
+    step(app.press(&row));
+    step(app.run_for(SWITCH_DELAY));
+    fixture.seen.wait(
+        app,
+        "the surviving window starts playback after the main window closes",
+        Duration::from_secs(5),
+        |state| iptv_app::player_has_source(1) && state.has_published_source(1),
+    );
+    assert!(!main_visible(app));
+    fixture
+        .seen
+        .never("no quit while the guide survives", |s| s.quit);
+    step(app.press_window_close("player-window-1"));
+    fixture
+        .seen
+        .wait(app, "last window quits", Duration::from_secs(15), |s| {
+            s.quit
+        });
+}
+
+#[test]
 fn new_window_opens_a_window_on_its_own_guide_playing_nothing() {
     let Some(home) = isolated!() else { return };
     let mut fixture = start(home, |_| {});
