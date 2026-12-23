@@ -301,7 +301,7 @@ fn search_clear_cancels_a_replacement_with_the_mounted_renderer() {
     use crate::personalization::step;
 
     let Some(home) = isolated!() else { return };
-    let mut fixture = crate::desktop_workflows::start(home, |_| {});
+    let mut fixture = crate::desktop_workflows::start_with_search_guide(home);
     let app = &mut fixture.app;
     let field = "id:search-field";
     let first = "id:search-screen >> role:button[/Desk 01/]";

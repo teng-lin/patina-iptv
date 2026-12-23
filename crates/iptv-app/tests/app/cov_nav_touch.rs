@@ -408,7 +408,7 @@ fn search_by_touch(app: &mut Headless, data: &std::path::Path) {
     step(app.type_text(FIELD, "Test Channel One"));
     step(app.run_for(Duration::from_millis(200)));
     step(app.wait_for("text:1   ★ Test Channel One"));
-    step(app.wait_for("text:Playing"));
+    step(app.wait_for("text:Playing · News"));
     step(app.press("text:Close"));
     gone(app, FIELD);
 }

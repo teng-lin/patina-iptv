@@ -142,6 +142,45 @@ pub(crate) fn start(
     start_with(home, settings, 3, RECORDINGS)
 }
 
+/// Search filters require an indexed program, even if the query has no hits.
+#[cfg(feature = "mixed-pilot")]
+pub(crate) fn start_with_search_guide(home: crate::isolated::Home) -> Fixture {
+    let guide = home.path().join("desktop-search-guide.xml");
+    std::fs::write(
+        &guide,
+        crate::support::guide(
+            crate::support::now(),
+            &[("desk", "Desk 01", "Generated bulletin")],
+        ),
+    )
+    .unwrap();
+    let mut fixture = start_with_store(
+        home,
+        |_| {},
+        3,
+        0,
+        Os::Linux,
+        move |store| {
+            let source = store.active_source().unwrap().unwrap();
+            store
+                .set_guide_sources(
+                    source,
+                    &[iptv_store_sqlite::GuideSource {
+                        feed: iptv_epg::FeedId(1001),
+                        provider_index: None,
+                        url: iptv_providers::SecretUrl::new(guide.to_string_lossy()),
+                        name: None,
+                        enabled: true,
+                        shift_minutes: 0,
+                    }],
+                )
+                .unwrap();
+        },
+    );
+    step(fixture.app.wait_for_import("text:Generated bulletin"));
+    fixture
+}
+
 /// A controlled desktop fixture with an explicit account stream allowance.
 pub(crate) fn start_controlled(
     home: crate::isolated::Home,
@@ -4702,7 +4741,7 @@ fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
 #[test]
 fn search_chrome_is_independent_across_desktop_windows_and_surface_reuse() {
     let Some(home) = isolated!() else { return };
-    let mut fixture = start_without_recordings(home);
+    let mut fixture = start_with_search_guide(home);
     let app = &mut fixture.app;
     let lab = std::env::var_os("PATINA_LAB_SLOTS").is_some();
     let main = "id:app-ui";
@@ -4751,6 +4790,7 @@ fn search_chrome_is_independent_across_desktop_windows_and_surface_reuse() {
     // Use an actionable switch even when the synthetic query has no hits.
     let filter = "role:switch[Finished programs without replay]";
     let peer3_filter = scope(peer3, filter);
+    step(app.wait_for(&peer3_filter));
     step(app.press(&peer3_filter));
     step(app.wait_until(
         "peer 3 enables its filter",
