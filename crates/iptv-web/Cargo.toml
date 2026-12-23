@@ -1,20 +1,11 @@
 [package]
 name = "iptv-web"
-description = "Web application layer of iptv-rs for browser runtimes: the portable core in WebAssembly behind a JavaScript host, with the network as a sans-IO Fetch adapter. No NSH."
+description = "Browser runtime adapters for iptv-app in WebAssembly: sans-IO Fetch, cooperative executor, IndexedDB chunks/files, clocks, randomness and package files. No NSH."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
-
-[features]
-default = ["bridge"]
-# The Live TV bridge (the frozen JavaScript host's application: `app`,
-# `store` and the `command` export). An application on the real runtime
-# takes only the adapters and their delivery exports, without it.
-# Its messages are package files (`i18n/<tag>.tsv`, written by tools/ci/catalog.py),
-# read through `package` when a language is first shown.
-bridge = ["dep:iptv-nav", "dep:iptv-presentation", "iptv-presentation/external-catalog"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -22,14 +13,8 @@ doctest = false
 
 [dependencies]
 futures-channel = "0.3"
-iptv-core.workspace = true
-iptv-epg.workspace = true
-iptv-guide.workspace = true
 iptv-import.workspace = true
-iptv-nav = { workspace = true, optional = true }
-iptv-presentation = { workspace = true, optional = true }
 iptv-providers.workspace = true
-iptv-search.workspace = true
 log.workspace = true
 serde_json.workspace = true
 url.workspace = true

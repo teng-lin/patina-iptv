@@ -122,6 +122,124 @@ fn actions(app: &mut Headless, name: &str) {
     step(app.open_playlist_actions(name));
 }
 
+fn open_data_store(home: &crate::isolated::Home) -> (std::path::PathBuf, Store) {
+    let dir = home.data_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("iptv.sqlite");
+    let store = crate::isolated::open_database(&path).unwrap();
+    (path, store)
+}
+
+fn write_settings(
+    home: &crate::isolated::Home,
+    configure: impl FnOnce(&mut Settings),
+) -> std::path::PathBuf {
+    let dir = home.data_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut settings = Settings::new();
+    configure(&mut settings);
+    let path = dir.join("settings.json");
+    std::fs::write(&path, settings.to_json_string()).unwrap();
+    path
+}
+
+fn disable_source(store: &mut Store, source: SourceId) {
+    store
+        .set_source_policy(
+            source,
+            SourcePolicy {
+                enabled: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+}
+
+fn start_app_with(width: f32, height: f32, configure: impl FnOnce(&mut EngineConfig)) -> Headless {
+    let mut config = EngineConfig {
+        viewport: Size::new(px(width), px(height)),
+        ..EngineConfig::new(Root::of::<iptv_app::App>())
+    };
+    configure(&mut config);
+    Headless::start_controlled(config).unwrap()
+}
+
+fn start_app(width: f32, height: f32) -> Headless {
+    start_app_with(width, height, |_| {})
+}
+
+fn start_full_hd() -> Headless {
+    start_app(1920.0, 1080.0)
+}
+
+fn start_desktop_linux() -> Headless {
+    start_app_with(1920.0, 1080.0, |config| {
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        config.environment.os = nsh_core::platform::Os::Linux;
+    })
+}
+
+fn open_raw_writer(path: &Path) -> rusqlite::Connection {
+    let writer = rusqlite::Connection::open(path).unwrap();
+    writer
+        .pragma_update(None, "key", format!("x'{}'", "54".repeat(32)))
+        .unwrap();
+    writer
+}
+
+fn source_enabled(path: &Path, source: SourceId) -> bool {
+    crate::isolated::open_database(path)
+        .unwrap()
+        .source_policy(source)
+        .unwrap()
+        .enabled
+}
+
+fn persisted_source_order(path: &Path) -> Vec<SourceId> {
+    crate::isolated::open_database(path)
+        .unwrap()
+        .sources()
+        .unwrap()
+        .into_iter()
+        .map(|source| source.id)
+        .collect()
+}
+
+fn collapsed_playlists(path: &Path) -> Vec<i64> {
+    crate::isolated::open_database(path)
+        .unwrap()
+        .collapsed_playlists()
+        .unwrap()
+}
+
+#[track_caller]
+fn wait_source_enabled(
+    app: &mut Headless,
+    what: &str,
+    path: &Path,
+    source: SourceId,
+    enabled: bool,
+) {
+    step(app.wait_outside(what, Duration::from_secs(5), || {
+        crate::isolated::open_database(path)
+            .and_then(|store| store.source_policy(source))
+            .is_ok_and(|policy| policy.enabled == enabled)
+    }));
+}
+
+#[track_caller]
+fn wait_single_playlist_persisted(app: &mut Headless, path: &Path) {
+    step(app.wait_outside(
+        "single-playlist mode was persisted",
+        Duration::from_secs(5),
+        || {
+            crate::isolated::open_database(path)
+                .and_then(|store| store.all_playlists())
+                .is_ok_and(|combined| !combined)
+        },
+    ));
+}
+
 #[test]
 fn recycled_playlist_and_guide_rows_keep_their_content_and_actions() {
     fn here() {}
@@ -131,10 +249,7 @@ fn recycled_playlist_and_guide_rows_keep_their_content_and_actions() {
     ) else {
         return;
     };
-    let directory = home.data_dir();
-    std::fs::create_dir_all(&directory).unwrap();
-    let path = directory.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (path, mut store) = open_data_store(&home);
     let mut last = SourceId(0);
     for index in 0..36 {
         last = seed(&mut store, home.path(), &format!("Playlist {index:02}"));
@@ -158,19 +273,15 @@ fn recycled_playlist_and_guide_rows_keep_their_content_and_actions() {
     store.set_guide_sources(last, &feeds).unwrap();
     store.set_all_playlists(false).unwrap();
     drop(store);
-    let mut settings = Settings::new();
-    settings
-        .set("appearance.font_size", Value::choice("extra_large"))
-        .unwrap();
-    settings
-        .set("general.resume_last_channel", Value::Bool(false))
-        .unwrap();
-    std::fs::write(directory.join("settings.json"), settings.to_json_string()).unwrap();
-    let mut app = Headless::start_controlled(EngineConfig {
-        viewport: Size::new(px(960.0), px(540.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    write_settings(&home, |settings| {
+        settings
+            .set("appearance.font_size", Value::choice("extra_large"))
+            .unwrap();
+        settings
+            .set("general.resume_last_channel", Value::Bool(false))
+            .unwrap();
+    });
+    let mut app = start_app(960.0, 540.0);
     step(app.wait_for_within("id:guide-timeline", Duration::from_secs(60)));
     crate::device_settings::report(&mut app, "tv", false, true);
     playlists(&mut app);
@@ -248,30 +359,24 @@ fn recycled_playlist_and_guide_rows_keep_their_content_and_actions() {
 #[test]
 fn failed_guide_source_actions_follow_focus_inside_large_text_tv() {
     let Some(home) = isolated!() else { return };
-    let directory = home.data_dir();
-    std::fs::create_dir_all(&directory).unwrap();
-    let path = directory.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (_path, mut store) = open_data_store(&home);
     seed(&mut store, home.path(), "Generated guide actions");
     drop(store);
     let guide = home.path().join("Generated guide actions.xml");
     let xml = std::fs::read(&guide).unwrap();
     std::fs::remove_file(&guide).unwrap();
-    let mut settings = Settings::new();
-    settings
-        .set("epg.update", Value::choice("on_request"))
-        .unwrap();
-    settings
-        .set("appearance.font_size", Value::choice("extra_large"))
-        .unwrap();
-    std::fs::write(directory.join("settings.json"), settings.to_json_string()).unwrap();
-    let mut config = EngineConfig {
-        viewport: Size::new(px(960.0), px(540.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    };
-    config.environment.idiom = nsh_core::platform::Idiom::Tv;
-    config.environment.font_scale = 1.3;
-    let mut app = Headless::start_controlled(config).unwrap();
+    write_settings(&home, |settings| {
+        settings
+            .set("epg.update", Value::choice("on_request"))
+            .unwrap();
+        settings
+            .set("appearance.font_size", Value::choice("extra_large"))
+            .unwrap();
+    });
+    let mut app = start_app_with(960.0, 540.0, |config| {
+        config.environment.idiom = nsh_core::platform::Idiom::Tv;
+        config.environment.font_scale = 1.3;
+    });
     playlists(&mut app);
     actions(&mut app, "Generated guide actions");
     for _ in 0..30 {
@@ -389,18 +494,11 @@ fn favorite_names(path: &Path, source: SourceId) -> Vec<String> {
 #[test]
 fn all_playlists_row_identity_follows_playlist_deletion() {
     let Some(home) = isolated!() else { return };
-    let directory = home.data_dir();
-    std::fs::create_dir_all(&directory).unwrap();
-    let path = directory.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (_path, mut store) = open_data_store(&home);
     seed(&mut store, home.path(), "Alpha");
     seed(&mut store, home.path(), "Beta");
     drop(store);
-    let mut app = Headless::start_controlled(EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    let mut app = start_full_hd();
     playlists(&mut app);
     actions(&mut app, "Beta");
     for _ in 0..30 {
@@ -426,28 +524,21 @@ fn all_playlists_row_identity_follows_playlist_deletion() {
 #[test]
 fn multiview_picker_expansion_preserves_the_guides_category_and_saved_expansion() {
     let Some(home) = isolated!() else { return };
-    let dir = home.data_dir();
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (path, mut store) = open_data_store(&home);
     seed(&mut store, home.path(), "Alpha");
     let beta = seed(&mut store, home.path(), "Beta");
     store.set_collapsed_playlists(&[beta.0]).unwrap();
     drop(store);
-    let mut settings = Settings::new();
-    settings
-        .set("guide.stay_on_guide", Value::Bool(true))
-        .unwrap();
-    settings.set("guide.switch_delay", Value::secs(0)).unwrap();
-    settings
-        .set("general.resume_last_channel", Value::Bool(false))
-        .unwrap();
-    std::fs::write(dir.join("settings.json"), settings.to_json_string()).unwrap();
-    let mut app = Headless::start_controlled(EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    write_settings(&home, |settings| {
+        settings
+            .set("guide.stay_on_guide", Value::Bool(true))
+            .unwrap();
+        settings.set("guide.switch_delay", Value::secs(0)).unwrap();
+        settings
+            .set("general.resume_last_channel", Value::Bool(false))
+            .unwrap();
+    });
+    let mut app = start_full_hd();
     step(app.wait_for_within("text:Only Beta", Duration::from_secs(20)));
     step(app.open_guide_groups());
     step(app.wait_for("id:guide-groups >> role:tab[Alpha] >> text:▼"));
@@ -611,14 +702,12 @@ fn listener_target(url: &str) -> String {
 /// first, Alpha, is still downloading. Releasing the returned server lets
 /// Alpha in.
 fn second_playlist_first(home: &crate::isolated::Home) -> (Headless, HeldReplies) {
-    let dir = home.data_dir();
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut settings = Settings::new();
-    settings
-        .set("general.resume_last_channel", Value::Bool(false))
-        .unwrap();
-    std::fs::write(dir.join("settings.json"), settings.to_json_string()).unwrap();
-    let mut store = crate::isolated::open_database(dir.join("iptv.sqlite")).unwrap();
+    write_settings(home, |settings| {
+        settings
+            .set("general.resume_last_channel", Value::Bool(false))
+            .unwrap();
+    });
+    let (_, mut store) = open_data_store(home);
     let (url, release) = held_playlist(
         "#EXTM3U\n#EXTINF:-1 group-title=\"News\",Only Alpha\n\
          http://stream.example.test/Alpha\n",
@@ -637,11 +726,7 @@ fn second_playlist_first(home: &crate::isolated::Home) -> (Headless, HeldReplies
     seed(&mut store, home.path(), "Beta");
     store.set_all_playlists(true).unwrap();
     drop(store);
-    let mut app = Headless::start_controlled(EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    let mut app = start_full_hd();
     step(app.wait_for_within("id:guide-row >> text:Only Beta", Duration::from_secs(20)));
     step(app.wait_for("id:guide-header-details >> text:Beta · News"));
     assert!(
@@ -685,19 +770,16 @@ fn a_chosen_combined_guide_row_is_followed_as_an_earlier_playlist_loads() {
 #[test]
 fn combined_browsing_routes_duplicate_keys_favorites_search_and_playback() {
     let Some(home) = isolated!() else { return };
-    let dir = crate::isolated::data_dir(home.path());
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut settings = Settings::new();
-    settings
-        .set("guide.stay_on_guide", Value::Bool(true))
-        .unwrap();
-    settings.set("guide.switch_delay", Value::secs(0)).unwrap();
-    settings
-        .set("general.resume_last_channel", Value::Bool(false))
-        .unwrap();
-    std::fs::write(dir.join("settings.json"), settings.to_json_string()).unwrap();
-    let path = dir.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    write_settings(&home, |settings| {
+        settings
+            .set("guide.stay_on_guide", Value::Bool(true))
+            .unwrap();
+        settings.set("guide.switch_delay", Value::secs(0)).unwrap();
+        settings
+            .set("general.resume_last_channel", Value::Bool(false))
+            .unwrap();
+    });
+    let (path, mut store) = open_data_store(&home);
     let alpha = seed(&mut store, home.path(), "Alpha");
     let beta = seed_with_channels(
         &mut store,
@@ -708,11 +790,7 @@ fn combined_browsing_routes_duplicate_keys_favorites_search_and_playback() {
     store.set_active_source(alpha).unwrap();
     drop(store);
 
-    let mut app = Headless::start_controlled(EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    let mut app = start_full_hd();
     // Multiple enabled sources are the default, without a visit to management.
     step(app.wait_for_within("id:guide-row >> text:Shared", Duration::from_secs(20)));
     step(app.wait_for_within("text:Alpha bulletin", Duration::from_secs(20)));
@@ -887,15 +965,7 @@ fn combined_browsing_routes_duplicate_keys_favorites_search_and_playback() {
     // The checkbox reflects the pending choice before the writer commits it.
     step(app.press(&row("Beta")));
     step(app.wait_for("id:settings-content >> role:checkbox[/^Beta · .* · Disabled/]"));
-    step(
-        app.wait_outside("Beta disabled in storage", Duration::from_secs(5), || {
-            !crate::isolated::open_database(&path)
-                .unwrap()
-                .source_policy(beta)
-                .unwrap()
-                .enabled
-        }),
-    );
+    wait_source_enabled(&mut app, "Beta disabled in storage", &path, beta, false);
     step(app.back());
     step(app.back());
     step(app.wait_for_gone("text:/^Only Beta/", Duration::from_secs(10)));
@@ -920,29 +990,14 @@ fn playlist_popup_hides_and_settings_restores_the_original_playlist() {
 
     let Some(home) = isolated!() else { return };
     iptv_app::use_remote_key_phases();
-    let dir = home.data_dir();
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (path, mut store) = open_data_store(&home);
     let alpha = seed(&mut store, home.path(), "Alpha");
     let beta = seed(&mut store, home.path(), "Beta");
     let gamma = seed(&mut store, home.path(), "Gamma");
-    store
-        .set_source_policy(
-            gamma,
-            SourcePolicy {
-                enabled: false,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    disable_source(&mut store, gamma);
     store.set_all_playlists(true).unwrap();
     drop(store);
-    let mut app = Headless::start_controlled(EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    let mut app = start_full_hd();
     let alpha_heading = "id:guide-groups >> role:tab[Alpha]";
     let beta_heading = "id:guide-groups >> role:tab[Beta]";
     let checkbox = |name| format!("id:menu-panel >> role:checkbox[{name}]");
@@ -1093,14 +1148,10 @@ fn playlist_popup_hides_and_settings_restores_the_original_playlist() {
     playlists(&mut app);
     step(app.press(&row("Alpha")));
     step(app.wait_for("id:settings-content >> role:checkbox[/^Alpha · /]"));
-    step(app.wait_outside(
-        "Alpha restored from Settings",
-        Duration::from_secs(5),
-        || load().source_policy(alpha).unwrap().enabled,
-    ));
+    wait_source_enabled(&mut app, "Alpha restored from Settings", &path, alpha, true);
     step(app.press("id:settings-content >> role:button[Close]"));
     step(app.wait_for("text:Only Alpha"));
-    assert!(!load().source_policy(gamma).unwrap().enabled);
+    assert!(!source_enabled(&path, gamma));
 
     // Settings exposes a direct delete control for hidden sources, too.
     let hide = "id:playlist-menu-panel >> text:Hide";
@@ -1125,19 +1176,17 @@ fn playlist_popup_hides_and_settings_restores_the_original_playlist() {
     hidden(&mut app);
     step(app.back());
     step(app.press(&row("Gamma")));
-    step(app.wait_outside(
-        "Gamma restored from Settings",
-        Duration::from_secs(5),
-        || load().source_policy(gamma).unwrap().enabled,
-    ));
+    wait_source_enabled(&mut app, "Gamma restored from Settings", &path, gamma, true);
     step(app.long_press(&row("Gamma")));
     step(app.press(hide));
     hidden(&mut app);
-    step(app.wait_outside(
+    wait_source_enabled(
+        &mut app,
         "Gamma hidden in the saved playlist policy",
-        Duration::from_secs(5),
-        || !load().source_policy(gamma).unwrap().enabled,
-    ));
+        &path,
+        gamma,
+        false,
+    );
     step(app.back());
     let settings_delete = "id:settings-content >> role:button[Delete “Gamma”]";
     step(app.press(settings_delete));
@@ -1153,11 +1202,7 @@ fn playlist_popup_hides_and_settings_restores_the_original_playlist() {
     assert!(!app.screen().matches(&row("Beta")).unwrap());
     assert!(load().source(gamma).unwrap().is_none());
     assert_eq!(load().sources().unwrap()[0].id, alpha);
-    step(app.wait_outside(
-        "single-playlist mode was persisted",
-        Duration::from_secs(5),
-        || load().all_playlists().is_ok_and(|combined| !combined),
-    ));
+    wait_single_playlist_persisted(&mut app, &path);
     step(app.press("id:settings-content >> role:button[Close]"));
     step(app.open_guide_groups());
     step(app.wait_for("id:guide-groups >> role:tab[All channels]"));
@@ -1173,10 +1218,7 @@ fn playlist_popup_hides_and_settings_restores_the_original_playlist() {
 #[test]
 fn playlist_order_options_apply_distinct_guide_orders_and_keep_the_custom_order() {
     let Some(home) = isolated!() else { return };
-    let dir = home.data_dir();
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (path, mut store) = open_data_store(&home);
     let zulu = seed(&mut store, home.path(), "Zulu");
     let alpha = seed(&mut store, home.path(), "Alpha");
     let mike = seed(&mut store, home.path(), "Mike");
@@ -1186,13 +1228,7 @@ fn playlist_order_options_apply_distinct_guide_orders_and_keep_the_custom_order(
         .unwrap();
     store.set_all_playlists(true).unwrap();
     drop(store);
-    let mut config = EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    };
-    config.environment.idiom = nsh_core::platform::Idiom::Desktop;
-    config.environment.os = nsh_core::platform::Os::Linux;
-    let mut app = Headless::start_controlled(config).unwrap();
+    let mut app = start_desktop_linux();
     step(app.open_guide_groups());
     for heading in ["Mike", "Zulu", "Alpha"] {
         step(app.wait_for(&format!("id:guide-groups >> role:tab[{heading}]")));
@@ -1211,30 +1247,15 @@ fn playlist_order_options_apply_distinct_guide_orders_and_keep_the_custom_order(
         crate::personalization_order::wait_visible_order(&mut app, &order);
         method = next;
     }
-    let store = crate::isolated::open_database(&path).unwrap();
-    assert_eq!(
-        store
-            .sources()
-            .unwrap()
-            .iter()
-            .map(|source| source.id)
-            .collect::<Vec<_>>(),
-        [mike, zulu, alpha]
-    );
+    assert_eq!(persisted_source_order(&path), [mike, zulu, alpha]);
 }
 
 #[test]
 fn saving_a_playlist_order_draft_rechecks_settings_access() {
-    use nsh_core::{
-        EventKind, EventPayload,
-        platform::{Idiom, Os},
-    };
+    use nsh_core::{EventKind, EventPayload};
 
     let Some(home) = isolated!() else { return };
-    let dir = home.data_dir();
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (path, mut store) = open_data_store(&home);
     let alpha = seed(&mut store, home.path(), "Alpha");
     let zulu = seed(&mut store, home.path(), "Zulu");
     store.set_all_playlists(true).unwrap();
@@ -1242,23 +1263,17 @@ fn saving_a_playlist_order_draft_rechecks_settings_access() {
         .set_parental_credential(&crate::parental::pin_2468())
         .unwrap();
     drop(store);
-    let mut settings = Settings::new();
-    for (key, value) in [
-        ("playlists.sort", "name"),
-        ("parental.require_pin_for", "blocked_content_and_settings"),
-        ("parental.unlock_window", "every_time"),
-    ] {
-        settings.set(key, Value::choice(value)).unwrap();
-    }
-    std::fs::write(dir.join("settings.json"), settings.to_json_string()).unwrap();
+    let settings_path = write_settings(&home, |settings| {
+        for (key, value) in [
+            ("playlists.sort", "name"),
+            ("parental.require_pin_for", "blocked_content_and_settings"),
+            ("parental.unlock_window", "every_time"),
+        ] {
+            settings.set(key, Value::choice(value)).unwrap();
+        }
+    });
 
-    let mut config = EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    };
-    config.environment.idiom = Idiom::Desktop;
-    config.environment.os = Os::Linux;
-    let mut app = Headless::start_controlled(config).unwrap();
+    let mut app = start_desktop_linux();
     step(app.open_guide_groups());
     let unlock = |app: &mut Headless| {
         step(app.wait_for("id:parental-continue"));
@@ -1295,22 +1310,14 @@ fn saving_a_playlist_order_draft_rechecks_settings_access() {
         },
     );
     app.settle();
-    let saved = || {
-        crate::isolated::open_database(&path)
-            .unwrap()
-            .sources()
-            .unwrap()
-            .into_iter()
-            .map(|source| source.id)
-            .collect::<Vec<_>>()
-    };
+    let saved = || persisted_source_order(&path);
     step(app.press("id:organization-screen >> text:Save"));
     step(app.wait_for("id:parental-continue"));
     assert_eq!(saved(), [alpha, zulu]);
     unlock(&mut app);
     step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
     assert_eq!(saved(), [zulu, alpha]);
-    crate::personalization::saved_settings(&mut app, &dir.join("settings.json"), |settings| {
+    crate::personalization::saved_settings(&mut app, &settings_path, |settings| {
         settings.choice(
             iptv_settings::keys::PLAYLIST_SORT,
             &iptv_settings::Target::Global,
@@ -1325,41 +1332,16 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
     use nsh_core::platform::Idiom;
 
     let Some(home) = isolated!() else { return };
-    let dir = home.data_dir();
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("iptv.sqlite");
-    let load = || crate::isolated::open_database(&path).unwrap();
-    let mut store = load();
+    let (path, mut store) = open_data_store(&home);
     let alpha = seed(&mut store, home.path(), "Alpha");
     let beta = seed(&mut store, home.path(), "Beta");
     let gamma = seed(&mut store, home.path(), "Gamma");
-    store
-        .set_source_policy(
-            gamma,
-            SourcePolicy {
-                enabled: false,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    disable_source(&mut store, gamma);
     store.set_collapsed_playlists(&[beta.0]).unwrap();
     store.set_all_playlists(true).unwrap();
     drop(store);
-    let mut config = EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    };
-    config.environment.idiom = Idiom::Desktop;
-    config.environment.os = nsh_core::platform::Os::Linux;
-    let mut app = Headless::start_controlled(config).unwrap();
-    let persisted = || {
-        load()
-            .sources()
-            .unwrap()
-            .into_iter()
-            .map(|p| p.id)
-            .collect::<Vec<_>>()
-    };
+    let mut app = start_desktop_linux();
+    let persisted = || persisted_source_order(&path);
     let restored = |app: &mut Headless| {
         step(app.wait_for("id:guide-groups >> role:tab[Alpha] >> text:▼"));
         step(app.wait_for("id:guide-groups >> role:tab[Beta] >> text:▶"));
@@ -1374,8 +1356,8 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
                 .matches("id:guide-groups >> role:tab[Gamma]")
                 .unwrap()
         );
-        assert_eq!(load().collapsed_playlists().unwrap(), [beta.0]);
-        assert!(!load().source_policy(gamma).unwrap().enabled);
+        assert_eq!(collapsed_playlists(&path), [beta.0]);
+        assert!(!source_enabled(&path, gamma));
     };
     let order_screen = |app: &mut Headless| {
         step(app.wait_for("id:organization-screen >> text:Reorder playlists"));
@@ -1392,7 +1374,7 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
                 .unwrap(),
             3
         );
-        assert_eq!(load().collapsed_playlists().unwrap(), [beta.0]);
+        assert_eq!(collapsed_playlists(&path), [beta.0]);
     };
     step(app.wait_for("text:Only Beta"));
     step(app.open_guide_groups());
@@ -1496,7 +1478,7 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
     step(app.wait_for("id:organization-row-0 >> text:Beta"));
     writer.execute_batch("DROP TRIGGER fail_reorder").unwrap();
 
-    let settings_path = dir.join("settings.json");
+    let settings_path = home.data_dir().join("settings.json");
     let sort_is = |method| {
         move |settings: &iptv_settings::Settings| {
             settings.choice(
@@ -1592,30 +1574,15 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
 #[test]
 fn persisted_combined_mode_recovers_disabled_and_failed_sources_and_deletion() {
     let Some(home) = isolated!() else { return };
-    let dir = crate::isolated::data_dir(home.path());
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (path, mut store) = open_data_store(&home);
     let source = seed(&mut store, home.path(), "Alpha");
     store.set_all_playlists(true).unwrap();
-    store
-        .set_source_policy(
-            source,
-            SourcePolicy {
-                enabled: false,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    disable_source(&mut store, source);
     drop(store);
     // The stored catalog remains usable even when a later refresh cannot
     // read the generated file. No network server or real source is needed.
     std::fs::remove_file(home.path().join("Alpha.m3u")).unwrap();
-    let mut app = Headless::start_controlled(EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    let mut app = start_full_hd();
     // Zero rows also holds before the initial mount. Wait for the persisted
     // combined mode and its real empty state before sending navigation input;
     // startup can otherwise replace the placeholder underneath those clicks.
@@ -1697,10 +1664,7 @@ fn persisted_combined_mode_recovers_disabled_and_failed_sources_and_deletion() {
 #[test]
 fn leaving_combined_mode_cancels_a_missing_startup_channel_before_manual_return() {
     let Some(home) = isolated!() else { return };
-    let dir = home.data_dir();
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (path, mut store) = open_data_store(&home);
     let alpha = seed(&mut store, home.path(), "Alpha");
     let beta = seed(&mut store, home.path(), "Beta");
     store.set_all_playlists(true).unwrap();
@@ -1708,11 +1672,7 @@ fn leaving_combined_mode_cancels_a_missing_startup_channel_before_manual_return(
         .set_combined_last_channel("source:99999:missing-generated-channel")
         .unwrap();
     drop(store);
-    let mut app = Headless::start_controlled(EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    let mut app = start_full_hd();
     step(app.wait_for_within("text:Only Beta", Duration::from_secs(20)));
     playlists(&mut app);
     actions(&mut app, "Alpha");
@@ -1761,33 +1721,15 @@ fn leaving_combined_mode_cancels_a_missing_startup_channel_before_manual_return(
 #[test]
 fn guide_browses_playlist_sections_by_touch_and_remote_and_remembers_expansion() {
     let Some(home) = isolated!() else { return };
-    let dir = home.data_dir();
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (path, mut store) = open_data_store(&home);
     let alpha = seed(&mut store, home.path(), "Alpha");
     seed(&mut store, home.path(), "Beta");
     let disabled = seed(&mut store, home.path(), "Disabled");
-    store
-        .set_source_policy(
-            disabled,
-            SourcePolicy {
-                enabled: false,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    disable_source(&mut store, disabled);
     // No aggregate preference is set: the enabled sources are visible together.
     assert!(!store.all_playlists().unwrap());
     drop(store);
-    let start = || {
-        Headless::start_controlled(EngineConfig {
-            viewport: Size::new(px(1920.0), px(1080.0)),
-            ..EngineConfig::new(Root::of::<iptv_app::App>())
-        })
-        .unwrap()
-    };
-    let mut app = start();
+    let mut app = start_full_hd();
     step(app.wait_for_within("text:Only Beta", Duration::from_secs(20)));
     step(app.open_guide_groups());
     step(app.wait_for("id:guide-groups >> role:tab[Alpha] >> text:▼"));
@@ -1842,7 +1784,7 @@ fn guide_browses_playlist_sections_by_touch_and_remote_and_remembers_expansion()
     step(app.wait_for("text:Only Beta"));
     drop(app);
     // Expansion survives a fresh application, while all channels stay available.
-    let mut app = start();
+    let mut app = start_full_hd();
     step(app.wait_for_within("text:Only Beta", Duration::from_secs(20)));
     step(app.open_guide_groups());
     step(app.wait_for("id:guide-groups >> role:tab[Alpha] >> text:▶"));
@@ -1862,27 +1804,17 @@ fn guide_browses_playlist_sections_by_touch_and_remote_and_remembers_expansion()
 #[test]
 fn playlist_section_navigation_does_not_wait_for_the_expansion_writer() {
     let Some(home) = isolated!() else { return };
-    let dir = home.data_dir();
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (path, mut store) = open_data_store(&home);
     let alpha = seed(&mut store, home.path(), "Alpha");
     seed(&mut store, home.path(), "Beta");
     drop(store);
-    let mut app = Headless::start_controlled(EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    let mut app = start_full_hd();
     step(app.wait_for_within("text:Only Beta", Duration::from_secs(20)));
     step(app.open_guide_groups());
     step(app.wait_for("id:guide-groups >> role:tab[Alpha] >> text:▼"));
     step(app.wait_for("id:guide-groups >> role:tab[Beta] >> text:▼"));
 
-    let writer = rusqlite::Connection::open(&path).unwrap();
-    writer
-        .pragma_update(None, "key", format!("x'{}'", "54".repeat(32)))
-        .unwrap();
+    let writer = open_raw_writer(&path);
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
     step(app.press("id:guide-groups >> role:tab[Alpha] >> text:▼"));
     // These keys immediately follow the tap, just as on a fast remote.
@@ -1933,25 +1865,15 @@ fn playlist_section_navigation_does_not_wait_for_the_expansion_writer() {
 #[test]
 fn a_failed_expansion_save_preserves_a_newer_choice_and_recovers_the_last_failure() {
     let Some(home) = isolated!() else { return };
-    let dir = home.data_dir();
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (path, mut store) = open_data_store(&home);
     seed(&mut store, home.path(), "Alpha");
     seed(&mut store, home.path(), "Beta");
     drop(store);
-    let mut app = Headless::start_controlled(EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    let mut app = start_full_hd();
     step(app.wait_for_within("text:Only Beta", Duration::from_secs(20)));
     step(app.open_guide_groups());
     step(app.wait_for("id:guide-groups >> role:tab[Alpha] >> text:▼"));
-    let writer = rusqlite::Connection::open(&path).unwrap();
-    writer
-        .pragma_update(None, "key", format!("x'{}'", "54".repeat(32)))
-        .unwrap();
+    let writer = open_raw_writer(&path);
     // Reject folds, but allow the newer expansion that follows one to save.
     writer
         .execute_batch(
@@ -2008,16 +1930,10 @@ fn a_failed_expansion_save_preserves_a_newer_choice_and_recovers_the_last_failur
 fn adding_second_playlist_opens_combined_browser_without_management_switch() {
     use nsh_core::{ImageData, picker::PickedFile};
     let Some(home) = isolated!() else { return };
-    let dir = home.data_dir();
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut store = crate::isolated::open_database(dir.join("iptv.sqlite")).unwrap();
+    let (path, mut store) = open_data_store(&home);
     seed(&mut store, home.path(), "Alpha");
     drop(store);
-    let mut app = Headless::start_controlled(EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    let mut app = start_full_hd();
     app.answer_picks_myself();
     step(app.wait_for_within("text:Only Alpha", Duration::from_secs(20)));
     step(app.open_guide_groups());
@@ -2051,7 +1967,7 @@ fn adding_second_playlist_opens_combined_browser_without_management_switch() {
     step(app.wait_for("role:grid[All playlists]"));
     assert_eq!(app.screen().count("id:guide-channel-name").unwrap(), 3);
     assert!(
-        crate::isolated::open_database(dir.join("iptv.sqlite"))
+        crate::isolated::open_database(&path)
             .unwrap()
             .all_playlists()
             .unwrap()
@@ -2181,27 +2097,20 @@ fn delayed_account(hold_first_account: bool) -> DelayedAccount {
 fn automatic_join_keeps_account_format_limit_and_the_original_guide_job_and_timer() {
     use std::sync::atomic::Ordering;
     let Some(home) = isolated!() else { return };
-    let dir = home.data_dir();
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (path, mut store) = open_data_store(&home);
     seed(&mut store, home.path(), "Alpha");
     drop(store);
-    let mut settings = Settings::new();
-    settings
-        .set("general.resume_last_channel", Value::Bool(false))
-        .unwrap();
-    settings
-        .set("guide.stay_on_guide", Value::Bool(true))
-        .unwrap();
-    settings.set("guide.switch_delay", Value::secs(0)).unwrap();
-    std::fs::write(dir.join("settings.json"), settings.to_json_string()).unwrap();
+    write_settings(&home, |settings| {
+        settings
+            .set("general.resume_last_channel", Value::Bool(false))
+            .unwrap();
+        settings
+            .set("guide.stay_on_guide", Value::Bool(true))
+            .unwrap();
+        settings.set("guide.switch_delay", Value::secs(0)).unwrap();
+    });
     let (server, accounts, guides, release) = delayed_account(false);
-    let mut app = Headless::start_controlled(EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    let mut app = start_full_hd();
     step(app.wait_for_within("text:Alpha bulletin", Duration::from_secs(20)));
     crate::browse_fixture::open_add_playlist(&mut app);
     step(app.press("id:wizard-source-type"));
@@ -2285,10 +2194,8 @@ fn automatic_join_reloads_previous_source_whose_account_refresh_is_still_pending
         .is_test(true)
         .filter_level(log::LevelFilter::Info)
         .try_init();
-    let dir = home.data_dir();
-    std::fs::create_dir_all(&dir).unwrap();
     let (server, accounts, _, release) = delayed_account(true);
-    let mut store = crate::isolated::open_database(dir.join("iptv.sqlite")).unwrap();
+    let (_, mut store) = open_data_store(&home);
     let source = store
         .add_source(&Source {
             name: "Pending account".into(),
@@ -2310,11 +2217,7 @@ fn automatic_join_reloads_previous_source_whose_account_refresh_is_still_pending
     let policy = store.source_policy(source).unwrap();
     assert!(policy.enabled && policy.refresh_on_start);
     drop(store);
-    let mut app = Headless::start_controlled(EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    let mut app = start_full_hd();
     app.on_pick(|_| vec![PickedFile::new("Alpha.m3u", "audio/x-mpegurl", ImageData::new(
         b"#EXTM3U\n#EXTINF:-1 group-title=\"News\",Added Alpha\nhttp://stream.example.test/added-alpha\n".to_vec()
     ))]);
@@ -2434,17 +2337,15 @@ fn exercise_previous_guide_handoff(home: &super::isolated::Home, action: Previou
             });
         }
     });
-    let dir = home.data_dir();
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut settings = Settings::new();
-    settings
-        .set("general.resume_last_channel", Value::Bool(false))
-        .unwrap();
-    settings
-        .set("epg.update", Value::choice("on_request"))
-        .unwrap();
-    std::fs::write(dir.join("settings.json"), settings.to_json_string()).unwrap();
-    let mut store = crate::isolated::open_database(dir.join("iptv.sqlite")).unwrap();
+    write_settings(home, |settings| {
+        settings
+            .set("general.resume_last_channel", Value::Bool(false))
+            .unwrap();
+        settings
+            .set("epg.update", Value::choice("on_request"))
+            .unwrap();
+    });
+    let (path, mut store) = open_data_store(home);
     let source = store
         .add_source(&Source {
             name: "Previous".into(),
@@ -2483,11 +2384,7 @@ fn exercise_previous_guide_handoff(home: &super::isolated::Home, action: Previou
         )
         .unwrap();
     drop(store);
-    let mut app = Headless::start_controlled(EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    let mut app = start_full_hd();
     step(app.wait_for_within("text:Previous original guide", Duration::from_secs(20)));
     // The first guide download was answered: from now on the server holds
     // the guide's replies until released.
@@ -2591,7 +2488,7 @@ fn exercise_previous_guide_handoff(home: &super::isolated::Home, action: Previou
                 .unwrap()
         );
         assert!(
-            crate::isolated::open_database(dir.join("iptv.sqlite"))
+            crate::isolated::open_database(&path)
                 .unwrap()
                 .epg_guide(source)
                 .unwrap()
@@ -2629,8 +2526,6 @@ fn deleting_guide_supersedes_a_retained_previous_download() {
 #[test]
 fn forty_cached_sources_open_while_both_network_workers_are_stalled() {
     let Some(home) = isolated!() else { return };
-    let directory = home.data_dir();
-    std::fs::create_dir_all(&directory).unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/synthetic.m3u", listener.local_addr().unwrap());
     // The server never answers: its requests are held for the whole scenario.
@@ -2651,12 +2546,12 @@ fn forty_cached_sources_open_while_both_network_workers_are_stalled() {
         }
         connections.len()
     });
-    let mut settings = Settings::new();
-    settings
-        .set("general.resume_last_channel", Value::Bool(false))
-        .unwrap();
-    std::fs::write(directory.join("settings.json"), settings.to_json_string()).unwrap();
-    let mut store = crate::isolated::open_database(directory.join("iptv.sqlite")).unwrap();
+    write_settings(&home, |settings| {
+        settings
+            .set("general.resume_last_channel", Value::Bool(false))
+            .unwrap();
+    });
+    let (_, mut store) = open_data_store(&home);
     for index in 0..40 {
         let name = format!("Cached {index:02}");
         let source = store
@@ -2688,11 +2583,7 @@ fn forty_cached_sources_open_while_both_network_workers_are_stalled() {
     }
     store.set_all_playlists(true).unwrap();
     drop(store);
-    let mut app = Headless::start_controlled(EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    let mut app = start_full_hd();
     step(app.wait_for_within("text:Cached 00", Duration::from_secs(10)));
     step(crate::isolated::wait_outside(
         &mut app,
@@ -2768,16 +2659,13 @@ fn seed_named_groups(
 }
 
 fn assert_flattened_after_deleting(home: &crate::isolated::Home, delete_first: bool) {
-    let dir = home.data_dir();
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut settings = Settings::new();
-    settings
-        .set("general.resume_last_channel", Value::Bool(false))
-        .unwrap();
-    std::fs::write(dir.join("settings.json"), settings.to_json_string()).unwrap();
+    write_settings(home, |settings| {
+        settings
+            .set("general.resume_last_channel", Value::Bool(false))
+            .unwrap();
+    });
 
-    let path = dir.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (path, mut store) = open_data_store(home);
     seed_named_groups(
         &mut store,
         home.path(),
@@ -2795,14 +2683,6 @@ fn assert_flattened_after_deleting(home: &crate::isolated::Home, delete_first: b
     );
     store.set_all_playlists(true).unwrap();
     drop(store);
-
-    let start = || {
-        Headless::start_controlled(EngineConfig {
-            viewport: Size::new(px(1920.0), px(1080.0)),
-            ..EngineConfig::new(Root::of::<iptv_app::App>())
-        })
-        .unwrap()
-    };
 
     let (deleted_name, deleted_channel, kept_name, kept_groups) = if delete_first {
         (
@@ -2823,7 +2703,7 @@ fn assert_flattened_after_deleting(home: &crate::isolated::Home, delete_first: b
         )
     };
 
-    let mut app = start();
+    let mut app = start_full_hd();
     step(app.wait_for_within(
         "id:guide-row >> text:Alpha Headline",
         Duration::from_secs(20),
@@ -2899,20 +2779,12 @@ fn assert_flattened_after_deleting(home: &crate::isolated::Home, delete_first: b
         )));
     };
 
-    step(app.wait_outside(
-        "single-playlist mode was persisted",
-        Duration::from_secs(5),
-        || {
-            crate::isolated::open_database(&path)
-                .and_then(|store| store.all_playlists())
-                .is_ok_and(|combined| !combined)
-        },
-    ));
+    wait_single_playlist_persisted(&mut app, &path);
     verify_flat(&mut app);
 
     // Restarting must open directly in flat single-playlist mode.
     drop(app);
-    let mut app = start();
+    let mut app = start_full_hd();
     verify_flat(&mut app);
 }
 
@@ -2938,29 +2810,15 @@ fn the_all_playlists_menu_checks_an_unchecked_playlist_again() {
 
     let Some(home) = isolated!() else { return };
     iptv_app::use_remote_key_phases();
-    let dir = home.data_dir();
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (path, mut store) = open_data_store(&home);
     let alpha = seed(&mut store, home.path(), "Alpha");
     seed(&mut store, home.path(), "Beta");
     seed(&mut store, home.path(), "Gamma");
     store.set_all_playlists(true).unwrap();
     drop(store);
-    let mut app = Headless::start_controlled(EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    let mut app = start_full_hd();
     let all = "id:guide-groups >> role:tab[All playlists]";
     let checkbox = "id:menu-panel >> role:checkbox[Alpha]";
-    let enabled = || {
-        crate::isolated::open_database(&path)
-            .unwrap()
-            .source_policy(alpha)
-            .unwrap()
-            .enabled
-    };
     let settle = |app: &mut Headless, on: bool, layout: &str| {
         step(app.wait_until(
             &format!(
@@ -2975,11 +2833,13 @@ fn the_all_playlists_menu_checks_an_unchecked_playlist_again() {
                 })
             },
         ));
-        step(app.wait_outside(
+        wait_source_enabled(
+            app,
             &format!("{layout}: Alpha stored as enabled={on}"),
-            Duration::from_secs(5),
-            || enabled() == on,
-        ));
+            &path,
+            alpha,
+            on,
+        );
     };
     step(app.wait_for("text:Only Beta"));
 
@@ -3173,34 +3033,19 @@ fn assert_delete_with_unavailable_replacement(home: crate::isolated::Home, combi
 #[test]
 fn enabling_the_only_playlist_restores_the_guide() {
     let Some(home) = isolated!() else { return };
-    let path = home.data_dir().join("iptv.sqlite");
-    std::fs::create_dir_all(home.data_dir()).unwrap();
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (path, mut store) = open_data_store(&home);
     let alpha = seed(&mut store, home.path(), "Alpha");
     store.set_all_playlists(false).unwrap();
     drop(store);
 
-    let mut app = Headless::start_controlled(EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    let mut app = start_full_hd();
     let channel = "id:guide-row >> text:Only Alpha";
     let checkbox = row("Alpha");
-    let saved_enabled = |wanted| {
-        crate::isolated::open_database(&path)
-            .and_then(|store| store.source_policy(alpha))
-            .is_ok_and(|policy| policy.enabled == wanted)
-    };
 
     step(app.wait_for(channel));
     playlists(&mut app);
     step(app.press(&checkbox));
-    step(
-        app.wait_outside("Alpha was disabled", Duration::from_secs(5), || {
-            saved_enabled(false)
-        }),
-    );
+    wait_source_enabled(&mut app, "Alpha was disabled", &path, alpha, false);
     step(app.wait_for("id:playlists-screen"));
     step(app.press("id:playlists-screen >> role:button[Close]"));
     step(app.wait_for_gone("id:playlists-screen", Duration::from_secs(5)));
@@ -3214,11 +3059,7 @@ fn enabling_the_only_playlist_restores_the_guide() {
     );
 
     step(app.press(&checkbox));
-    step(
-        app.wait_outside("Alpha was enabled", Duration::from_secs(5), || {
-            saved_enabled(true)
-        }),
-    );
+    wait_source_enabled(&mut app, "Alpha was enabled", &path, alpha, true);
     step(app.press("id:settings-content >> role:button[Close]"));
     step(app.wait_for(channel));
 }
@@ -3328,18 +3169,15 @@ fn favorites_fixture_with_environment(
     prepare: impl FnOnce(&mut Store, SourceId, SourceId),
     configure: impl FnOnce(&mut EngineConfig),
 ) -> (Headless, std::path::PathBuf, SourceId, SourceId) {
-    let dir = crate::isolated::data_dir(home.path());
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut settings = Settings::new();
-    settings
-        .set("guide.stay_on_guide", Value::Bool(true))
-        .unwrap();
-    settings
-        .set("general.resume_last_channel", Value::Bool(false))
-        .unwrap();
-    std::fs::write(dir.join("settings.json"), settings.to_json_string()).unwrap();
-    let path = dir.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    write_settings(home, |settings| {
+        settings
+            .set("guide.stay_on_guide", Value::Bool(true))
+            .unwrap();
+        settings
+            .set("general.resume_last_channel", Value::Bool(false))
+            .unwrap();
+    });
+    let (path, mut store) = open_data_store(home);
     let alpha = seed(&mut store, home.path(), "Alpha");
     let beta = seed(&mut store, home.path(), "Beta");
     for (playlist, name) in favorites {
@@ -3596,18 +3434,7 @@ fn a_hidden_playlists_favorites_keep_their_places_through_a_reorder() {
     // Shown again (from Settings): back in its place, without a restart.
     playlists(&mut app);
     step(app.press(&row("Beta")));
-    step(crate::isolated::wait_outside(
-        &mut app,
-        "Beta shown",
-        Duration::from_secs(5),
-        || {
-            crate::isolated::open_database(&path)
-                .unwrap()
-                .source_policy(beta)
-                .unwrap()
-                .enabled
-        },
-    ));
+    wait_source_enabled(&mut app, "Beta shown", &path, beta, true);
     step(app.press("id:settings-content >> role:button[Close]"));
     open_favorites(&mut app);
     rows_in_order(&mut app, &["Only Alpha", "Only Beta", "Shared"]);

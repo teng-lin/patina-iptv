@@ -2518,11 +2518,7 @@ fn secondary_window_opens_settings_and_syncs_preferences_independently() {
     step(app.wait_for(secondary_switch));
     #[cfg(feature = "mixed-pilot")]
     if std::env::var_os("PATINA_MIXED_BUNDLE").is_some() {
-        if std::env::var_os("PATINA_RUST_PEER").is_some() {
-            step(app.wait_for("id:auxiliary-player-1 >> id:settings-layer"));
-        } else {
-            step(app.wait_for("id:tsx-peer >> id:row-general.resume_last_channel"));
-        }
+        step(app.wait_for("id:tsx-peer >> id:row-general.resume_last_channel"));
     }
     assert!(
         !app.screen().matches(main_screen).unwrap(),

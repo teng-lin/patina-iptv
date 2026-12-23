@@ -120,7 +120,7 @@ remote / touch → input router → feature store → presentation transition
 | Domain | `iptv-core`, `iptv-guide`, `iptv-epg`, `iptv-library`, `iptv-import`, `iptv-providers`, `iptv-search`, `iptv-settings` | Content, identities, schedules, parsing, validation and policy. Domain dependencies only. Supply time and I/O as inputs or ports. |
 | Presentation | `iptv-presentation`, `iptv-nav` | Focus, input mapping, display decisions, translated labels and transitions. Depends on domain. |
 | Application | `iptv-runtime` | Content snapshots, operations, admission, persistence, cancellation and publication. Depends on domain and adapters. |
-| Adapters | `iptv-store-sqlite`, `iptv-sqlcipher-init`, `iptv-net`, `iptv-player-mpv`, `iptv-cast`, `iptv-sync`, `iptv-tunnel`, `iptv-web` | Implement transport, storage and platform mechanisms. Depend on domain and adapters. The legacy web bridge has a feature-gated exception. |
+| Adapters | `iptv-store-sqlite`, `iptv-sqlcipher-init`, `iptv-net`, `iptv-player-mpv`, `iptv-cast`, `iptv-sync`, `iptv-tunnel`, `iptv-web` | Implement transport, storage and platform mechanisms. Depend on domain and adapters. |
 | View and composition | `iptv-app`, vendored `nsh-tv` | Assemble windows, bind operations and render NSH views. Can compose all four layers. |
 | Hosts and test support | `iptv-test-headless`, import fuzz targets | Hosts start the view and supply platform integration. The headless harness and fuzz targets have their own restricted dependency sets. |
 
@@ -509,10 +509,9 @@ in turns. Sliced publishes work on a copy while reads see the last commit.
 Writes wait for the swap. The browser host persists SQLite in chunks through
 IndexedDB. Blocking staged probes require workers and are unavailable there.
 
-The `bridge` feature of `iptv-web` runs portable models in a Web Worker with
-its own small application and a guide snapshot. The shell's browser host
-consumes only the web adapters. Keep the bridge's presentation dependencies
-behind that feature.
+The shell's browser host consumes the web adapters in `iptv-web` and uses the
+embedded localization catalog in `iptv-presentation` rather than loading
+external package files.
 
 ### The NSH boundary
 
@@ -885,6 +884,11 @@ An authorization regression rules out adoption regardless of the call count.
    missing. **Narrow or discard** a design that adds competing authority,
    loses a check or introduces fragile ordering.
 
+When keeping an experimental path in the repository, note its owner, what
+evidence would show success, and the date or event that triggers review or
+removal. At review, decide whether to adopt it, remove it, or continue with
+a new trigger.
+
 ### Check both dependency graphs
 
 For a change to app ownership or wiring, use the **Dependency comparison**
@@ -1013,12 +1017,10 @@ A green source check cannot prove a grant was valid when a write committed.
 - Some shell modules combine construction and drawing. Cross-feature
   imports are tracked in the app inventories. Preserve window role and
   liveness checks when simplifying these paths.
-- The browser bridge shares a crate with the web adapters. The browser
-  host's `host/web/store.rs` handles storage directly. These are explicit
-  composition boundaries.
-- Browser language lookup can load a package file on first use. Message
-  keys also admit untyped strings. Keep translation out of business
-  decisions and avoid widening either exception.
+- The browser host's `host/web/store.rs` handles storage directly. This is an
+  explicit composition boundary.
+- Message keys admit untyped strings. Keep translation out of business
+  decisions and avoid widening this exception.
 
 ## Internal service contract v1
 

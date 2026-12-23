@@ -14,6 +14,9 @@ on:
         default: true
   workflow_call:
     inputs:
+      retry-uploads:
+        type: boolean
+        default: false
       prepared-linux-tools:
         type: boolean
         default: false
@@ -98,12 +101,14 @@ jobs:
           name: packages-windows-media-sbom
           path: target/media-sbom/*
           if-no-files-found: error
+          overwrite: ${{ inputs.retry-uploads }}
       # Signed (or not) on a fresh runner that never builds code: windows-sign.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: signing-input-windows
           path: dist/Patina-*-windows-x86_64-setup.exe
           if-no-files-found: error
+          overwrite: ${{ inputs.retry-uploads }}
   android-native:
     env:
       PATINA_VPN: ${{ inputs.android-vpn && '1' || '0' }}
@@ -208,6 +213,7 @@ jobs:
           name: android-direct-apk-r8-map
           path: hosts/android/app/build/outputs/mapping/directRelease/mapping.txt
           if-no-files-found: error
+          overwrite: ${{ inputs.retry-uploads }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: signing-input-android
@@ -331,6 +337,7 @@ jobs:
           name: packages-${{ matrix.platform }}-media-sbom
           path: target/media-sbom/*
           if-no-files-found: error
+          overwrite: ${{ inputs.retry-uploads }}
       - name: Preserve prepared signing inputs
         if: matrix.platform != 'linux'
         shell: bash
@@ -346,12 +353,14 @@ jobs:
           name: signing-input-${{ matrix.platform }}
           path: target/signing-input.tar
           if-no-files-found: error
+          overwrite: ${{ inputs.retry-uploads }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: matrix.platform == 'linux'
         with:
           name: packages-linux
           path: dist/*
           if-no-files-found: error
+          overwrite: ${{ inputs.retry-uploads }}
       # Released beside the packages; the signing jobs never see these files.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: matrix.platform == 'linux' || matrix.platform == 'macos'
@@ -361,6 +370,7 @@ jobs:
           # The AppImage always bundles Ubuntu libraries; the macOS app only
           # the pinned runtime unless it links a Homebrew library.
           if-no-files-found: ${{ matrix.platform == 'linux' && 'error' || 'ignore' }}
+          overwrite: ${{ inputs.retry-uploads }}
           # The members are compressed archives already.
           compression-level: 0
   sbom:
@@ -391,3 +401,4 @@ jobs:
           name: packages-sbom
           path: dist/*
           if-no-files-found: error
+          overwrite: ${{ inputs.retry-uploads }}

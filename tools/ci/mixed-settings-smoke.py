@@ -302,11 +302,6 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Reuse an already compiled mixed/Lab.tsx bundle.js instead of building it",
     )
-    parser.add_argument(
-        "--screens",
-        action="store_true",
-        help="Accepted for Screens CLI compatibility (production Screens Lab is always used)",
-    )
     parser.add_argument("--nsh", type=Path, default=DEFAULT_NSH, help="Pinned nsh CLI executable")
     parser.add_argument("--test-threads", type=int, default=1)
     args = parser.parse_args(argv)

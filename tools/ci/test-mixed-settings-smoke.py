@@ -156,24 +156,6 @@ class MixedSettingsSmokeTests(unittest.TestCase):
         self.assertEqual(len(nsh_cmds), 1)
         self.assertIn("fallback-src/Lab.tsx", nsh_cmds[0][2])
 
-    def test_cli_accepts_screens_flag(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_dir = Path(tmp)
-            fake_app = tmp_dir / "app"
-            fake_app.write_text("#!/bin/sh\n", encoding="utf-8")
-            missing_nsh = tmp_dir / "missing-nsh"
-            rc = smoke.main([
-                "--screens",
-                "--app-bin",
-                str(fake_app),
-                "--bundle-dir",
-                str(tmp_dir / "out"),
-                "--nsh",
-                str(missing_nsh),
-            ])
-            # Fails at missing nsh rather than CLI argument parsing (exit 2).
-            self.assertEqual(rc, 1)
-
     def test_run_smoke_fails_closed_when_negative_controls_break(self) -> None:
         rc, _ = self._run_with_fake_runner(stripped_bundle_passes=True)
         self.assertNotEqual(rc, 0)

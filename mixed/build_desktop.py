@@ -58,11 +58,6 @@ def resolve_options(argv=None, env=None):
         action="store_true",
         help="Opt-in release profile build (shorthand for --profile release).",
     )
-    parser.add_argument(
-        "--screens",
-        action="store_true",
-        help="Compatibility flag (desktop builds always compile mixed/Lab.tsx with mixed-screens).",
-    )
     args = parser.parse_args([] if argv is None else argv)
     if args.release and args.profile is not None and args.profile != "release":
         raise ValueError("Conflicting profile flags: --release with --profile " + args.profile)

@@ -64,8 +64,7 @@ pub const OSD_COMPACT_TV_TITLE: f32 = 18.0;
 pub const OSD_COMPACT_DETAIL: f32 = 13.0;
 
 /// The font files the app registers itself, WOFF2 (NSH unpacks them when
-/// it registers them); none where the host's page loads them
-/// (`host::FONT_FILES`).
+/// it registers them).
 pub const FILES: &[(&str, &[u8])] = crate::host::FONT_FILES;
 
 /// Registers the fonts and makes Roboto the default family. Text laid out
@@ -75,17 +74,8 @@ pub const FILES: &[(&str, &[u8])] = crate::host::FONT_FILES;
 /// NSH would unpack
 /// each one twice on the UI thread (for its family name, then to register
 /// it), about 0.7 s of a cold start on a 32-bit TV box.
-///
-/// A browser package (feature `browser-package`) has them as the page's
-/// fonts instead, loaded in the Worker and on the page before the module
-/// starts: only Roboto becomes the default family.
 pub fn register() {
-    if FILES.is_empty() {
-        FONTS_IN.store(true, std::sync::atomic::Ordering::Relaxed);
-        crate::kit::startup::mark_with("fonts registered", format_args!("the page's"));
-    } else {
-        register_files();
-    }
+    register_files();
     // On Android even a font-only token change replaces the native dialog
     // buttons' focus-aware text colors. Set the font on the root view there.
     if !crate::host::ANDROID {

@@ -287,6 +287,18 @@ class RollbackCheckNegativeControls(unittest.TestCase):
             self.assertFalse(linux["eligible"])
             self.assertEqual(linux["recommendation"], "hold-release")
 
+    def test_cli_rejects_removed_screens_flag(self):
+        import contextlib
+        import io
+        with (
+            mock.patch("sys.argv", ["rollback_check.py", "--screens"]),
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
+        ):
+            with self.assertRaises(SystemExit) as error:
+                rollback_check.main()
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn("unrecognized arguments: --screens", stderr.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

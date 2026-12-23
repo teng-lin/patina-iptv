@@ -421,8 +421,7 @@ fn record(store: MenuStore) -> RecordedMenu {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn base_hooks(
+struct HookSpec {
     cursor: i32,
     list_entry: usize,
     empty: bool,
@@ -431,19 +430,94 @@ fn base_hooks(
     can_open_window: bool,
     missing_banner: bool,
     shown_source: Option<SourceId>,
-) -> MenuHooks {
-    let mut hooks = menu::hooks();
-    hooks.clock_text = Rc::new(|m| format!("{:02}:00", m / 60));
-    hooks.guide_context = Rc::new(move || (90, cursor, list_entry, empty, Some(0)));
-    hooks.now_minute = Rc::new(|| 90);
-    hooks.is_favorite = Rc::new(move |_| favorite);
-    hooks.recording_channel_action = Rc::new(move |_| recording);
-    hooks.can_open_player_window = Rc::new(move |_| can_open_window);
-    hooks.missing_favorites_banner = Rc::new(move || missing_banner);
-    hooks.shown_source = Rc::new(move || shown_source);
-    hooks.program_description = Rc::new(|_, _, _| Some("Synthetic program summary.".to_owned()));
-    hooks.recording_details_can_record = Rc::new(|_, _| true);
-    hooks
+}
+
+impl Default for HookSpec {
+    fn default() -> Self {
+        Self {
+            cursor: 90,
+            list_entry: ALL,
+            empty: false,
+            favorite: false,
+            recording: None,
+            can_open_window: false,
+            missing_banner: false,
+            shown_source: None,
+        }
+    }
+}
+
+impl HookSpec {
+    fn hooks(self) -> MenuHooks {
+        let mut hooks = menu::hooks();
+        hooks.clock_text = Rc::new(|m| format!("{:02}:00", m / 60));
+        hooks.guide_context =
+            Rc::new(move || (90, self.cursor, self.list_entry, self.empty, Some(0)));
+        hooks.now_minute = Rc::new(|| 90);
+        hooks.is_favorite = Rc::new(move |_| self.favorite);
+        hooks.recording_channel_action = Rc::new(move |_| self.recording);
+        hooks.can_open_player_window = Rc::new(move |_| self.can_open_window);
+        hooks.missing_favorites_banner = Rc::new(move || self.missing_banner);
+        hooks.shown_source = Rc::new(move || self.shown_source);
+        hooks.program_description =
+            Rc::new(|_, _, _| Some("Synthetic program summary.".to_owned()));
+        hooks.recording_details_can_record = Rc::new(|_, _| true);
+        hooks
+    }
+
+    fn recording(self, log: Rc<RefCell<Vec<String>>>) -> MenuHooks {
+        let mut h = self.hooks();
+        let l1 = Rc::clone(&log);
+        h.recording_action = Rc::new(move |action| {
+            l1.borrow_mut()
+                .push(format!("hook::recording_action({action:?})"));
+            true
+        });
+        let l2 = Rc::clone(&log);
+        h.open_favorites_editor = Rc::new(move |source, list| {
+            l2.borrow_mut()
+                .push(format!("hook::open_favorites_editor({source:?}, {list:?})"));
+        });
+        let l3 = Rc::clone(&log);
+        h.missing_favorites_confirm = Rc::new(move || {
+            l3.borrow_mut()
+                .push("hook::missing_favorites_confirm()".to_owned());
+        });
+        let l4 = Rc::clone(&log);
+        h.missing_favorites_dismiss = Rc::new(move || {
+            l4.borrow_mut()
+                .push("hook::missing_favorites_dismiss()".to_owned());
+        });
+        let l5 = Rc::clone(&log);
+        h.settings_guarded = Rc::new(move |run| {
+            l5.borrow_mut()
+                .push("hook::settings_guarded(enter)".to_owned());
+            run();
+        });
+        h
+    }
+}
+
+fn menu_store(port: RecordedMenuPort, hooks: MenuHooks) -> MenuStore {
+    MenuStore::new(
+        port,
+        ReadyTasks,
+        QuietNotices,
+        crate::stores::surfaces::SurfacesStore::new(),
+        hooks,
+    )
+}
+
+fn run_controlled_fixture<C: Component>(ready_selector: &str)
+where
+    C::Props: Default,
+{
+    let root = Root::of::<C>();
+    let mut app = crate::test_support::headless::Headless::start_controlled(
+        nsh_engine::EngineConfig::new(root),
+    )
+    .unwrap();
+    app.wait_for(ready_selector).unwrap();
 }
 
 struct Case {
@@ -462,7 +536,7 @@ fn cases() -> Vec<Case> {
         Case {
             name: "program_live_no_archive_idle_tv_all",
             port: RecordedMenuPort::default(),
-            hooks: base_hooks(90, ALL, false, false, None, false, false, None),
+            hooks: HookSpec::default().hooks(),
             open: |s| s.open(),
             expected: RecordedMenu {
                 fixed_heading: None,
@@ -505,16 +579,13 @@ fn cases() -> Vec<Case> {
                 player_popups_supported: true,
                 ..Default::default()
             },
-            hooks: base_hooks(
-                90,
-                ALL,
-                false,
-                true,
-                Some(MenuItem::RecordNow),
-                true,
-                false,
-                None,
-            ),
+            hooks: HookSpec {
+                favorite: true,
+                recording: Some(MenuItem::RecordNow),
+                can_open_window: true,
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| s.open(),
             expected: RecordedMenu {
                 fixed_heading: None,
@@ -563,16 +634,11 @@ fn cases() -> Vec<Case> {
                 player_popups_supported: true,
                 ..Default::default()
             },
-            hooks: base_hooks(
-                90,
-                ALL,
-                false,
-                false,
-                Some(MenuItem::StopRecording),
-                false,
-                false,
-                None,
-            ),
+            hooks: HookSpec {
+                recording: Some(MenuItem::StopRecording),
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| s.open(),
             expected: RecordedMenu {
                 fixed_heading: None,
@@ -616,7 +682,11 @@ fn cases() -> Vec<Case> {
                 player_popups_supported: true,
                 ..Default::default()
             },
-            hooks: base_hooks(90, ALL, false, false, None, true, false, None),
+            hooks: HookSpec {
+                can_open_window: true,
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| s.open(),
             expected: RecordedMenu {
                 fixed_heading: None,
@@ -659,7 +729,11 @@ fn cases() -> Vec<Case> {
                 catchup_days: 0,
                 ..Default::default()
             },
-            hooks: base_hooks(30, ALL, false, false, None, false, false, None),
+            hooks: HookSpec {
+                cursor: 30,
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| s.open(),
             expected: RecordedMenu {
                 fixed_heading: None,
@@ -701,7 +775,11 @@ fn cases() -> Vec<Case> {
                 catchup_days: 7,
                 ..Default::default()
             },
-            hooks: base_hooks(30, ALL, false, false, None, false, false, None),
+            hooks: HookSpec {
+                cursor: 30,
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| s.open(),
             expected: RecordedMenu {
                 fixed_heading: None,
@@ -745,7 +823,11 @@ fn cases() -> Vec<Case> {
         Case {
             name: "program_upcoming_idle",
             port: RecordedMenuPort::default(),
-            hooks: base_hooks(150, ALL, false, false, None, false, false, None),
+            hooks: HookSpec {
+                cursor: 150,
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| s.open(),
             expected: RecordedMenu {
                 fixed_heading: None,
@@ -784,16 +866,12 @@ fn cases() -> Vec<Case> {
         Case {
             name: "program_upcoming_scheduled_recording",
             port: RecordedMenuPort::default(),
-            hooks: base_hooks(
-                150,
-                ALL,
-                false,
-                false,
-                Some(MenuItem::CancelRecording),
-                false,
-                false,
-                None,
-            ),
+            hooks: HookSpec {
+                cursor: 150,
+                recording: Some(MenuItem::CancelRecording),
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| s.open(),
             expected: RecordedMenu {
                 fixed_heading: None,
@@ -836,16 +914,12 @@ fn cases() -> Vec<Case> {
                 combined_active: false,
                 ..Default::default()
             },
-            hooks: base_hooks(
-                90,
-                GROUP_ENTRY,
-                false,
-                false,
-                None,
-                false,
-                false,
-                Some(SourceId(1)),
-            ),
+            hooks: HookSpec {
+                list_entry: GROUP_ENTRY,
+                shown_source: Some(SourceId(1)),
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| s.open(),
             expected: RecordedMenu {
                 fixed_heading: None,
@@ -895,7 +969,7 @@ fn cases() -> Vec<Case> {
                         "generated-channel",
                     ))
                 }),
-                ..base_hooks(90, ALL, false, false, None, false, false, None)
+                ..HookSpec::default().hooks()
             },
             open: |s| s.open_channel(0),
             expected: RecordedMenu {
@@ -923,16 +997,13 @@ fn cases() -> Vec<Case> {
                 player_popups_supported: true,
                 ..Default::default()
             },
-            hooks: base_hooks(
-                90,
-                ALL,
-                false,
-                true,
-                Some(MenuItem::RecordNow),
-                true,
-                false,
-                None,
-            ),
+            hooks: HookSpec {
+                favorite: true,
+                recording: Some(MenuItem::RecordNow),
+                can_open_window: true,
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| s.open_channel(0),
             expected: RecordedMenu {
                 fixed_heading: Some("Channel 1".to_owned()),
@@ -959,7 +1030,11 @@ fn cases() -> Vec<Case> {
                 player_popups_supported: true,
                 ..Default::default()
             },
-            hooks: base_hooks(90, ALL, false, false, None, true, false, None),
+            hooks: HookSpec {
+                can_open_window: true,
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| s.open_channel(0),
             expected: RecordedMenu {
                 fixed_heading: Some("Channel 1".to_owned()),
@@ -985,7 +1060,7 @@ fn cases() -> Vec<Case> {
                 playlists_by_hand: false,
                 ..Default::default()
             },
-            hooks: base_hooks(90, ALL, false, false, None, false, false, None),
+            hooks: HookSpec::default().hooks(),
             open: |s| {
                 assert!(s.open_group_options(ALL));
             },
@@ -1005,7 +1080,7 @@ fn cases() -> Vec<Case> {
                 playlists_by_hand: true,
                 ..Default::default()
             },
-            hooks: base_hooks(90, ALL, false, false, None, false, false, None),
+            hooks: HookSpec::default().hooks(),
             open: |s| {
                 assert!(s.open_group_options(ALL));
             },
@@ -1027,7 +1102,12 @@ fn cases() -> Vec<Case> {
                 missing_favorites_empty: false,
                 ..Default::default()
             },
-            hooks: base_hooks(90, FAVORITES, false, false, None, false, true, None),
+            hooks: HookSpec {
+                list_entry: FAVORITES,
+                missing_banner: true,
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| {
                 assert!(s.open_group_options(FAVORITES));
             },
@@ -1057,7 +1137,11 @@ fn cases() -> Vec<Case> {
                 missing_favorites_empty: false,
                 ..Default::default()
             },
-            hooks: base_hooks(90, FAVORITES, false, false, None, false, false, None),
+            hooks: HookSpec {
+                list_entry: FAVORITES,
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| {
                 assert!(s.open_group_options(FAVORITES));
             },
@@ -1082,7 +1166,11 @@ fn cases() -> Vec<Case> {
                 missing_favorites_empty: true,
                 ..Default::default()
             },
-            hooks: base_hooks(90, FAVORITES, false, false, None, false, false, None),
+            hooks: HookSpec {
+                list_entry: FAVORITES,
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| {
                 assert!(s.open_group_options(FAVORITES));
             },
@@ -1100,16 +1188,12 @@ fn cases() -> Vec<Case> {
                 group_overridden: false,
                 ..Default::default()
             },
-            hooks: base_hooks(
-                90,
-                GROUP_ENTRY,
-                false,
-                false,
-                None,
-                false,
-                false,
-                Some(SourceId(1)),
-            ),
+            hooks: HookSpec {
+                list_entry: GROUP_ENTRY,
+                shown_source: Some(SourceId(1)),
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| {
                 assert!(s.open_group_options(GROUP_ENTRY));
             },
@@ -1137,16 +1221,12 @@ fn cases() -> Vec<Case> {
                 group_overridden: true,
                 ..Default::default()
             },
-            hooks: base_hooks(
-                90,
-                GROUP_ENTRY,
-                false,
-                false,
-                None,
-                false,
-                false,
-                Some(SourceId(1)),
-            ),
+            hooks: HookSpec {
+                list_entry: GROUP_ENTRY,
+                shown_source: Some(SourceId(1)),
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| {
                 assert!(s.open_group_options(GROUP_ENTRY));
             },
@@ -1174,16 +1254,13 @@ fn cases() -> Vec<Case> {
                 external_player_supported: false,
                 ..Default::default()
             },
-            hooks: base_hooks(
-                90,
-                GROUP_ENTRY,
-                true,
-                false,
-                None,
-                false,
-                false,
-                Some(SourceId(1)),
-            ),
+            hooks: HookSpec {
+                list_entry: GROUP_ENTRY,
+                empty: true,
+                shown_source: Some(SourceId(1)),
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| {
                 assert!(s.open_empty_group_settings());
             },
@@ -1215,16 +1292,13 @@ fn cases() -> Vec<Case> {
                 external_player_available: true,
                 ..Default::default()
             },
-            hooks: base_hooks(
-                90,
-                GROUP_ENTRY,
-                true,
-                false,
-                None,
-                false,
-                false,
-                Some(SourceId(1)),
-            ),
+            hooks: HookSpec {
+                list_entry: GROUP_ENTRY,
+                empty: true,
+                shown_source: Some(SourceId(1)),
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| {
                 assert!(s.open_empty_group_settings());
             },
@@ -1254,16 +1328,13 @@ fn cases() -> Vec<Case> {
                 combined_active: false,
                 ..Default::default()
             },
-            hooks: base_hooks(
-                90,
-                GROUP_ENTRY,
-                true,
-                false,
-                None,
-                false,
-                false,
-                Some(SourceId(1)),
-            ),
+            hooks: HookSpec {
+                list_entry: GROUP_ENTRY,
+                empty: true,
+                shown_source: Some(SourceId(1)),
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| {
                 assert!(s.open_empty_group_settings());
                 s.perform(
@@ -1289,7 +1360,7 @@ fn cases() -> Vec<Case> {
                 playlist_sort_choice: "name",
                 ..Default::default()
             },
-            hooks: base_hooks(90, ALL, false, false, None, false, false, None),
+            hooks: HookSpec::default().hooks(),
             open: |s| s.open_playlist_order(SourceId(1)),
             expected: RecordedMenu {
                 fixed_heading: None,
@@ -1306,7 +1377,7 @@ fn cases() -> Vec<Case> {
         Case {
             name: "external_player_reset_offer",
             port: RecordedMenuPort::default(),
-            hooks: base_hooks(90, ALL, false, false, None, false, false, None),
+            hooks: HookSpec::default().hooks(),
             open: |s| s.offer_external_player_reset(ListId::Group("Sports".to_owned())),
             expected: RecordedMenu {
                 fixed_heading: Some("Sports".to_owned()),
@@ -1325,7 +1396,12 @@ fn cases() -> Vec<Case> {
                 visible_favorite_count: 3,
                 ..Default::default()
             },
-            hooks: base_hooks(90, FAVORITES, false, true, None, false, false, None),
+            hooks: HookSpec {
+                list_entry: FAVORITES,
+                favorite: true,
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| s.open(),
             expected: RecordedMenu {
                 fixed_heading: None,
@@ -1367,7 +1443,11 @@ fn cases() -> Vec<Case> {
                 visible_favorite_count: 1,
                 ..Default::default()
             },
-            hooks: base_hooks(90, FAVORITES, false, false, None, false, false, None),
+            hooks: HookSpec {
+                list_entry: FAVORITES,
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| s.open(),
             expected: RecordedMenu {
                 fixed_heading: None,
@@ -1409,7 +1489,12 @@ fn cases() -> Vec<Case> {
                 visible_favorite_count: 3,
                 ..Default::default()
             },
-            hooks: base_hooks(90, FAVORITES, false, true, None, false, false, None),
+            hooks: HookSpec {
+                list_entry: FAVORITES,
+                favorite: true,
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| s.open_channel(0),
             expected: RecordedMenu {
                 fixed_heading: Some("Channel 1".to_owned()),
@@ -1434,7 +1519,11 @@ fn cases() -> Vec<Case> {
                 visible_favorite_count: 1,
                 ..Default::default()
             },
-            hooks: base_hooks(90, FAVORITES, false, false, None, false, false, None),
+            hooks: HookSpec {
+                list_entry: FAVORITES,
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| s.open_channel(0),
             expected: RecordedMenu {
                 fixed_heading: Some("Channel 1".to_owned()),
@@ -1459,16 +1548,12 @@ fn cases() -> Vec<Case> {
                 combined_active: false,
                 ..Default::default()
             },
-            hooks: base_hooks(
-                90,
-                GROUP_ENTRY,
-                false,
-                false,
-                None,
-                false,
-                false,
-                Some(SourceId(1)),
-            ),
+            hooks: HookSpec {
+                list_entry: GROUP_ENTRY,
+                shown_source: Some(SourceId(1)),
+                ..Default::default()
+            }
+            .hooks(),
             open: |s| {
                 s.open();
                 s.perform(
@@ -1543,325 +1628,168 @@ fn TableFixture() -> impl IntoElement {
 
 #[component]
 fn DescriptionFixture() -> impl IntoElement {
-    let main = MenuStore::new(
-        RecordedMenuPort::default(),
-        NoTasks,
-        QuietNotices,
-        crate::stores::surfaces::SurfacesStore::new(),
-        base_hooks(90, ALL, false, false, None, false, false, None),
-    );
-    main.open_description(Origin {
-        channel: 0,
-        program_start: 60,
-    });
-    let mv = main.description_view().expect("main description open");
-
-    let secondary = MenuStore::new(
-        RecordedMenuPort::default(),
-        NoTasks,
-        QuietNotices,
-        crate::stores::surfaces::SurfacesStore::new(),
-        base_hooks(90, ALL, false, false, None, false, false, None),
-    );
-    secondary.open_description(Origin {
-        channel: 0,
-        program_start: 60,
-    });
-    let sv = secondary
-        .description_view()
-        .expect("secondary description open");
+    let open_snapshot = |label: &str| {
+        let store = MenuStore::new(
+            RecordedMenuPort::default(),
+            NoTasks,
+            QuietNotices,
+            crate::stores::surfaces::SurfacesStore::new(),
+            HookSpec::default().hooks(),
+        );
+        store.open_description(Origin {
+            channel: 0,
+            program_start: 60,
+        });
+        let view = store.description_view().expect(label);
+        DescriptionSnapshot {
+            title: view.title,
+            subtitle: view.subtitle,
+            body: view.body,
+            can_record: view.can_record,
+        }
+    };
 
     *DESC_RESULTS.lock().unwrap() = Some((
-        DescriptionSnapshot {
-            title: mv.title,
-            subtitle: mv.subtitle,
-            body: mv.body,
-            can_record: mv.can_record,
-        },
-        DescriptionSnapshot {
-            title: sv.title,
-            subtitle: sv.subtitle,
-            body: sv.body,
-            can_record: sv.can_record,
-        },
+        open_snapshot("main description open"),
+        open_snapshot("secondary description open"),
     ));
     view().child(text("Description recorded"))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn recording_hooks(
-    log: Rc<RefCell<Vec<String>>>,
-    cursor: i32,
-    list_entry: usize,
-    empty: bool,
-    favorite: bool,
-    recording: Option<MenuItem>,
-    missing_banner: bool,
-    shown_source: Option<SourceId>,
-) -> MenuHooks {
-    let mut h = base_hooks(
-        cursor,
-        list_entry,
-        empty,
-        favorite,
-        recording,
-        false,
-        missing_banner,
-        shown_source,
-    );
-    let l1 = Rc::clone(&log);
-    h.recording_action = Rc::new(move |action| {
-        l1.borrow_mut()
-            .push(format!("hook::recording_action({action:?})"));
-        true
-    });
-    let l2 = Rc::clone(&log);
-    h.open_favorites_editor = Rc::new(move |source, list| {
-        l2.borrow_mut()
-            .push(format!("hook::open_favorites_editor({source:?}, {list:?})"));
-    });
-    let l3 = Rc::clone(&log);
-    h.missing_favorites_confirm = Rc::new(move || {
-        l3.borrow_mut()
-            .push("hook::missing_favorites_confirm()".to_owned());
-    });
-    let l4 = Rc::clone(&log);
-    h.missing_favorites_dismiss = Rc::new(move || {
-        l4.borrow_mut()
-            .push("hook::missing_favorites_dismiss()".to_owned());
-    });
-    let l5 = Rc::clone(&log);
-    h.settings_guarded = Rc::new(move |run| {
-        l5.borrow_mut()
-            .push("hook::settings_guarded(enter)".to_owned());
-        run();
-    });
-    h
-}
-
 #[component]
 fn ActivationFixture() -> impl IntoElement {
-    let mut outcomes = Vec::new();
-    let run_one = |name: &'static str,
-                   port: RecordedMenuPort,
-                   hooks: MenuHooks,
-                   open: fn(MenuStore),
-                   item: MenuItem|
-     -> ActivationOutcome {
-        let log = Rc::clone(&port.log);
-        let store = MenuStore::new(
-            port,
-            ReadyTasks,
-            QuietNotices,
-            crate::stores::surfaces::SurfacesStore::new(),
-            hooks,
-        );
-        open(store);
-        // Clear any open-time setup calls (e.g. Remember(origin)) so we capture
-        // only what activating `item` itself fires.
-        log.borrow_mut().clear();
-        store.perform(item, crate::stores::menu::MenuActivation::SELECT);
-        ActivationOutcome {
-            item: name,
-            calls: log.borrow().clone(),
-            menu_open_after: store.is_menu_open(),
-        }
-    };
-
-    // 1. Record (program menu, live)
-    let port = RecordedMenuPort::default();
-    let hooks = recording_hooks(
-        Rc::clone(&port.log),
-        90,
-        ALL,
-        false,
-        false,
-        Some(MenuItem::RecordNow),
-        false,
-        None,
+    type ActivationCase = (
+        &'static str,
+        RecordedMenuPort,
+        HookSpec,
+        fn(MenuStore),
+        MenuItem,
     );
-    outcomes.push(run_one(
-        "Record",
-        port,
-        hooks,
-        |s| s.open(),
-        MenuItem::Record,
-    ));
+    let activation_cases: [ActivationCase; 9] = [
+        (
+            "Record",
+            RecordedMenuPort::default(),
+            HookSpec {
+                recording: Some(MenuItem::RecordNow),
+                ..Default::default()
+            },
+            |s| s.open(),
+            MenuItem::Record,
+        ),
+        (
+            "RecordNow",
+            RecordedMenuPort::default(),
+            HookSpec {
+                recording: Some(MenuItem::RecordNow),
+                ..Default::default()
+            },
+            |s| s.open_channel(0),
+            MenuItem::RecordNow,
+        ),
+        (
+            "StopRecording",
+            RecordedMenuPort::default(),
+            HookSpec {
+                recording: Some(MenuItem::StopRecording),
+                ..Default::default()
+            },
+            |s| s.open(),
+            MenuItem::StopRecording,
+        ),
+        (
+            "CancelRecording",
+            RecordedMenuPort::default(),
+            HookSpec {
+                cursor: 150,
+                recording: Some(MenuItem::CancelRecording),
+                ..Default::default()
+            },
+            |s| s.open(),
+            MenuItem::CancelRecording,
+        ),
+        (
+            "ToggleFavorite",
+            RecordedMenuPort::default(),
+            HookSpec::default(),
+            |s| s.open_channel(0),
+            MenuItem::ToggleFavorite,
+        ),
+        (
+            "ManageFavorites",
+            RecordedMenuPort::default(),
+            HookSpec::default(),
+            |s| s.open(),
+            MenuItem::ManageFavorites,
+        ),
+        (
+            "ShowFavoritesOnly",
+            RecordedMenuPort {
+                combined_active: false,
+                ..Default::default()
+            },
+            HookSpec {
+                list_entry: GROUP_ENTRY,
+                empty: true,
+                shown_source: Some(SourceId(1)),
+                ..Default::default()
+            },
+            |s| {
+                assert!(s.open_empty_group_settings());
+            },
+            MenuItem::ShowFavoritesOnly,
+        ),
+        (
+            "RemoveMissingFavorites",
+            RecordedMenuPort {
+                missing_favorites_empty: false,
+                ..Default::default()
+            },
+            HookSpec {
+                list_entry: FAVORITES,
+                missing_banner: true,
+                ..Default::default()
+            },
+            |s| {
+                assert!(s.open_group_options(FAVORITES));
+            },
+            MenuItem::RemoveMissingFavorites,
+        ),
+        (
+            "DismissMissingFavorites",
+            RecordedMenuPort {
+                missing_favorites_empty: false,
+                ..Default::default()
+            },
+            HookSpec {
+                list_entry: FAVORITES,
+                missing_banner: true,
+                ..Default::default()
+            },
+            |s| {
+                assert!(s.open_group_options(FAVORITES));
+            },
+            MenuItem::DismissMissingFavorites,
+        ),
+    ];
 
-    // 2. RecordNow (channel menu, live)
-    let port = RecordedMenuPort::default();
-    let hooks = recording_hooks(
-        Rc::clone(&port.log),
-        90,
-        ALL,
-        false,
-        false,
-        Some(MenuItem::RecordNow),
-        false,
-        None,
-    );
-    outcomes.push(run_one(
-        "RecordNow",
-        port,
-        hooks,
-        |s| s.open_channel(0),
-        MenuItem::RecordNow,
-    ));
-
-    // 3. StopRecording (program menu, live)
-    let port = RecordedMenuPort::default();
-    let hooks = recording_hooks(
-        Rc::clone(&port.log),
-        90,
-        ALL,
-        false,
-        false,
-        Some(MenuItem::StopRecording),
-        false,
-        None,
-    );
-    outcomes.push(run_one(
-        "StopRecording",
-        port,
-        hooks,
-        |s| s.open(),
-        MenuItem::StopRecording,
-    ));
-
-    // 4. CancelRecording (program menu, upcoming)
-    let port = RecordedMenuPort::default();
-    let hooks = recording_hooks(
-        Rc::clone(&port.log),
-        150,
-        ALL,
-        false,
-        false,
-        Some(MenuItem::CancelRecording),
-        false,
-        None,
-    );
-    outcomes.push(run_one(
-        "CancelRecording",
-        port,
-        hooks,
-        |s| s.open(),
-        MenuItem::CancelRecording,
-    ));
-
-    // 5. ToggleFavorite (channel menu)
-    let port = RecordedMenuPort::default();
-    let hooks = recording_hooks(
-        Rc::clone(&port.log),
-        90,
-        ALL,
-        false,
-        false,
-        None,
-        false,
-        None,
-    );
-    outcomes.push(run_one(
-        "ToggleFavorite",
-        port,
-        hooks,
-        |s| s.open_channel(0),
-        MenuItem::ToggleFavorite,
-    ));
-
-    // 6. ManageFavorites (program menu)
-    let port = RecordedMenuPort::default();
-    let hooks = recording_hooks(
-        Rc::clone(&port.log),
-        90,
-        ALL,
-        false,
-        false,
-        None,
-        false,
-        None,
-    );
-    outcomes.push(run_one(
-        "ManageFavorites",
-        port,
-        hooks,
-        |s| s.open(),
-        MenuItem::ManageFavorites,
-    ));
-
-    // 7. ShowFavoritesOnly (group settings on named group)
-    let port = RecordedMenuPort {
-        combined_active: false,
-        ..Default::default()
-    };
-    let hooks = recording_hooks(
-        Rc::clone(&port.log),
-        90,
-        GROUP_ENTRY,
-        true,
-        false,
-        None,
-        false,
-        Some(SourceId(1)),
-    );
-    outcomes.push(run_one(
-        "ShowFavoritesOnly",
-        port,
-        hooks,
-        |s| {
-            assert!(s.open_empty_group_settings());
-        },
-        MenuItem::ShowFavoritesOnly,
-    ));
-
-    // 8. RemoveMissingFavorites (Favorites group options)
-    let port = RecordedMenuPort {
-        missing_favorites_empty: false,
-        ..Default::default()
-    };
-    let hooks = recording_hooks(
-        Rc::clone(&port.log),
-        90,
-        FAVORITES,
-        false,
-        false,
-        None,
-        true,
-        None,
-    );
-    outcomes.push(run_one(
-        "RemoveMissingFavorites",
-        port,
-        hooks,
-        |s| {
-            assert!(s.open_group_options(FAVORITES));
-        },
-        MenuItem::RemoveMissingFavorites,
-    ));
-
-    // 9. DismissMissingFavorites (Favorites group options)
-    let port = RecordedMenuPort {
-        missing_favorites_empty: false,
-        ..Default::default()
-    };
-    let hooks = recording_hooks(
-        Rc::clone(&port.log),
-        90,
-        FAVORITES,
-        false,
-        false,
-        None,
-        true,
-        None,
-    );
-    outcomes.push(run_one(
-        "DismissMissingFavorites",
-        port,
-        hooks,
-        |s| {
-            assert!(s.open_group_options(FAVORITES));
-        },
-        MenuItem::DismissMissingFavorites,
-    ));
+    let outcomes = activation_cases
+        .into_iter()
+        .map(|(name, port, spec, open, item)| {
+            let log = Rc::clone(&port.log);
+            let hooks = spec.recording(Rc::clone(&log));
+            let store = menu_store(port, hooks);
+            open(store);
+            // Clear any open-time setup calls (e.g. Remember(origin)) so we capture
+            // only what activating `item` itself fires.
+            log.borrow_mut().clear();
+            store.perform(item, crate::stores::menu::MenuActivation::SELECT);
+            ActivationOutcome {
+                item: name,
+                calls: log.borrow().clone(),
+                menu_open_after: store.is_menu_open(),
+            }
+        })
+        .collect();
 
     *ACTIVATION_RESULTS.lock().unwrap() = outcomes;
     view().child(text("Activations recorded"))
@@ -1886,11 +1814,7 @@ fn DesktopPopupFixture(props: DesktopPopupProps) -> impl IntoElement {
 
 #[test]
 fn menu_store_recorded_rows_match_baseline_table() {
-    let root = Root::new::<TableFixture>(|| ());
-    let mut app =
-        crate::test_support::headless::Headless::start(nsh_engine::EngineConfig::new(root))
-            .unwrap();
-    app.wait_for("text:Table recorded").unwrap();
+    run_controlled_fixture::<TableFixture>("text:Table recorded");
 
     let recorded = std::mem::take(&mut *TABLE_RESULTS.lock().unwrap());
     assert_eq!(recorded.len(), 29);
@@ -1901,47 +1825,31 @@ fn menu_store_recorded_rows_match_baseline_table() {
 
 #[test]
 fn menu_store_description_view_matches_baseline() {
-    let root = Root::new::<DescriptionFixture>(|| ());
-    let mut app =
-        crate::test_support::headless::Headless::start(nsh_engine::EngineConfig::new(root))
-            .unwrap();
-    app.wait_for("text:Description recorded").unwrap();
+    run_controlled_fixture::<DescriptionFixture>("text:Description recorded");
 
     let (main_view, sec_view) = DESC_RESULTS.lock().unwrap().take().unwrap();
-    assert_eq!(
-        main_view,
-        DescriptionSnapshot {
-            title: "Live Match".to_owned(),
-            subtitle: "Channel 1 · 01:00–02:00".to_owned(),
-            body: "Synthetic program summary.".to_owned(),
-            can_record: true,
-        }
-    );
-    assert_eq!(
-        sec_view,
-        DescriptionSnapshot {
-            title: "Live Match".to_owned(),
-            subtitle: "Channel 1 · 01:00–02:00".to_owned(),
-            body: "Synthetic program summary.".to_owned(),
-            can_record: true,
-        }
-    );
+    let expected = DescriptionSnapshot {
+        title: "Live Match".to_owned(),
+        subtitle: "Channel 1 · 01:00–02:00".to_owned(),
+        body: "Synthetic program summary.".to_owned(),
+        can_record: true,
+    };
+    assert_eq!(main_view, expected);
+    assert_eq!(sec_view, expected);
 }
 
 #[component]
 fn ProgramMenuAiringFixture() -> impl IntoElement {
     let port = RecordedMenuPort::default();
     let log = Rc::clone(&port.log);
-    let mut hooks = recording_hooks(Rc::clone(&log), 150, ALL, false, false, None, false, None);
+    let mut hooks = HookSpec {
+        cursor: 150,
+        ..Default::default()
+    }
+    .recording(Rc::clone(&log));
     hooks.recording_details_can_record =
         Rc::new(|origin, now| (origin.program_start..origin.program_start + 60).contains(&now));
-    let store = MenuStore::new(
-        port,
-        ReadyTasks,
-        QuietNotices,
-        crate::stores::surfaces::SurfacesStore::new(),
-        hooks,
-    );
+    let store = menu_store(port, hooks);
     store.open();
     let remember_calls = || {
         log.borrow()
@@ -1982,21 +1890,12 @@ fn ProgramMenuAiringFixture() -> impl IntoElement {
 
 #[test]
 fn program_menu_remembers_its_airing_once_before_opening_details() {
-    let root = Root::new::<ProgramMenuAiringFixture>(|| ());
-    let mut app = crate::test_support::headless::Headless::start_controlled(
-        nsh_engine::EngineConfig::new(root),
-    )
-    .unwrap();
-    app.wait_for("text:Program menu airing verified").unwrap();
+    run_controlled_fixture::<ProgramMenuAiringFixture>("text:Program menu airing verified");
 }
 
 #[test]
 fn recordings_and_favorites_activations_pin_hooks_args_order_and_close() {
-    let root = Root::new::<ActivationFixture>(|| ());
-    let mut app =
-        crate::test_support::headless::Headless::start(nsh_engine::EngineConfig::new(root))
-            .unwrap();
-    app.wait_for("text:Activations recorded").unwrap();
+    run_controlled_fixture::<ActivationFixture>("text:Activations recorded");
 
     let actual = std::mem::take(&mut *ACTIVATION_RESULTS.lock().unwrap());
     let expected = vec![
@@ -2300,28 +2199,18 @@ fn LateMenuReplyFixture() -> impl IntoElement {
     };
     let reply = port.reply.clone();
     let source = Rc::new(Cell::new(Some(SourceId(1))));
-    let mut hooks = base_hooks(
-        90,
-        GROUP_ENTRY,
-        false,
-        false,
-        None,
-        false,
-        false,
-        source.get(),
-    );
+    let mut hooks = HookSpec {
+        list_entry: GROUP_ENTRY,
+        shown_source: source.get(),
+        ..Default::default()
+    }
+    .hooks();
     hooks.shown_source = {
         let source = source.clone();
         Rc::new(move || source.get())
     };
     hooks.can_open_player_window = Rc::new(|_| true);
-    let store = MenuStore::new(
-        port,
-        ReadyTasks,
-        QuietNotices,
-        crate::stores::surfaces::SurfacesStore::new(),
-        hooks,
-    );
+    let store = menu_store(port, hooks);
 
     // A result produced before the menu opened is delivered to its ordinary
     // catalog observer only after the viewer has opened and focused a row.
@@ -2453,11 +2342,7 @@ fn LateMenuReplyFixture() -> impl IntoElement {
 
 #[test]
 fn guide_menu_targets_and_focus_survive_only_a_compatible_catalog_reply() {
-    let root = Root::of::<LateMenuReplyFixture>();
-    let mut app =
-        crate::test_support::headless::Headless::start(nsh_engine::EngineConfig::new(root))
-            .unwrap();
-    app.wait_for("text:Late menu replies checked").unwrap();
+    run_controlled_fixture::<LateMenuReplyFixture>("text:Late menu replies checked");
 }
 
 struct RecordedNotices(Rc<RefCell<Vec<StoreNotice>>>);
@@ -2484,16 +2369,12 @@ fn GroupRenameIncarnationFixture() -> impl IntoElement {
     let notices = Rc::new(RefCell::new(Vec::new()));
     let org_actions = Rc::new(RefCell::new(Vec::new()));
     let org_actions_hook = Rc::clone(&org_actions);
-    let mut hooks = base_hooks(
-        90,
-        GROUP_ENTRY,
-        false,
-        false,
-        None,
-        false,
-        false,
-        Some(SourceId(1)),
-    );
+    let mut hooks = HookSpec {
+        list_entry: GROUP_ENTRY,
+        shown_source: Some(SourceId(1)),
+        ..Default::default()
+    }
+    .hooks();
     hooks.organization_action = Rc::new(move |action| {
         org_actions_hook.borrow_mut().push(action);
     });
@@ -2564,13 +2445,9 @@ fn GroupRenameIncarnationFixture() -> impl IntoElement {
 
 #[test]
 fn group_rename_and_reset_forward_menu_open_incarnation_and_fail_closed_when_missing() {
-    let root = Root::of::<GroupRenameIncarnationFixture>();
-    let mut app = crate::test_support::headless::Headless::start_controlled(
-        nsh_engine::EngineConfig::new(root),
-    )
-    .unwrap();
-    app.wait_for("text:Group rename incarnation checked")
-        .unwrap();
+    run_controlled_fixture::<GroupRenameIncarnationFixture>(
+        "text:Group rename incarnation checked",
+    );
 }
 
 /// Whether a channel menu is still on the program it opened on, read three
@@ -2597,24 +2474,13 @@ fn ChannelMenuAiringFixture() -> impl IntoElement {
             let (log, seen) = (Rc::clone(&port.log), Rc::clone(&port.reply));
             let offset = Rc::new(Cell::new(0));
             let read = Rc::clone(&offset);
-            let mut hooks = recording_hooks(
-                Rc::clone(&log),
-                90,
-                ALL,
-                false,
-                false,
-                Some(recording),
-                false,
-                None,
-            );
+            let mut hooks = HookSpec {
+                recording: Some(recording),
+                ..Default::default()
+            }
+            .recording(Rc::clone(&log));
             hooks.guide_offset = Rc::new(move |_, _| read.get());
-            let store = MenuStore::new(
-                port,
-                ReadyTasks,
-                QuietNotices,
-                crate::stores::surfaces::SurfacesStore::new(),
-                hooks,
-            );
+            let store = menu_store(port, hooks);
             store.open_channel(0);
             seen.set(reply);
             offset.set(moved);
@@ -2680,12 +2546,7 @@ fn ChannelMenuAiringFixture() -> impl IntoElement {
 
 #[test]
 fn a_channel_menu_acts_only_on_the_program_it_opened_on() {
-    let root = Root::new::<ChannelMenuAiringFixture>(|| ());
-    let mut app = crate::test_support::headless::Headless::start_controlled(
-        nsh_engine::EngineConfig::new(root),
-    )
-    .unwrap();
-    app.wait_for("text:Channel menu airing verified").unwrap();
+    run_controlled_fixture::<ChannelMenuAiringFixture>("text:Channel menu airing verified");
 }
 
 /// The program menu's actions on its program. A prop crosses as a number.
@@ -2726,16 +2587,11 @@ fn OpenProgramMenuFixture(props: OpenProgramMenuFixtureProps) -> impl IntoElemen
             MenuItem::StopRecording | MenuItem::CancelRecording => item,
             _ => MenuItem::RecordNow,
         };
-        let mut hooks = recording_hooks(
-            Rc::clone(&log),
-            90,
-            ALL,
-            false,
-            false,
-            Some(recording),
-            false,
-            None,
-        );
+        let mut hooks = HookSpec {
+            recording: Some(recording),
+            ..Default::default()
+        }
+        .recording(Rc::clone(&log));
         hooks.guide_offset = Rc::new(move |_, _| read.get());
         let archive = Rc::clone(&log);
         hooks.select_archive = Rc::new(move |_, _, program, _| {
@@ -2744,13 +2600,7 @@ fn OpenProgramMenuFixture(props: OpenProgramMenuFixtureProps) -> impl IntoElemen
                 .push(format!("hook::select_archive({program:?})"));
         });
         hooks.allow_guide_channel = Rc::new(|_| true);
-        let store = MenuStore::new(
-            port,
-            ReadyTasks,
-            QuietNotices,
-            crate::stores::surfaces::SurfacesStore::new(),
-            hooks,
-        );
+        let store = menu_store(port, hooks);
         store.open();
         seen.set(reply);
         offset.set(moved);
@@ -2840,16 +2690,12 @@ fn ChannelBlockFixture() -> impl IntoElement {
         let notices = Rc::new(RefCell::new(Vec::new()));
         let actions = Rc::new(RefCell::new(Vec::new()));
         let recorded = Rc::clone(&actions);
-        let mut hooks = base_hooks(
-            90,
-            GROUP_ENTRY,
-            false,
-            false,
-            None,
-            false,
-            false,
-            Some(SourceId(1)),
-        );
+        let mut hooks = HookSpec {
+            list_entry: GROUP_ENTRY,
+            shown_source: Some(SourceId(1)),
+            ..Default::default()
+        }
+        .hooks();
         hooks.live_target = Rc::new(|channel| {
             Some(iptv_core::parental::Target::live(
                 1,
@@ -2895,33 +2741,29 @@ fn ChannelBlockFixture() -> impl IntoElement {
             .collect::<Vec<_>>()
     };
 
-    // Not blocked: the row offers to block; the channel is blocked.
-    let (store, notices, actions) = rows_of(Block::None, false);
-    store.open_channel(0);
-    assert_eq!(
-        block_rows(store),
-        [(MenuItem::BlockChannel, "Block channel".to_owned(), true)]
-    );
-    store.perform(MenuItem::BlockChannel, MenuActivation::SELECT);
-    assert_eq!(
-        set_blocks(&actions),
-        [(SourceId(1), BlockKind::Channel, "ch-1".to_owned(), true)]
-    );
-    assert!(notices.borrow().is_empty());
-
-    // Blocked itself: the row offers to unblock it.
-    let (store, notices, actions) = rows_of(Block::Channel, false);
-    store.open_channel(0);
-    assert_eq!(
-        block_rows(store),
-        [(MenuItem::BlockChannel, "Unblock channel".to_owned(), true)]
-    );
-    store.perform(MenuItem::BlockChannel, MenuActivation::SELECT);
-    assert_eq!(
-        set_blocks(&actions),
-        [(SourceId(1), BlockKind::Channel, "ch-1".to_owned(), false)]
-    );
-    assert!(notices.borrow().is_empty());
+    // Not blocked -> block; blocked itself -> unblock.
+    for (block, label, next_blocked) in [
+        (Block::None, "Block channel", true),
+        (Block::Channel, "Unblock channel", false),
+    ] {
+        let (store, notices, actions) = rows_of(block, false);
+        store.open_channel(0);
+        assert_eq!(
+            block_rows(store),
+            [(MenuItem::BlockChannel, label.to_owned(), true)]
+        );
+        store.perform(MenuItem::BlockChannel, MenuActivation::SELECT);
+        assert_eq!(
+            set_blocks(&actions),
+            [(
+                SourceId(1),
+                BlockKind::Channel,
+                "ch-1".to_owned(),
+                next_blocked
+            )]
+        );
+        assert!(notices.borrow().is_empty());
+    }
 
     // Blocked only through its group: the row reads "Blocked by group" and is
     // disabled, as the organization editor reads it. Pressing it does
@@ -2962,10 +2804,5 @@ fn ChannelBlockFixture() -> impl IntoElement {
 
 #[test]
 fn the_channel_menu_toggles_a_direct_block_and_refuses_one_through_the_group() {
-    let root = Root::of::<ChannelBlockFixture>();
-    let mut app = crate::test_support::headless::Headless::start_controlled(
-        nsh_engine::EngineConfig::new(root),
-    )
-    .unwrap();
-    app.wait_for("text:Channel block checked").unwrap();
+    run_controlled_fixture::<ChannelBlockFixture>("text:Channel block checked");
 }

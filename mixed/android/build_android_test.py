@@ -1,4 +1,6 @@
 """Focused unit tests and negative controls for mixed/android/build_android.py."""
+import contextlib
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -179,13 +181,13 @@ class AndroidMixedChecksTest(unittest.TestCase):
             shared_mobile_tsx=mod.ROOT / mod.MOBILE_SCREENS_SHARED,
         )
 
-    def test_cli_and_build_plan_default_to_screens_and_accept_flag(self):
+    def test_cli_and_build_plan_default_to_screens_and_reject_obsolete_flag(self):
         default_args = mod.parse_args([])
-        screens_args = mod.parse_args(["--screens"])
-        self.assertFalse(default_args.screens)
-        self.assertTrue(screens_args.screens)
         self.assertIsNone(default_args.target_dir)
-        self.assertIsNone(screens_args.target_dir)
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                mod.parse_args(["--screens"])
+        self.assertEqual(error.exception.code, 2)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()

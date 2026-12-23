@@ -4,18 +4,11 @@
 //
 //   node tools/wasm-test.mjs TEST.wasm ...
 //   node tools/wasm-test.mjs --cargo --locked -p iptv-store-sqlite --lib --test it
-//   node tools/wasm-test.mjs --call bench_guide_publish:400:1 LIB.wasm   (a measurement)
 //
 // With `--cargo`, the remaining arguments go to
 // `cargo test --target wasm32-unknown-unknown --no-run`, and every
 // test executable it builds runs. Compiling SQLite needs a clang with the
-// wasm32 target. For the 2020 TV's feature set (MVP with sign-extension and
-// mutable globals), build with the pinned nightly instead:
-//
-//   CFLAGS_wasm32_unknown_unknown="-mcpu=mvp -msign-ext -mmutable-globals" \
-//   RUSTFLAGS="-C target-cpu=mvp -C target-feature=+sign-ext,+mutable-globals" \
-//   cargo +"$(tools/ci/fuzz-imports.sh --toolchain)" test -Zbuild-std=std,panic_abort,test \
-//     -p iptv-store-sqlite --target wasm32-unknown-unknown --test it --no-run
+// wasm32 target.
 //
 // The target has no stdout and aborts on the first panic, so libtest's
 // report, test names and count included, is invisible: the executable's
@@ -41,7 +34,7 @@ function executables(args) {
     .map((m) => m.executable);
 }
 
-function run(path, call) {
+function run(path) {
   let memory;
   const text = (ptr, len) => new TextDecoder().decode(new Uint8Array(memory.buffer, ptr, len));
   const env = {
@@ -57,12 +50,6 @@ function run(path, call) {
   const instance = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(path)), { env });
   memory = instance.exports.memory;
   instance.exports.test_install_panic_hook();
-  if (call) {
-    // A measurement entry point: `name:arg:arg...` (u32 arguments).
-    const [name, ...numbers] = call.split(':');
-    instance.exports[name](...numbers.map(Number));
-    return true;
-  }
   const started = performance.now();
   let status;
   try {
@@ -79,12 +66,7 @@ function run(path, call) {
   return true;
 }
 
-let args = process.argv.slice(2);
-let call;
-if (args[0] === '--call') {
-  call = args[1];
-  args = args.slice(2);
-}
+const args = process.argv.slice(2);
 const paths = args[0] === '--cargo' ? executables(args.slice(1)) : args;
 if (paths.length === 0) {
   console.error('usage: node tools/wasm-test.mjs (TEST.wasm ... | --cargo CARGO-TEST-ARGS ...)');
@@ -92,7 +74,7 @@ if (paths.length === 0) {
 }
 let passed = true;
 for (const path of paths) {
-  passed = run(path, call) && passed;
+  passed = run(path) && passed;
 }
 console.log(`${paths.length} test executables, ${passed ? 'all passed' : 'some failed'}`);
 process.exit(passed ? 0 : 1);

@@ -286,8 +286,7 @@ def plan(root=ROOT, release=False, tier="full", host="linux", test_threads=None,
         steps.append(step("runtime-wasm", *WASM_CLIPPY[:3], "-p", "iptv-runtime", "--no-default-features",
                           *WASM_CLIPPY[3:]))
         steps.append(step("app-wasm", *WASM_CLIPPY[:3], "-p", "iptv-app", *WASM_CLIPPY[3:]))
-        # The adapters the shell links, without the Live TV bridge.
-        steps.append(step("web-adapters-wasm", *WASM_CLIPPY[:3], "-p", "iptv-web", "--no-default-features",
+        steps.append(step("web-adapters-wasm", *WASM_CLIPPY[:3], "-p", "iptv-web",
                           *WASM_CLIPPY[3:]))
         # The runtime's unit tests without its native services, on the host.
         steps.append(step("runtime-portable-tests", "cargo", "test", "--locked", "-p", "iptv-runtime",

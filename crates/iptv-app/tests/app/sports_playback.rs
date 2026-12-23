@@ -303,23 +303,8 @@ fn a_sports_replay_keeps_channel_scores_out_of_playback_labels() {
         return;
     };
     let server = streams();
-    let playlist = home.path().join("synthetic.m3u");
     let guide = iptv_app::generated_sports_guide(crate::support::now());
-    let mut fixture = launch_prepared(
-        home,
-        &server,
-        true,
-        guide,
-        |path, source| {
-            let channels =
-                iptv_providers::m3u::parse_m3u(&std::fs::read_to_string(playlist).unwrap());
-            open_database(path)
-                .unwrap()
-                .rename_channel(source, &channels.channels.items[1].id, Some("Local B 2:1"))
-                .unwrap();
-        },
-        |_| {},
-    );
+    let mut fixture = scored_replay_fixture(home, &server, guide, |_, _| {});
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
@@ -331,31 +316,7 @@ fn a_sports_replay_keeps_channel_scores_out_of_playback_labels() {
     step(app.run_for(DELAY));
     step(app.wait_for_gone("id:sports-screen", WAIT));
     wait_open(app, before);
-    step(app.wait_for("id:player-card >> text:/Channel [0-9]+/"));
-    assert!(
-        !app.screen()
-            .matches("id:player-card >> text:/Local B 2:1/")
-            .unwrap()
-    );
-    let before_seek = iptv_app::player_opens(0);
-    step(app.press_key("right"));
-    step(app.wait_for("id:player-time-line >> text:/^⇢/"));
-    step(app.press_key("enter"));
-    wait_open(app, before_seek);
-    assert!(
-        !app.screen()
-            .matches("id:player-card >> text:/Local B 2:1/")
-            .unwrap()
-    );
-    step(app.back());
-    step(app.wait_for_gone("id:player-card", WAIT));
-    step(app.press_key("enter"));
-    step(app.wait_for("id:play-bar-layer >> text:/Channel [0-9]+/"));
-    assert!(
-        !app.screen()
-            .matches("id:play-bar-layer >> text:/Local B 2:1/")
-            .unwrap()
-    );
+    assert_replay_hides_channel_score(app);
 }
 
 #[test]
@@ -422,24 +383,7 @@ pub(super) fn scored_replay_fixture(
     )
 }
 
-fn check_replay_privacy(home: Home, guide: String, game: &str, replay: &str) {
-    let server = streams();
-    let mut fixture = scored_replay_fixture(home, &server, guide, |_, _| {});
-    let app = &mut fixture.app;
-    open_rail_item(app, "Sports hub");
-    wait_text(app, "sports-focused-event", game);
-    step(app.press("role:button[Show scores]"));
-    step(app.wait_for("role:button[Hide scores]"));
-
-    let before = iptv_app::player_opens(0);
-    step(app.press_key("m"));
-    wait_panel_title(app, game);
-    step(app.press(&format!("id:menu-panel >> role:menuitem[/^{replay}/]")));
-    wait_open(app, before);
-    step(app.wait_for_gone("id:sports-screen", WAIT));
-
-    // Replay keeps scores hidden for this playback even though Show scores is on.
-    step(app.press_key("i"));
+fn assert_replay_hides_channel_score(app: &mut Headless) {
     step(app.wait_for("id:player-card >> text:/Channel [0-9]+/"));
     assert!(
         !app.screen()
@@ -469,6 +413,27 @@ fn check_replay_privacy(home: Home, guide: String, game: &str, replay: &str) {
             .matches("id:play-bar-layer >> text:/Local B 2:1/")
             .unwrap()
     );
+}
+
+fn check_replay_privacy(home: Home, guide: String, game: &str, replay: &str) {
+    let server = streams();
+    let mut fixture = scored_replay_fixture(home, &server, guide, |_, _| {});
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", game);
+    step(app.press("role:button[Show scores]"));
+    step(app.wait_for("role:button[Hide scores]"));
+
+    let before = iptv_app::player_opens(0);
+    step(app.press_key("m"));
+    wait_panel_title(app, game);
+    step(app.press(&format!("id:menu-panel >> role:menuitem[/^{replay}/]")));
+    wait_open(app, before);
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+
+    // Replay keeps scores hidden for this playback even though Show scores is on.
+    step(app.press_key("i"));
+    assert_replay_hides_channel_score(app);
 
     step(app.press("id:play-bar-details"));
     wait_panel_title(app, game);

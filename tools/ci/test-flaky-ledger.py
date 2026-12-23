@@ -470,7 +470,6 @@ class LedgerTest(unittest.TestCase):
         for forbidden in ("actions: write", "contents: write", "actions/download-artifact", "head_sha"):
             self.assertNotIn(forbidden, workflow)
         self.assertNotIn("flaky-ledger", (ROOT / ".github/workflows/nightly-alert.yml").read_text())
-        self.assertIn("python3 tools/ci/test-flaky-ledger.py", (ROOT / "tools/check.sh").read_text())
 
 
 if __name__ == "__main__":

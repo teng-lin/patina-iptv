@@ -17,7 +17,7 @@ export IPTV_RS_MPVKIT="$PWD/target/mpvkit"
 cargo check --locked -p iptv-app --lib --target aarch64-apple-ios
 cargo check --locked -p iptv-app --lib --features mixed-screens,nsh-platform-ios/js --target aarch64-apple-ios
 # The offline preflight also needs crates unique to the Screens build.
-python3 mixed/ios/preflight.py --target aarch64-apple-ios --screens
+python3 mixed/ios/preflight.py --target aarch64-apple-ios
 # Build the simulator slice: its Keychain needs the entitlements iptv-app
 # links itself (#136), so check its objects carry them. This links no app;
 # docs/testing.md checks the packaged one by hand.

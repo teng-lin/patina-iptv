@@ -14,6 +14,7 @@ release notes then give the Downloader install steps and say plainly which
 packages are unsigned previews (`notes`).
 
 Usage (with GH_TOKEN and GH_REPO in the environment for checksums/publish):
+  publish-release.py state TAG                  read absent, draft or public without writing
   publish-release.py checksums DIR TAG          refuse a public release, write DIR/SHA256SUMS
   publish-release.py publish DIR TAG [NOTES]    create or reuse the draft (NOTES prepended to the
                                                 generated notes), upload DIR/*, publish
@@ -264,6 +265,9 @@ def main(arguments):
     command = arguments[0] if arguments else None
     if command == "signing" and len(arguments) == 4:
         record_signing(arguments[1], arguments[2], Path(arguments[3]))
+        return
+    if command == "state" and len(arguments) == 2:
+        print(release_state(arguments[1]))
         return
     if command == "notes" and len(arguments) == 3:
         text = release_notes(Path(arguments[1]))

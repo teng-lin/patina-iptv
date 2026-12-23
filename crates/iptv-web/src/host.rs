@@ -30,23 +30,17 @@ pub(crate) trait Host {
     fn store_get(&self, id: u32, key: &str);
     /// Writes `value` under `key`, in call order; an empty value deletes it.
     fn store_put(&self, key: &str, value: &[u8]);
-    /// One JSON event for the UI: a view, a request to play, progress.
-    #[cfg_attr(not(feature = "bridge"), allow(dead_code))]
-    fn emit(&self, event: &str);
     /// A monotonic clock in milliseconds.
     fn monotonic_ms(&self) -> f64;
     /// Wall clock, Unix milliseconds.
     fn wall_ms(&self) -> f64;
-    /// The local UTC offset in minutes at a particular Unix instant.
-    #[cfg(feature = "bridge")]
-    fn utc_offset_minutes(&self, unix_ms: f64) -> f64;
 }
 
 thread_local! {
     static HOST: RefCell<Option<Rc<dyn Host>>> = const { RefCell::new(None) };
 }
 
-#[cfg(all(test, feature = "bridge"))]
+#[cfg(test)]
 pub(crate) fn install(host: Rc<dyn Host>) {
     HOST.with(|h| *h.borrow_mut() = Some(host));
 }
@@ -101,12 +95,8 @@ mod wasm {
         fn sleep(id: u32, ms: f64);
         fn store_get(id: u32, key: *const u8, key_len: usize);
         fn store_put(key: *const u8, key_len: usize, value: *const u8, value_len: usize);
-        #[cfg_attr(not(feature = "bridge"), allow(dead_code))]
-        fn emit(ptr: *const u8, len: usize);
         fn monotonic_ms() -> f64;
         fn wall_ms() -> f64;
-        #[cfg(feature = "bridge")]
-        fn utc_offset_minutes(unix_ms: f64) -> f64;
     }
 
     pub(crate) struct WasmHost;
@@ -137,10 +127,6 @@ mod wasm {
             // SAFETY: the host copies both byte ranges before returning.
             unsafe { store_put(key.as_ptr(), key.len(), value.as_ptr(), value.len()) }
         }
-        fn emit(&self, event: &str) {
-            // SAFETY: the host copies `len` bytes at `ptr` before returning.
-            unsafe { emit(event.as_ptr(), event.len()) }
-        }
         fn monotonic_ms(&self) -> f64 {
             // SAFETY: no arguments; returns a number.
             unsafe { monotonic_ms() }
@@ -148,11 +134,6 @@ mod wasm {
         fn wall_ms(&self) -> f64 {
             // SAFETY: no arguments; returns a number.
             unsafe { wall_ms() }
-        }
-        #[cfg(feature = "bridge")]
-        fn utc_offset_minutes(&self, unix_ms: f64) -> f64 {
-            // SAFETY: a plain value argument, returning a number.
-            unsafe { utc_offset_minutes(unix_ms) }
         }
     }
 }

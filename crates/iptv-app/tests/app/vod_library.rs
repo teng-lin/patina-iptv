@@ -613,37 +613,70 @@ fn tablet_reopens_recently_added_on_a_deep_title_and_loads_the_titles_above() {
     deep_focus(home, nsh_core::platform::Idiom::Pad);
 }
 
-/// Recently added focuses its newest title; the shelf closes, and 2,100
-/// newer titles arrive on another playlist meanwhile. Reopening it shows
-/// the one bounded page around that title, now 2,101st, with the focus
-/// still on it (OK opens it); the titles above load on demand.
-fn deep_focus(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
-    let server = Server::start(&[("/player_api.php", "{}".into())]);
+fn open_quiet_store(
+    home: &crate::isolated::Home,
+    extra_bools: &[(&str, bool)],
+) -> (std::path::PathBuf, iptv_store_sqlite::Store) {
     let root = crate::isolated::data_dir(home.path());
     std::fs::create_dir_all(&root).unwrap();
     let mut settings = iptv_settings::Settings::new();
-    for (key, value) in [
+    for &(key, value) in [
         ("general.resume_last_channel", false),
         ("guide.autoplay", false),
-    ] {
+    ]
+    .iter()
+    .chain(extra_bools.iter())
+    {
         settings
             .set(key, iptv_settings::Value::Bool(value))
             .unwrap();
     }
     std::fs::write(root.join("settings.json"), settings.to_json_string()).unwrap();
     let path = root.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
-    let parsed = iptv_providers::m3u::parse_m3u(
+    let store = crate::isolated::open_database(&path).unwrap();
+    (path, store)
+}
+
+fn generated_live_m3u() -> iptv_providers::m3u::M3uPlaylist {
+    iptv_providers::m3u::parse_m3u(
         "#EXTM3U\n#EXTINF:-1 group-title=\"Generated group\",Generated live\nhttps://example.test/live.ts\n",
-    );
-    let xtream = |name: &str| Source {
-        name: format!("Generated {name}"),
+    )
+}
+
+fn xtream_source(name: &str, server_url: &str, username: &str, password: &str) -> Source {
+    Source {
+        name: name.to_owned(),
         config: SourceConfig::Xtream(XtreamCredentials {
-            server_url: server.base.clone(),
-            username: Secret::new(format!("generated-{name}")),
-            password: Secret::new("generated-pass"),
+            server_url: server_url.to_owned(),
+            username: Secret::new(username.to_owned()),
+            password: Secret::new(password.to_owned()),
             user_agent: None,
         }),
+    }
+}
+
+fn quiet_source_policy() -> iptv_store_sqlite::SourcePolicy {
+    iptv_store_sqlite::SourcePolicy {
+        refresh_on_start: false,
+        ..Default::default()
+    }
+}
+
+/// Recently added focuses its newest title; the shelf closes, and 2,100
+/// newer titles arrive on another playlist meanwhile. Reopening it shows
+/// the one bounded page around that title, now 2,101st, with the focus
+/// still on it (OK opens it); the titles above load on demand.
+fn deep_focus(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
+    let server = Server::start(&[("/player_api.php", "{}".into())]);
+    let (path, mut store) = open_quiet_store(&home, &[]);
+    let parsed = generated_live_m3u();
+    let xtream = |name: &str| {
+        xtream_source(
+            &format!("Generated {name}"),
+            &server.base,
+            &format!("generated-{name}"),
+            "generated-pass",
+        )
     };
     let source = store.add_source(&xtream("alpha")).unwrap();
     let movies = iptv_providers::xtream::parse_vod_streams(&HttpResponse::ok(
@@ -662,10 +695,7 @@ fn deep_focus(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
             &[],
         )
         .unwrap();
-    let quiet = iptv_store_sqlite::SourcePolicy {
-        refresh_on_start: false,
-        ..Default::default()
-    };
+    let quiet = quiet_source_policy();
     store.set_source_policy(source, quiet).unwrap();
     drop(store);
     let mut app = Headless::start_controlled(engine(idiom)).unwrap();
@@ -763,34 +793,16 @@ fn desktop_retry_never_plays_from_a_playlist_edited_after_the_failure() {
 /// credentials.
 fn rebind(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
     let server = Server::start(&[("/player_api.php", "{}".into())]);
-    let root = crate::isolated::data_dir(home.path());
-    std::fs::create_dir_all(&root).unwrap();
-    let mut settings = iptv_settings::Settings::new();
-    for (key, value) in [
-        ("general.resume_last_channel", false),
-        ("guide.autoplay", false),
-    ] {
-        settings
-            .set(key, iptv_settings::Value::Bool(value))
-            .unwrap();
-    }
-    std::fs::write(root.join("settings.json"), settings.to_json_string()).unwrap();
-    let path = root.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (path, mut store) = open_quiet_store(&home, &[]);
     let source = store
-        .add_source(&Source {
-            name: "Generated edited playlist".into(),
-            config: SourceConfig::Xtream(XtreamCredentials {
-                server_url: server.base.clone(),
-                username: Secret::new("generated-user"),
-                password: Secret::new("generated-old-pass"),
-                user_agent: None,
-            }),
-        })
+        .add_source(&xtream_source(
+            "Generated edited playlist",
+            &server.base,
+            "generated-user",
+            "generated-old-pass",
+        ))
         .unwrap();
-    let parsed = iptv_providers::m3u::parse_m3u(
-        "#EXTM3U\n#EXTINF:-1 group-title=\"Generated group\",Generated live\nhttps://example.test/live.ts\n",
-    );
+    let parsed = generated_live_m3u();
     let movies = iptv_providers::xtream::parse_vod_streams(&HttpResponse::ok(
         r#"[{"stream_id": 10, "name": "Generated Aurora", "container_extension": "mp4"}]"#,
     ))
@@ -804,10 +816,7 @@ fn rebind(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
             &[],
         )
         .unwrap();
-    let enabled = iptv_store_sqlite::SourcePolicy {
-        refresh_on_start: false,
-        ..Default::default()
-    };
+    let enabled = quiet_source_policy();
     store.set_source_policy(source, enabled).unwrap();
     store
         .save_vod_progress(
@@ -1030,34 +1039,16 @@ enum RecoveryCase {
 fn recover(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom, case: RecoveryCase) {
     // No provider answers yet: series details cannot be read.
     let server = Server::start(&[]);
-    let root = crate::isolated::data_dir(home.path());
-    std::fs::create_dir_all(&root).unwrap();
-    let mut settings = iptv_settings::Settings::new();
-    for (key, value) in [
-        ("general.resume_last_channel", false),
-        ("guide.autoplay", false),
-    ] {
-        settings
-            .set(key, iptv_settings::Value::Bool(value))
-            .unwrap();
-    }
-    std::fs::write(root.join("settings.json"), settings.to_json_string()).unwrap();
-    let path = root.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (path, mut store) = open_quiet_store(&home, &[]);
     let source = store
-        .add_source(&Source {
-            name: "Generated retry playlist".into(),
-            config: SourceConfig::Xtream(XtreamCredentials {
-                server_url: server.base.clone(),
-                username: Secret::new("generated-user"),
-                password: Secret::new("generated-pass"),
-                user_agent: None,
-            }),
-        })
+        .add_source(&xtream_source(
+            "Generated retry playlist",
+            &server.base,
+            "generated-user",
+            "generated-pass",
+        ))
         .unwrap();
-    let parsed = iptv_providers::m3u::parse_m3u(
-        "#EXTM3U\n#EXTINF:-1 group-title=\"Generated group\",Generated live\nhttps://example.test/live.ts\n",
-    );
+    let parsed = generated_live_m3u();
     let series = iptv_providers::xtream::parse_series_list(&HttpResponse::ok(
         r#"[{"series_id":19,"name":"Generated Voyage","last_modified":"1700000200"}]"#,
     ))
@@ -1071,10 +1062,7 @@ fn recover(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom, case: 
             &series.items,
         )
         .unwrap();
-    let enabled = iptv_store_sqlite::SourcePolicy {
-        refresh_on_start: false,
-        ..Default::default()
-    };
+    let enabled = quiet_source_policy();
     store.set_source_policy(source, enabled).unwrap();
     let series_key = iptv_core::vod::Key {
         source: source.0,
@@ -1306,23 +1294,8 @@ fn send_timeline(
 
 fn seed_discovery(home: &crate::isolated::Home) -> (Server, Vec<iptv_core::vod::Key>) {
     let server = Server::start(&[("/player_api.php", "{}".into())]);
-    let root = crate::isolated::data_dir(home.path());
-    std::fs::create_dir_all(&root).unwrap();
-    let mut settings = iptv_settings::Settings::new();
-    for (key, value) in [
-        ("general.resume_last_channel", false),
-        ("guide.autoplay", false),
-    ] {
-        settings
-            .set(key, iptv_settings::Value::Bool(value))
-            .unwrap();
-    }
-    std::fs::write(root.join("settings.json"), settings.to_json_string()).unwrap();
-    let path = root.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
-    let parsed = iptv_providers::m3u::parse_m3u(
-        "#EXTM3U\n#EXTINF:-1 group-title=\"Generated group\",Generated live\nhttps://example.test/live.ts\n",
-    );
+    let (path, mut store) = open_quiet_store(home, &[]);
+    let parsed = generated_live_m3u();
     let movies = iptv_providers::xtream::parse_vod_streams(&HttpResponse::ok(
         r#"[
   {"stream_id": 10, "name": "Generated Aurora", "added": "1700000100", "container_extension": "mp4"},
@@ -1337,15 +1310,12 @@ fn seed_discovery(home: &crate::isolated::Home) -> (Server, Vec<iptv_core::vod::
     let mut keys = Vec::new();
     for name in ["alpha", "beta"] {
         let source = store
-            .add_source(&Source {
-                name: format!("Generated {name}"),
-                config: SourceConfig::Xtream(XtreamCredentials {
-                    server_url: server.base.clone(),
-                    username: Secret::new(format!("generated-{name}")),
-                    password: Secret::new("generated-pass"),
-                    user_agent: None,
-                }),
-            })
+            .add_source(&xtream_source(
+                &format!("Generated {name}"),
+                &server.base,
+                &format!("generated-{name}"),
+                "generated-pass",
+            ))
             .unwrap();
         store
             .replace_catalog(
@@ -1357,13 +1327,7 @@ fn seed_discovery(home: &crate::isolated::Home) -> (Server, Vec<iptv_core::vod::
             )
             .unwrap();
         store
-            .set_source_policy(
-                source,
-                iptv_store_sqlite::SourcePolicy {
-                    refresh_on_start: false,
-                    ..Default::default()
-                },
-            )
+            .set_source_policy(source, quiet_source_policy())
             .unwrap();
         keys.push(iptv_core::vod::Key {
             source: source.0,
@@ -1618,35 +1582,16 @@ fn exercise_admission(
 }"#
         .into(),
     )]);
-    let root = crate::isolated::data_dir(home.path());
-    std::fs::create_dir_all(&root).unwrap();
-    let mut settings = iptv_settings::Settings::new();
-    settings
-        .set(
-            "general.resume_last_channel",
-            iptv_settings::Value::Bool(false),
-        )
-        .unwrap();
-    settings
-        .set("guide.autoplay", iptv_settings::Value::Bool(false))
-        .unwrap();
-    std::fs::write(root.join("settings.json"), settings.to_json_string()).unwrap();
-    let path = root.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (path, mut store) = open_quiet_store(&home, &[]);
     let source = store
-        .add_source(&Source {
-            name: "Generated on-demand playlist".into(),
-            config: SourceConfig::Xtream(XtreamCredentials {
-                server_url: server.base.clone(),
-                username: Secret::new("generated-user"),
-                password: Secret::new("generated-pass"),
-                user_agent: None,
-            }),
-        })
+        .add_source(&xtream_source(
+            "Generated on-demand playlist",
+            &server.base,
+            "generated-user",
+            "generated-pass",
+        ))
         .unwrap();
-    let parsed = iptv_providers::m3u::parse_m3u(
-        "#EXTM3U\n#EXTINF:-1 group-title=\"Generated group\",Generated live\nhttps://example.test/live.ts\n",
-    );
+    let parsed = generated_live_m3u();
     let movies = iptv_providers::xtream::parse_vod_streams(&HttpResponse::ok(
         r#"[
   {
@@ -1683,13 +1628,7 @@ fn exercise_admission(
         )
         .unwrap();
     store
-        .set_source_policy(
-            source,
-            iptv_store_sqlite::SourcePolicy {
-                refresh_on_start: false,
-                ..Default::default()
-            },
-        )
+        .set_source_policy(source, quiet_source_policy())
         .unwrap();
     let series_key = iptv_core::vod::Key {
         source: source.0,
@@ -2482,46 +2421,21 @@ fn provider_playlist(
     base: &str,
     include_vod: bool,
 ) -> (std::path::PathBuf, iptv_library::SourceId) {
-    let root = crate::isolated::data_dir(home.path());
-    std::fs::create_dir_all(&root).unwrap();
-    let mut settings = iptv_settings::Settings::new();
-    for (key, value) in [
-        ("general.resume_last_channel", false),
-        ("guide.autoplay", false),
-        ("playlists.include_vod", include_vod),
-    ] {
-        settings
-            .set(key, iptv_settings::Value::Bool(value))
-            .unwrap();
-    }
-    std::fs::write(root.join("settings.json"), settings.to_json_string()).unwrap();
-    let path = root.join("iptv.sqlite");
-    let mut store = crate::isolated::open_database(&path).unwrap();
+    let (path, mut store) = open_quiet_store(home, &[("playlists.include_vod", include_vod)]);
     let source = store
-        .add_source(&Source {
-            name: "Generated provider".into(),
-            config: SourceConfig::Xtream(XtreamCredentials {
-                server_url: base.to_owned(),
-                username: Secret::new("generated-user"),
-                password: Secret::new("generated-pass"),
-                user_agent: None,
-            }),
-        })
+        .add_source(&xtream_source(
+            "Generated provider",
+            base,
+            "generated-user",
+            "generated-pass",
+        ))
         .unwrap();
-    let parsed = iptv_providers::m3u::parse_m3u(
-        "#EXTM3U\n#EXTINF:-1 group-title=\"Generated group\",Generated live\nhttps://example.test/live.ts\n",
-    );
+    let parsed = generated_live_m3u();
     store
         .replace_catalog(source, &parsed.groups, &parsed.channels.items, &[], &[])
         .unwrap();
     store
-        .set_source_policy(
-            source,
-            iptv_store_sqlite::SourcePolicy {
-                refresh_on_start: false,
-                ..Default::default()
-            },
-        )
+        .set_source_policy(source, quiet_source_policy())
         .unwrap();
     (path, source)
 }

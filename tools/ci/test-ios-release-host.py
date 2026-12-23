@@ -437,7 +437,7 @@ class IosReleaseHostTests(unittest.TestCase):
         # A cold runner needs the Screens dependencies before the offline tree check.
         self.assertLess(
             check.index("cargo check --locked -p iptv-app --lib --features mixed-screens,nsh-platform-ios/js --target aarch64-apple-ios"),
-            check.index("mixed/ios/preflight.py --target aarch64-apple-ios --screens"),
+            check.index("mixed/ios/preflight.py --target aarch64-apple-ios"),
         )
 
         runner_toml = (ROOT / "mixed/ios/release-runner/Cargo.toml").read_text(encoding="utf-8")

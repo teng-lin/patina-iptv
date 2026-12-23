@@ -24,13 +24,6 @@ pub fn report(text: &str) {
     unsafe { test_report(text.as_ptr(), text.len()) }
 }
 
-/// Milliseconds of the runner's clock, for measurements.
-#[allow(dead_code)]
-pub fn now_ms() -> f64 {
-    // SAFETY: no arguments.
-    unsafe { test_now_ms() }
-}
-
 /// Called by the runner before `main`: panics abort the run, so their
 /// message is printed first.
 #[unsafe(no_mangle)]

@@ -1662,10 +1662,28 @@ impl Drop for Releases {
     }
 }
 
-#[test]
-fn a_signed_manifest_supplies_the_release_summary_and_a_forged_one_is_an_error() {
-    let Some(home) = isolated!() else { return };
-    let releases = Releases::start();
+fn never_update_settings() -> Settings {
+    let mut settings = Settings::new();
+    settings
+        .set("general.app_update_frequency", Value::choice("never"))
+        .unwrap();
+    settings
+}
+
+fn resume_playback_settings() -> Settings {
+    let mut settings = Settings::new();
+    for (key, value) in [
+        ("general.resume_last_channel", true),
+        ("guide.autoplay", false),
+    ] {
+        settings.set(key, Value::Bool(value)).unwrap();
+    }
+    settings
+}
+
+/// The signed 9.8.7 manifest and its signature, served where a release
+/// build looks for them.
+fn serve_signed_9_8_7(releases: &Releases) {
     releases.serve(
         "/releases/latest/download/update.json",
         200,
@@ -1676,11 +1694,14 @@ fn a_signed_manifest_supplies_the_release_summary_and_a_forged_one_is_an_error()
         200,
         manifest_fixture("9.8.7.json.minisig"),
     );
-    let mut settings = Settings::new();
-    settings
-        .set("general.app_update_frequency", Value::choice("never"))
-        .unwrap();
-    let mut fixture = personalization::launch(home, settings, |_| {}, |_| {});
+}
+
+#[test]
+fn a_signed_manifest_supplies_the_release_summary_and_a_forged_one_is_an_error() {
+    let Some(home) = isolated!() else { return };
+    let releases = Releases::start();
+    serve_signed_9_8_7(&releases);
+    let mut fixture = personalization::launch(home, never_update_settings(), |_| {}, |_| {});
     let app = &mut fixture.app;
     about(app);
     // Devices without a browser read the signed plain-text summary here.
@@ -1802,16 +1823,14 @@ fn notice_over_resumed_playback(home: crate::isolated::Home, click: bool) {
     {
         let api = Api::start();
         api.serve(200, release("9.8.7", true));
-        let mut settings = Settings::new();
-        for (key, value) in [
-            ("general.resume_last_channel", true),
-            ("guide.autoplay", false),
-        ] {
-            settings.set(key, Value::Bool(value)).unwrap();
-        }
         let before = iptv_app::player_opens(0);
-        let mut fixture =
-            personalization::launch_prepared(home, settings, resume_local_c, |_| {}, |_| {});
+        let mut fixture = personalization::launch_prepared(
+            home,
+            resume_playback_settings(),
+            resume_local_c,
+            |_| {},
+            |_| {},
+        );
         let app = &mut fixture.app;
         step(app.wait_outside(
             "the last channel resumes full screen",
@@ -1911,26 +1930,15 @@ fn back_to_guide(app: &mut super::Headless) {
 fn a_signed_release_s_launch_notice_shows_over_full_screen_and_its_summary_in_the_panel() {
     let Some(home) = isolated!() else { return };
     let releases = Releases::start();
-    releases.serve(
-        "/releases/latest/download/update.json",
-        200,
-        manifest_fixture("9.8.7.json"),
-    );
-    releases.serve(
-        "/releases/download/v9.8.7/update.json.minisig",
-        200,
-        manifest_fixture("9.8.7.json.minisig"),
-    );
-    let mut settings = Settings::new();
-    for (key, value) in [
-        ("general.resume_last_channel", true),
-        ("guide.autoplay", false),
-    ] {
-        settings.set(key, Value::Bool(value)).unwrap();
-    }
+    serve_signed_9_8_7(&releases);
     let before = iptv_app::player_opens(0);
-    let mut fixture =
-        personalization::launch_prepared(home, settings, resume_local_c, |_| {}, |_| {});
+    let mut fixture = personalization::launch_prepared(
+        home,
+        resume_playback_settings(),
+        resume_local_c,
+        |_| {},
+        |_| {},
+    );
     let app = &mut fixture.app;
     step(app.wait_outside(
         "the last channel resumes full screen",
@@ -1968,22 +1976,6 @@ fn a_signed_release_s_launch_notice_shows_over_full_screen_and_its_summary_in_th
     );
 }
 
-/// The signed 9.8.7 manifest and its signature, served where a release
-/// build looks for them.
-#[cfg(target_os = "linux")]
-fn serve_signed_9_8_7(releases: &Releases) {
-    releases.serve(
-        "/releases/latest/download/update.json",
-        200,
-        manifest_fixture("9.8.7.json"),
-    );
-    releases.serve(
-        "/releases/download/v9.8.7/update.json.minisig",
-        200,
-        manifest_fixture("9.8.7.json.minisig"),
-    );
-}
-
 /// #511 phase 3: a deb install is shown the signed summary, the package the
 /// manifest names with its SHA-256, and the command that installs it, which
 /// it can copy. Patina downloads and installs nothing itself.
@@ -1999,11 +1991,7 @@ fn copying_a_verified_linux_install_command_leaves_the_download_action_open() {
     unsafe { std::env::set_var("IPTV_TEST_PACKAGE_FORMAT", "deb") };
     let releases = Releases::start();
     serve_signed_9_8_7(&releases);
-    let mut settings = Settings::new();
-    settings
-        .set("general.app_update_frequency", Value::choice("never"))
-        .unwrap();
-    let mut fixture = personalization::launch(home, settings, |_| {}, |_| {});
+    let mut fixture = personalization::launch(home, never_update_settings(), |_| {}, |_| {});
     let app = &mut fixture.app;
     use nsh_core::prelude::{Size, px};
     let safe = nsh_core::EdgeInsets {
@@ -2278,11 +2266,7 @@ fn serve_appimage(releases: &Releases) -> Vec<u8> {
 
 #[cfg(target_os = "linux")]
 fn open_appimage_update(home: crate::isolated::Home) -> personalization::Fixture {
-    let mut settings = Settings::new();
-    settings
-        .set("general.app_update_frequency", Value::choice("never"))
-        .unwrap();
-    let mut fixture = personalization::launch(home, settings, |_| {}, |_| {});
+    let mut fixture = personalization::launch(home, never_update_settings(), |_| {}, |_| {});
     let app = &mut fixture.app;
     about(app);
     step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.8.7/"));

@@ -4,7 +4,7 @@
 
 This section describes the native platforms (desktop, iPad, Android). The
 browser build has no SQLCipher; see
-[the SQLite store in the browser](#the-sqlite-store-in-the-browser-nsh-build).
+[the SQLite store in the browser](#the-sqlite-store-in-the-browser).
 
 Production opens the catalog through the store worker and `credential_key::open_database`.
 SQLCipher encrypts the complete database, including source credentials, stream and guide
@@ -200,8 +200,8 @@ credential. No automatic telemetry or support upload is enabled.
 ## Browser build of the app
 
 The browser adapters (`crates/iptv-web`) and the browser build of `iptv-app`
-(`iptv-app`'s `host/web`) have no SQLCipher store and no platform credential
-broker.
+(`iptv-app`'s `host/web`) compile to WebAssembly with the embedded localization
+catalog and have no SQLCipher store or platform credential broker.
 
 ### The SQLite store in the browser
 
@@ -262,7 +262,7 @@ through the page, so the native transport's guarantees hold only in part:
   saved with it; settings and each playlist's last channel are small files
   in IndexedDB beside it.
 - **Randomness and time.** Salts, recovery codes and SQLite's randomness
-  come from the Worker's `crypto.getRandomValues`; local time from the
+  come from the browser's `crypto.getRandomValues`; local time from the
   page's time zone.
 
 ## Native assumptions and dependency exceptions

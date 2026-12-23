@@ -24,7 +24,6 @@ tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "io-util", "net"] }
 
 [features]
-additional-proxies = ["meow-proxy/vmess", "meow-proxy/vless", "meow-proxy/vless-vision", "meow-proxy/hysteria2"]
 openvpn = ["dep:openvpn-connect", "dep:meow-wgstack", "dep:inner-stack"]
 
 [dependencies.openvpn-connect]

@@ -34,7 +34,7 @@ jobs:
   plan:
     runs-on: ubuntu-24.04
     outputs:
-      alpha: ${{ steps.alpha.outputs.approved }}
+      development: ${{ steps.development.outputs.approved }}
       candidate: ${{ steps.candidate.outputs.run }}
       commit: ${{ steps.candidate.outputs.commit }}
       version: ${{ steps.candidate.outputs.version }}
@@ -96,24 +96,30 @@ jobs:
           name: validated-changelog
           path: ${{ runner.temp }}/validated-changelog/CHANGELOG.md
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
       # Packaging fetches only published native releases: stop here, naming
       # the pin, rather than deep in a build.
       - name: Require every native pin to be published
         timeout-minutes: 5
         run: python3 tools/ci/native-pins-published.py
-      - id: alpha
-        if: github.event_name == 'push' && github.ref == 'refs/tags/v0.3.0-alpha.1'
+      - name: Approve a protected development prerelease or require master ancestry
+        id: development
+        if: github.event_name == 'push'
         env:
           ALPHA_RELEASE_SHA: ${{ vars.ALPHA_RELEASE_SHA }}
         run: |
-          bash tools/ci/alpha-release.sh
-          echo "approved=true" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_SHA" = "$ALPHA_RELEASE_SHA" && "$GITHUB_REF_NAME" =~ -(alpha\.1|beta\.[1-9][0-9]*)$ ]]; then
+            python3 tools/ci/release-candidate.py approve-development
+            echo "approved=true" >> "$GITHUB_OUTPUT"
+          else
+            python3 tools/ci/sign-update-manifest.py on-master "$GITHUB_SHA"
+          fi
       - name: Select and verify an exact trusted candidate
         id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          CANDIDATE_REUSE: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && !inputs.rehearsal && (inputs.platforms || 'android-desktop') == 'android-desktop' && inputs.promote_tag == '') }}
+          CANDIDATE_REUSE: ${{ steps.development.outputs.approved != 'true' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && !inputs.rehearsal && (inputs.platforms || 'android-desktop') == 'android-desktop' && inputs.promote_tag == '')) }}
           PROMOTE_TAG: ${{ inputs.promote_tag }}
           VALIDATION_RUN: ${{ inputs.validation_run }}
         run: python3 tools/ci/release-candidate.py select target/candidate >> "$GITHUB_OUTPUT"
@@ -133,60 +139,70 @@ jobs:
           name: signing-input-android
           path: target/candidate/signing-input-android/*
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.candidate.outputs.run != ''
         with:
           name: signing-input-macos
           path: target/candidate/signing-input-macos/*
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.candidate.outputs.run != ''
         with:
           name: signing-input-windows
           path: target/candidate/signing-input-windows/*
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.candidate.outputs.run != ''
         with:
           name: packages-linux
           path: target/candidate/packages-linux/*
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.candidate.outputs.run != ''
         with:
           name: packages-sbom
           path: target/candidate/packages-sbom/*
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.candidate.outputs.run != ''
         with:
           name: packages-linux-media-sbom
           path: target/candidate/packages-linux-media-sbom/*
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.candidate.outputs.run != ''
         with:
           name: packages-macos-media-sbom
           path: target/candidate/packages-macos-media-sbom/*
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.candidate.outputs.run != ''
         with:
           name: packages-windows-media-sbom
           path: target/candidate/packages-windows-media-sbom/*
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.candidate.outputs.run != ''
         with:
           name: packages-linux-native-sources
           path: target/candidate/packages-linux-native-sources/*
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.candidate.outputs.run != ''
         with:
           name: packages-macos-native-sources
           path: target/candidate/packages-macos-native-sources/*
           if-no-files-found: ignore
+          overwrite: ${{ github.run_attempt > 1 }}
       - name: Preserve candidate evidence with the release
         if: steps.candidate.outputs.run != ''
         run: cp target/candidate/manifest.json target/candidate-manifest.json
@@ -196,16 +212,17 @@ jobs:
           name: packages-candidate-evidence
           path: target/candidate-manifest.json
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
   tests:
-    # The approved alpha builds unsigned packages directly from the protected tag.
+    # Development prereleases run full Validation at the approved tag SHA.
     needs: plan
-    if: needs.plan.outputs.candidate == '' && needs.plan.outputs.alpha != 'true'
+    if: needs.plan.outputs.candidate == ''
     uses: ./.github/workflows/validation.yml
     with:
       tier: release
-  alpha-seal:
-    needs: [plan, package]
-    if: needs.plan.outputs.alpha == 'true' && needs.package.result == 'success'
+  development-seal:
+    needs: [plan, tests, package]
+    if: needs.plan.outputs.development == 'true' && needs.tests.result == 'success' && needs.package.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -215,15 +232,16 @@ jobs:
       - name: Verify unsigned archives and seal the tag build
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 tools/ci/release-candidate.py seal-alpha candidate-manifest.json
+        run: python3 tools/ci/release-candidate.py seal-development candidate-manifest.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: packages-candidate-evidence
           path: candidate-manifest.json
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
   windows-sign:
-    needs: [plan, tests, package, alpha-seal]
-    if: always() && needs.plan.result == 'success' && ((needs.plan.outputs.candidate != '' && needs.package.result == 'skipped' && needs.tests.result == 'skipped') || (needs.package.result == 'success' && (needs.tests.result == 'success' || (needs.plan.outputs.alpha == 'true' && needs.tests.result == 'skipped' && needs.alpha-seal.result == 'success')))) && (github.event_name == 'push' || inputs.platforms != 'android')
+    needs: [plan, tests, package, development-seal]
+    if: always() && !cancelled() && needs.plan.result == 'success' && ((needs.plan.outputs.candidate != '' && needs.package.result == 'skipped' && needs.tests.result == 'skipped') || (needs.package.result == 'success' && needs.tests.result == 'success' && (needs.plan.outputs.development != 'true' || needs.development-seal.result == 'success'))) && (github.event_name == 'push' || inputs.platforms != 'android')
     environment:
       name: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal && 'release-rehearsal' || 'release' }}
     runs-on: windows-2025
@@ -287,13 +305,15 @@ jobs:
           name: signing-status-windows
           path: target/signing-status/windows.json
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: packages-windows
           path: dist/Patina-*-windows-x86_64-setup.exe
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
   verify-windows:
-    if: always() && needs.windows-sign.result == 'success'
+    if: always() && !cancelled() && needs.windows-sign.result == 'success'
     needs: windows-sign
     runs-on: windows-2025
     timeout-minutes: 15
@@ -319,9 +339,10 @@ jobs:
       android: ${{ contains(fromJSON(needs.plan.outputs.signing_matrix).include.*.platform, 'android') }}
       desktop-matrix: ${{ needs.plan.outputs.desktop_matrix }}
       windows: ${{ github.event_name == 'push' || inputs.platforms != 'android' }}
+      retry-uploads: ${{ github.run_attempt > 1 }}
   sign:
-    needs: [plan, tests, package, alpha-seal]
-    if: always() && needs.plan.result == 'success' && ((needs.plan.outputs.candidate != '' && needs.package.result == 'skipped' && needs.tests.result == 'skipped') || (needs.package.result == 'success' && (needs.tests.result == 'success' || (needs.plan.outputs.alpha == 'true' && needs.tests.result == 'skipped' && needs.alpha-seal.result == 'success'))))
+    needs: [plan, tests, package, development-seal]
+    if: always() && !cancelled() && needs.plan.result == 'success' && ((needs.plan.outputs.candidate != '' && needs.package.result == 'skipped' && needs.tests.result == 'skipped') || (needs.package.result == 'success' && needs.tests.result == 'success' && (needs.plan.outputs.development != 'true' || needs.development-seal.result == 'success')))
     environment:
       name: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal && 'release-rehearsal' || 'release' }}
     strategy:
@@ -430,20 +451,23 @@ jobs:
           name: signing-status-macos
           path: target/signing-status/macos.json
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: packages-${{ matrix.platform }}
           path: dist/*
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
   manifest:
     # update.json describes the exact packages publish uploads, built before
     # anything is public. This job can read, never write, and has no key.
-    if: always() && needs.plan.result == 'success' && needs.sign.result == 'success' && needs.windows-sign.result == 'success' && needs.verify-windows.result == 'success' && (needs.package.result == 'success' || needs.plan.outputs.candidate != '') && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.rehearsal || needs.plan.outputs.commit != '')))
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.sign.result == 'success' && needs.windows-sign.result == 'success' && needs.verify-windows.result == 'success' && (needs.package.result == 'success' || needs.plan.outputs.candidate != '') && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.rehearsal || needs.plan.outputs.commit != '')))
     needs: [plan, tests, package, sign, windows-sign, verify-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       sign: ${{ steps.stage.outputs.sign }}
+      artifact: ${{ steps.checkpoint.outputs.artifact-id }}
     env:
       TAG: ${{ inputs.promote_tag || (github.event_name == 'workflow_dispatch' && inputs.rehearsal && format('rehearsal-{0}', github.run_id)) || github.ref_name }}
       PROMOTED_COMMIT: ${{ needs.plan.outputs.commit }}
@@ -451,35 +475,32 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: packages-*
-          merge-multiple: true
-          path: dist
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: signing-status-*
-          merge-multiple: true
-          path: signing-status
-      # The notes the plan checked (a promotion's may be the tagged commit's,
-      # not this checkout's), never this job's own CHANGELOG.md.
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: validated-changelog
-          path: validated-changelog
+      - name: Capture exact package, signing and validated notes inputs
+        id: inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIRE_EVIDENCE: ${{ needs.plan.outputs.development == 'true' || needs.plan.outputs.candidate != '' }}
+        run: |
+          evidence=()
+          if [ "$REQUIRE_EVIDENCE" = true ]; then
+            evidence=(--require-evidence)
+          fi
+          python3 tools/ci/release-inputs.py capture "$TAG" "${PROMOTED_COMMIT:-$GITHUB_SHA}" manifest "${evidence[@]}" >> "$GITHUB_OUTPUT"
       # Prints sign=false only while no key is committed and this is no rehearsal.
       - name: Write update.json for the staged packages
         id: stage
         env:
           GH_REPO: ${{ github.repository }}
           REHEARSAL: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal }}
+          RELEASED: ${{ steps.inputs.outputs.released }}
         run: |
           python3 tools/ci/sign-update-manifest.py stage dist "$TAG" signing-status validated-changelog/CHANGELOG.md manifest \
-            --repository "$GH_REPO" --commit "${PROMOTED_COMMIT:-$GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+            --repository "$GH_REPO" --commit "${PROMOTED_COMMIT:-$GITHUB_SHA}" --released "$RELEASED" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: checkpoint
         with:
-          name: update-manifest
-          path: manifest/update.json
+          name: update-manifest-${{ github.run_attempt }}
+          path: manifest/
           if-no-files-found: error
   sign-manifest:
     # The only job given the update manifest key and the Sparkle key
@@ -490,13 +511,16 @@ jobs:
     needs: [plan, manifest]
     # always(): a promotion skips the tests and package jobs upstream, and a
     # skipped ancestor would otherwise skip this job too.
-    if: always() && needs.manifest.result == 'success' && needs.manifest.outputs.sign == 'true'
+    if: always() && !cancelled() && needs.manifest.result == 'success' && needs.manifest.outputs.sign == 'true'
     environment:
       name: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal && 'release-rehearsal' || 'update-signing' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
+    outputs:
+      artifact: ${{ steps.signature.outputs.artifact-id }}
     env:
       TAG: ${{ inputs.promote_tag || (github.event_name == 'workflow_dispatch' && inputs.rehearsal && format('rehearsal-{0}', github.run_id)) || github.ref_name }}
       PROMOTED_COMMIT: ${{ needs.plan.outputs.commit }}
@@ -506,22 +530,23 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Require master ancestry or recheck the approved development alpha
+      - name: Restore the exact manifest and its macOS input
         env:
-          ALPHA_RELEASE_SHA: ${{ vars.ALPHA_RELEASE_SHA }}
-          APPROVED_ALPHA: ${{ needs.plan.outputs.alpha }}
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST_ID: ${{ needs.manifest.outputs.artifact }}
+        run: python3 tools/ci/release-inputs.py sign "$TAG" "${PROMOTED_COMMIT:-$GITHUB_SHA}" manifest --manifest-id "$MANIFEST_ID"
+      - name: Require master ancestry or recheck the approved development prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_DEVELOPMENT: ${{ needs.plan.outputs.development }}
         run: |
           if [ "$REHEARSAL" != true ]; then
-            if [ "$APPROVED_ALPHA" = true ]; then
-              bash tools/ci/alpha-release.sh
+            if [ "$APPROVED_DEVELOPMENT" = true ]; then
+              python3 tools/ci/release-candidate.py check-development dist/candidate-manifest.json
             else
               python3 tools/ci/sign-update-manifest.py on-master "${PROMOTED_COMMIT:-$GITHUB_SHA}"
             fi
           fi
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: update-manifest
-          path: manifest
       - name: Install the pinned minisign
         run: python3 tools/ci/sign-update-manifest.py install-minisign "$RUNNER_TEMP/minisign/minisign"
       # The signer checks its signature itself and with minisign -V, and
@@ -536,13 +561,6 @@ jobs:
           fi
           python3 tools/ci/sign-update-manifest.py sign manifest/update.json "$TAG" \
             --minisign "$RUNNER_TEMP/minisign/minisign" "${throwaway[@]}"
-      # The macOS DMG, for the appcast's EdDSA signature (none in a release
-      # without macOS, and then no appcast).
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: packages-macos
-          merge-multiple: true
-          path: dist
       # Sparkle's feed for macOS in-app updates, from update.json and the DMG
       # it names, with Sparkle's own key (never the manifest key). Nothing to
       # sign until a Sparkle public key is committed (sparkle-public-key.txt).
@@ -556,8 +574,9 @@ jobs:
           fi
           python3 tools/ci/sparkle-appcast.py sign manifest/update.json dist manifest "${throwaway[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: signature
         with:
-          name: update-manifest-signature
+          name: update-manifest-signature-${{ github.run_attempt }}
           path: |
             manifest/update.json.minisig
             manifest/rehearsal-update-manifest.pub
@@ -584,11 +603,14 @@ jobs:
           TAG: ${{ inputs.promote_tag }}
         run: echo "Publication approved for $TAG."
   publish:
-    if: always() && needs.plan.result == 'success' && needs.sign.result == 'success' && needs.windows-sign.result == 'success' && needs.verify-windows.result == 'success' && (needs.package.result == 'success' || needs.plan.outputs.candidate != '') && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.rehearsal || needs.plan.outputs.commit != ''))) && needs.manifest.result == 'success' && (needs.sign-manifest.result == 'success' || (needs.sign-manifest.result == 'skipped' && needs.manifest.outputs.sign == 'false')) && ((github.event_name == 'workflow_dispatch' && inputs.require_publish_approval && needs.approve-publish.result == 'success') || (!(github.event_name == 'workflow_dispatch' && inputs.require_publish_approval) && needs.approve-publish.result == 'skipped'))
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.sign.result == 'success' && needs.windows-sign.result == 'success' && needs.verify-windows.result == 'success' && (needs.package.result == 'success' || needs.plan.outputs.candidate != '') && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.rehearsal || needs.plan.outputs.commit != ''))) && needs.manifest.result == 'success' && (needs.sign-manifest.result == 'success' || (needs.sign-manifest.result == 'skipped' && needs.manifest.outputs.sign == 'false')) && ((github.event_name == 'workflow_dispatch' && inputs.require_publish_approval && needs.approve-publish.result == 'success') || (!(github.event_name == 'workflow_dispatch' && inputs.require_publish_approval) && needs.approve-publish.result == 'skipped'))
     needs: [plan, tests, package, sign, windows-sign, verify-windows, manifest, sign-manifest, approve-publish]
     runs-on: ubuntu-24.04
+    outputs:
+      manifest: ${{ needs.manifest.outputs.artifact }}
     permissions:
       contents: write
+      actions: read
       # Build provenance: a short-lived Sigstore certificate bound to this
       # workflow run signs the attestations. Only this job can request one.
       id-token: write
@@ -602,24 +624,33 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Create throwaway tag for rehearsal
         if: github.event_name == 'workflow_dispatch' && inputs.rehearsal
         run: python3 tools/ci/rehearsal.py create "$TAG" "$GITHUB_SHA"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: packages-*
-          merge-multiple: true
-          path: dist
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: signing-status-*
-          merge-multiple: true
-          path: signing-status
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: update-manifest*
-          merge-multiple: true
-          path: manifest
+      - name: Restore the exact packages, manifest and signature
+        env:
+          MANIFEST_ID: ${{ needs.manifest.outputs.artifact }}
+          SIGNATURE_ID: ${{ needs.sign-manifest.outputs.artifact }}
+          SHOULD_SIGN: ${{ needs.manifest.outputs.sign }}
+        run: |
+          if [ "$SHOULD_SIGN" = true ]; then
+            test -n "$SIGNATURE_ID"
+          fi
+          python3 tools/ci/release-inputs.py publish "$TAG" "${PROMOTED_COMMIT:-$GITHUB_SHA}" manifest \
+            --manifest-id "$MANIFEST_ID" --signature-id "$SIGNATURE_ID"
+      - name: Recheck the tag and release ancestry
+        if: github.event_name != 'workflow_dispatch' || !inputs.rehearsal
+        env:
+          APPROVED_DEVELOPMENT: ${{ needs.plan.outputs.development }}
+        run: |
+          commit="${PROMOTED_COMMIT:-$GITHUB_SHA}"
+          python3 tools/ci/release-candidate.py check-tag "$TAG" "$commit"
+          if [ "$APPROVED_DEVELOPMENT" = true ]; then
+            python3 tools/ci/release-candidate.py check-development dist/candidate-manifest.json
+          else
+            python3 tools/ci/sign-update-manifest.py on-master "$commit"
+          fi
       # With a committed key: update.json and its signature must verify and
       # describe exactly these packages, and join them before SHA256SUMS
       # (which lists update.json, never its signature).
@@ -644,59 +675,75 @@ jobs:
             rehearsal_key=(--rehearsal-key manifest/rehearsal-sparkle-key.txt)
           fi
           python3 tools/ci/sparkle-appcast.py adopt dist manifest "${rehearsal_key[@]}"
+      - name: Verify only if an earlier attempt already published
+        id: publication
+        run: |
+          state=$(python3 tools/ci/publish-release.py state "$TAG")
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          if [ "$state" = public ]; then
+            test "$GITHUB_RUN_ATTEMPT" -gt 1
+            python3 tools/ci/verify-public-release.py "$TAG" "$GITHUB_SHA" "$GITHUB_REF" \
+              --update-record update-release.json --signing-directory signing-status --expected-directory dist
+          fi
       # A public release is never written to again (tools/ci/publish-release.py).
       - name: Refuse to replace a public release, then write SHA256SUMS
+        if: steps.publication.outputs.state != 'public'
         run: python3 tools/ci/publish-release.py checksums dist "$TAG"
       # One attestation names every released file by its SHA-256 digest; a
       # second covers SHA256SUMS itself, so the checksum file is signed too.
       # Verify with `gh attestation verify` (docs/release.md).
       - name: Attest the provenance of every released file
+        if: steps.publication.outputs.state != 'public'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: dist/SHA256SUMS
       - name: Attest the provenance of SHA256SUMS
+        if: steps.publication.outputs.state != 'public'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/SHA256SUMS
       # Unsigned macOS/Windows packages are announced as previews.
       - name: Release notes from the signing records
+        if: steps.publication.outputs.state != 'public'
         run: python3 tools/ci/publish-release.py notes signing-status release-notes.md
       - name: Upload to a draft and publish it once
+        if: steps.publication.outputs.state != 'public'
         run: |
           rehearsal_flag=""
           if [ "${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal }}" = "true" ]; then
             rehearsal_flag="--rehearsal"
           fi
-          if [ -n "$PROMOTED_COMMIT" ]; then
-            python3 tools/ci/release-candidate.py check-tag "$TAG" "$PROMOTED_COMMIT"
+          if [ -z "$rehearsal_flag" ]; then
+            python3 tools/ci/release-candidate.py check-tag "$TAG" "${PROMOTED_COMMIT:-$GITHUB_SHA}"
           fi
           python3 tools/ci/publish-release.py publish $rehearsal_flag dist "$TAG" release-notes.md
       - name: Clean up rehearsal release and tag
         if: always() && github.event_name == 'workflow_dispatch' && inputs.rehearsal
         run: python3 tools/ci/rehearsal.py cleanup "$TAG" "$GITHUB_SHA"
   verify-published:
-    if: always() && needs.publish.result == 'success' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || needs.plan.outputs.commit != '')
+    if: always() && !cancelled() && needs.publish.result == 'success' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || needs.plan.outputs.commit != '')
     needs: [plan, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
+      actions: read
       attestations: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: signing-status-*
-          merge-multiple: true
-          path: signing-status
       - name: Verify public asset inventory, checksums and provenance without rebuilding
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.promote_tag || github.ref_name }}
-        run: python3 tools/ci/verify-public-release.py "$TAG" "$GITHUB_SHA" "$GITHUB_REF" --update-record update-release.json --signing-directory signing-status
+          PROMOTED_COMMIT: ${{ needs.plan.outputs.commit }}
+          MANIFEST_ID: ${{ needs.publish.outputs.manifest }}
+        run: |
+          python3 tools/ci/release-inputs.py verify "$TAG" "${PROMOTED_COMMIT:-$GITHUB_SHA}" manifest --manifest-id "$MANIFEST_ID"
+          python3 tools/ci/release-candidate.py check-tag "$TAG" "${PROMOTED_COMMIT:-$GITHUB_SHA}"
+          python3 tools/ci/verify-public-release.py "$TAG" "$GITHUB_SHA" "$GITHUB_REF" --update-record update-release.json --signing-directory signing-status
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: verified-update-record-${{ github.run_attempt }}

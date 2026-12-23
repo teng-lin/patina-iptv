@@ -406,19 +406,6 @@ pub(crate) fn layout_rect(owner: Owner, surface: usize) -> (f32, f32, f32, f32) 
     }
 }
 
-pub(crate) fn backdrop_clear(owner: Owner) -> bool {
-    if !crate::host::video_under_page() {
-        return false;
-    }
-    let Some(p) = try_player(owner) else {
-        return false;
-    };
-    let stream = p.main();
-    VideoCoord(owner).plays(0)
-        && stream.source.with(Option::is_some)
-        && stream.rendered.get() == Some(stream.token.get())
-}
-
 #[derive(Clone, Copy)]
 struct VideoCoord(Owner);
 
@@ -530,9 +517,6 @@ impl VideoCoord {
         };
         let stream = player.stream(surface);
         let accepts = match &event {
-            PlayerEvent::PictureLost { token } => {
-                untracked(|| stream.token.try_get()) == Some(*token)
-            }
             PlayerEvent::Reauthorize { token, .. }
             | PlayerEvent::Timeline { token, .. }
             | PlayerEvent::FirstRender { token } => stream.accepts_native(Some(*token)),
@@ -613,15 +597,6 @@ impl VideoCoord {
                         stream.render_logged.set(token);
                         log::info!("iptv player {surface} {}: {token}", kind.wire());
                     }
-                    if crate::host::video_under_page() {
-                        stream.rendered.set(Some(token));
-                    }
-                }
-                return;
-            }
-            PlayerEvent::PictureLost { token } => {
-                if stream.rendered.get_untracked() == Some(token) {
-                    stream.rendered.set(None);
                 }
                 return;
             }
@@ -646,9 +621,6 @@ impl VideoCoord {
                 format!("{width}×{height}")
             }
             PlayerEvent::Error { code, http } => {
-                if crate::host::video_under_page() {
-                    stream.rendered.set(None);
-                }
                 crate::playback::player::on_error(ui, surface, &code, http);
                 format!("error {code}")
             }

@@ -44,9 +44,6 @@ ALLOWED = {
     "fuzz": {"domain", "adapters"},
     "test": {"application"},
 }
-# The old bridge shares iptv-web with the browser's adapters. Only the
-# bridge can use presentation, and only while its feature is enabled.
-BRIDGE_DEPENDENCIES = {"iptv-nav", "iptv-presentation"}
 # The native player draws through NSH. The views and entry points reach NSH
 # directly to assemble a platform host, and nsh-tv decodes its input.
 NSH_USERS = {
@@ -63,23 +60,6 @@ def metadata(manifest):
             ["cargo", "metadata", "--no-deps", "--locked", "--format-version", "1",
              "--manifest-path", ROOT / manifest],
             cwd=ROOT,
-        )
-    )
-
-
-def bridge_gates(package, dependency):
-    name = dependency["rename"] or dependency["name"]
-    activation = f"dep:{name}"
-    features = package["features"]
-    return (
-        dependency["kind"] is None
-        and dependency["optional"]
-        and activation in features.get("bridge", ())
-        and all(
-            effect not in {activation, name} and not effect.startswith(f"{name}/")
-            for feature, effects in features.items()
-            if feature != "bridge"
-            for effect in effects
         )
     )
 
@@ -114,39 +94,8 @@ def headless_ledger_gate(package, dependency):
     )
 
 
-def bridge_features(features):
-    blocked = {"bridge"}
-    while True:
-        aliases = {
-            feature for feature, effects in features.items()
-            if blocked.intersection(effects)
-        }
-        if aliases <= blocked:
-            return blocked
-        blocked.update(aliases)
-
-
-def adapters_only(package, dependency, blocked):
-    name = dependency["rename"] or dependency["name"]
-    forwarded = {
-        f"{name}{weak}/{feature}" for weak in ("", "?") for feature in blocked
-    }
-    return (
-        not dependency["uses_default_features"]
-        and not blocked.intersection(dependency["features"])
-        and not any(
-            forwarded.intersection(effects)
-            for effects in package["features"].values()
-        )
-    )
-
-
-def allowed(package, dependency, blocked):
+def allowed(package, dependency):
     user, name = package["name"], dependency["name"]
-    if name in BRIDGE_DEPENDENCIES and user == "iptv-web":
-        return bridge_gates(package, dependency)
-    if name == "iptv-web" and LAYERS[user] in {"adapters", "application"}:
-        return adapters_only(package, dependency, blocked)
     if name == "iptv-presentation":
         return user == "iptv-app"
     if user == "iptv-test-headless" and name == "iptv-import":
@@ -172,14 +121,13 @@ class LayerBoundaries(unittest.TestCase):
                 if package["id"] in members
             )
         self.assertEqual(set(packages), set(LAYERS))
-        blocked = bridge_features(packages["iptv-web"]["features"])
         for user, package in packages.items():
             for dependency in package["dependencies"]:
                 name = dependency["name"]
                 kind = dependency["kind"] or "normal"
                 target = dependency["target"] or "all targets"
                 with self.subTest(user=user, name=name, kind=kind, target=target):
-                    self.assertTrue(allowed(package, dependency, blocked),
+                    self.assertTrue(allowed(package, dependency),
                                     f"{user} cannot depend on {name} ({kind}, {target})")
 
     def test_headless_reaches_iptv_import_only_for_the_ledger_under_boundary_audit(self):
@@ -187,20 +135,20 @@ class LayerBoundaries(unittest.TestCase):
                    "features": {"boundary-audit": ["iptv-runtime/test-support", "dep:iptv-import"]}}
         dependency = {"name": "iptv-import", "rename": None, "optional": True,
                       "kind": None, "features": [], "target": None}
-        self.assertTrue(allowed(package, dependency, set()))
+        self.assertTrue(allowed(package, dependency))
         for change in ({"optional": False}, {"kind": "dev"}, {"kind": "build"},
                        {"features": ["work-ledger"]}, {"target": "cfg(unix)"}):
-            self.assertFalse(allowed(package, {**dependency, **change}, set()), change)
+            self.assertFalse(allowed(package, {**dependency, **change}), change)
         # Switched on by another feature, or not by boundary-audit at all.
         for other in ("dep:iptv-import", "iptv-import", "iptv-import/work-ledger", "iptv-import?/work-ledger"):
             self.assertFalse(allowed({**package, "features": {**package["features"], "other": [other]}},
-                                     dependency, set()), other)
+                                     dependency), other)
         # boundary-audit itself forwards a feature (strong or weak) to the ledger dependency.
         for forwarded in ("iptv-import/work-ledger", "iptv-import?/work-ledger"):
             audit = [*package["features"]["boundary-audit"], forwarded]
-            self.assertFalse(allowed({**package, "features": {"boundary-audit": audit}}, dependency, set()),
+            self.assertFalse(allowed({**package, "features": {"boundary-audit": audit}}, dependency),
                              forwarded)
-        self.assertFalse(allowed({**package, "features": {"boundary-audit": []}}, dependency, set()))
+        self.assertFalse(allowed({**package, "features": {"boundary-audit": []}}, dependency))
 
     _RUST_SKIP = re.compile(
         r"/\*.*?\*/"
@@ -254,59 +202,41 @@ class LayerBoundaries(unittest.TestCase):
                 f"scanner must reject {forbidden!r}",
             )
 
-    def test_bridge_dependency_requires_the_bridge_feature(self):
-        package = {"name": "iptv-web", "features": {"bridge": ["dep:nav"]}}
-        dependency = {"name": "iptv-nav", "rename": "nav", "optional": True, "kind": None}
-        self.assertTrue(allowed(package, dependency, set()))
-        for change in ({"optional": False}, {"kind": "dev"}, {"kind": "build"}):
-            self.assertFalse(allowed(package, {**dependency, **change}, set()))
-        for effect in ("dep:nav", "nav", "nav/some-feature"):
-            package["features"]["other"] = [effect]
-            self.assertFalse(allowed(package, dependency, set()))
+    def test_iptv_web_is_adapters_only_and_cannot_depend_on_presentation(self):
+        for dep_name in ("iptv-nav", "iptv-presentation"):
+            dependency = {"name": dep_name, "rename": None, "optional": True, "kind": None}
+            package = {"name": "iptv-web", "features": {"bridge": [f"dep:{dep_name}"]}}
+            self.assertFalse(allowed(package, dependency), dep_name)
+        for dep_name in ("iptv-core", "iptv-epg", "iptv-guide", "iptv-import", "iptv-providers", "iptv-search"):
+            self.assertTrue(
+                allowed({"name": "iptv-web"}, {"name": dep_name, "rename": None, "optional": False, "kind": None}),
+                dep_name,
+            )
+        # Lower/application and view layers can depend on iptv-web without a default-features workaround.
+        web_dep = {"name": "iptv-web", "rename": None, "uses_default_features": True, "features": []}
+        for user in ("iptv-runtime", "iptv-app"):
+            self.assertTrue(allowed({"name": user, "features": {}}, web_dep), user)
 
-    def test_lower_layer_cannot_enable_the_web_bridge(self):
-        blocked = bridge_features({
-            "default": ["bridge"],
-            "bridge": ["dep:nav"],
-            "combined": ["default", "adapters"],
-            "adapters": [],
-        })
-        self.assertEqual(blocked, {"default", "bridge", "combined"})
-        package = {"name": "iptv-runtime", "features": {}}
-        dependency = {"name": "iptv-web", "rename": "web",
-                      "uses_default_features": False, "features": ["adapters"]}
-        self.assertTrue(allowed(package, dependency, blocked))
-        self.assertFalse(allowed(package, {**dependency, "uses_default_features": True}, blocked))
-        for feature in blocked:
-            self.assertFalse(allowed(package, {**dependency, "features": [feature]}, blocked))
-            for weak in ("", "?"):
-                package["features"]["ui"] = [f"web{weak}/{feature}"]
-                self.assertFalse(allowed(package, dependency, blocked))
-        package["features"]["ui"] = ["web?/adapters"]
-        self.assertTrue(allowed(package, dependency, blocked))
-
-    def test_only_front_ends_can_depend_on_presentation(self):
+    def test_only_app_can_depend_on_presentation(self):
         dependency = {"name": "iptv-presentation", "rename": None, "optional": True, "kind": None}
-        for user in set(LAYERS) - {"iptv-app", "iptv-web"}:
-            self.assertFalse(allowed({"name": user}, dependency, set()))
-        self.assertTrue(allowed({"name": "iptv-app"}, dependency, set()))
-        bridge = {"name": "iptv-web", "features": {"bridge": ["dep:iptv-presentation"]}}
-        self.assertTrue(allowed(bridge, dependency, set()))
+        for user in set(LAYERS) - {"iptv-app"}:
+            self.assertFalse(allowed({"name": user}, dependency), user)
+        self.assertTrue(allowed({"name": "iptv-app"}, dependency))
 
     def test_renamed_target_dependency_cannot_cross_layers(self):
         runtime = {"name": "iptv-runtime"}
         dependency = {"name": "iptv-nav", "rename": "remote_keys",
                       "optional": True, "kind": "dev", "target": "cfg(windows)"}
-        self.assertFalse(allowed(runtime, dependency, set()))
+        self.assertFalse(allowed(runtime, dependency))
 
     def test_test_headless_is_dev_only_for_app_and_never_depends_on_app(self):
         dev_dep = {"name": "iptv-test-headless", "rename": None, "optional": False, "kind": "dev"}
         normal_dep = {**dev_dep, "kind": None}
-        self.assertTrue(allowed({"name": "iptv-app"}, dev_dep, set()))
-        self.assertFalse(allowed({"name": "iptv-app"}, normal_dep, set()))
-        self.assertFalse(allowed({"name": "iptv-runtime"}, dev_dep, set()))
+        self.assertTrue(allowed({"name": "iptv-app"}, dev_dep))
+        self.assertFalse(allowed({"name": "iptv-app"}, normal_dep))
+        self.assertFalse(allowed({"name": "iptv-runtime"}, dev_dep))
         app_dep = {"name": "iptv-app", "rename": None, "optional": False, "kind": None}
-        self.assertFalse(allowed({"name": "iptv-test-headless"}, app_dep, set()))
+        self.assertFalse(allowed({"name": "iptv-test-headless"}, app_dep))
 
 
 if __name__ == "__main__":

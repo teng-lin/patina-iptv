@@ -358,11 +358,6 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path)
     parser.add_argument("--archive", type=Path)
-    parser.add_argument(
-        "--screens",
-        action="store_true",
-        help="Accepted for CLI compatibility; staged archives always verify mixed-screens.",
-    )
     parser.add_argument("--rollback", action="store_true", help="Build and exercise the native fallback")
     parser.add_argument("--mixed-deb", type=Path, help="Pinned mixed-screens .deb payload")
     parser.add_argument("--mixed-deb-sha256", help="Expected full SHA-256 of --mixed-deb")
@@ -371,7 +366,7 @@ def parse_args(argv=None):
     parser.add_argument("--native-deb-sha256", help="Expected full SHA-256 of --native-deb")
     parser.add_argument("--native-version", help="Optional expected version of --native-deb")
     args = parser.parse_args(argv)
-    staged_mode = any((args.binary is not None, args.archive is not None, args.screens, args.rollback))
+    staged_mode = any((args.binary is not None, args.archive is not None, args.rollback))
     deb_mode = any(
         v is not None
         for v in (

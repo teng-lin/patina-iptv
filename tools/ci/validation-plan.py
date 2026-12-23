@@ -378,7 +378,7 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reus
         "ios": full or ci or "ios" in requested or mobile_mixed_tsx or matches(production, IOS),
         "credentials": full or ci or "credentials" in requested or matches(inputs, CREDENTIALS),
         "host": host,
-        "helpers_full": full or matches(paths, (*HOST_INPUTS, *HELPER_INPUTS, *METADATA)) or any(not documentation(path) for path in paths),
+        "helpers_full": full or matches(paths, (*HELPER_INPUTS, *METADATA)) or any(not documentation(path) for path in paths),
         "mixed_qualify": full or matches(paths, MIXED_INPUTS),
         "actionlint": full or matches(paths, (".github/workflows/**", ".github/actions/**")),
         "windows": (full or ci or rust or "windows" in requested

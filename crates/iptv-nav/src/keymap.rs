@@ -156,50 +156,6 @@ impl Default for Keymap {
 }
 
 impl Keymap {
-    /// Navigation supported by the JavaScript web bridge.
-    pub fn web_bridge() -> Self {
-        use Action as A;
-        use Context::{Controls, Guide, Player};
-        use Press::{Long, Short};
-        use RemoteKey as K;
-
-        let mut map = Self::defaults();
-        map.defaults.retain(|binding| {
-            matches!(
-                (binding.context, binding.key, binding.press),
-                (
-                    None,
-                    K::Up
-                        | K::Down
-                        | K::Left
-                        | K::Right
-                        | K::Ok
-                        | K::Back
-                        | K::Guide
-                        | K::Search
-                        | K::PageUp
-                        | K::PageDown
-                        | K::ChannelUp
-                        | K::ChannelDown,
-                    Short,
-                ) | (Some(Guide), K::Left, Long)
-                    | (Some(Guide), K::ChannelUp | K::ChannelDown, Short)
-                    | (
-                        Some(Player | Controls),
-                        K::Up | K::Down | K::PageUp | K::PageDown,
-                        Short
-                    )
-            )
-        });
-        map.defaults.extend([
-            b(None, K::Yellow, Short, A::ToggleFavorite),
-            b(None, K::Blue, Short, A::ShowFavorites),
-            b(Some(Player), K::Left, Short, A::ShowGuide),
-            b(Some(Player), K::Ok, Short, A::ShowPanels),
-        ]);
-        map
-    }
-
     /// The map of `profile`'s keys: the same for both ([`Profile`]).
     pub fn for_profile(_profile: Profile) -> Keymap {
         Keymap::defaults()
@@ -500,32 +456,20 @@ mod tests {
     }
 
     #[test]
-    fn bridge_overrides_do_not_change_the_nsh_remote() {
-        use Action::{Back, ChannelUp, ShowFavorites, ShowGroups, ShowGuide, ToggleFavorite};
+    fn remote_defaults_keep_guide_and_player_bindings() {
+        use Action::{Back, ChannelUp, ShowGroups, ToggleFavorite};
         use Press::{Long, Short};
         use RemoteKey as K;
 
-        let bridge = Keymap::web_bridge();
-        let nsh = Keymap::for_profile(Profile::Remote);
-        for map in [&bridge, &nsh] {
-            assert_eq!(map.resolve(Guide, K::Left, Long), Some(ShowGroups));
-            assert_eq!(map.resolve(Player, K::Up, Short), Some(ChannelUp));
-            assert_eq!(map.resolve(Player, K::Back, Short), Some(Back));
-        }
-        assert_eq!(bridge.resolve(Player, K::Left, Short), Some(ShowGuide));
-        assert!(!bridge.has_long(Player, K::Left));
-        assert!(nsh.has_long(Player, K::Left));
-        assert!(!bridge.has_long(Player, K::Back));
-        assert!(nsh.has_long(Player, K::Back));
-        assert_eq!(
-            bridge.resolve(Guide, K::Yellow, Short),
-            Some(ToggleFavorite)
-        );
-        assert_eq!(bridge.resolve(Guide, K::Blue, Short), Some(ShowFavorites));
-        assert_eq!(bridge.resolve(Guide, K::Red, Short), None);
-        assert_eq!(nsh.resolve(Guide, K::Yellow, Short), None);
-        assert_eq!(nsh.resolve(Guide, K::Blue, Short), None);
-        assert_eq!(nsh.resolve(Guide, K::Red, Short), Some(ToggleFavorite));
+        let remote = Keymap::for_profile(Profile::Remote);
+        assert_eq!(remote.resolve(Guide, K::Left, Long), Some(ShowGroups));
+        assert_eq!(remote.resolve(Player, K::Up, Short), Some(ChannelUp));
+        assert_eq!(remote.resolve(Player, K::Back, Short), Some(Back));
+        assert!(remote.has_long(Player, K::Left));
+        assert!(remote.has_long(Player, K::Back));
+        assert_eq!(remote.resolve(Guide, K::Yellow, Short), None);
+        assert_eq!(remote.resolve(Guide, K::Blue, Short), None);
+        assert_eq!(remote.resolve(Guide, K::Red, Short), Some(ToggleFavorite));
     }
 
     #[test]

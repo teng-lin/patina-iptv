@@ -343,10 +343,6 @@ def main() -> int:
         help="Release requires an explicit --binary and matching builder artifact.json.",
     )
     parser.add_argument(
-        "--screens", action="store_true",
-        help="Accepted for CLI compatibility; mixed/Lab.tsx (mixed-screens) is always verified.",
-    )
-    parser.add_argument(
         "--mpv-lib",
         type=Path,
         default=Path(os.environ.get("PATINA_MPV_LIB", ROOT / "target/mpv-runtime-linux/lib")),

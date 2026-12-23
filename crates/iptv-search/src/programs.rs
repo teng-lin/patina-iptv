@@ -12,8 +12,8 @@
 //! - every distinct word: its text (a sorted `Box<str>`, 16 bytes + text),
 //!   a 4-byte offset and 4 bytes per title containing it.
 //!
-//! For the synthetic 2,000 channels × 7 days of the `program_bench`
-//! example (312,000 programs, 84,000 distinct titles, 12,000 words) that
+//! For a synthetic guide of 2,000 channels over seven days
+//! (312,000 programs, 84,000 distinct titles, 12,000 words) that
 //! is about 9 MiB, close to the store itself; the occurrences (3.6 MiB) and
 //! the title text copied from the store (about 2.5 MiB) dominate.
 //! [`ProgramIndex::heap_bytes`] reports the actual figure. Times are

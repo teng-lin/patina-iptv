@@ -3990,9 +3990,40 @@ fn a_preferred_live_only_feed_keeps_the_hidden_scores_start_over_prompt() {
     });
 }
 
-#[test]
-fn reopen_keeps_entry_focus_pending_until_delayed_fixture_refresh_publishes() {
+struct ReopenFixture {
+    league: LeagueKey,
+    club: Team,
+    day2_now: i64,
+    day2_today: Interval,
+    day2_window: Interval,
+    expired: Event,
+    next: Event,
+    follows: SportsFollows,
+}
+
+impl ReopenFixture {
     const DAY: i64 = 86_400;
+
+    fn snapshot(
+        &self,
+        events: Vec<Event>,
+        request: u64,
+        complete_window: Option<Interval>,
+    ) -> Snapshot {
+        Snapshot {
+            events,
+            request,
+            complete_fixture_windows: complete_window
+                .map(|w| [(self.league.clone(), w)].into())
+                .unwrap_or_default(),
+            directory: [(self.league.clone(), vec![self.club.clone()])].into(),
+            follows: self.follows.clone(),
+            ..Snapshot::default()
+        }
+    }
+}
+
+fn with_reopen_fixture(run: impl FnOnce(SportsStore, ReopenFixture)) {
     let league = LeagueKey("premier-league".into());
     let club = Team {
         key: TeamKey("espn:soccer:premier-league:abb".into()),
@@ -4005,59 +4036,80 @@ fn reopen_keeps_entry_focus_pending_until_delayed_fixture_refresh_publishes() {
         fixture_directory: [(league.clone(), vec![club.clone()])].into(),
         ..Hooks::default()
     };
+    let day2_now = NOW + ReopenFixture::DAY;
+    let day2_today = Interval::new(day2_now - 7 * 3_600, day2_now + 17 * 3_600).unwrap();
+    let day2_window = Interval::new(
+        day2_today.start(),
+        day2_today.end() + 13 * ReopenFixture::DAY,
+    )
+    .unwrap();
+
+    let mut expired = event("generated-abb-kpr", -200 * 60, EventStatus::Final);
+    expired.league = league.clone();
+    expired.interval = Interval::new(NOW - 3 * 3_600 - 20 * 60, NOW - 3_600 - 20 * 60);
+    expired.participants = vec![club.clone()];
+
+    let mut next = event(
+        "generated-abb-riv",
+        3 * ReopenFixture::DAY,
+        EventStatus::Scheduled,
+    );
+    next.league = league.clone();
+    next.interval = Interval::new(
+        day2_now + 2 * ReopenFixture::DAY,
+        day2_now + 2 * ReopenFixture::DAY + 2 * 3_600,
+    );
+    next.participants = vec![club.clone()];
+
+    let follows = SportsFollows {
+        teams: [club.key.clone()].into(),
+        ..SportsFollows::default()
+    };
+    let fixture = ReopenFixture {
+        league,
+        club,
+        day2_now,
+        day2_today,
+        day2_window,
+        expired,
+        next,
+        follows,
+    };
     with_store(hooks, |store| {
         store.configure_fixtures(true, true);
         store.restore_organization(Some(BrowsePreferences::default()), false);
-        let day2_now = NOW + DAY;
-        let day2_today = Interval::new(day2_now - 7 * 3_600, day2_now + 17 * 3_600).unwrap();
-        let day2_window = Interval::new(day2_today.start(), day2_today.end() + 13 * DAY).unwrap();
+        run(store, fixture);
+    });
+}
 
-        let mut expired = event("generated-abb-kpr", -200 * 60, EventStatus::Final);
-        expired.league = league.clone();
-        expired.interval = Interval::new(NOW - 3 * 3_600 - 20 * 60, NOW - 3_600 - 20 * 60);
-        expired.participants = vec![club.clone()];
-
-        let mut next = event("generated-abb-riv", 3 * DAY, EventStatus::Scheduled);
-        next.league = league.clone();
-        next.interval = Interval::new(day2_now + 2 * DAY, day2_now + 2 * DAY + 2 * 3_600);
-        next.participants = vec![club.clone()];
-
-        let follows = SportsFollows {
-            teams: [club.key.clone()].into(),
-            ..SportsFollows::default()
-        };
-        let stale = Snapshot {
-            events: vec![],
-            directory: [(league.clone(), vec![club.clone()])].into(),
-            follows: follows.clone(),
-            ..Snapshot::default()
-        };
+#[test]
+fn reopen_keeps_entry_focus_pending_until_delayed_fixture_refresh_publishes() {
+    with_reopen_fixture(|store, f| {
+        let stale = f.snapshot(vec![], 0, None);
         store.close();
         store.publish(Some(stale));
-        store.set_time(day2_now, day2_today, day2_window);
+        store.set_time(f.day2_now, f.day2_today, f.day2_window);
 
         // Mirrors root/sports.rs: show(true) runs before the reactive effect marks fixtures pending.
         store.show(true);
 
         let pending = super::FixtureRequests {
-            pending: [league.clone()].into(),
+            pending: [f.league.clone()].into(),
             ..super::FixtureRequests::default()
         };
         store.querying(pending, true);
-        store.publish(Some(Snapshot {
-            events: vec![expired, next.clone()],
-            complete_fixture_windows: [(league.clone(), day2_window)].into(),
-            directory: [(league, vec![club])].into(),
-            follows,
-            ..Snapshot::default()
-        }));
+        store.publish(Some(f.snapshot(
+            vec![f.expired.clone(), f.next.clone()],
+            0,
+            Some(f.day2_window),
+        )));
         store.querying(super::FixtureRequests::default(), false);
 
         assert_eq!(store.focus().group, GroupKey::Following);
-        assert_eq!(store.focus().event.as_ref(), Some(&next.key));
+        assert_eq!(store.focus().event.as_ref(), Some(&f.next.key));
         assert_eq!(
             store.hub_header().event.as_ref().map(|e| &e.key),
-            Some(&next.key)
+            Some(&f.next.key)
         );
     });
 }
@@ -4067,48 +4119,7 @@ fn reopen_keeps_entry_focus_pending_until_delayed_fixture_refresh_publishes() {
 /// wish: only a result of the read made at the reopening can.
 #[test]
 fn an_older_read_cannot_spend_the_entry_focus_of_a_reopened_hub() {
-    const DAY: i64 = 86_400;
-    let league = LeagueKey("premier-league".into());
-    let club = Team {
-        key: TeamKey("espn:soccer:premier-league:abb".into()),
-        name: "Abbotsleigh".into(),
-        initials: "ABB".into(),
-        short_name: None,
-    };
-    let hooks = Hooks {
-        espn_fixtures: true,
-        fixture_directory: [(league.clone(), vec![club.clone()])].into(),
-        ..Hooks::default()
-    };
-    with_store(hooks, |store| {
-        store.configure_fixtures(true, true);
-        store.restore_organization(Some(BrowsePreferences::default()), false);
-        let day2_now = NOW + DAY;
-        let day2_today = Interval::new(day2_now - 7 * 3_600, day2_now + 17 * 3_600).unwrap();
-        let day2_window = Interval::new(day2_today.start(), day2_today.end() + 13 * DAY).unwrap();
-
-        let mut expired = event("generated-abb-kpr", -200 * 60, EventStatus::Final);
-        expired.league = league.clone();
-        expired.interval = Interval::new(NOW - 3 * 3_600 - 20 * 60, NOW - 3_600 - 20 * 60);
-        expired.participants = vec![club.clone()];
-
-        let mut next = event("generated-abb-riv", 3 * DAY, EventStatus::Scheduled);
-        next.league = league.clone();
-        next.interval = Interval::new(day2_now + 2 * DAY, day2_now + 2 * DAY + 2 * 3_600);
-        next.participants = vec![club.clone()];
-
-        let follows = SportsFollows {
-            teams: [club.key.clone()].into(),
-            ..SportsFollows::default()
-        };
-        let snapshot = |events: Vec<Event>, request: u64| Snapshot {
-            events,
-            request,
-            complete_fixture_windows: [(league.clone(), day2_window)].into(),
-            directory: [(league.clone(), vec![club.clone()])].into(),
-            follows: follows.clone(),
-            ..Snapshot::default()
-        };
+    with_reopen_fixture(|store, f| {
         store.close();
         store.querying(
             super::FixtureRequests {
@@ -4118,11 +4129,8 @@ fn an_older_read_cannot_spend_the_entry_focus_of_a_reopened_hub() {
             false,
         );
         // The visit before: its read never saw the fixtures window complete.
-        store.publish(Some(Snapshot {
-            complete_fixture_windows: Default::default(),
-            ..snapshot(vec![], 1)
-        }));
-        store.set_time(day2_now, day2_today, day2_window);
+        store.publish(Some(f.snapshot(vec![], 1, None)));
+        store.set_time(f.day2_now, f.day2_today, f.day2_window);
         store.show(true);
 
         // The reopening starts read 2. Read 1 (the earlier visit's) answers first.
@@ -4133,16 +4141,24 @@ fn an_older_read_cannot_spend_the_entry_focus_of_a_reopened_hub() {
             },
             true,
         );
-        store.publish(Some(snapshot(vec![expired.clone()], 1)));
+        store.publish(Some(f.snapshot(
+            vec![f.expired.clone()],
+            1,
+            Some(f.day2_window),
+        )));
         assert!(
             store.entry_focus_pending.get(),
             "an older read spent the entry focus"
         );
-        assert_ne!(store.focus().event.as_ref(), Some(&expired.key));
+        assert_ne!(store.focus().event.as_ref(), Some(&f.expired.key));
 
-        store.publish(Some(snapshot(vec![expired, next.clone()], 2)));
+        store.publish(Some(f.snapshot(
+            vec![f.expired.clone(), f.next.clone()],
+            2,
+            Some(f.day2_window),
+        )));
         assert_eq!(store.focus().group, GroupKey::Following);
-        assert_eq!(store.focus().event.as_ref(), Some(&next.key));
+        assert_eq!(store.focus().event.as_ref(), Some(&f.next.key));
     });
 }
 
@@ -4153,45 +4169,17 @@ fn an_older_read_cannot_spend_the_entry_focus_of_a_reopened_hub() {
 /// locks focus onto it.
 #[test]
 fn reopen_into_new_day_keeps_entry_focus_until_fixture_refresh_completes() {
-    const DAY: i64 = 86_400;
-    let league = LeagueKey("premier-league".into());
-    let club = Team {
-        key: TeamKey("espn:soccer:premier-league:abb".into()),
-        name: "Abbotsleigh".into(),
-        initials: "ABB".into(),
-        short_name: None,
-    };
-    let hooks = Hooks {
-        espn_fixtures: true,
-        fixture_directory: [(league.clone(), vec![club.clone()])].into(),
-        ..Hooks::default()
-    };
-    with_store(hooks, |store| {
-        store.configure_fixtures(true, true);
-        store.restore_organization(Some(BrowsePreferences::default()), false);
+    with_reopen_fixture(|store, f| {
         let day1_today = Interval::new(NOW - 7 * 3_600, NOW + 17 * 3_600).unwrap();
-        let day1_window = Interval::new(day1_today.start(), day1_today.end() + 13 * DAY).unwrap();
-        let day2_now = NOW + DAY;
-        let day2_today = Interval::new(day2_now - 7 * 3_600, day2_now + 17 * 3_600).unwrap();
-        let day2_window = Interval::new(day2_today.start(), day2_today.end() + 13 * DAY).unwrap();
+        let day1_window = Interval::new(
+            day1_today.start(),
+            day1_today.end() + 13 * ReopenFixture::DAY,
+        )
+        .unwrap();
 
-        let mut local_final = event("local-guide-abb-kpr", -200 * 60, EventStatus::Final);
-        local_final.league = league.clone();
-        local_final.interval = Interval::new(NOW - 3 * 3_600 - 20 * 60, NOW - 3_600 - 20 * 60);
-        local_final.participants = vec![club.clone()];
+        let mut local_final = f.expired.clone();
+        local_final.key = EventKey("local-guide-abb-kpr".into());
 
-        let mut expired = local_final.clone();
-        expired.key = EventKey("generated-abb-kpr".into());
-
-        let mut next = event("generated-abb-riv", 3 * DAY, EventStatus::Scheduled);
-        next.league = league.clone();
-        next.interval = Interval::new(day2_now + 2 * DAY, day2_now + 2 * DAY + 2 * 3_600);
-        next.participants = vec![club.clone()];
-
-        let follows = SportsFollows {
-            teams: [club.key.clone()].into(),
-            ..SportsFollows::default()
-        };
         store.set_time(NOW, day1_today, day1_window);
         store.querying(
             super::FixtureRequests {
@@ -4200,18 +4188,15 @@ fn reopen_into_new_day_keeps_entry_focus_until_fixture_refresh_completes() {
             },
             false,
         );
-        store.publish(Some(Snapshot {
-            events: vec![expired.clone(), next.clone()],
-            request: 1,
-            complete_fixture_windows: [(league.clone(), day1_window)].into(),
-            directory: [(league.clone(), vec![club.clone()])].into(),
-            follows: follows.clone(),
-            ..Snapshot::default()
-        }));
+        store.publish(Some(f.snapshot(
+            vec![f.expired.clone(), f.next.clone()],
+            1,
+            Some(day1_window),
+        )));
         store.close();
 
         // Reopen on Day 2 before Day 2's fixture window has been fetched.
-        store.set_time(day2_now, day2_today, day2_window);
+        store.set_time(f.day2_now, f.day2_today, f.day2_window);
         store.show(true);
         assert!(
             store.entry_focus_pending.get(),
@@ -4222,19 +4207,13 @@ fn reopen_into_new_day_keeps_entry_focus_until_fixture_refresh_completes() {
         // local guide events first (yesterday's expired final, no ESPN fixtures).
         store.querying(
             super::FixtureRequests {
-                pending: [league.clone()].into(),
+                pending: [f.league.clone()].into(),
                 generation: 2,
                 ..super::FixtureRequests::default()
             },
             true,
         );
-        store.publish(Some(Snapshot {
-            events: vec![local_final.clone()],
-            request: 2,
-            directory: [(league.clone(), vec![club.clone()])].into(),
-            follows: follows.clone(),
-            ..Snapshot::default()
-        }));
+        store.publish(Some(f.snapshot(vec![local_final.clone()], 2, None)));
         assert!(
             store.entry_focus_pending.get(),
             "pre-refresh local publish must keep entry focus pending"
@@ -4248,13 +4227,13 @@ fn reopen_into_new_day_keeps_entry_focus_until_fixture_refresh_completes() {
                     persisted_at: None,
                 },
                 iptv_core::sports::identity::EventRecord {
-                    key: expired.key.clone(),
+                    key: f.expired.key.clone(),
                     persisted_at: None,
                 },
             ],
             &[iptv_core::sports::identity::VerifiedLink {
                 first: local_final.key,
-                second: expired.key.clone(),
+                second: f.expired.key.clone(),
                 authority: iptv_core::sports::identity::LinkAuthority::FixtureAlias(
                     iptv_core::sports::FixtureRef {
                         provider: "generated-provider".into(),
@@ -4274,65 +4253,30 @@ fn reopen_into_new_day_keeps_entry_focus_until_fixture_refresh_completes() {
             false,
         );
         store.publish(Some(Snapshot {
-            events: vec![expired, next.clone()],
             links,
-            request: 2,
-            complete_fixture_windows: [(league.clone(), day2_window)].into(),
-            directory: [(league, vec![club])].into(),
-            follows,
-            ..Snapshot::default()
+            ..f.snapshot(
+                vec![f.expired.clone(), f.next.clone()],
+                2,
+                Some(f.day2_window),
+            )
         }));
 
         assert_eq!(store.focus().group, GroupKey::Following);
-        assert_eq!(store.focus().event.as_ref(), Some(&next.key));
+        assert_eq!(store.focus().event.as_ref(), Some(&f.next.key));
         assert!(!store.entry_focus_pending.get());
     });
 }
 
 #[test]
 fn user_navigation_before_delayed_reopen_publish_prevents_focus_theft() {
-    const DAY: i64 = 86_400;
-    let league = LeagueKey("premier-league".into());
-    let club = Team {
-        key: TeamKey("espn:soccer:premier-league:abb".into()),
-        name: "Abbotsleigh".into(),
-        initials: "ABB".into(),
-        short_name: None,
-    };
-    let other_league = LeagueKey("nfl".into());
-    let hooks = Hooks {
-        espn_fixtures: true,
-        fixture_directory: [(league.clone(), vec![club.clone()])].into(),
-        ..Hooks::default()
-    };
-    with_store(hooks, |store| {
-        store.configure_fixtures(true, true);
-        store.restore_organization(Some(BrowsePreferences::default()), false);
-        let day2_now = NOW + DAY;
-        let day2_today = Interval::new(day2_now - 7 * 3_600, day2_now + 17 * 3_600).unwrap();
-        let day2_window = Interval::new(day2_today.start(), day2_today.end() + 13 * DAY).unwrap();
-
+    with_reopen_fixture(|store, f| {
         let mut other_live = event("generated-other-live", 0, EventStatus::Live);
-        other_live.league = other_league;
-        other_live.interval = Interval::new(day2_now - 600, day2_now + 3_600);
+        other_live.league = LeagueKey("nfl".into());
+        other_live.interval = Interval::new(f.day2_now - 600, f.day2_now + 3_600);
 
-        let mut next = event("generated-abb-riv", 3 * DAY, EventStatus::Scheduled);
-        next.league = league.clone();
-        next.interval = Interval::new(day2_now + 2 * DAY, day2_now + 2 * DAY + 2 * 3_600);
-        next.participants = vec![club.clone()];
-
-        let follows = SportsFollows {
-            teams: [club.key.clone()].into(),
-            ..SportsFollows::default()
-        };
         store.close();
-        store.publish(Some(Snapshot {
-            events: vec![other_live.clone()],
-            directory: [(league.clone(), vec![club.clone()])].into(),
-            follows: follows.clone(),
-            ..Snapshot::default()
-        }));
-        store.set_time(day2_now, day2_today, day2_window);
+        store.publish(Some(f.snapshot(vec![other_live.clone()], 0, None)));
+        store.set_time(f.day2_now, f.day2_today, f.day2_window);
         store.show(true);
 
         // User moves down onto the live game in Today before the delayed refresh arrives.
@@ -4341,13 +4285,11 @@ fn user_navigation_before_delayed_reopen_publish_prevents_focus_theft() {
         assert_eq!(store.focus().event.as_ref(), Some(&other_live.key));
         assert!(!store.entry_focus_pending.get());
 
-        store.publish(Some(Snapshot {
-            events: vec![other_live.clone(), next],
-            complete_fixture_windows: [(league.clone(), day2_window)].into(),
-            directory: [(league, vec![club])].into(),
-            follows,
-            ..Snapshot::default()
-        }));
+        store.publish(Some(f.snapshot(
+            vec![other_live.clone(), f.next.clone()],
+            0,
+            Some(f.day2_window),
+        )));
 
         assert_eq!(store.focus().group, GroupKey::Today);
         assert_eq!(store.focus().event.as_ref(), Some(&other_live.key));
