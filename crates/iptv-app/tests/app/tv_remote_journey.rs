@@ -2909,17 +2909,13 @@ fn step_group_down(app: &mut crate::Headless) {
     step(app.run_for(Duration::from_millis(500)));
 }
 
-/// #495: in the player's channel list, a step through the groups column
-/// moves its focus at once, as a step through the channels does; the
-/// list of the group it rests on follows. With
-/// `IPTV_CHANNEL_LIST_TIMING` set, prints the median time of a step in
-/// each column (the timing is evidence, not a gate).
-#[test]
-fn group_steps_keep_up_with_the_keys() {
-    let Some(home) = tv_isolated!() else { return };
-    const GROUPS: usize = 40;
-    let playlist = large_playlist(GROUPS, 300);
-    let (mut fixture, lifetime, _) = tv_with(
+fn tv_with_large_playlist(
+    home: crate::isolated::Home,
+    groups: usize,
+    per_group: usize,
+) -> (Fixture, Players, NodeId) {
+    let playlist = large_playlist(groups, per_group);
+    tv_with(
         home,
         |_| {},
         |path, source| {
@@ -2929,7 +2925,34 @@ fn group_steps_keep_up_with_the_keys() {
                 .replace_catalog(source, &m3u.groups, &m3u.channels.items, &[], &[])
                 .unwrap();
         },
-    );
+    )
+}
+
+fn step_to_group_tab(app: &mut crate::Headless, tab: &str) {
+    for _ in 0..10 {
+        if selected(app, tab) {
+            break;
+        }
+        step_group_down(app);
+    }
+}
+
+fn open_guide_generated_group(app: &mut crate::Headless) {
+    hold(app, RemoteKey::Left, 600, true);
+    step(app.wait_for("id:guide-groups >> text:Favorites"));
+    step_to_group_tab(app, "guide-groups >> role:tab[Generated 00]");
+}
+
+/// #495: in the player's channel list, a step through the groups column
+/// moves its focus at once, as a step through the channels does; the
+/// list of the group it rests on follows. With
+/// `IPTV_CHANNEL_LIST_TIMING` set, prints the median time of a step in
+/// each column (the timing is evidence, not a gate).
+#[test]
+fn group_steps_keep_up_with_the_keys() {
+    let Some(home) = tv_isolated!() else { return };
+    const GROUPS: usize = 40;
+    let (mut fixture, lifetime, _) = tv_with_large_playlist(home, GROUPS, 300);
     let app = &mut fixture.app;
     first_channel_fullscreen(app, &lifetime);
     step(app.remote_tap(RemoteKey::Left));
@@ -2939,12 +2962,7 @@ fn group_steps_keep_up_with_the_keys() {
     step(app.wait_for("id:channel-list-groups >> text:Generated 00"));
     // From the list shown down to the generated groups, resting on each
     // (the tab marked selected is the list shown).
-    for _ in 0..10 {
-        if selected(app, "channel-list-groups >> role:tab[Generated 00]") {
-            break;
-        }
-        step_group_down(app);
-    }
+    step_to_group_tab(app, "channel-list-groups >> role:tab[Generated 00]");
     assert!(selected(
         app,
         "channel-list-groups >> role:tab[Generated 00]"
@@ -2987,33 +3005,14 @@ fn guide_group_steps_keep_up_with_the_keys() {
     // is held. Publishing a new catalog would also rebuild the group rows.
     let opening = iptv_runtime::boundary_delay::hold_next("stored_opening", "guide_window");
     const GROUPS: usize = 40;
-    let playlist = large_playlist(GROUPS, 300);
-    let (mut fixture, lifetime, _) = tv_with(
-        home,
-        |_| {},
-        |path, source| {
-            let m3u = iptv_providers::m3u::parse_m3u(&playlist);
-            crate::isolated::open_database(path)
-                .unwrap()
-                .replace_catalog(source, &m3u.groups, &m3u.channels.items, &[], &[])
-                .unwrap();
-        },
-    );
+    let (mut fixture, lifetime, _) = tv_with_large_playlist(home, GROUPS, 300);
     let app = &mut fixture.app;
     step(
         app.wait_outside("startup guide window held", Duration::from_secs(5), || {
             opening.is_entered()
         }),
     );
-    hold(app, RemoteKey::Left, 600, true);
-    step(app.wait_for("id:guide-groups >> text:Favorites"));
-    // Down to the generated groups, resting on each.
-    for _ in 0..10 {
-        if selected(app, "guide-groups >> role:tab[Generated 00]") {
-            break;
-        }
-        step_group_down(app);
-    }
+    open_guide_generated_group(app);
     step(app.wait_for("id:guide-ui >> text:/Generated 00-000/"));
     let groups = time_taps(app, RemoteKey::Down, 20);
     // The guide waits for the focus to rest (`GROUP_REST`), longer than
@@ -3074,32 +3073,14 @@ fn guide_group_steps_keep_up_with_the_keys() {
 fn a_tap_on_a_group_shows_it_not_the_group_a_step_owes() {
     let Some(home) = tv_isolated!() else { return };
     let opening = iptv_runtime::boundary_delay::hold_next("stored_opening", "guide_window");
-    let playlist = large_playlist(10, 20);
-    let (mut fixture, _lifetime, _) = tv_with(
-        home,
-        |_| {},
-        |path, source| {
-            let m3u = iptv_providers::m3u::parse_m3u(&playlist);
-            crate::isolated::open_database(path)
-                .unwrap()
-                .replace_catalog(source, &m3u.groups, &m3u.channels.items, &[], &[])
-                .unwrap();
-        },
-    );
+    let (mut fixture, _lifetime, _) = tv_with_large_playlist(home, 10, 20);
     let app = &mut fixture.app;
     step(
         app.wait_outside("startup guide window held", Duration::from_secs(5), || {
             opening.is_entered()
         }),
     );
-    hold(app, RemoteKey::Left, 600, true);
-    step(app.wait_for("id:guide-groups >> text:Favorites"));
-    for _ in 0..10 {
-        if selected(app, "guide-groups >> role:tab[Generated 00]") {
-            break;
-        }
-        step_group_down(app);
-    }
+    open_guide_generated_group(app);
     step(app.wait_for("id:guide-ui >> text:/Generated 00-000/"));
     // A step to Generated 01 leaves its list owed: the guide still shows 00.
     step(app.remote_tap(RemoteKey::Down));
@@ -3121,27 +3102,9 @@ fn a_tap_on_a_group_shows_it_not_the_group_a_step_owes() {
 #[test]
 fn a_zap_during_a_group_step_stays_in_the_focused_group() {
     let Some(home) = tv_isolated!() else { return };
-    let playlist = large_playlist(3, 10);
-    let (mut fixture, lifetime, _) = tv_with(
-        home,
-        |_| {},
-        |path, source| {
-            let m3u = iptv_providers::m3u::parse_m3u(&playlist);
-            crate::isolated::open_database(path)
-                .unwrap()
-                .replace_catalog(source, &m3u.groups, &m3u.channels.items, &[], &[])
-                .unwrap();
-        },
-    );
+    let (mut fixture, lifetime, _) = tv_with_large_playlist(home, 3, 10);
     let app = &mut fixture.app;
-    hold(app, RemoteKey::Left, 600, true);
-    step(app.wait_for("id:guide-groups >> text:Favorites"));
-    for _ in 0..10 {
-        if selected(app, "guide-groups >> role:tab[Generated 00]") {
-            break;
-        }
-        step_group_down(app);
-    }
+    open_guide_generated_group(app);
     assert!(selected(app, "guide-groups >> role:tab[Generated 00]"));
     // Down, then at once a zap: Generated 01's list, not Generated 00's.
     step(app.remote_tap(RemoteKey::Down));
