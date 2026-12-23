@@ -102,6 +102,7 @@ SCREENS_TSX_SOURCES = (
     "SportsSlot.tsx",
     "SurfaceSlot.tsx",
     "ScreenSlot.tsx",
+    "slotCommands.ts",
     "FullViews.tsx",
     "ScreenSDK.ts",
     "ViewSDK.ts",

@@ -130,9 +130,10 @@ class DesktopArtifact(unittest.TestCase):
         # The entire mixed module is gated by mixed-screens. Only sibling
         # source files belong here, excluding the shared #[path] declaration.
         directory = build_desktop.ROOT / "crates/iptv-app/src/shell/mixed"
-        declared = re.findall(r"^mod (\w+);", source, re.MULTILINE)
+        declared = re.findall(r"^(?:pub(?:\([^)]*\))? )?mod (\w+);", source, re.MULTILINE)
         expected = {f"/shell/mixed/{name}.rs" for name in declared if (directory / f"{name}.rs").is_file()}
         self.assertIn("/shell/mixed/settings.rs", expected)
+        self.assertIn("/shell/mixed/vod.rs", expected)  # Declared pub(super).
         actual = {path for path in build_desktop.SCREENS_BRIDGE_DEPS if path.startswith("/shell/mixed/")}
         self.assertEqual(actual, expected)
 
