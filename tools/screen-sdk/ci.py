@@ -30,8 +30,16 @@ def kit_tests(env):
     offline_env = dict(env, NSH_TSC=compiler)
     subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", str(kit)],
                    env=offline_env, check=True, timeout=300)
+    subprocess.run([sys.executable, "-B", str(SDK / "test_components.py")],
+                   env=offline_env, check=True, timeout=420)
     subprocess.run([sys.executable, "-B", str(kit / "check_examples.py")],
                    env=offline_env, check=True, timeout=420)
+    subprocess.run([sys.executable, "-B", str(ROOT / "mixed/test-guide-services.py")],
+                   env=offline_env, check=True, timeout=120)
+    # Execution requires a private network namespace. Validate the manifest
+    # on every runner and run the isolated journeys on a suitable Linux host.
+    subprocess.run([sys.executable, "-B", str(SDK / "journeys/qualify.py"), "--check"],
+                   env=offline_env, check=True, timeout=120)
 
 
 def checked_output(command, env):

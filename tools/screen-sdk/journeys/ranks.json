@@ -1,0 +1,727 @@
+{
+  "schema": 1,
+  "source": "Private lab top-20 walkthrough, 23 December 2026. The walkthrough column is history and never sets a verdict.",
+  "ranks": [
+    {
+      "rank": 1,
+      "id": "HOME01",
+      "category": "Live TV and Guide",
+      "task": "Resume the last channel",
+      "verify": "The correct stream plays once. The current channel is identifiable.",
+      "walkthrough": {
+        "stock": "Complete",
+        "cinema": "Complete",
+        "uhf": "Complete"
+      },
+      "checks": [
+        {
+          "claim": "The saved channel opens once at launch and its banner names it",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "personalization_playback::cold_start_resumes_the_stored_channel_with_an_auto_hiding_banner"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 2,
+      "id": "LIVE03",
+      "category": "Live TV and Guide",
+      "task": "Browse eight channels while listening",
+      "verify": "Moving the highlight alone does not retune when autoplay is disabled.",
+      "walkthrough": {
+        "stock": "Complete",
+        "cinema": "Friction",
+        "uhf": "Friction"
+      },
+      "checks": [
+        {
+          "claim": "Moving the highlight with a stream playing opens nothing",
+          "surface": "guide",
+          "evidence": [
+            {
+              "app": "personalization_playback::guide_activates_a_live_channel_twice_and_wraps_rows_and_groups"
+            },
+            {
+              "host": "LIVE03.browse-dispatches-nothing"
+            }
+          ]
+        },
+        {
+          "claim": "The focused station and programme stay readable across nine rows",
+          "surface": "guide",
+          "evidence": [
+            {
+              "host": "LIVE03.focused-station-readable"
+            }
+          ]
+        },
+        {
+          "claim": "The playing station is named while the highlight is elsewhere",
+          "surface": "guide",
+          "evidence": [
+            {
+              "host": "LIVE03.playing-station-named"
+            }
+          ]
+        },
+        {
+          "claim": "A press on a guide row in the app tunes once, and Back returns to the same row",
+          "surface": "guide",
+          "evidence": [
+            {
+              "app": "desktop_workflows::mixed_full_guide_routes_pointer_and_keeps_the_player",
+              "design": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 3,
+      "id": "PLAYER02",
+      "category": "Player",
+      "task": "Pause and resume a replay",
+      "verify": "The icon, progress and actual playback agree.",
+      "walkthrough": {
+        "stock": "Complete",
+        "cinema": "Complete",
+        "uhf": "Complete"
+      },
+      "checks": [
+        {
+          "claim": "Pausing a saved recording holds it, and seeking keeps the same stream open",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "recordings_transport::saved_recording_resumes_seeks_paused_and_starts_again_without_changing_surfaces"
+            }
+          ]
+        },
+        {
+          "claim": "Play continues from the paused moment, with icon, progress and picture agreeing",
+          "surface": "native",
+          "evidence": [],
+          "gap": "Needs a decoded run. player/ has the generated media and the checker."
+        }
+      ]
+    },
+    {
+      "rank": 4,
+      "id": "EPISODES04",
+      "category": "Shows",
+      "task": "Resume season 2, episode 3",
+      "verify": "Progress belongs to this exact episode and season.",
+      "walkthrough": {
+        "stock": "Complete",
+        "cinema": "Complete",
+        "uhf": "Complete"
+      },
+      "checks": [
+        {
+          "claim": "Resuming an episode seeks the newly opened source to its saved position",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "vod_library::old_native_events_cannot_consume_resume_while_the_next_source_is_preparing"
+            }
+          ]
+        },
+        {
+          "claim": "An episode with the same name in another season is never played instead",
+          "surface": "shows",
+          "evidence": [
+            {
+              "host": "EPISODES04.same-name-other-season"
+            }
+          ]
+        },
+        {
+          "claim": "Choosing a show in the app opens its seasons and episodes",
+          "surface": "shows",
+          "evidence": [
+            {
+              "app": "vod_library::mixed_collection_pages_and_opens_movie_and_series_details",
+              "design": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 5,
+      "id": "GUIDE02",
+      "category": "Live TV and Guide",
+      "task": "Look ahead without interrupting TV",
+      "verify": "Advance in time without starting playback or moving to another channel unexpectedly.",
+      "walkthrough": {
+        "stock": "Complete",
+        "cinema": "Friction",
+        "uhf": "Friction"
+      },
+      "checks": [
+        {
+          "claim": "A later programme's station, title and time are readable, and looking dispatches nothing",
+          "surface": "guide",
+          "evidence": [
+            {
+              "host": "GUIDE02.future-programme-readable"
+            }
+          ]
+        },
+        {
+          "claim": "A later programme is not called current",
+          "surface": "guide",
+          "evidence": [
+            {
+              "host": "GUIDE02.future-not-called-current"
+            }
+          ]
+        },
+        {
+          "claim": "Looking ahead in Patina's guide keeps the playing stream open",
+          "surface": "guide",
+          "evidence": [
+            {
+              "app": "desktop_workflows::guide_lookahead_keeps_the_playing_stream"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 6,
+      "id": "SPORTS01",
+      "category": "Sports",
+      "task": "Find a live NBA game",
+      "verify": "Live events are distinguishable from upcoming and final events.",
+      "walkthrough": {
+        "stock": "Complete",
+        "cinema": "Partial",
+        "uhf": "Complete"
+      },
+      "checks": [
+        {
+          "claim": "A live game on the viewer's channels comes before tomorrow's game and opens full screen",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "sports_nba::a_followed_live_game_opens_full_screen_before_tomorrows_game"
+            }
+          ]
+        },
+        {
+          "claim": "Live, upcoming and final games are labelled apart in one list",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "sports_nba::favorites_show_live_upcoming_and_final_together"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 7,
+      "id": "FILM02",
+      "category": "Movies",
+      "task": "Resume a movie at 38 minutes",
+      "verify": "The start point matches saved progress within the player’s seek tolerance.",
+      "walkthrough": {
+        "stock": "Complete",
+        "cinema": "Complete",
+        "uhf": "Complete"
+      },
+      "checks": [
+        {
+          "claim": "Resuming from Continue watching seeks the chosen playlist's copy to its saved position",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "vod_library::desktop_clicks_through_continue_watching_and_recently_added"
+            }
+          ]
+        },
+        {
+          "claim": "Resume and Play from beginning are separate actions",
+          "surface": "movies",
+          "evidence": [
+            {
+              "host": "FILM02.resume-is-its-own-action"
+            }
+          ]
+        },
+        {
+          "claim": "Choosing a film in the app opens its details",
+          "surface": "movies",
+          "evidence": [
+            {
+              "app": "vod_library::mixed_collection_pages_and_opens_movie_and_series_details",
+              "design": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 8,
+      "id": "GAME01",
+      "category": "Sports",
+      "task": "Start the selected match",
+      "verify": "A single intentional activation opens the correct game fullscreen.",
+      "walkthrough": {
+        "stock": "Complete",
+        "cinema": "Complete",
+        "uhf": "Complete"
+      },
+      "checks": [
+        {
+          "claim": "One OK on the focused game opens a stream and leaves the hub, with no menu",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "sports_watch::mixed_matchday_remote_browses_then_watches_without_menu"
+            }
+          ]
+        },
+        {
+          "claim": "One OK opens the chosen game's own stream, once",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "sports_watch::mixed_matchday_remote_browses_then_watches_without_menu"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 9,
+      "id": "SHOWS06",
+      "category": "Shows",
+      "task": "Continue after stopping in credits",
+      "verify": "From Continue watching, the next episode starts at its beginning in one choice. Its season and episode number are readable before playback, and the finished episode is not offered as something to resume.",
+      "walkthrough": {
+        "stock": "Partial",
+        "cinema": "Partial",
+        "uhf": "Partial"
+      },
+      "checks": [
+        {
+          "claim": "When an episode ends, the next one plays full screen",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "vod_episode_end::full_screen_with_autoplay_plays_the_next_episode_full_screen"
+            }
+          ]
+        },
+        {
+          "claim": "After a stop in the credits, Continue watching leads to the next episode, with season and number shown first, and Play starts it from its beginning; the finished one is not offered as something to resume",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "vod_episode_end::continue_watching_after_the_credits_starts_the_next_numbered_episode_from_its_beginning"
+            },
+            {
+              "app": "vod_episode_end::continue_watching_after_a_stop_halfway_resumes_the_same_episode_at_its_place"
+            }
+          ]
+        },
+        {
+          "claim": "One choice in Continue watching starts the next episode",
+          "surface": "native",
+          "evidence": [],
+          "gap": "The choice opens the show, and Play is a second one. A probe confirmed it."
+        }
+      ]
+    },
+    {
+      "rank": 10,
+      "id": "HOME04",
+      "category": "Movies",
+      "task": "Identify a movie across two providers",
+      "verify": "Starting from Home, the viewer names the right title, year, type and playlist within 60 seconds without starting playback. If one catalog fails to load, it is reported as unchecked, not as having no match.",
+      "walkthrough": {
+        "stock": "Partial",
+        "cinema": "Partial",
+        "uhf": "Partial"
+      },
+      "checks": [
+        {
+          "claim": "Shelves name each title's type and playlist, with one row per playlist",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "vod_library::desktop_clicks_through_continue_watching_and_recently_added"
+            }
+          ]
+        },
+        {
+          "claim": "Search on the Movies page tells two films with one title apart by year and playlist, without playback, and says so when a playlist failed",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "vod_journeys::movies_search_tells_two_films_with_one_title_apart_by_year_and_playlist"
+            },
+            {
+              "app": "vod_journeys::movies_search_keeps_saying_that_a_playlist_failed"
+            }
+          ]
+        },
+        {
+          "claim": "Search from Home finds a film with its year and playlist",
+          "surface": "native",
+          "evidence": [],
+          "gap": "Search from Home covers channels, programmes and sports only. A probe confirmed it."
+        },
+        {
+          "claim": "A playlist whose catalog failed is named as unchecked",
+          "surface": "native",
+          "evidence": [],
+          "gap": "With no matches, the page does not say which playlist was not searched. A probe confirmed it."
+        }
+      ]
+    },
+    {
+      "rank": 11,
+      "id": "SEARCH02",
+      "category": "Live TV and Guide",
+      "task": "Find a programme without its channel",
+      "verify": "The result type and airing channel are clear.",
+      "walkthrough": {
+        "stock": "Complete",
+        "cinema": "Complete",
+        "uhf": "Complete"
+      },
+      "checks": [
+        {
+          "claim": "Search separates programmes from channels",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "search_history::search_tabs_switch_between_native_channel_and_program_rows"
+            }
+          ]
+        },
+        {
+          "claim": "A programme result names its channel and airing time",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "search_history::search_tabs_switch_between_native_channel_and_program_rows"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 12,
+      "id": "PLAYER05",
+      "category": "Player",
+      "task": "Choose original audio and English subtitles",
+      "verify": "The selected tracks take effect and the menu reflects the active choices.",
+      "walkthrough": {
+        "stock": "Partial",
+        "cinema": "Partial",
+        "uhf": "Partial"
+      },
+      "checks": [
+        {
+          "claim": "Only the current stream's subtitle tracks are offered",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "cov_data_player::tracks_from_the_previous_native_source_cannot_be_selected"
+            }
+          ]
+        },
+        {
+          "claim": "Chosen audio and subtitles take effect, show as active and reset on the next episode",
+          "surface": "native",
+          "evidence": [],
+          "gap": "Needs a decoded run. player/ has the generated media and the checker."
+        }
+      ]
+    },
+    {
+      "rank": 13,
+      "id": "SPORTS03",
+      "category": "Sports",
+      "task": "Find the next Saturday game",
+      "verify": "Day, time zone and future fixtures are understandable without tuning.",
+      "walkthrough": {
+        "stock": "Complete",
+        "cinema": "Partial",
+        "uhf": "Partial"
+      },
+      "checks": [
+        {
+          "claim": "A followed team's next game shows its tip-off time",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "sports_nba::a_followed_live_game_opens_full_screen_before_tomorrows_game"
+            }
+          ]
+        },
+        {
+          "claim": "The next Saturday game shows its date, local start time and time zone without tuning",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "sports_nba::saturday_game_shows_local_kickoff_without_tuning"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 14,
+      "id": "MOVIES01",
+      "category": "Movies",
+      "task": "Browse family comedies",
+      "verify": "The chosen genre is clear and every result belongs to it.",
+      "walkthrough": {
+        "stock": "Friction",
+        "cinema": "Failed",
+        "uhf": "Failed"
+      },
+      "checks": [
+        {
+          "claim": "The chosen category and all its results are present, and a result opens itself",
+          "surface": "movies",
+          "evidence": [
+            {
+              "host": "MOVIES01.category-and-results"
+            }
+          ]
+        },
+        {
+          "claim": "Paging and opening films work in the app",
+          "surface": "movies",
+          "evidence": [
+            {
+              "app": "vod_library::mixed_collection_pages_and_opens_movie_and_series_details",
+              "design": true
+            }
+          ]
+        },
+        {
+          "claim": "Every result belongs to the chosen genre, and none of its films is missing",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "vod_journeys::a_genre_lists_all_its_films_and_no_others"
+            }
+          ]
+        },
+        {
+          "claim": "Genres of one name from two playlists can be told apart",
+          "surface": "native",
+          "evidence": [],
+          "gap": "The list and the heading show only the genre name. A probe confirmed it."
+        }
+      ]
+    },
+    {
+      "rank": 15,
+      "id": "EPISODES01",
+      "category": "Shows",
+      "task": "Find the season two premiere",
+      "verify": "Its episodes replace the previous season and the season selection remains visible.",
+      "walkthrough": {
+        "stock": "Partial",
+        "cinema": "Complete",
+        "uhf": "Complete"
+      },
+      "checks": [
+        {
+          "claim": "Season two's episodes replace season one's and the selection stays visible",
+          "surface": "shows",
+          "evidence": [
+            {
+              "host": "EPISODES01.season-switch"
+            }
+          ]
+        },
+        {
+          "claim": "Choosing another season in the app shows its episodes",
+          "surface": "shows",
+          "evidence": [
+            {
+              "app": "vod_library::mixed_collection_pages_and_opens_movie_and_series_details",
+              "design": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 16,
+      "id": "RECCTL01",
+      "category": "Recordings",
+      "task": "Save the rest of a match",
+      "verify": "The intended channel and end time are clear before starting.",
+      "walkthrough": {
+        "stock": "Partial",
+        "cinema": "Partial",
+        "uhf": "Partial"
+      },
+      "checks": [
+        {
+          "claim": "Record saves the playing channel to the end of its programme without reopening the stream",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "recordings::play_bar_records_immediately_without_a_form_or_reopening_the_player"
+            }
+          ]
+        },
+        {
+          "claim": "The channel and actual stop time are shown before recording starts, except on a PIN-protected channel",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "recordings::record_button_shows_the_playing_channel_and_actual_stop_before_start"
+            },
+            {
+              "app": "recordings::record_button_omits_the_stop_time_even_after_a_viewing_unlock"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 17,
+      "id": "PLAYER03",
+      "category": "Player",
+      "task": "Rewind 30 seconds and return live",
+      "verify": "The scrubber tracks the stream. Live is reachable where supported.",
+      "walkthrough": {
+        "stock": "Blocked",
+        "cinema": "Blocked",
+        "uhf": "Blocked"
+      },
+      "checks": [
+        {
+          "claim": "Go Live from a replay returns to the live stream with one tune",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "tune_sequences::go_live_from_a_replay_replaces_the_archive_with_one_live_tune"
+            }
+          ]
+        },
+        {
+          "claim": "Thirty seconds back from live works and the scrubber follows",
+          "surface": "native",
+          "evidence": [],
+          "gap": "Needs a decoded run against a live archive. player/ has the server and the checker."
+        }
+      ]
+    },
+    {
+      "rank": 18,
+      "id": "GAME03",
+      "category": "Sports",
+      "task": "Switch away from a wrong feed",
+      "verify": "Rejecting the first feed offers the next candidate for the same game.",
+      "walkthrough": {
+        "stock": "Friction",
+        "cinema": "Friction",
+        "uhf": "Friction"
+      },
+      "checks": [
+        {
+          "claim": "Rejecting a feed opens the next candidate for the same game and names it",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "sports_watch::a_candidate_switch_explains_yes_and_labels_the_other_channel"
+            }
+          ]
+        },
+        {
+          "claim": "Switch stays under the pointer when the controls appear",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "sports_watch::mixed_switch_hint_keeps_the_pointer_when_controls_appear"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 19,
+      "id": "REC02",
+      "category": "Recordings",
+      "task": "Find the 10 p.m. recording",
+      "verify": "Title, channel and recording time identify the correct item.",
+      "walkthrough": {
+        "stock": "Complete",
+        "cinema": "Complete",
+        "uhf": "Complete"
+      },
+      "checks": [
+        {
+          "claim": "Two recordings with one title show different times, and the chosen one plays",
+          "surface": "recordings",
+          "evidence": [
+            {
+              "host": "REC02.same-title-told-apart"
+            }
+          ]
+        },
+        {
+          "claim": "A recording in the app opens, and Back returns to the same list",
+          "surface": "recordings",
+          "evidence": [
+            {
+              "app": "desktop_workflows::mixed_collection_recording_opens_and_returns_to_the_same_list",
+              "design": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 20,
+      "id": "BROADCAST02",
+      "category": "Recordings",
+      "task": "Protect a recording on a one-stream plan",
+      "verify": "Patina warns before interrupting the active recording, lets me cancel back safely with capture uninterrupted, or explicitly confirms stopping the recording before tuning the new channel.",
+      "walkthrough": {
+        "stock": "Complete",
+        "cinema": "Friction",
+        "uhf": "Friction"
+      },
+      "checks": [
+        {
+          "claim": "With one connection recording, starting a game is refused with the reason and opens nothing",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "sports_watch::cast_pins::a_sports_main_start_while_a_recording_holds_the_account_says_so"
+            }
+          ]
+        },
+        {
+          "claim": "With one connection recording, choosing another channel is refused with the reason, and the capture continues after Back. With two connections it tunes",
+          "surface": "native",
+          "evidence": [
+            {
+              "app": "recordings::one_stream_refuses_a_different_guide_channel_and_keeps_capturing_after_back"
+            },
+            {
+              "app": "recordings::two_streams_allow_the_same_guide_tune_during_capture"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

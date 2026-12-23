@@ -43,6 +43,7 @@ import { Window } from "nsh/desktop";
 import { MixedRoot, SettingsBridge, settingsRenderer } from "./Settings";
 
 const {
+  CatalogPilot, MediaCatalogPilot,
   CastPairingPilot,
   ChooserPilot,
   DeviceSyncPilot,
@@ -65,6 +66,7 @@ const {
   NativeChannelList,
 } = nativeModule<typeof import("./native")>("patina/desktop");
 const [
+  channelCatalog, mediaCatalog,
   castPairing,
   deviceSyncMain,
   parental,
@@ -111,6 +113,7 @@ const [
   peerRail2,
   peerRail3,
 ] = await Promise.all([
+  CatalogPilot.frame(0), MediaCatalogPilot.frame(0),
   CastPairingPilot.frame(),
   DeviceSyncPilot.frame(0),
   ParentalPilot.frame(),
@@ -171,6 +174,7 @@ mount(() => {
     sendGuideHeader,
     [mainRail, peerRail, peerRail2, peerRail3],
     command => RailPilot.navigate(command),
+    { channels: channelCatalog, media: mediaCatalog },
   );
   const activate = (frame: ReturnType<typeof toast>) =>
     NotificationsPilot.activateToast(frame.surface, frame.mount, frame.revision);

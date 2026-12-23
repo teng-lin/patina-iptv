@@ -954,7 +954,7 @@ function renderGuide(f: Guide) {
 
         {f.rows.map((row, index) => {
           const rowId = "atlas-" + f.kind + "-" + index;
-          const context = [row.channel, row.timeSpan, row.live ? "Live" : ""]
+          const context = [row.channel, row.playing ? "Playing" : "", row.timeSpan, row.live ? "Live" : ""]
             .filter(Boolean)
             .join(" · ");
           const next = [row.next.title, row.next.timeSpan]

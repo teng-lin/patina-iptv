@@ -4,7 +4,7 @@
 //! and anywhere else playback stops, the next episode up next. A PIN is
 //! asked for only when the viewer plays the next episode.
 use crate::{
-    headless::Headless,
+    headless::{AppHeadlessExt, Headless},
     personalization::step,
     support::Server,
     vod_library::{SERIES_INFO, engine, episode_key, is_selected, observe_props, player},
@@ -872,4 +872,120 @@ fn an_episode_ending_in_picture_in_picture_without_autoplay_returns_to_the_app()
     );
     assert!(is_selected(&run.app, SECOND), "the next episode chosen");
     assert_eq!(iptv_app::player_opens(0), opens, "nothing more plays");
+}
+
+/// The viewer presses Stop `ms` into the first episode's two minutes.
+fn stop_at(run: &mut Run, ms: u64) {
+    timeline(run, ms);
+    step(run.app.press_remote(nsh_tv::RemoteKey::Stop));
+    step(
+        run.app
+            .wait_outside("the episode stopped", Duration::from_secs(10), || {
+                !iptv_app::player_has_source(0)
+            }),
+    );
+    saved(run, "101", ms);
+}
+
+/// The player reports `ms` of two minutes played in the source it has.
+fn timeline(run: &mut Run, ms: u64) {
+    let token = playing_token(run);
+    run.app.engine().control().dispatch_event(
+        run.surface,
+        EventKind::NativeEvent,
+        EventPayload::Native {
+            name: "timeline".into(),
+            data: json!({"token": token, "seekId": 0, "ms": ms, "durationMs": 120_000, "seekable": true}),
+        },
+    );
+    run.app.settle();
+}
+
+fn saved(run: &mut Run, episode: &str, ms: u64) {
+    let key = episode_key(&run.series, episode);
+    let path = run.path.clone();
+    step(run.app.wait_outside(
+        &format!("episode {episode} saved at {ms} ms"),
+        Duration::from_secs(10),
+        || {
+            crate::isolated::open_database(&path)
+                .and_then(|store| store.vod_progress(&key))
+                .is_ok_and(|point| point.position_ms == ms)
+        },
+    ));
+}
+
+/// Opens Continue watching from the guide, its one row reading `row`, and
+/// chooses it: the series' details, nothing playing yet.
+fn continue_watching(run: &mut Run, row: &str) {
+    let opens = iptv_app::player_opens(0);
+    crate::browse_fixture::open_rail_item(&mut run.app, "Continue watching");
+    step(run.app.wait_for("id:vod-screen"));
+    step(run.app.wait_for(&format!("label:{row}")));
+    assert_eq!(run.app.screen().count("id:vod-title").unwrap(), 1);
+    step(run.app.press_key("enter"));
+    step(run.app.wait_for(FIRST));
+    assert!(run.app.shows("Season 1"), "the season is named");
+    assert_eq!(iptv_app::player_opens(0), opens, "nothing plays yet");
+}
+
+/// Stopped in the credits, the episode is finished: Continue watching offers
+/// the series with nothing to resume, on its next episode, which Play starts
+/// from the beginning. Its season and number are on screen before that.
+#[test]
+fn continue_watching_after_the_credits_starts_the_next_numbered_episode_from_its_beginning() {
+    let Some(home) = isolated!() else { return };
+    let mut run = watch(home, At::Guide, false, Lock::None);
+    stop_at(&mut run, 116_000);
+    continue_watching(
+        &mut run,
+        "/^Generated Voyage · TV series · Generated on-demand playlist$/",
+    );
+    assert!(is_selected(&run.app, SECOND), "the next episode is chosen");
+    assert!(!is_selected(&run.app, FIRST));
+    assert!(
+        run.app
+            .screen()
+            .matches("label:/^1 · Generated First · Watched$/")
+            .unwrap()
+    );
+    assert!(!run.app.shows("Resume"), "nothing is left to resume");
+    step(run.app.press_key("enter"));
+    plays(&mut run.app, &run.props, "102");
+    // A resume seek answers the first timeline. The save of a later one shows
+    // both were handled.
+    timeline(&mut run, 0);
+    timeline(&mut run, 6_000);
+    saved(&mut run, "102", 6_000);
+    run.props.never("the next episode was sought into", |p| {
+        p.get("seek").is_some_and(|seek| !seek.is_null())
+    });
+}
+
+/// The contrast: stopped halfway, the same steps resume the same episode at
+/// its place.
+#[test]
+fn continue_watching_after_a_stop_halfway_resumes_the_same_episode_at_its_place() {
+    let Some(home) = isolated!() else { return };
+    let mut run = watch(home, At::Guide, false, Lock::None);
+    stop_at(&mut run, 61_000);
+    continue_watching(
+        &mut run,
+        "/^Generated Voyage · TV series · Generated on-demand playlist · Resume at 1 min$/",
+    );
+    assert!(is_selected(&run.app, FIRST), "the unfinished episode");
+    assert!(!is_selected(&run.app, SECOND));
+    assert!(run.app.shows("Resume"));
+    step(run.app.press_key("enter"));
+    plays(&mut run.app, &run.props, "101");
+    timeline(&mut run, 0);
+    run.props.wait(
+        &mut run.app,
+        "the resume seek",
+        Duration::from_secs(5),
+        |p| {
+            p.get("seek")
+                .is_some_and(|seek| seek.to_string().contains("61000"))
+        },
+    );
 }

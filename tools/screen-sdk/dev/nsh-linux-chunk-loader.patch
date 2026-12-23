@@ -1,0 +1,181 @@
+diff -ru a/crates/nsh-platform-linux/src/app.rs b/crates/nsh-platform-linux/src/app.rs
+--- a/crates/nsh-platform-linux/src/app.rs
++++ b/crates/nsh-platform-linux/src/app.rs
+@@ -20,6 +20,28 @@
+     surface::Surface,
+ };
+
++/// Supplies a chunk's JS source by its id ([`AppOptions::chunk_loader`]). The
++/// id is a plain `<stem>.js`, and the source runs under the bundle's policy.
++#[derive(Clone)]
++pub struct ChunkLoader(Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>);
++
++impl ChunkLoader {
++    /// Create a loader for chunks missing from the startup bundle.
++    pub fn new(load: impl Fn(&str) -> Result<String, String> + Send + Sync + 'static) -> Self {
++        Self(Arc::new(load))
++    }
++
++    pub(crate) fn load(&self, id: &str) -> Result<String, String> {
++        (self.0)(id)
++    }
++}
++
++impl std::fmt::Debug for ChunkLoader {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.write_str("ChunkLoader")
++    }
++}
++
+ static UI_SETS: RwLock<Option<Vec<nsh_core::element::Registry>>> = RwLock::new(None);
+
+ /// Sets the UI sets every engine serves (default: `nsh/base`'s core part, enough for a Rust app; hosts that run JS pass all of `nsh/base`, `nsh_base::registry()`); an app
+@@ -126,6 +147,11 @@
+ /// Options of an [`AppView`] and [`run_app`].
+ #[derive(Debug, Clone)]
+ pub struct AppOptions {
++    /// Supplies the chunks the app `import()`s and its bundle does not hold,
++    /// as macOS does from its `chunks` directory. Called on a thread of its
++    /// own for each chunk, so it may wait: the import stays pending until it
++    /// returns. `None` fails those imports.
++    pub chunk_loader: Option<ChunkLoader>,
+     /// Log per-commit timings.
+     pub trace: bool,
+     /// Logs the performance monitor's readings once a second (`nsh::fps`:
+@@ -215,6 +241,7 @@
+ impl Default for AppOptions {
+     fn default() -> Self {
+         AppOptions {
++            chunk_loader: None,
+             trace: false,
+             fps: false,
+             asset_base: None,
+@@ -297,6 +324,7 @@
+     fn new_inner(options: AppOptions, defer_install: bool) -> Rc<AppView> {
+         let surface = Surface::new(initial_environment());
+         surface.appearance.set(options.appearance);
++        *surface.chunk_loader.borrow_mut() = options.chunk_loader.clone();
+         let overlay = gtk::Overlay::new();
+         overlay.set_child(Some(&crate::surface::widget(&surface)));
+         overlay.set_vexpand(true);
+diff -ru a/crates/nsh-platform-linux/src/lib.rs b/crates/nsh-platform-linux/src/lib.rs
+--- a/crates/nsh-platform-linux/src/lib.rs
++++ b/crates/nsh-platform-linux/src/lib.rs
+@@ -84,7 +84,7 @@
+ #[cfg(feature = "dev")]
+ pub use crate::app::set_root;
+ pub use crate::{
+-    app::{AppOptions, AppSource, AppView, run_app, set_components, set_ui_sets},
++    app::{AppOptions, AppSource, AppView, ChunkLoader, run_app, set_components, set_ui_sets},
+     image::AssetBase,
+     links::set_exec_args,
+     native::{ComponentContext, ComponentFactory, Components, NativeComponent},
+diff -ru a/crates/nsh-platform-linux/src/surface.rs b/crates/nsh-platform-linux/src/surface.rs
+--- a/crates/nsh-platform-linux/src/surface.rs
++++ b/crates/nsh-platform-linux/src/surface.rs
+@@ -30,7 +30,9 @@
+ use crossbeam_channel::{Receiver, Sender};
+ use gtk4::{self as gtk, gdk, glib, prelude::*};
+ use nsh_core::{EventKind, EventPayload, MountBatch, MountItem, NodeId, Points, ROOT_ID, Size};
+-use nsh_engine::{Engine, EngineConfig, EngineControl, Environment, MainThreadTask, MountSink};
++use nsh_engine::{
++    Chunk, Engine, EngineConfig, EngineControl, Environment, MainThreadTask, MountSink,
++};
+ use rustc_hash::FxHashMap;
+
+ use crate::{animation::UiAnimation, mount::Mounter, text::PangoTextEngine, view::NshView};
+@@ -51,6 +53,9 @@
+     Error(String),
+     Frame,
+     HotUpdateFailed,
++    /// The app imports a chunk its bundle does not hold
++    /// ([`MountSink::load_chunk`]).
++    LoadChunk(String),
+     /// A function the app runs on the main thread
+     /// ([`MountSink::run_on_main_thread`]), after the batches before it.
+     Run(MainThreadTask),
+@@ -112,6 +117,8 @@
+ struct Sink {
+     key: u64,
+     tx: Sender<Message>,
++    /// The surface has a [`crate::ChunkLoader`].
++    loads_chunks: bool,
+     /// A wake-up is on its way: no need for another.
+     pending: Arc<AtomicBool>,
+ }
+@@ -148,6 +155,13 @@
+         self.send(Message::HotUpdateFailed);
+     }
+
++    fn load_chunk(&self, id: &str) -> bool {
++        if self.loads_chunks {
++            self.send(Message::LoadChunk(id.to_owned()));
++        }
++        self.loads_chunks
++    }
++
+     fn run_on_main_thread(&self, task: MainThreadTask) {
+         self.send(Message::Run(task));
+     }
+@@ -193,6 +207,9 @@
+     pub(crate) file_drop: crate::file_drop::State,
+     engine: RefCell<Option<Engine>>,
+     control: RefCell<Option<EngineControl>>,
++    /// Supplies chunks the bundle does not hold
++    /// ([`crate::AppOptions::chunk_loader`]).
++    pub(crate) chunk_loader: RefCell<Option<crate::ChunkLoader>>,
+     /// URLs the app was opened with before its engine started
+     /// ([`Surface::open_url`]).
+     pending_links: RefCell<Vec<String>>,
+@@ -343,6 +360,7 @@
+             file_drop: Default::default(),
+             engine: RefCell::new(None),
+             control: RefCell::new(None),
++            chunk_loader: RefCell::new(None),
+             pending_links: RefCell::default(),
+             rx: RefCell::new(None),
+             pending: RefCell::new(Arc::new(AtomicBool::new(false))),
+@@ -518,6 +536,7 @@
+         let sink = Sink {
+             key: self.key,
+             tx,
++            loads_chunks: self.chunk_loader.borrow().is_some(),
+             pending: pending.clone(),
+         };
+         *self.rx.borrow_mut() = Some(rx);
+@@ -743,6 +762,27 @@
+         }
+     }
+
++    /// Runs the chunk loader off the main thread. The answer goes to the
++    /// engine that asked: a later one has another control.
++    fn load_chunk(&self, id: String) {
++        let Some(control) = self.control.borrow().clone() else {
++            return;
++        };
++        let Some(loader) = self.chunk_loader.borrow().clone() else {
++            return control.chunk_failed(id, "no chunk loader".to_owned());
++        };
++        let failed = (control.clone(), id.clone());
++        let spawned = std::thread::Builder::new()
++            .name("nsh-chunk".to_owned())
++            .spawn(move || match loader.load(&id) {
++                Ok(code) => control.chunk_loaded(Chunk::source(id, code)),
++                Err(message) => control.chunk_failed(id, message),
++            });
++        if let Err(error) = spawned {
++            failed.0.chunk_failed(failed.1, error.to_string());
++        }
++    }
++
+     fn drain_messages(self: &Rc<Self>) {
+         self.pending.borrow().store(false, Ordering::Release);
+         let messages: Vec<Message> = match &*self.rx.borrow() {
+@@ -772,6 +812,7 @@
+                         f();
+                     }
+                 }
++                Message::LoadChunk(id) => self.load_chunk(id),
+                 // A module's main-thread function: this surface is current
+                 // while it runs (`crate::native_view`, `crate::presenting_window`).
+                 Message::Run(task) => {

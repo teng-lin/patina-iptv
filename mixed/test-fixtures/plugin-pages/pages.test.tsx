@@ -30,6 +30,40 @@ test("a removed star still being saved does not come back on the next page", asy
   expect(app.shows("Not starred Amber")).toBe(true);
 });
 
+const next = "id:next";
+for (const [how, leave] of [["the page's Back", back], ["native Back", "id:native-back"]] as const)
+  test(`${how} returns through nested pages one at a time and keeps their state`, async () => {
+    const app = await start();
+    await app.press(songs);
+    await app.press("id:star");
+    await app.press(next);
+    expect(app.count("Next from Channels")).toBe(1);
+    expect(app.count("Next from Songs")).toBe(0);
+    await app.press(next);
+    expect(app.count("Next from Songs")).toBe(1);
+    await app.press(leave);
+    expect(app.count("Next from Channels")).toBe(1);
+    await app.press(leave);
+    expect(app.shows("Starred Amber")).toBe(true);
+    await app.press(leave);
+    expect(app.count(back)).toBe(0);
+  });
+
+test("a native cover closes nested pages", async () => {
+  const app = await start();
+  await app.press(songs);
+  await app.press(next);
+  await app.press("id:native-cover");
+  expect(app.count(back)).toBe(0);
+});
+
+test("a page cannot open what is not installed", async () => {
+  const app = await start();
+  await app.press(songs);
+  await app.press("id:next-gone");
+  expect(app.count("Next from Songs")).toBe(1);
+});
+
 for (const [page, left] of [[channels, 0], [songs, 1]] as const)
   test(`a guide view that fails ${left ? "keeps an open page of its own list" : "closes its lineup page"}`, async () => {
     const app = await start();

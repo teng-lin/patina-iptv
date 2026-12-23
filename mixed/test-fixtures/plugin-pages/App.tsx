@@ -13,8 +13,12 @@ const button = (id: string, press: () => void, label = id) => (
   <View testID={id} accessible role="button" accessibilityLabel={label} onPress={press}><Text>{label}</Text></View>
 );
 // An open page covers the window, so the test's own controls are on the page.
-const render = ({ items }: DestinationFrame) => (
+const render = ({ items, title, open, focusable }: DestinationFrame) => (
   <View>
+    <View testID="next" accessible role="button" accessibilityLabel="next" {...focusable!("next")} onPress={() => open!(title === "Songs" ? "channels" : "songs")}><Text>Next from {title}</Text></View>
+    <View testID="next-gone" accessible role="button" accessibilityLabel="next-gone" onPress={() => open!("gone")}><Text>Gone</Text></View>
+    {button("native-back", () => rail.set({ ...rail(), destination: 0 }))}
+    {button("native-cover", () => rail.set({ ...rail(), version: rail().version + 1, destination: 0 }))}
     {items.map((item) => button("star", item.toggle, (item.favorite ? "Starred " : "Not starred ") + item.title))}
     {button("hold-saves", holdSaves)}
     {button("finish-saves", () => finishSaves())}

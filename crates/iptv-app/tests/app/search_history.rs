@@ -244,10 +244,15 @@ fn search_tabs_switch_between_native_channel_and_program_rows() {
     use crate::personalization::{self, step};
 
     let Some(home) = isolated!() else { return };
+    let now = crate::support::now();
+    let mut settings = iptv_settings::Settings::new();
+    settings
+        .set("general.clock", iptv_settings::Value::choice("h24"))
+        .unwrap();
     let guide = home.path().join("search-guide.xml");
     std::fs::write(
         &guide,
-        crate::support::guide(crate::support::now(), &[("one", "Local A", "Local Signal")]),
+        crate::support::guide(now, &[("one", "Local A", "Local Signal")]),
     )
     .unwrap();
     let playlist = "#EXTM3U\n\
@@ -255,7 +260,7 @@ fn search_tabs_switch_between_native_channel_and_program_rows() {
         #EXTINF:-1 group-title=\"Generated\",Local B\nhttp://example.test/b\n";
     let mut fixture = personalization::launch_playlist(
         home,
-        iptv_settings::Settings::new(),
+        settings,
         playlist,
         move |path, source| {
             crate::isolated::open_database(path)
@@ -290,6 +295,22 @@ fn search_tabs_switch_between_native_channel_and_program_rows() {
     step(app.press(programs));
     step(app.wait_for(program_row));
     assert!(app.screen().accessibility_state(programs).unwrap().selected);
+    // The title, station and both endpoints must belong to the same result.
+    // Use the XMLTV fixture epoch and the fixed offset supplied by isolated!().
+    let offset: i32 = std::env::var("IPTV_TEST_UTC_OFFSET_MINUTES")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let label = |time| {
+        iptv_presentation::clock::label(
+            time,
+            now,
+            |_| offset,
+            iptv_presentation::clock::Style::english_24(),
+        )
+    };
+    let detail = format!("Local A · {}–{}", label(now - 1800), label(now + 1800));
+    step(app.wait_for(&format!("{program_row} >> text:/^{detail}$/")));
     step(app.press(channels));
     step(app.wait_for(channel_row));
     assert!(app.screen().accessibility_state(channels).unwrap().selected);

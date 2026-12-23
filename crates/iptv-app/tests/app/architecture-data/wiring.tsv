@@ -5,7 +5,7 @@ callback	root/chooser.rs	build_chooser_store	8
 callback	root/chrome.rs	build_chrome_store	5
 callback	root/favorites_editor.rs	build_favorites_editor_store	3
 callback	root/guide.rs	build_guide_store	1
-callback	root/guide.rs	hooks	67
+callback	root/guide.rs	hooks	68
 callback	root/live_tune.rs	admitted	1
 callback	root/live_tune.rs	enforce	1
 callback	root/live_tune.rs	prompt_for_tune	3
@@ -24,7 +24,7 @@ callback	root/organization.rs	hooks	10
 callback	root/organization.rs	inline_order_open	1
 callback	root/panels.rs	build_panels_store	50
 callback	root/pip.rs	build_pip_store	13
-callback	root/play_bar.rs	build_play_bar_store	55
+callback	root/play_bar.rs	build_play_bar_store	56
 callback	root/play_bar.rs	open_more	3
 callback	root/player.rs	build_hooks	14
 callback	root/playlists.rs	summary	1
@@ -67,7 +67,7 @@ registration	root/sports_watch.rs	provide	1
 registration	root/sports_watch.rs	watch_confirmed_live	1
 registration	root/sports_watch/airing.rs	reopen	1
 registration	shell/app.rs	app_content	1
-registration	shell/app.rs	guide_layer	1
+registration	shell/app.rs	guide_layer	2
 registration	shell/app.rs	ready_app	5
 registration	shell/app.rs	regular_window_stores	1
 registration	shell/app.rs	ui_layers	1

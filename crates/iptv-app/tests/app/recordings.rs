@@ -154,6 +154,26 @@ fn fixture_at(
     seed: impl FnOnce(&mut iptv_store_sqlite::Store, iptv_library::SourceId),
     start: Option<i64>,
 ) -> FixtureSession {
+    prepared_fixture(
+        home,
+        idiom,
+        media_url,
+        guide_fixture,
+        locale,
+        |store, source, _| seed(store, source),
+        start,
+    )
+}
+
+fn prepared_fixture(
+    home: &crate::isolated::Home,
+    idiom: Idiom,
+    media_url: &str,
+    guide_fixture: Option<GuideFixture>,
+    locale: &str,
+    seed: impl FnOnce(&mut iptv_store_sqlite::Store, iptv_library::SourceId, &mut Settings),
+    start: Option<i64>,
+) -> FixtureSession {
     let mut settings = Settings::new();
     settings
         .set("general.language", Value::text(locale))
@@ -222,7 +242,7 @@ fn fixture_at(
         xml.push_str("</tv>");
         install_guide(home, &mut store, source, xml);
     }
-    seed(&mut store, source);
+    seed(&mut store, source, &mut settings);
     if store.parental_credential().unwrap().is_some() {
         settings
             .set("parental.live_enabled", Value::Bool(true))
@@ -1638,4 +1658,234 @@ fn stationary_long_press_keeps_the_airing_across_guide_rollover() {
     step(app.long_press_at(live, nsh_core::geometry::point(px(10.0), px(10.0))));
     step(app.wait_for("id:menu-panel >> text:Add to favorites"));
     step(app.wait_for("id:menu-panel >> label:/^Record now · Generated live program/"));
+}
+
+/// Compare the rendered button with the independently seeded XMLTV boundary,
+/// then the persisted request. A clock elsewhere in the guide cannot satisfy it.
+#[test]
+fn record_button_shows_the_playing_channel_and_actual_stop_before_start() {
+    let Some(home) = isolated!() else { return };
+    let (url, server) = local_capture();
+    let (mut app, path, end) = capture_fixture(&home, Idiom::Pad, &url);
+    open_channel_a_play_bar(&mut app, true);
+    step(app.wait_for("id:play-bar-record"));
+    let offset = std::env::var("IPTV_TEST_UTC_OFFSET_MINUTES")
+        .unwrap()
+        .parse::<i32>()
+        .unwrap();
+    let minute = (end.div_euclid(60) + i64::from(offset)).rem_euclid(1440);
+    let hour = minute / 60;
+    let clock = format!(
+        "{}:{:02} {}",
+        (hour + 11) % 12 + 1,
+        minute % 60,
+        if hour < 12 { "AM" } else { "PM" }
+    );
+    let expected = format!("Record → {clock}");
+    step(app.wait_for("id:play-bar-record >> id:bar-record-end"));
+    step(app.wait_for(&format!("id:play-bar-record >> text:{expected}")));
+    assert_eq!(
+        app.screen()
+            .accessibility_description("id:play-bar-record")
+            .unwrap(),
+        Some(expected)
+    );
+    assert!(
+        app.screen()
+            .matches("id:play-bar-layer >> text:/(^| )A$/")
+            .unwrap()
+    );
+    assert!(jobs(&path).is_empty());
+    let opens = iptv_app::player_opens(0);
+    step(app.press("id:play-bar-record"));
+    refresh_after_capture(&mut app, &home, &path);
+    let saved = jobs(&path);
+    assert_eq!(saved.len(), 1);
+    let job = &saved[0];
+    assert_eq!(job.request.channel_name, "A");
+    assert_eq!(job.request.title, "Generated live program");
+    assert_eq!(job.request.end, end);
+    assert_eq!(iptv_app::player_opens(0), opens);
+    step(app.wait_for("label:Stop recording"));
+    assert!(!app.screen().matches("id:bar-record-end").unwrap());
+    assert_eq!(
+        app.screen()
+            .accessibility_description("id:play-bar-record")
+            .unwrap(),
+        None
+    );
+    step(app.press("id:play-bar-record"));
+    wait_for_jobs(&mut app, &path, "capture stopped", |rows| {
+        rows.iter().any(|j| j.id == job.id && !j.status.active())
+    });
+    drop(app);
+    server.join().unwrap();
+}
+
+/// Viewing a PIN-protected channel must not expose its end in a new label.
+#[test]
+fn record_button_omits_the_stop_time_even_after_a_viewing_unlock() {
+    let Some(home) = isolated!() else { return };
+    let (url, server) = local_capture();
+    let (mut app, path, _, _) = fixture_with_seed(
+        &home,
+        Idiom::Pad,
+        &url,
+        Some(GuideFixture::GapAfterMinutes(4)),
+        |store, source| {
+            crate::resume_favorites::set_pin(store);
+            let channel = first_channel_id(store, source);
+            block_live_channel(store, source, &channel);
+        },
+    );
+    step(app.press("text:A"));
+    crate::resume_favorites::unlock(&mut app);
+    step(
+        app.wait_outside("protected stream is open", Duration::from_secs(15), || {
+            iptv_app::player_has_source(0)
+        }),
+    );
+    step(app.press("text:A"));
+    step(app.wait_for("label:Video"));
+    step(app.press("label:Video"));
+    step(app.wait_for("id:play-bar-record"));
+    step(app.wait_for("id:play-bar-layer >> label:Record"));
+    assert!(!app.screen().matches("id:bar-record-end").unwrap());
+    assert_eq!(
+        app.screen()
+            .accessibility_description("id:play-bar-record")
+            .unwrap(),
+        None
+    );
+    assert!(jobs(&path).is_empty());
+    drop(app);
+    server.join().unwrap();
+}
+
+#[test]
+fn one_stream_refuses_a_different_guide_channel_and_keeps_capturing_after_back() {
+    let Some(home) = isolated!() else { return };
+    switch_during_capture(home, 1);
+}
+
+#[test]
+fn two_streams_allow_the_same_guide_tune_during_capture() {
+    let Some(home) = isolated!() else { return };
+    switch_during_capture(home, 2);
+}
+
+/// Like the walkthrough, A is recording with no foreground player. Use a
+/// continuous transport stream, not the sports fixture's finite HLS segment.
+fn switch_during_capture(home: crate::isolated::Home, streams: i64) {
+    use iptv_core::recording::Status;
+    let (url, server) = local_capture();
+    let (other, second) = local_capture();
+    let (mut app, path, source, next) = prepared_fixture(
+        &home,
+        Idiom::Pad,
+        &url,
+        Some(GuideFixture::GapAfterMinutes(4)),
+        "en",
+        |store, source, settings| {
+            let parsed = iptv_providers::m3u::parse_m3u(&format!(
+                "#EXTM3U\n#EXTINF:-1 tvg-id=\"generated\" group-title=\"Generated group\",A\n{url}\n#EXTINF:-1 tvg-id=\"other\" group-title=\"Generated group\",B\n{other}\n"
+            ));
+            store
+                .replace_catalog(source, &parsed.groups, &parsed.channels.items, &[], &[])
+                .unwrap();
+            iptv_store_sqlite::testing::as_account_playlist(store, source).unwrap();
+            settings
+                .set("playlists.max_connections", Value::Int(streams))
+                .unwrap();
+        },
+        None,
+    );
+    step(app.wait_for_within("role:cell[Generated live program]", Duration::from_secs(20)));
+    step(app.press_remote(nsh_tv::RemoteKey::Record));
+    refresh_after_capture(&mut app, &home, &path);
+    let before = jobs(&path);
+    assert_eq!(before.len(), 1);
+    let job = &before[0];
+    assert_eq!(job.status, Status::Recording);
+    assert_eq!(job.request.source, source.0);
+    assert_eq!(job.request.channel_name, "A");
+    assert_eq!(job.request.end, next.unwrap().0);
+    let spool = iptv_runtime::recordings::media_directory(&home.data_dir())
+        .join(format!("{}.part", job.id.0));
+    let size = || {
+        std::fs::File::open(&spool)
+            .and_then(|f| f.metadata())
+            .map(|m| m.len())
+            .unwrap_or(0)
+    };
+    let initial = size();
+    assert!(initial >= 188);
+    const OTHER: &str = "id:guide-channel >> text:B";
+    const WARNING: &str = "No provider connection available while recording; stop a recording or check Streams at once";
+    step(app.wait_for(OTHER));
+    assert!(!crate::sports_ui::has_text(
+        app.screen(),
+        "toast-bubble",
+        WARNING
+    ));
+    assert_eq!(iptv_app::player_opens(0), 0);
+    let opened = crate::recorded::Recorded::<Vec<String>>::default();
+    let observed = opened.clone();
+    app.observe(move |_, batch| {
+        for item in &batch.items {
+            if let nsh_core::MountItem::ComponentProps { props, .. } = item {
+                for (key, value) in props {
+                    if key.as_ref() == "source"
+                        && let Some(source) = value.as_ref().map(crate::support::upstream_source)
+                        && let Some(url) = source["url"].as_str()
+                    {
+                        observed.record(|urls| urls.push(url.into()));
+                    }
+                }
+            }
+        }
+    });
+    step(app.press(OTHER));
+    if streams == 1 {
+        crate::sports_ui::wait_text(&mut app, "toast-bubble", WARNING);
+        assert_eq!(iptv_app::player_opens(0), 0);
+        step(app.back());
+        step(app.wait_for(OTHER));
+    } else {
+        crate::personalization::loaded_stream(&mut app, &opened, &other);
+        step(app.wait_outside(
+            "B opens with capacity to spare",
+            Duration::from_secs(15),
+            || iptv_app::player_opens(0) > 0,
+        ));
+        assert!(!crate::sports_ui::has_text(
+            app.screen(),
+            "toast-bubble",
+            WARNING
+        ));
+    }
+    // Sample again AFTER the decision and retreat. Earlier growth cannot pass.
+    let at_decision = size();
+    assert!(at_decision >= initial);
+    step(app.wait_outside(
+        "same spool gains fresh packets after tune decision",
+        Duration::from_secs(15),
+        || size() >= at_decision + 188,
+    ));
+    let after = jobs(&path);
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].id, job.id);
+    assert_eq!(after[0].request, job.request);
+    assert_eq!(after[0].status, Status::Recording);
+    if streams == 1 {
+        opened.never("no foreground tune after refusal", |urls| !urls.is_empty());
+    } else {
+        opened.never("no opening a different channel", |urls| {
+            urls.iter().any(|url| url != &other)
+        });
+    }
+    assert_eq!(iptv_app::player_opens(0), if streams == 1 { 0 } else { 1 });
+    drop(app);
+    server.join().unwrap();
+    second.join().unwrap();
 }

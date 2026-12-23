@@ -238,6 +238,12 @@ fn guide_inner(
                                     if channel.try_get().is_none() {
                                         return Vec::new();
                                     }
+                                    // Keep the measured list alive for page keys and edge
+                                    // scrolling. A full lease needs no native row subtree.
+                                    #[cfg(feature = "mixed-screens")]
+                                    if lineup.is_some_and(|slot| slot.full.get()) {
+                                        return vec![None];
+                                    }
                                     let _ = store.list_rc();
                                     (store.hooks().data_version)();
                                     let current = (store.hooks().list_view)();
@@ -251,10 +257,15 @@ fn guide_inner(
                                     } else {
                                         *previous.0.borrow_mut() = current;
                                     }
-                                    vec![previous.1]
+                                    vec![Some(previous.1)]
                                 },
                                 |generation| *generation,
-                                move |_, _| {
+                                move |generation, _| {
+                                    if generation.get_untracked().is_none() {
+                                        return view()
+                                            .h(move || px(crate::kit::guide_appearance::channel_row_height(size)))
+                                            .into_element();
+                                    }
                                     let snapshot = snapshot.borrow().0.clone();
                                     let key =
                                         computed(move || snapshot.borrow().channel_key(at.index()));
@@ -269,6 +280,7 @@ fn guide_inner(
                                         (channel, editing, order_ready),
                                         key,
                                     )
+                                    .into_element()
                                 },
                             )
                         },

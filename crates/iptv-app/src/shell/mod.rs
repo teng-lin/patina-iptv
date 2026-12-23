@@ -22,3 +22,5 @@ pub(crate) mod startup_view;
 
 #[cfg(feature = "mixed-screens")]
 mod screen_host;
+#[cfg(feature = "mixed-screens")]
+mod services;

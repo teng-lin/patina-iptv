@@ -3435,6 +3435,61 @@ fn mixed_spotlight_tries_both_candidates_then_opens_the_same_games_guide() {
 
 #[cfg(feature = "mixed-pilot")]
 #[test]
+fn mixed_switch_hint_keeps_the_pointer_when_controls_appear() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
+        || std::env::var_os("PATINA_LAB_SLOTS").is_none()
+    {
+        return;
+    }
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_SPORTS_GEOMETRY", "grid"),
+        ],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch_candidates(&server, home, |config| {
+        config.environment.os = nsh_core::platform::Os::Linux;
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+    });
+    let app = &mut fixture.app;
+    step(app.set_viewport(nsh_core::Size::new(
+        nsh_core::Points(1440.),
+        nsh_core::Points(900.),
+    )));
+    open_mixed_sports(app);
+    step(app.wait_for("id:sports-event-0-1"));
+    step(app.press("id:sports-event-0-1"));
+    let first = "id:menu-panel >> role:menuitem[/^Local [AC] ·/] >> nth=0";
+    step(app.wait_for(first));
+    let opens = iptv_app::player_opens(0);
+    step(app.press(first));
+    wait_open(app, opens);
+    let hint = "id:game-switch-hint";
+    let controls = "id:play-bar-details";
+    step(app.wait_for(hint));
+    assert!(!app.screen().matches(controls).unwrap());
+    let before = layout_bounds(app, "game-switch-hint");
+    // Approaching the chip crosses the video before the pointer reaches the chip.
+    step(app.hover("id:app-ui >> label:Video"));
+    step(app.wait_for(controls));
+    let after = layout_bounds(app, "game-switch-hint");
+    assert!(
+        after.contains(&before.center()),
+        "Switch moved from {before:?} to {after:?}"
+    );
+    assert_eq!(before.center(), after.center());
+    step(app.press(hint));
+    step(app.wait_for("id:game-check-no >> text:/^Try Local [AC]/"));
+    assert_eq!(iptv_app::player_opens(0), opens + 1);
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
 fn mixed_matchday_switch_hint_expires_without_blocking_player_details() {
     if std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
         || std::env::var_os("PATINA_LAB_SLOTS").is_none()
@@ -3741,11 +3796,26 @@ fn remote_browses_then_watches_without_menu(test_name: &'static str, matchday: &
         RemoteKey::Left
     }));
     step(app.wait_for("id:sports-focused-event >> text:/[Nn][Oo][Rr][Tt][Hh][Pp][Oo][Rr][Tt]/"));
+    let source = crate::tv_shared_controls::record_players(app);
+    let expected = server.url("/b.m3u8"); // Northport on Local B, not Red Valley on Local C.
+    let requests = iptv_app::main_tune_requests();
     let opens = iptv_app::player_opens(0);
     step(app.remote_tap(RemoteKey::Ok));
     step(app.run_for(DELAY));
     wait_open(app, opens);
     step(app.wait_for_gone("id:sports-screen", WAIT));
+    let played = source.wait(app, "focused game reaches the player", WAIT, |p| {
+        !p.sources.is_empty()
+    });
+    assert_eq!(played.sources.last(), Some(&expected));
+    assert!(played.sources.iter().all(|url| url == &expected));
+    assert_eq!(iptv_app::main_tune_requests(), requests + 1);
+    assert_eq!(iptv_app::player_opens(0), opens + 1);
+    assert!(
+        !app.screen()
+            .matches("id:menu-panel >> role:menuitem")
+            .unwrap()
+    );
 }
 
 #[cfg(feature = "mixed-pilot")]

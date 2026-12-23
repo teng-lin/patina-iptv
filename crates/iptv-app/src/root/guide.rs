@@ -53,6 +53,11 @@ fn hooks(owner: Owner) -> GuideHooks {
             crate::guide::lists::game_guide_option(owner, channel, program).is_some()
         }),
         #[cfg(feature = "mixed-screens")]
+        row_access: Rc::new(move || {
+            crate::root::shared::settings_version(owner);
+            Some(crate::wiring::runtime_owner::runtime().parental_access_revision())
+        }),
+        #[cfg(feature = "mixed-screens")]
         parental_allows: Rc::new(move |channel| {
             // The check itself is not reactive: ask again when settings change.
             crate::root::shared::settings_version(owner);

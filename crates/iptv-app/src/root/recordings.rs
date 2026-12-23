@@ -52,7 +52,25 @@ pub(crate) fn toggle_current(owner: Owner) {
 }
 
 pub(crate) fn recording_active(owner: Owner) -> bool {
-    store(owner).is_some_and(|s| s.recording_control().0)
+    store(owner).is_some_and(|s| s.recording_control(false).active)
+}
+
+pub(crate) fn record_button_end(owner: Owner) -> Option<String> {
+    if !crate::wiring::capabilities::record_now().offered()
+        || crate::playback::browse_playback::pending_channel(owner).is_some()
+    {
+        return None;
+    }
+    crate::root::shared::guide_data(owner);
+    crate::root::shared::data_version(owner);
+    crate::root::shared::settings_version(owner);
+    crate::root::guide::focus_now(owner);
+    let channel = crate::root::player::live_surface(owner)?.playing_channel()?;
+    let control = store(owner)?.recording_control(true);
+    control
+        .end
+        .filter(|_| control.start_channel == Some(channel))
+        .map(crate::kit::clock::time_only)
 }
 
 pub(crate) fn details_can_record(owner: Owner, origin: Origin, now_minute: i32) -> bool {
@@ -107,13 +125,13 @@ pub(crate) fn record_control_enabled(owner: Owner) -> bool {
     let Some(s) = store(owner) else {
         return false;
     };
-    let (active, busy) = s.recording_control();
-    if busy {
-        return false;
-    }
-    active
-        || (crate::wiring::capabilities::record_now().offered()
-            && live.playing_channel().is_some_and(|ch| s.available(ch)))
+    let control = s.recording_control(false);
+    !control.busy
+        && (control.active
+            || (crate::wiring::capabilities::record_now().offered()
+                && control
+                    .start_channel
+                    .is_some_and(|ch| live.playing_channel() == Some(ch))))
 }
 
 pub(crate) fn invalidate_context(owner: Owner, shifted: impl Fn(usize) -> bool) {

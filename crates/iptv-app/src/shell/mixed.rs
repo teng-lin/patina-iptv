@@ -5,6 +5,7 @@ mod custom_groups;
 use std::rc::Rc;
 mod backup;
 mod cast_pairing;
+mod catalogs;
 mod device_sync;
 mod favorites;
 mod game_check;
@@ -31,7 +32,7 @@ pub(super) mod recordings;
 mod recovery;
 mod remote_editor;
 mod search;
-mod session;
+pub(super) mod session;
 mod settings;
 mod sports;
 mod updates;
@@ -525,12 +526,14 @@ fn registry_with_root<C: Component>() -> Registry {
         .register::<updates::NativeUpdatesScroll>()
         .module::<backup::BackupPilot>()
         .module::<cast_pairing::CastPairingPilot>()
+        .module::<catalogs::CatalogPilot>()
         .module::<custom_groups::CustomGroupsPilot>()
         .module::<device_sync::DeviceSyncPilot>()
         .module::<game_check::GameCheckPilot>()
         .module::<guide_inspect::GuideInspectPilot>()
         .module::<guide_repair::GuideRepairPilot>()
         .module::<guide_sources::GuideSourcesPilot>()
+        .module::<catalogs::MediaCatalogPilot>()
         .module::<menu::MenuPilot>()
         .module::<multiview::MultiviewPilot>()
         .module::<parental::ParentalPilot>()
@@ -930,6 +933,11 @@ pub(crate) fn wizard_renderer() -> Option<crate::library_ui::wizard_view::Wizard
 /// The mounted bundle opts in per surface and can withdraw after a failed render.
 /// Older bundles leave this property unset and keep every native collection.
 pub(crate) fn custom_surface(name: &str) -> bool {
+    // Independent browsing is available only to explicitly trusted local
+    // desktop sessions. An installed view cannot turn it on by itself.
+    if matches!(name, "channel-catalog" | "media-catalog") && !crate::host::shares_catalog() {
+        return false;
+    }
     global::<Option<MixedRootProps>>().with_untracked(|host| {
         host.as_ref()
             .and_then(|props| props.custom_surfaces.get())
@@ -1092,6 +1100,7 @@ mod tests {
             vec![
                 "BackupPilot",
                 "CastPairingPilot",
+                "CatalogPilot",
                 "ChooserPilot",
                 "CustomGroupsPilot",
                 "DeviceSyncPilot",
@@ -1103,6 +1112,7 @@ mod tests {
                 "GuideInspectPilot",
                 "GuideRepairPilot",
                 "GuideSourcesPilot",
+                "MediaCatalogPilot",
                 "MenuPilot",
                 "MissingFavoritesPilot",
                 "MultiviewPilot",

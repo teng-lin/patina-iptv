@@ -2,6 +2,8 @@
 
 Use Python 3.10+, Bash, the NSH CLI built from `24aaed6cad66d4456cbaae5145694dd9c1aafae0` and the matching TypeScript 7.0.2 compiler. Use only trusted project files and tools. The preview runs project code.
 
+See the [component recipes](RECIPES.md) and [guide playground](playground/README.md) after verifying the starter.
+
 Set these paths once in your shell. Both tools must already be available locally. Omit `NSH_TSC` if NSH already cached the compiler for your platform. The helper looks under `NSH_CACHE`, then the usual NSH cache for Linux or macOS. A missing compiler stops verification before NSH runs.
 
 ```sh

@@ -2,6 +2,7 @@
  * Attach the supplied commands directly to controls. Do not cache callbacks.
  * Omit any view to let the host render it. */
 import type { ImageAsset, JSX } from "nsh";
+import type { Services } from "./ServiceSDK";
 import type { Shelf, Library, Palette, Lineup } from "./ScreenSDK";
 
 export type Command = () => void;
@@ -89,11 +90,18 @@ type Interval = Readonly<{
   endOffsetMinutes?: number;
 }>;
 type GuideRow = Lineup["rows"][number] & Interval &
+  /** Visual hint within this lease only. Fall back to position when absent.
+   * Never bind commands, gestures or logos by this key. */
+  Readonly<{ rowKey?: string }> &
   Readonly<{ next: Lineup["next"] & Interval }> &
   Readonly<{ playing?: boolean; logo?: () => JSX.Element; select?: Command; menu?: Command }>;
 export type Guide = Omit<Lineup, "rows"> &
   Readonly<{
     rows: readonly GuideRow[];
+    /** Only when explicitly granted by the shell for this guide lease. */
+    services?: Services;
+    /** Mounted views only. Supply a reactive reader for the actual current row. */
+    mountedLogo?: (row: () => GuideRow | undefined) => JSX.Element;
     /** Presentation preference scoped to this mount, never a shared route. */
     compact?: boolean;
     toggleLayout?: Command;
@@ -106,6 +114,9 @@ export type Guide = Omit<Lineup, "rows"> &
     }>[];
     timeline?: boolean;
     switchPage?: Command;
+    /** Opens TV Guide from Home, or leaves it. Mounted guides only. The same
+     * function while that route holds, so key its button by it. */
+    pageRoute?: Command;
     home?: Command;
     addPlaylist?: Control;
     destinationFocus?: number;
@@ -141,6 +152,7 @@ export type Guide = Omit<Lineup, "rows"> &
     closeColumns?: Command;
     rowUp?: Command;
     rowDown?: Command;
+    wheelRows?: (steps: number) => void;
     rowsUp?: Command;
     rowsDown?: Command;
     earlier?: Command;

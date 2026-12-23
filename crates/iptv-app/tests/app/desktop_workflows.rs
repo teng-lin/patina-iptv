@@ -145,15 +145,17 @@ pub(crate) fn start(
 /// Search filters require an indexed program, even if the query has no hits.
 #[cfg(feature = "mixed-pilot")]
 pub(crate) fn start_with_search_guide(home: crate::isolated::Home) -> Fixture {
+    let xml = crate::support::guide(
+        crate::support::now(),
+        &[("desk", "Desk 01", "Generated bulletin")],
+    );
+    start_with_desk_guide(home, xml)
+}
+
+#[cfg(feature = "mixed-pilot")]
+fn start_with_desk_guide(home: crate::isolated::Home, xml: String) -> Fixture {
     let guide = home.path().join("desktop-search-guide.xml");
-    std::fs::write(
-        &guide,
-        crate::support::guide(
-            crate::support::now(),
-            &[("desk", "Desk 01", "Generated bulletin")],
-        ),
-    )
-    .unwrap();
+    std::fs::write(&guide, xml).unwrap();
     let mut fixture = start_with_store(
         home,
         |_| {},
@@ -179,6 +181,54 @@ pub(crate) fn start_with_search_guide(home: crate::isolated::Home) -> Fixture {
     );
     step(fixture.app.wait_for_import("text:Generated bulletin"));
     fixture
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn guide_lookahead_keeps_the_playing_stream() {
+    let Some(home) = isolated!() else { return };
+    let now = crate::support::now();
+    let current = crate::support::guide(now, &[("desk", "Desk 01", "Generated bulletin")]);
+    let xml = format!(
+        "{}<programme channel=\"desk\" start=\"{}\" stop=\"{}\"><title>Later bulletin</title></programme></tv>",
+        current.strip_suffix("</tv>").unwrap(),
+        iptv_epg::format_xmltv_time(now + 1800),
+        iptv_epg::format_xmltv_time(now + 5400),
+    );
+    let mut fixture = start_with_desk_guide(home, xml);
+    let app = &mut fixture.app;
+    let seen = &fixture.seen;
+    play_then_guide(app, seen, 1);
+    // Both listings can already be in the grid. Only the header proves focus.
+    step(app.wait_for("id:guide-header >> text:Generated bulletin"));
+    let playing = seen.wait(app, "live preview", Duration::from_secs(5), |s| {
+        iptv_app::player_has_source(0) && main_stream(s).ends_with("/1.m3u8")
+    });
+    let player = playing.player(0).unwrap();
+    let changes = playing.source_changes[&player];
+    let opens = iptv_app::player_opens(0);
+    let tunes = iptv_app::tune_requests(0);
+
+    step(app.press_key("right"));
+    let later = "id:guide-header >> text:Later bulletin";
+    step(app.wait_for(later));
+    // Cross the pending switch deadline after the new focus is acknowledged.
+    step(app.run_for(SWITCH_DELAY));
+    assert!(app.screen().matches(later).unwrap());
+    assert!(
+        app.screen()
+            .matches("id:guide-header >> text:Desk 01")
+            .unwrap()
+    );
+    assert!(!video_full_screen(app));
+    assert!(iptv_app::player_has_source(0));
+    assert_eq!(iptv_app::tune_requests(0), tunes);
+    assert_eq!(iptv_app::player_opens(0), opens);
+    seen.never("lookahead replaced or interrupted the stream", |s| {
+        s.player(0) != Some(player)
+            || s.source_changes.get(&player) != Some(&changes)
+            || main_stream(s) != main_stream(&playing)
+    });
 }
 
 /// A controlled desktop fixture with an explicit account stream allowance.
@@ -2388,26 +2438,32 @@ fn close_while_recorder_starts_yields_to_system_shutdown() {
     reply.release();
 }
 
+/// Clicks a control of a loaded design the way a mouse does: the pointer arrives
+/// first. Designs still redraw their page just after startup, and a click sent
+/// without that step can start on a control that is replaced before it ends.
+fn click(app: &mut Headless, selector: &str) {
+    step(app.wait_for(selector));
+    step(app.hover(selector));
+    step(app.press(selector));
+}
+
 /// Opens the guide's navigation rail in `root` (`id:app-ui` or
 /// `id:auxiliary-player-1`) and presses `label` (`Settings`, `Movies`, ...).
 pub(super) fn open_window_rail_item(app: &mut Headless, root: &str, label: &str) {
     if std::env::var_os("PATINA_TEST_TOP_NAV").is_some() {
         let view = std::env::var("PATINA_TEST_VIEW").unwrap();
         let item = format!("{root} >> id:{view}-top-navigation >> label:{label}");
-        step(app.wait_for(&item));
-        step(app.press(&item));
+        click(app, &item);
         return;
     }
     if let Ok(home) = std::env::var("PATINA_TEST_HOME") {
         let shortcut = format!("{root} >> id:{home}-guide >> role:button[{label}]");
-        step(app.wait_for(&shortcut));
-        step(app.press(&shortcut));
+        click(app, &shortcut);
         return;
     }
     if let Ok(view) = std::env::var("PATINA_TEST_VIEW") {
         let button = format!("{root} >> id:{view}-guide-open-rail");
-        step(app.wait_for(&button));
-        step(app.press(&button));
+        click(app, &button);
         let item = format!("{root} >> id:navigation-rail >> label:{label}");
         step(app.wait_for(&item));
         step(app.press(&item));
@@ -6188,7 +6244,7 @@ fn mixed_full_guide_routes_pointer_and_keeps_the_player() {
     step(app.wait_for("id:guide-full-layer"));
     let opens = iptv_app::player_opens(0);
     let tunes = iptv_app::tune_requests(0);
-    step(app.press(&format!("id:{design}-guide-groups")));
+    click(app, &format!("id:{design}-guide-groups"));
     step(app.wait_for("id:guide-groups >> text:Generated news"));
     step(app.press("id:guide-groups >> text:Generated news"));
     step(app.wait_for(&row));
@@ -6451,4 +6507,83 @@ fn a_key_held_as_a_destination_closes_does_nothing_in_the_guide() {
         app.screen().matches("text:Desk 01").unwrap(),
         "a held Down moved the rail"
     );
+}
+
+/// Private split Lab fixture. A normal view cannot send a forged pilot command.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_catalog_pages_reject_unknown_and_stale_grants_without_moving_guide() {
+    if std::env::var("PATINA_TEST_VIEW").as_deref() != Ok("catalog") {
+        return;
+    }
+    assert_eq!(std::env::var("PATINA_SHARE_CATALOG").as_deref(), Ok("1"));
+    for key in ["PATINA_MIXED_BUNDLE", "PATINA_TEST_SPORTS_PLUGIN"] {
+        assert!(std::env::var_os(key).is_some(), "missing {key}");
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_with_store(
+        home,
+        |_| {},
+        3,
+        0,
+        Os::Linux,
+        |store| {
+            let source = store.active_source().unwrap().unwrap();
+            let mut playlist = String::from("#EXTM3U\n");
+            for i in 1..=51 {
+                let group = if i == 1 { "News" } else { "Sport" };
+                playlist.push_str(&format!(
+                    "#EXTINF:-1 group-title=\"{group}\",{}\nhttp://stream.example.test/{i}.m3u8\n",
+                    channel(i)
+                ));
+            }
+            let parsed = iptv_providers::m3u::parse_m3u(&playlist);
+            store
+                .replace_catalog(source, &parsed.groups, &parsed.channels.items, &[], &[])
+                .unwrap();
+        },
+    );
+    let app = &mut fixture.app;
+    // The full stored schedule replaces the first screen and retires its
+    // catalog grants, even when both show the very same group labels.
+    step(
+        app.wait_outside("stored guide adopted", Duration::from_secs(20), || {
+            iptv_app::startup::marked("guide window shown")
+        }),
+    );
+    let tunes = iptv_app::tune_requests(0);
+    let opens = iptv_app::player_opens(0);
+    let check = |app: &mut Headless, expected: &str| {
+        step(app.wait_for(&format!("id:catalog-page >> text:{expected}")));
+        step(app.wait_for("id:catalog-guide-0 >> text:Desk 01 / All channels"));
+        assert_eq!(iptv_app::tune_requests(0), tunes);
+        assert_eq!(iptv_app::player_opens(0), opens);
+    };
+    let groups = "News Sport";
+    let first = "Sport 24 Desk 02 Desk 25 next";
+    let middle = "Sport 24 Desk 26 Desk 49 previous next";
+    check(app, groups);
+    for (button, page) in [
+        ("sport", first),
+        ("save-next", middle),
+        ("next", "Sport 2 Desk 50 Desk 51 previous"),
+        ("previous", middle),
+        ("previous", first),
+        // Same page and action as the saved next, but a different grant.
+        // Each invalid next is followed by back with the original live stamp.
+        // If next succeeded, back is stale and the groups cannot appear.
+        ("stale", groups),
+        ("sport", first),
+        ("unknown-mount", groups),
+        ("sport", first),
+        ("unknown-action", groups),
+        ("sport", first),
+        ("next", middle),
+        ("back", groups),
+    ] {
+        step(app.press(&format!("id:catalog-{button}")));
+        check(app, page);
+    }
+    step(app.run_for(SWITCH_DELAY));
+    check(app, groups);
 }

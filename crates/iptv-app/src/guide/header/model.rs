@@ -17,6 +17,8 @@ use crate::stores::guide::{GuideCommand, GuideStore};
 
 mod lineup;
 pub(crate) mod pilot;
+mod row_keys;
+mod wheel;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ChannelTarget {
@@ -217,11 +219,12 @@ fn lineup_of(
         {
             return lineup::Lineup::default();
         }
-        (hooks.guide_data)();
+        let generation = (hooks.guide_data)();
+        let access = full.get().then(|| (hooks.row_access)()).flatten();
         (hooks.guide_pages)();
         (hooks.data_version)();
         let game = store.facts().game_guide.is_some();
-        lineup::read(
+        let mut page = lineup::read(
             &(hooks.list_view)(),
             place.get(),
             if full.get() {
@@ -232,7 +235,10 @@ fn lineup_of(
             |channel| (hooks.parental_allows)(channel),
             |channel, program| !game || (hooks.game_guide_includes)(channel, program),
             |name| (hooks.channel_label)(name),
-        )
+        );
+        page.generation = generation;
+        page.access = access;
+        page
     })
 }
 
@@ -248,6 +254,7 @@ pub(crate) struct Model {
     pub(super) ruler_date_color: Memo<u32>,
     pub(super) ruler: RulerBinding,
     pub(super) program_target: Stored<(Option<ProgramTarget>, u32)>,
+    row_keys: Option<Stored<row_keys::RowKeys>>,
     lineup: Memo<lineup::Lineup>,
     full: Memo<bool>,
 }
@@ -283,6 +290,7 @@ impl Model {
             ruler_date_color,
             ruler,
             program_target: stored((None, 0)),
+            row_keys: None,
             lineup: lineup_of(
                 store,
                 program,
@@ -294,6 +302,11 @@ impl Model {
             ),
             full,
         }
+    }
+
+    pub(crate) fn for_lease(mut self) -> Self {
+        self.row_keys = Some(stored(row_keys::RowKeys::default()));
+        self
     }
 
     /// Offers a renderer for the lineup. Before this, and whenever `wanted`
@@ -340,6 +353,9 @@ impl Model {
     pub(crate) fn visible(self) -> bool {
         let visible = !self.hidden.get();
         if !visible {
+            if let Some(keys) = self.row_keys {
+                keys.with(row_keys::RowKeys::retire);
+            }
             self.program_target.with(|state| {
                 if state.0.is_some() {
                     state.0 = None;

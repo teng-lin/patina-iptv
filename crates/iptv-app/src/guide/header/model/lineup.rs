@@ -34,6 +34,8 @@ pub(super) enum Extent {
 /// One channel at the cursor's minute.
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct GuideLineupRow {
+    /// Empty means no reuse. Scoped to this binding, never a command.
+    pub row_key: String,
     pub channel: String,
     /// Empty when `state` is `hidden`.
     pub title: String,
@@ -72,6 +74,9 @@ pub(super) struct Lineup {
     pub(super) rows: Vec<GuideLineupRow>,
     /// What each row stood for. None where it cannot be told apart safely.
     pub(super) logos: Vec<Option<String>>,
+    pub(super) generation: u64,
+    pub(super) access: Option<(u64, u64, u64)>,
+    pub(super) positions: Vec<Option<usize>>,
     pub(super) targets: Vec<Option<ProgramTarget>>,
 }
 
@@ -174,7 +179,7 @@ pub(super) fn read(
                         focused: true,
                         ..GuideLineupRow::default()
                     };
-                    (row, (None, None))
+                    (row, (None, (None, None)))
                 })
             };
             if !catalog.channel_usable(channel)
@@ -212,6 +217,7 @@ pub(super) fn read(
             let row = GuideLineupRow {
                 start_offset_minutes: timed.then(|| program.start.saturating_sub(place.cursor)),
                 end_offset_minutes: timed.then(|| program.end.saturating_sub(place.cursor)),
+                row_key: String::new(),
                 channel: listing_labels::history_channel(
                     label(catalog.channel_name(channel)),
                     true,
@@ -229,8 +235,11 @@ pub(super) fn read(
             Some((
                 row,
                 (
-                    target,
-                    crate::kit::content_image::channel_logo(catalog, channel),
+                    Some(channel),
+                    (
+                        target,
+                        crate::kit::content_image::channel_logo(catalog, channel),
+                    ),
                 ),
             ))
         })
@@ -238,6 +247,7 @@ pub(super) fn read(
     if rows.is_empty() {
         return Lineup::default();
     }
+    let (positions, metadata): (Vec<_>, Vec<_>) = metadata.into_iter().unzip();
     let (targets, logos) = metadata.into_iter().unzip();
     Lineup {
         logos,
@@ -249,6 +259,8 @@ pub(super) fn read(
             .unwrap_or_default(),
         rows,
         targets,
+        positions,
+        ..Lineup::default()
     }
 }
 

@@ -4,6 +4,7 @@ import type { Command } from "./ViewSDK";
 export type OfferButtonProps = {
   command: () => Command | undefined;
   label: () => string;
+  selected?: () => boolean;
   testID: string;
   children?: JSX.Element;
 };
@@ -34,7 +35,7 @@ export function OfferButton(props: OfferButtonProps) {
               accessible
               role="button"
               accessibilityLabel={props.label()}
-              accessibilityState={{ disabled: !offered }}
+              accessibilityState={{ disabled: !offered, selected: props.selected?.() }}
               onPress={offered ? press : undefined}
               style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0 }}
             />

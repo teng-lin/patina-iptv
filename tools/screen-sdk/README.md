@@ -34,6 +34,19 @@ and disposal. If the mounted renderer declines or fails during its initial
 draw, the host uses the snapshot renderer. Keep the snapshot entry point
 available for hosts that support only API 5 snapshots.
 
+### Compose and test
+
+Start with the [recipes](kit/RECIPES.md) and [preview a guide](kit/playground/README.md) on generated data.
+[News](examples/news/Plugin.tsx) inherits the shell palette and uses channel artwork and a time ruler.
+[Composed](examples/composed/Plugin.tsx) places a news strip on Home and offers a separate page.
+The host supplies groups. The example does not classify stations.
+
+For independent browsing, declare the required services and launch a reviewed local desktop debug package with `--share-catalog`.
+See the [capability table](../../docs/sdk-primitives.md#ask-for-the-catalog).
+Keep the normal Guide usable when the host withholds a grant.
+For a live edit, use the [Linux development host](dev/README.md) and a separate session without catalog sharing.
+Run [viewer journeys](journeys/README.md) to check the design against the stock app.
+
 ## Build the host once
 
 Use the NSH checkout pinned in `nsh.rev`, the [desktop setup](../../mixed/README.md) and Patina's pinned mpv runtime. Run from the repository root. Set NSH_CLI to an absolute path.

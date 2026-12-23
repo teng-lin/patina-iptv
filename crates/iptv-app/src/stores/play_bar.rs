@@ -107,6 +107,7 @@ pub(crate) struct PlayBarHooks {
     /// How the Cast or AirPlay button looks (Cast's answer).
     pub(crate) cast_destination: Rc<dyn Fn(CastButton) -> DestinationLook>,
     pub(crate) chooser_is_more: Rc<dyn Fn() -> bool>,
+    pub(crate) record_end: Rc<dyn Fn() -> Option<String>>,
     pub(crate) recording_active: Rc<dyn Fn() -> bool>,
     pub(crate) multiview_disabled_reason: Rc<dyn Fn() -> Option<Reason>>,
     pub(crate) is_muted: Rc<dyn Fn() -> bool>,
@@ -556,6 +557,7 @@ mod tests {
             cast_paused: Rc::new(|| false),
             cast_destination: Rc::new(|_| DestinationLook::default()),
             chooser_is_more: Rc::new(|| false),
+            record_end: Rc::new(|| None),
             recording_active: Rc::new(|| false),
             multiview_disabled_reason: Rc::new(|| None),
             is_muted: Rc::new(|| false),

@@ -127,6 +127,7 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
                         crate::root::chooser::open_kind(owner),
                     )
                 }),
+                record_end: Rc::new(move || crate::root::recordings::record_button_end(owner)),
                 recording_active: Rc::new(move || crate::root::recordings::recording_active(owner)),
                 multiview_disabled_reason: Rc::new(
                     move || match crate::playback::multiview::offer(owner) {

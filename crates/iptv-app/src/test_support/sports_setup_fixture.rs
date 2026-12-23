@@ -36,6 +36,23 @@ pub(crate) fn install(runtime: &Runtime) {
             )));
             return;
         }
+        "nba-saturday" => {
+            // The test clock starts Wednesday evening. Move only the unlisted
+            // Bayview game to Saturday, leaving the XMLTV lineup unchanged.
+            let now = crate::kit::clock::wall_unix();
+            let mut games = super::sports_nba_fixture::records(now);
+            let bayview = games
+                .iter_mut()
+                .find(|game| game.event.key.0 == "generated/nba/bayview-tomorrow")
+                .expect("generated Bayview fixture");
+            let tip = now.div_euclid(86_400) * 86_400 + 3 * 86_400 + 18 * 3600 + 5 * 60;
+            bayview.event.interval = Interval::new(tip, tip + 2 * 3600);
+            runtime.set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+                games,
+                FixtureCoverage::Complete,
+            ))));
+            return;
+        }
         "nba-journey" | "nba-journey-partial" => {
             let coverage = if fixtures == "nba-journey" {
                 FixtureCoverage::Complete

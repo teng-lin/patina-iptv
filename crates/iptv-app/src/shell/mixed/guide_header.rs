@@ -7,7 +7,7 @@
 
 pub use crate::guide::header::model::pilot::GuideSurface;
 use crate::guide::header::model::{
-    Model,
+    Action, Model,
     pilot::{GuideHeaderFrame as Frame, Projection},
 };
 use crate::kit::facts::TouchHook;
@@ -162,8 +162,64 @@ pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) -> Memo<Frame
             computed(|| safe_area().top.0),
         );
     }
-    Sessions::bind(surface, model, Some(touch));
-    Sessions::<Model>::frame(surface as u32)
+    Sessions::bind(surface, model.for_lease(), Some(touch));
+    let guide = Sessions::<Model>::frame(surface as u32);
+    Sessions::bind(surface, Page(model, guide), Some(touch));
+    guide
+}
+
+// Page taps have a separate stamp. Only direction and continued eligibility
+// matter. In particular no row or menu action is resolved via this session.
+const PAGE_SWITCH: u32 = 2_147_483_647;
+
+#[derive(Clone, Copy)]
+struct Page(Model, Memo<Frame>);
+
+impl Panel for Page {
+    type Projection = (u32, bool);
+    type Frame = Option<(Stamp, u32)>;
+
+    fn visible(self) -> bool {
+        self.1.with(|f| {
+            f.visible
+                && f.full.active
+                && !f.full.covered
+                && !f.full.columns_open
+                && f.full.switch_page != 0
+        })
+    }
+
+    fn project(self) -> Self::Projection {
+        self.1.with(|f| (f.mount, !f.full.timeline))
+    }
+
+    fn frame(&(mount, _): &Self::Projection, stamp: Stamp) -> Self::Frame {
+        Some((stamp, mount))
+    }
+}
+
+fn page_frame(surface: u32) -> Memo<Frame> {
+    let guide = Sessions::<Model>::frame(surface);
+    let page = Sessions::<Page>::frame(surface);
+    computed(move || {
+        let mut f = guide.get();
+        if let Some((stamp, _)) = page.get().filter(|(_, mount)| *mount == f.mount) {
+            f.full.page_version = stamp.version;
+        }
+        f
+    })
+}
+
+fn switch_page(surface: u32, mount: u32, version: u32) {
+    let Some((stamp, guide_mount)) = Sessions::<Page>::frame(surface).get_untracked() else {
+        return;
+    };
+    if mount != guide_mount || version != stamp.version {
+        return;
+    }
+    Sessions::<Page>::send(stamp, |&(_, show)| {
+        Some(move |page: Page| page.0.apply(Action::Timeline(show)))
+    });
 }
 
 fn dispatch(command: GuideHeaderCommand) {
@@ -173,6 +229,9 @@ fn dispatch(command: GuideHeaderCommand) {
         version,
         action,
     } = command;
+    if action == PAGE_SWITCH {
+        return switch_page(surface, mount, version);
+    }
     Sessions::<Model>::send(
         Stamp {
             surface,
@@ -189,7 +248,7 @@ pub struct GuideHeaderPilot;
 #[module]
 impl GuideHeaderPilot {
     pub fn frame(surface: u32, _cx: &mut ModuleCx) -> Memo<Frame> {
-        Sessions::<Model>::frame(surface)
+        page_frame(surface)
     }
     pub fn send(command: GuideHeaderCommand, _cx: &mut ModuleCx) {
         dispatch(command);
@@ -914,6 +973,13 @@ mod tests {
                 go_to(1);
                 assert!(tuning(), "batched {batched}");
 
+                press(|f| f.full.wheel_rows[9 + 3]);
+                assert_eq!(guide.focus_untracked().channel, 4);
+                assert!(!tuning(), "batched {batched}: wheel down");
+                press(|f| f.full.wheel_rows[9 - 3]);
+                assert_eq!(guide.focus_untracked().channel, 1);
+                assert!(!tuning(), "batched {batched}: wheel up");
+
                 press(|f| f.full.rows_down);
                 assert_eq!(guide.focus_untracked().channel, 10);
                 assert!(!tuning(), "batched {batched}: rows down");
@@ -953,6 +1019,132 @@ mod tests {
     }
 
     #[test]
+    fn page_switch_survives_row_motion_but_wheel_requires_the_current_origin() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let mount = || {
+            create_root(|| {
+                let covered = signal(false);
+                let hidden = signal(false);
+                let list = Rc::new(ChannelList::new(0, (0..30).collect()));
+                let hooks = GuideHooks {
+                    list_view: Rc::new({
+                        let list = Rc::clone(&list);
+                        move || {
+                            ListView::new(
+                                Rc::new(iptv_core::guide::SyntheticSchedule),
+                                Rc::clone(&list),
+                            )
+                        }
+                    }),
+                    ..GuideHooks::default()
+                };
+                // While programme data is pending, moving between interior rows
+                // changes the origin without changing any visible row text.
+                let store = GuideStore::new(list, hooks);
+                let model = Model::mount(
+                    store,
+                    computed(|| None),
+                    signal(None),
+                    computed(move || hidden.get()),
+                    computed(move || covered.get()),
+                    computed(|| true),
+                    computed(|| 0x8EC0E4_u32),
+                    computed(|| 0xC8DDEB_u32),
+                    RulerBinding::new(),
+                );
+                bind(0, model, TouchHook::new(|| {}));
+                model.host_lineup(
+                    Prop::bind(|| Some(Renderer::new(|_: &super::GuideSurface| view()))),
+                    computed(|| false),
+                    computed(|| true),
+                    computed(|| 0.0),
+                );
+                (store, covered, hidden, super::page_frame(0))
+            })
+        };
+        let page = |f: &super::Frame| {
+            assert_ne!(f.full.page_version, 0);
+            dispatch(GuideHeaderCommand {
+                surface: f.surface,
+                mount: f.mount,
+                version: f.full.page_version,
+                action: super::PAGE_SWITCH,
+            });
+        };
+        let wheel = |f: &super::Frame| {
+            let action = f.full.wheel_rows[9 + 3];
+            assert_ne!(action, 0);
+            dispatch(GuideHeaderCommand {
+                surface: f.surface,
+                mount: f.mount,
+                version: f.version,
+                action,
+            });
+        };
+        let (owner, (store, covered, hidden, frame)) = mount();
+        let home = frame.get();
+        assert!(!home.full.timeline);
+        wheel(&home);
+        assert_eq!(store.focus_channel(), 3);
+        let middle = frame.get();
+        wheel(&middle);
+        assert_eq!(store.focus_channel(), 6);
+        wheel(&middle);
+        assert_eq!(
+            store.focus_channel(),
+            6,
+            "a wheel grant is tied to its origin"
+        );
+        assert_eq!(frame.get().full.page_version, home.full.page_version);
+        page(&home);
+        let timeline = frame.get();
+        assert!(timeline.full.timeline);
+        page(&home);
+        assert!(frame.get().full.timeline, "replay cannot reverse direction");
+
+        covered.set(true);
+        let under = frame.get();
+        assert!(under.full.covered && under.full.wheel_rows.is_empty());
+        assert_eq!(under.full.page_version, 0);
+        page(&timeline);
+        wheel(&timeline);
+        covered.set(false);
+        page(&timeline);
+        wheel(&timeline);
+        assert!(frame.get().full.timeline);
+        assert_eq!(store.focus_channel(), 6);
+        let restored = frame.get();
+        hidden.set(true);
+        assert_eq!(frame.get().full.page_version, 0);
+        hidden.set(false);
+        page(&restored);
+        assert!(frame.get().full.timeline);
+        let outgoing = frame.get();
+        let (next, (replacement, _, _, current)) = mount();
+        owner.dispose();
+        let fresh = current.get();
+        assert_ne!(fresh.mount, outgoing.mount);
+        let mut wrong_mount = fresh.clone();
+        wrong_mount.mount = outgoing.mount;
+        page(&wrong_mount);
+        wheel(&wrong_mount);
+        page(&outgoing);
+        wheel(&outgoing);
+        assert!(!current.get().full.timeline);
+        assert_eq!(replacement.focus_channel(), 0);
+        wheel(&fresh);
+        page(&fresh);
+        assert_eq!(replacement.focus_channel(), 3);
+        assert!(current.get().full.timeline);
+        let last = current.get();
+        next.dispose();
+        page(&last);
+        wheel(&last);
+        assert!(!current_frame(0).visible);
+    }
+
+    #[test]
     fn full_screen_rows_act_by_stamped_identity_and_say_nothing_of_a_locked_channel() {
         let rt = Runtime::default();
         let _entered = rt.enter();
@@ -980,6 +1172,7 @@ mod tests {
                     )
                 }),
                 list_name: Rc::new(|| "News".to_owned()),
+                row_access: Rc::new(|| Some((1, 2, 3))),
                 parental_allows: Rc::new(move |_| allowed_for_hook.get()),
                 open_menu: Rc::new(move || opened_for_hook.set(opened_for_hook.get() + 1)),
                 watch_focused: Rc::new(move || watched_for_hook.set(watched_for_hook.get() + 1)),
@@ -1028,6 +1221,7 @@ mod tests {
         keys.set(false);
         let ready = current_frame(0);
         assert!(ready.full.active);
+        assert!(!ready.lineup[0].row_key.is_empty());
         assert_eq!(ready.full.state, "ready");
         assert_eq!(ready.full.list_name, "News");
         assert_eq!(
@@ -1063,6 +1257,7 @@ mod tests {
         covered.set(true);
         let under = current_frame(0);
         assert!(under.full.covered);
+        assert!(under.lineup[0].row_key.is_empty());
         assert_eq!((under.full.open_groups, under.lineup[0].select), (0, 0));
         send(&ready, ready.lineup[0].select);
         assert_eq!(watched.get(), 1);
@@ -1071,6 +1266,7 @@ mod tests {
         covered.set(false);
         let locked = current_frame(0);
         assert_eq!(locked.lineup.len(), 1);
+        assert!(locked.lineup[0].row_key.is_empty());
         assert_eq!(locked.lineup[0].state, "unavailable");
         assert_eq!((locked.lineup[0].menu, locked.open_menu), (0, 0));
         for said in [

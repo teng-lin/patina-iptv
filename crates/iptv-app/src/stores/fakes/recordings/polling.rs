@@ -179,7 +179,10 @@ fn ticks_during_start_preserve_stop_before_the_follow_up_read() {
     let action = polls.hold_read();
     polls.on_store(move |store| store.current(Some(target)));
     assert_eq!(
-        polls.on_store(|store| store.recording_control()),
+        polls.on_store(|store| {
+            let control = store.recording_control(false);
+            (control.active, control.busy)
+        }),
         (true, true)
     );
     polls.tick();
@@ -187,7 +190,10 @@ fn ticks_during_start_preserve_stop_before_the_follow_up_read() {
     let reload = polls.hold_read();
     polls.reply(action, vec![job.clone()]);
     assert_eq!(
-        polls.on_store(|store| store.recording_control()),
+        polls.on_store(|store| {
+            let control = store.recording_control(false);
+            (control.active, control.busy)
+        }),
         (true, false)
     );
     assert_eq!(polls.calls("recording_jobs"), 2);

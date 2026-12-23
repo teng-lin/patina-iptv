@@ -37,8 +37,14 @@ const RECORD_NOW_FALLBACK_SECS: i64 = 3600;
 /// hour when that end is less than a minute away.
 fn record_now_window(request: &mut Request, now: i64) {
     request.start = now;
-    if request.end < now + RECORD_NOW_MIN_SECS {
-        request.end = now + RECORD_NOW_FALLBACK_SECS;
+    request.end = record_now_end(request.end, now);
+}
+
+fn record_now_end(end: i64, now: i64) -> i64 {
+    if end < now + RECORD_NOW_MIN_SECS {
+        now + RECORD_NOW_FALLBACK_SECS
+    } else {
+        end
     }
 }
 
@@ -106,6 +112,10 @@ pub(crate) trait RecordingsPort {
     fn notify_start_notice(&self);
     fn notify_reason(&self, reason: &str);
     fn channel_owner(&self, channel: usize) -> Option<(SourceId, String)>;
+    /// Only an end time may leave the host, never a protected listing.
+    fn public_program_end(&self, _channel: usize, _minute: i32) -> Option<i64> {
+        None
+    }
     fn program_window(&self, start: i32, end: i32) -> (i64, i64);
     fn origin_is_live(&self, origin: Origin, now_minute: i32) -> bool;
     fn origin_request(&self, origin: Origin) -> Option<(CaptureSelection, i64)>;
@@ -165,6 +175,16 @@ impl Drop for PendingPlayback {
             release();
         }
     }
+}
+
+/// Admission and disclosure are independent. An idle channel may support
+/// recording while the end time must remain private.
+#[derive(Default)]
+pub(crate) struct RecordControl {
+    pub(crate) active: bool,
+    pub(crate) busy: bool,
+    pub(crate) start_channel: Option<usize>,
+    pub(crate) end: Option<i64>,
 }
 
 /// Store for the recordings library screen and Record now actions.
@@ -372,7 +392,7 @@ impl RecordingsStore {
         }));
     }
 
-    pub(crate) fn available(&self, channel: usize) -> bool {
+    fn available(&self, channel: usize) -> bool {
         let port = self.port();
         port.has_workers() && port.channel_owner(channel).is_some()
     }
@@ -422,20 +442,40 @@ impl RecordingsStore {
             .map(|(source, key)| (source.0, key))
     }
 
-    /// Whether the current channel is recording and its Record control is busy.
-    pub(crate) fn recording_control(&self) -> (bool, bool) {
-        let Some((source, channel)) = self.playing_channel() else {
-            return (false, self.screen.with(|s| s.starting.is_some()));
+    /// Read one channel identity for the toggle, its availability and its
+    /// optional deadline. Only the visible button needs the guide lookup.
+    pub(crate) fn recording_control(&self, show_end: bool) -> RecordControl {
+        let hooks = self.hooks();
+        let port = self.port();
+        let Some((index, source, channel)) = (hooks.playing_live_channel)().and_then(|index| {
+            port.channel_owner(index)
+                .map(|(source, key)| (index, source.0, key))
+        }) else {
+            return RecordControl {
+                busy: self.screen.with(|s| s.starting.is_some()),
+                ..Default::default()
+            };
         };
-        let now = self.port().wall_unix();
-        self.screen.with(|s| {
+        let now = port.wall_unix();
+        let (active, busy) = self.screen.with(|s| {
             let starting = s.starting.as_ref();
             let job = s.active_on(source, &channel, now);
             let active = job.is_some()
                 || starting.is_some_and(|r| r.source == source && r.channel == channel);
             let busy = starting.is_some() || job.is_some_and(|job| s.row_busy(job.id));
             (active, busy)
-        })
+        });
+        let start_channel = (!active && !busy && port.has_workers()).then_some(index);
+        let end = start_channel
+            .filter(|_| show_end)
+            .and_then(|ch| port.public_program_end(ch, (hooks.now_minute)()))
+            .map(|end| record_now_end(end, now));
+        RecordControl {
+            active,
+            busy,
+            start_channel,
+            end,
+        }
     }
 
     pub(crate) fn current(&self, target: Option<iptv_core::recording::AiringTarget>) {
@@ -470,7 +510,7 @@ impl RecordingsStore {
 
     pub(crate) fn toggle_current(&self) {
         if !untracked(|| self.port().record_now_capability()).offered()
-            || untracked(|| self.recording_control().1)
+            || untracked(|| self.recording_control(false).busy)
         {
             return;
         }
@@ -855,7 +895,32 @@ impl RecordingsStore {
         }));
     }
 
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn play_catalog(&self, id: JobId, current: Rc<dyn Fn() -> bool>) -> bool {
+        if !self.owner.is_live() || !current() {
+            return false;
+        }
+        let job = self.screen.with_untracked(|s| {
+            s.jobs
+                .iter()
+                .find(|j| j.id == id && j.source_current && !s.row_busy(id))
+                .cloned()
+        });
+        let Some(job) = job else { return false };
+        let Some(action @ (RecordingAction::Play | RecordingAction::Resume)) =
+            self.actions_for(&job).first().copied()
+        else {
+            return false;
+        };
+        self.request_play_while(job, action, current);
+        true
+    }
+
     fn request_play(&self, job: Job, action: RecordingAction) {
+        self.request_play_while(job, action, Rc::new(|| true));
+    }
+
+    fn request_play_while(&self, job: Job, action: RecordingAction, valid: Rc<dyn Fn() -> bool>) {
         self.cancel_play();
         let cancel = CancelToken::new();
         self.play_request.with(|pending| {
@@ -868,18 +933,29 @@ impl RecordingsStore {
         let target = Target::recording(&job.request);
         let store = *self;
         let current = cancel.clone();
+        let offered = Rc::clone(&valid);
         (self.hooks().request_parental)(
             target,
-            Box::new(move || store.owner.is_live() && !current.is_canceled()),
+            Box::new(move || store.owner.is_live() && !current.is_canceled() && offered()),
             Box::new(move || {
                 if store.owner.is_live() && !cancel.is_canceled() {
-                    store.open_playback(job, action, cancel);
+                    if valid() {
+                        store.open_playback(job, action, cancel, valid);
+                    } else {
+                        store.cancel_play();
+                    }
                 }
             }),
         );
     }
 
-    fn open_playback(&self, job: Job, action: RecordingAction, cancel: CancelToken) {
+    fn open_playback(
+        &self,
+        job: Job,
+        action: RecordingAction,
+        cancel: CancelToken,
+        valid: Rc<dyn Fn() -> bool>,
+    ) {
         if self.screen.with_untracked(|s| s.row_busy(job.id)) {
             self.cancel_play();
             return;
@@ -903,8 +979,15 @@ impl RecordingsStore {
         let port = self.port();
         self.tasks().spawn(Box::pin(async move {
             let id = job.id;
+            let offered = Rc::clone(&valid);
             let mut opening = pin!(async move {
+                if !store.owner.is_live() || !offered() {
+                    return Err(());
+                }
                 let progress = port.recording_progress(id).await;
+                if !store.owner.is_live() || !offered() {
+                    return Err(());
+                }
                 let start = port.prepare_recording(id).await?;
                 let resume = if action == RecordingAction::PlayFromBeginning {
                     0
@@ -925,10 +1008,13 @@ impl RecordingsStore {
                 return;
             };
             let mut pending = store.take_play_request();
+            if !valid() {
+                return;
+            }
             let result = match result {
                 Ok((start, resume)) => {
                     // The departing recording can still save through its own lease.
-                    if !(hooks.checkpoint_before_playback)() {
+                    if !(hooks.checkpoint_before_playback)() || !valid() {
                         return;
                     }
                     start().map(|source| (source, resume))
@@ -1880,6 +1966,36 @@ mod tests {
             });
             root.dispose();
         }
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn catalog_withdrawal_during_prepare_never_mints_a_source() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (root, ()) = create_root(|| {
+            let state = Rc::new(FakeState::default());
+            state.jobs.borrow_mut().push(sample_recording(1));
+            let store = fake_store(&state);
+            store.open();
+            state.drain();
+
+            let (release, reply) = oneshot::channel();
+            *state.open_reply.borrow_mut() = Some(reply);
+            let grant = Rc::new(Cell::new(true));
+            let active = Rc::clone(&grant);
+            assert!(store.play_catalog(JobId(1), Rc::new(move || active.get())));
+            let mut task = state.tasks.borrow_mut().pop().unwrap();
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(task.as_mut().poll(&mut cx).is_pending());
+            grant.set(false);
+            release.send(()).unwrap();
+            assert!(task.as_mut().poll(&mut cx).is_ready());
+            assert_eq!(state.played.get(), 0);
+            assert_eq!(state.activated.get(), 0);
+            assert!(!store.read_screen(|s| s.row_busy(JobId(1))));
+        });
+        root.dispose();
     }
 
     #[test]

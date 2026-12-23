@@ -21,7 +21,7 @@ export function PlayBar(panel: PlayBarFrame) {
       style={{ width: item.width, height: panel.buttonSize, flexShrink: 0,
         borderRadius: panel.buttonSize / 2, borderWidth: 2, borderColor: item.borderColor,
         backgroundColor: item.background, alignItems: "center", justifyContent: "center" }}>
-      {item.textLabel ? <Text testID="play-bar-live-games-label" accessible={false}
+      {item.textLabel ? <Text testID={item.id === "play-bar-record" ? "bar-record-end" : "play-bar-live-games-label"} accessible={false}
         style={{ fontFamily: "Roboto, sans-serif", fontSize: panel.textSize, color: "#FFFFFF", numberOfLines: 1 }}>{item.textLabel}</Text>
         : <Image accessible={false} src={`data:image/svg+xml,${encodeURIComponent(item.iconMarkup)}`}
           style={{ width: panel.buttonSize * 0.55, height: panel.buttonSize * 0.55, opacity: item.opacity }} />}
