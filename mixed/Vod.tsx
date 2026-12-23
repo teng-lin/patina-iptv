@@ -1,3 +1,4 @@
+import { detailView } from "./FullViews";
 import { nativeModule, Text, View } from "nsh";
 
 import type { VodActionItem, VodFrame } from "./native";
@@ -21,9 +22,14 @@ export function VodDetailInfo(panel: VodFrame) {
       accessible
       role="button"
       accessibilityLabel={item.title}
-      accessibilityState={{ selected: item.selected, disabled: item.action === 0 }}
+      accessibilityState={{
+        selected: item.selected,
+        disabled: item.action === 0,
+      }}
       disabled={item.action === 0}
-      onPress={() => { if (item.action) send(item.action); }}
+      onPress={() => {
+        if (item.action) send(item.action);
+      }}
       style={{
         minHeight: panel.buttonHeight,
         paddingHorizontal: panel.buttonPaddingX,
@@ -108,7 +114,9 @@ export function VodDetailInfo(panel: VodFrame) {
             paddingTop: panel.gap,
           }}
         >
-          {panel.actions.filter((item) => item.id !== "vod-season").map(actionButton)}
+          {panel.actions
+            .filter((item) => item.id !== "vod-season")
+            .map(actionButton)}
         </View>
       ) : null}
     </View>
@@ -116,7 +124,17 @@ export function VodDetailInfo(panel: VodFrame) {
 }
 
 export function renderVodDetail(panel: VodFrame) {
-  return panel.seasonOnly
-    ? VodDetailInfo(panel)
-    : <View testID="tsx-vod-detail">{VodDetailInfo(panel)}</View>;
+  if (panel.fullScreen)
+    return detailView(panel, (action) =>
+      VodPilot.send({
+        surface: panel.surface,
+        mount: panel.mount,
+        action,
+      }),
+    );
+  return panel.seasonOnly ? (
+    VodDetailInfo(panel)
+  ) : (
+    <View testID="tsx-vod-detail">{VodDetailInfo(panel)}</View>
+  );
 }

@@ -1580,7 +1580,10 @@ fn ui_layers(
             #[cfg(feature = "mixed-screens")]
             {
                 recordings_view::mixed_layer(
-                    || crate::mixed::custom_surface("recordings"),
+                    recordings_view::Layouts {
+                        custom_list: || crate::mixed::custom_surface("recordings"),
+                        full_screen: || crate::mixed::custom_surface("full-recordings"),
+                    },
                     crate::mixed::recordings_renderer(),
                     move |model| crate::mixed::bind_recordings(surface, model, touch),
                     covered,
@@ -1946,7 +1949,42 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
     };
     #[cfg(not(feature = "mixed-screens"))]
     let guide_header = header::header(guide_store, kit, touch);
-    view()
+    // A layout for the whole screen lies under the native header, columns and
+    // grid. The header and the grid stay mounted for keys and scrolling, unseen
+    // and out of reach. The rail and groups open over the layout: they have no
+    // width until asked for.
+    #[cfg(feature = "mixed-screens")]
+    let full_slot = ruler_binding.lineup_slot();
+    #[cfg(feature = "mixed-screens")]
+    let full = computed(move || full_slot.is_some_and(|slot| slot.full.get()));
+    #[cfg(feature = "mixed-screens")]
+    let set_aside = move |native: View| {
+        native
+            // Preserve native scroll measurements while keeping descendant hit
+            // targets outside the window, even on accessibility-driven presses.
+            .left(move || percentage(if full.get() { 1.0 } else { 0.0 }))
+            .opacity(move || if full.get() { 0.0_f32 } else { 1.0 })
+            .accessibility_elements_hidden(move || full.get())
+            .pointer_events(move || {
+                if full.get() {
+                    PointerEvents::None
+                } else {
+                    PointerEvents::Auto
+                }
+            })
+    };
+    #[cfg(feature = "mixed-screens")]
+    let guide_header = set_aside(view().child(guide_header));
+    let browse = view().flex_1().flex_row();
+    #[cfg(feature = "mixed-screens")]
+    let browse = browse.pointer_events(move || {
+        if full.get() {
+            PointerEvents::BoxNone
+        } else {
+            PointerEvents::Auto
+        }
+    });
+    let guide_ui = view()
         .test_id("guide-ui")
         .flex_1()
         .accessibility_elements_hidden(move || {
@@ -1965,171 +2003,180 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
             } else {
                 PointerEvents::Auto
             }
-        })
-        .child(guide_header)
-        .child(
+        });
+    #[cfg(feature = "mixed-screens")]
+    let guide_ui = guide_ui.child(when(
+        move || full.get(),
+        move || {
             view()
-                .flex_1()
-                .flex_row()
-                .child({
-                    #[cfg(feature = "mixed-screens")]
-                    if let Some((surface, slot)) = guide_surface
-                        .and_then(|surface| crate::mixed::rail_slot(surface).map(|s| (surface, s)))
-                    {
-                        rail::mixed_column(
-                            guide_store,
-                            kit,
-                            touch,
-                            slot,
-                            move || !hidden() && !crate::wiring::navigation::any_overlay_open(ui),
-                            move |model| crate::mixed::bind_rail(surface, model, touch),
-                        )
-                        .into_element()
-                    } else {
-                        rail::column(guide_store, kit, touch).into_element()
-                    }
-                    #[cfg(not(feature = "mixed-screens"))]
-                    rail::column(guide_store, kit, touch)
-                })
-                .child(
-                    when(
-                        move || crate::root::organization::group_column_order_open(ui),
-                        move || view().w(move || px(panels::groups_width(guide_store))),
+                .test_id("guide-full-layer")
+                .absolute()
+                .inset_0()
+                .overflow_hidden()
+                .pointer_events(move || (guide_store.hooks().guide_chrome_pointer_events)())
+                .children(full_slot.map(|slot| slot.view()))
+        },
+    ));
+    guide_ui.child(guide_header).child(
+        browse
+            .child({
+                #[cfg(feature = "mixed-screens")]
+                if let Some((surface, slot)) = guide_surface
+                    .and_then(|surface| crate::mixed::rail_slot(surface).map(|s| (surface, s)))
+                {
+                    rail::mixed_column(
+                        guide_store,
+                        kit,
+                        touch,
+                        slot,
+                        move || !hidden() && !crate::wiring::navigation::any_overlay_open(ui),
+                        move |model| crate::mixed::bind_rail(surface, model, touch),
                     )
-                    .otherwise(move || panels::group_column(guide_store, kit, touch, groups)),
+                    .into_element()
+                } else {
+                    rail::column(guide_store, kit, touch).into_element()
+                }
+                #[cfg(not(feature = "mixed-screens"))]
+                rail::column(guide_store, kit, touch)
+            })
+            .child(
+                when(
+                    move || crate::root::organization::group_column_order_open(ui),
+                    move || view().w(move || px(panels::groups_width(guide_store))),
                 )
-                .child({
-                    #[cfg(feature = "mixed-screens")]
-                    {
-                        let (ruler, empty, lease) = guide_chrome
-                            .map_or((None, None, None), |(r, e, lease)| {
-                                (Some(r), Some(e), Some(lease))
-                            });
-                        let has_ruler =
-                            computed(move || ruler.is_some_and(|prop| prop.get().is_some()));
-                        let has_empty =
-                            computed(move || empty.is_some_and(|prop| prop.get().is_some()));
-                        let missing_banner = guide_surface.and_then(|surface| {
-                            crate::mixed::missing_favorites_renderer().map(|renderer| {
-                                grid::missing_favorites::BannerHost {
-                                    renderer,
-                                    surface,
-                                    bind: crate::mixed::bind_missing_favorites,
-                                    covered: computed(move || {
-                                        hidden()
-                                            || crate::wiring::navigation::any_overlay_open(ui)
-                                            || crate::root::organization::is_open(ui)
-                                    }),
-                                }
-                            })
+                .otherwise(move || panels::group_column(guide_store, kit, touch, groups)),
+            )
+            .child({
+                #[cfg(feature = "mixed-screens")]
+                {
+                    let (ruler, empty, lease) = guide_chrome
+                        .map_or((None, None, None), |(r, e, lease)| {
+                            (Some(r), Some(e), Some(lease))
                         });
-                        let size = crate::kit::scale::Scale::new();
-                        let render = move || {
-                            if lease.is_some() || missing_banner.is_some() {
-                                grid::mixed_guide(
-                                    has_ruler,
-                                    has_empty,
-                                    lease.is_some().then_some(ruler_binding),
-                                    missing_banner,
-                                    guide_store,
-                                    kit,
-                                    touch,
-                                    rows,
-                                )
-                                .into_element()
-                            } else {
-                                grid::guide(guide_store, kit, touch, rows).into_element()
+                    let has_ruler =
+                        computed(move || ruler.is_some_and(|prop| prop.get().is_some()));
+                    let has_empty =
+                        computed(move || empty.is_some_and(|prop| prop.get().is_some()));
+                    let missing_banner = guide_surface.and_then(|surface| {
+                        crate::mixed::missing_favorites_renderer().map(|renderer| {
+                            grid::missing_favorites::BannerHost {
+                                renderer,
+                                surface,
+                                bind: crate::mixed::bind_missing_favorites,
+                                covered: computed(move || {
+                                    hidden()
+                                        || crate::wiring::navigation::any_overlay_open(ui)
+                                        || crate::root::organization::is_open(ui)
+                                }),
                             }
-                        };
-                        let grid_host = crate::mixed::guide(primary_surface, render);
-                        if let Some((ruler, empty, lease)) =
-                            ruler.zip(empty).zip(lease).map(|((r, e), l)| (r, e, l))
-                        {
-                            view()
-                                .flex_1()
-                                .child(grid_host)
-                                .child(when(
-                                    move || ruler.get().is_some(),
-                                    move || {
-                                        view()
-                                            .test_id("guide-ruler-layer")
-                                            .absolute()
-                                            .top(px(0.0))
-                                            .left(px(0.0))
-                                            .w(move || px(grid::channel_width()))
-                                            .h(move || {
-                                                px(size
-                                                    .whole(crate::kit::guide_appearance::RULER_H))
-                                            })
-                                            .accessibility_elements_hidden(move || {
-                                                (guide_store.hooks().guide_order_open)()
-                                            })
-                                            .pointer_events(move || {
-                                                (guide_store.hooks().guide_chrome_pointer_events)()
-                                            })
-                                            .flex_row()
-                                            .items_center()
-                                            .px(move || size.px(16.0))
-                                            .child(dynamic(move || {
-                                                let render = ruler.get()?;
-                                                let surface = lease.get()?;
-                                                Some(
-                                                    render
-                                                        .render(surface.key(), surface)
-                                                        .flex_1()
-                                                        .h_full()
-                                                        .min_w(px(0.0)),
-                                                )
-                                            }))
-                                    },
-                                ))
-                                .child(when(
-                                    move || empty.get().is_some(),
-                                    move || {
-                                        view()
-                                            .test_id("guide-empty-layer")
-                                            .absolute()
-                                            .top(move || {
-                                                px(size
-                                                    .whole(crate::kit::guide_appearance::RULER_H)
-                                                    + crate::kit::guide_appearance::SEPARATOR_H)
-                                            })
-                                            .bottom(px(0.0))
-                                            .left(px(0.0))
-                                            .right(px(0.0))
-                                            .accessibility_elements_hidden(move || {
-                                                (guide_store.hooks().guide_order_open)()
-                                            })
-                                            .pointer_events(PointerEvents::BoxNone)
-                                            .child(dynamic(move || {
-                                                if guide_store.list_len() != 0
-                                                    || guide_store.facts().game_guide.is_some()
-                                                {
-                                                    return None;
-                                                }
-                                                let render = empty.get()?;
-                                                let surface = lease.get()?;
-                                                Some(
-                                                    render
-                                                        .render(surface.key(), surface)
-                                                        .absolute()
-                                                        .inset_0()
-                                                        .pointer_events(PointerEvents::BoxNone),
-                                                )
-                                            }))
-                                    },
-                                ))
-                                .into_element()
+                        })
+                    });
+                    let size = crate::kit::scale::Scale::new();
+                    let render = move || {
+                        if lease.is_some() || missing_banner.is_some() {
+                            grid::mixed_guide(
+                                has_ruler,
+                                has_empty,
+                                lease.is_some().then_some(ruler_binding),
+                                missing_banner,
+                                guide_store,
+                                kit,
+                                touch,
+                                rows,
+                            )
+                            .into_element()
                         } else {
-                            grid_host
+                            grid::guide(guide_store, kit, touch, rows).into_element()
                         }
-                    }
-                    #[cfg(not(feature = "mixed-screens"))]
+                    };
+                    let grid_host = crate::mixed::guide(primary_surface, render);
+                    let grid_area = if let Some((ruler, empty, lease)) =
+                        ruler.zip(empty).zip(lease).map(|((r, e), l)| (r, e, l))
                     {
-                        grid::guide(guide_store, kit, touch, rows).into_element()
-                    }
-                }),
-        )
+                        view()
+                            .flex_1()
+                            .child(grid_host)
+                            .child(when(
+                                move || ruler.get().is_some(),
+                                move || {
+                                    view()
+                                        .test_id("guide-ruler-layer")
+                                        .absolute()
+                                        .top(px(0.0))
+                                        .left(px(0.0))
+                                        .w(move || px(grid::channel_width()))
+                                        .h(move || {
+                                            px(size.whole(crate::kit::guide_appearance::RULER_H))
+                                        })
+                                        .accessibility_elements_hidden(move || {
+                                            (guide_store.hooks().guide_order_open)()
+                                        })
+                                        .pointer_events(move || {
+                                            (guide_store.hooks().guide_chrome_pointer_events)()
+                                        })
+                                        .flex_row()
+                                        .items_center()
+                                        .px(move || size.px(16.0))
+                                        .child(dynamic(move || {
+                                            let render = ruler.get()?;
+                                            let surface = lease.get()?;
+                                            Some(
+                                                render
+                                                    .render(surface.key(), surface)
+                                                    .flex_1()
+                                                    .h_full()
+                                                    .min_w(px(0.0)),
+                                            )
+                                        }))
+                                },
+                            ))
+                            .child(when(
+                                move || empty.get().is_some(),
+                                move || {
+                                    view()
+                                        .test_id("guide-empty-layer")
+                                        .absolute()
+                                        .top(move || {
+                                            px(size.whole(crate::kit::guide_appearance::RULER_H)
+                                                + crate::kit::guide_appearance::SEPARATOR_H)
+                                        })
+                                        .bottom(px(0.0))
+                                        .left(px(0.0))
+                                        .right(px(0.0))
+                                        .accessibility_elements_hidden(move || {
+                                            (guide_store.hooks().guide_order_open)()
+                                        })
+                                        .pointer_events(PointerEvents::BoxNone)
+                                        .child(dynamic(move || {
+                                            if guide_store.list_len() != 0
+                                                || guide_store.facts().game_guide.is_some()
+                                            {
+                                                return None;
+                                            }
+                                            let render = empty.get()?;
+                                            let surface = lease.get()?;
+                                            Some(
+                                                render
+                                                    .render(surface.key(), surface)
+                                                    .absolute()
+                                                    .inset_0()
+                                                    .pointer_events(PointerEvents::BoxNone),
+                                            )
+                                        }))
+                                },
+                            ))
+                            .into_element()
+                    } else {
+                        grid_host
+                    };
+                    set_aside(view().flex_1().child(grid_area))
+                }
+                #[cfg(not(feature = "mixed-screens"))]
+                {
+                    grid::guide(guide_store, kit, touch, rows).into_element()
+                }
+            }),
+    )
 }
 
 /// Full screen: a tap toggles the play bar (the panels where there is no

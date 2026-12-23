@@ -2,16 +2,36 @@
 //! buttons in the opt-in `mixed-screens` surface.
 //!
 //! Owns all [`VodStore`] access so the NSH transport only handles versioned
-//! display frames and typed action indices. Video, backdrop images, episode
-//! lists, and lifecycle stay in Rust.
+//! display frames and typed action indices. Video, backdrop images and
+//! lifecycle stay in Rust. The native page also keeps its episode list; a
+//! full-screen renderer receives one bounded page of it instead.
 
-use iptv_core::vod::Key;
+use iptv_core::vod::{Key, Kind};
+use iptv_nav::Action;
 use iptv_presentation::vod::{Control, Operation};
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
+use crate::kit::i18n::tr;
 use crate::kit::scale::Scale;
 use crate::stores::vod::{VodDetailsView, VodStore};
+
+/// The most seasons or episodes one full-screen frame lists.
+const PAGE: usize = 12;
+
+/// What a full-screen or ordinary detail button asks for. Positions are only
+/// hints: the target recorded with them decides whether they still apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Command {
+    Control(Control),
+    Back,
+    Season(u32),
+    FocusEpisode(usize),
+    /// Previous and Next: the destination, from the focus they were shown for.
+    StepSeason(u32),
+    StepEpisodes(usize),
+    PlayEpisode(usize),
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct DetailActionTarget {
@@ -43,12 +63,60 @@ enum DetailIntent {
         generation: u64,
         operation: Operation,
     },
+    Leave,
+    OfferedSeason,
+    Episode(Key),
+    SeasonStep {
+        from: u32,
+    },
+    EpisodeStep {
+        from: Key,
+        to: Key,
+    },
 }
 
 impl DetailActionTarget {
-    fn read(store: VodStore, details: &VodDetailsView, control: Control) -> Option<Self> {
+    fn read(store: VodStore, details: &VodDetailsView, command: Command) -> Option<Self> {
         let target = details.target.as_ref()?;
-        let intent = match control {
+        let intent =
+            match command {
+                Command::Control(control) => Self::control(store, details, control)?,
+                Command::Back => DetailIntent::Leave,
+                Command::Season(number) => store
+                    .detail_seasons()
+                    .contains(&number)
+                    .then_some(DetailIntent::OfferedSeason)?,
+                Command::FocusEpisode(index) | Command::PlayEpisode(index) => {
+                    DetailIntent::Episode(store.episode_at(index)?.episode.key)
+                }
+                // A step belongs to the focus it left. Once that moves, a repeated
+                // or delayed press no longer matches.
+                Command::StepSeason(number) => store.detail_seasons().contains(&number).then_some(
+                    DetailIntent::SeasonStep {
+                        from: details.season,
+                    },
+                )?,
+                Command::StepEpisodes(index) => DetailIntent::EpisodeStep {
+                    from: details.selected_episode.clone()?,
+                    to: store.episode_at(index)?.episode.key,
+                },
+            };
+        Some(Self {
+            generation: target.generation,
+            authorization_intent: store.authorization_intent(),
+            item: target.item.clone(),
+            incarnation: target.incarnation.clone(),
+            intent,
+        })
+    }
+
+    fn control(
+        store: VodStore,
+        details: &VodDetailsView,
+        control: Control,
+    ) -> Option<DetailIntent> {
+        let target = details.target.as_ref()?;
+        Some(match control {
             Control::Play => DetailIntent::Play {
                 key: target.play.clone()?,
                 resumes: details.resumes,
@@ -72,20 +140,13 @@ impl DetailActionTarget {
                 }
             }
             _ => return None,
-        };
-        Some(Self {
-            generation: target.generation,
-            authorization_intent: store.authorization_intent(),
-            item: target.item.clone(),
-            incarnation: target.incarnation.clone(),
-            intent,
         })
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct DetailAction {
-    control: Control,
+    command: Command,
     target: DetailActionTarget,
 }
 
@@ -128,6 +189,59 @@ impl ActionVersions {
     }
 }
 
+/// The actions one projection offers, each with its own token.
+struct Offers<'a> {
+    model: Model,
+    details: &'a VodDetailsView,
+    covered: bool,
+    busy: bool,
+    actions: Vec<(u32, DetailAction)>,
+}
+
+impl Offers<'_> {
+    /// The token for `command`, or 0 while it cannot run.
+    fn offer(&mut self, command: Command) -> u32 {
+        if self.covered || (self.busy && command != Command::Back) {
+            return 0;
+        }
+        let Some(target) = DetailActionTarget::read(self.model.store, self.details, command) else {
+            return 0;
+        };
+        let action = DetailAction { command, target };
+        let id = self
+            .model
+            .versions
+            .with(|versions| versions.version(&action));
+        self.actions.push((id, action));
+        id
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct VodSeasonItem {
+    pub number: u32,
+    pub title: String,
+    pub selected: bool,
+    pub highlighted: bool,
+    pub action: u32,
+}
+
+/// An episode of the shown season. `select` only moves the native focus;
+/// `play` does what a press on the native row does.
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct VodEpisodeItem {
+    pub index: u32,
+    pub number: u32,
+    pub title: String,
+    pub completed: bool,
+    pub position_secs: Option<u32>,
+    pub duration_secs: Option<u32>,
+    pub selected: bool,
+    pub highlighted: bool,
+    pub select: u32,
+    pub play: u32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct VodActionItem {
     pub id: String,
@@ -157,6 +271,80 @@ pub struct VodFrame {
     pub is_series: bool,
     pub season_only: bool,
     pub actions: Vec<VodActionItem>,
+    /// The renderer owns the whole page. The fields below are empty otherwise.
+    pub full_screen: bool,
+    /// The input in use expects a visible Close. `back` works either way.
+    pub show_back: bool,
+    pub back: u32,
+    pub status: String,
+    /// `loading`, `error`, `notice` or empty.
+    pub status_kind: String,
+    /// Where the arrow keys are: `actions`, `seasons` or `episodes`.
+    pub focus_area: String,
+    /// A movie's own progress. A series reports it per episode.
+    pub completed: bool,
+    pub position_secs: Option<u32>,
+    pub duration_secs: Option<u32>,
+    pub seasons: Vec<VodSeasonItem>,
+    pub seasons_offset: u32,
+    pub seasons_total: u32,
+    pub previous_season: u32,
+    pub next_season: u32,
+    pub episodes: Vec<VodEpisodeItem>,
+    pub episodes_offset: u32,
+    pub episodes_total: u32,
+    pub previous_episodes: u32,
+    pub next_episodes: u32,
+}
+
+fn seconds(ms: u64) -> Option<u32> {
+    u32::try_from(ms / 1000).ok()
+}
+
+/// First index of the page holding `at`.
+fn page_start(at: usize) -> usize {
+    at / PAGE * PAGE
+}
+
+fn count(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+/// Moves the focused season or episode the way the arrow keys do, so the
+/// store keeps its own rules for what a move changes.
+fn step(store: VodStore, from: usize, to: usize) {
+    let action = if to < from {
+        Action::MoveLeft
+    } else {
+        Action::MoveRight
+    };
+    for _ in 0..from.abs_diff(to) {
+        store.key(action);
+    }
+}
+
+fn select_season(store: VodStore, number: u32) -> bool {
+    let seasons = store.detail_seasons();
+    let at = |number| seasons.iter().position(|season| *season == number);
+    let (Some(from), Some(to)) = (at(store.details().season), at(number)) else {
+        return false;
+    };
+    nsh_core::element::batch(|| {
+        store.set_control(Control::Seasons);
+        step(store, from, to);
+    });
+    store.details().season == number
+}
+
+fn focus_episode(store: VodStore, index: usize) -> bool {
+    let Some(from) = store.details().chosen_episode_index else {
+        return false;
+    };
+    nsh_core::element::batch(|| {
+        store.set_control(Control::Episodes);
+        step(store, from, index);
+    });
+    store.details().chosen_episode_index == Some(index)
 }
 
 #[derive(Clone, Copy)]
@@ -167,6 +355,7 @@ pub(crate) struct Model {
     covered: Memo<bool>,
     versions: Stored<ActionVersions>,
     touch: Option<TouchHook>,
+    full_screen: bool,
 }
 
 impl Model {
@@ -178,6 +367,7 @@ impl Model {
             covered,
             versions: stored(ActionVersions::default()),
             touch: None,
+            full_screen: false,
         }
     }
 
@@ -190,7 +380,15 @@ impl Model {
             covered,
             versions: stored(ActionVersions::default()),
             touch: None,
+            full_screen: false,
         }
+    }
+
+    /// The renderer replaces the whole page, so the frame also carries Back,
+    /// status, seasons and episodes.
+    pub(crate) fn with_full_screen(mut self) -> Self {
+        self.full_screen = true;
+        self
     }
 
     pub(crate) fn with_touch(mut self, touch: TouchHook) -> Self {
@@ -209,8 +407,8 @@ impl Model {
     fn apply(self, action: DetailAction) -> bool {
         if !self.visible()
             || self.covered.get_untracked()
-            || self.store.chrome().busy
-            || DetailActionTarget::read(self.store, &self.store.details(), action.control)
+            || (self.store.chrome().busy && action.command != Command::Back)
+            || DetailActionTarget::read(self.store, &self.store.details(), action.command)
                 != Some(action.target)
         {
             return false;
@@ -218,7 +416,126 @@ impl Model {
         if let Some(touch) = self.touch {
             touch.notify();
         }
-        super::apply_detail_action(self.store, action.control)
+        match action.command {
+            Command::Control(control) => super::apply_detail_action(self.store, control),
+            Command::Back => self.store.back(),
+            Command::Season(number) | Command::StepSeason(number) => {
+                select_season(self.store, number)
+            }
+            Command::FocusEpisode(index) | Command::StepEpisodes(index) => {
+                focus_episode(self.store, index)
+            }
+            Command::PlayEpisode(index) => {
+                let Some(row) = self.store.episode_at(index) else {
+                    return false;
+                };
+                self.store.select_and_play_episode(&row);
+                true
+            }
+        }
+    }
+
+    fn fill_page(
+        self,
+        frame: &mut VodFrame,
+        offers: &mut Offers<'_>,
+        control: Control,
+        keys_shown: bool,
+    ) {
+        let details = offers.details;
+        frame.full_screen = true;
+        frame.show_back = self.kit.is_none_or(Kit::back_controls);
+        frame.back = offers.offer(Command::Back);
+        frame.focus_area = match control {
+            Control::Seasons => "seasons",
+            Control::Episodes => "episodes",
+            _ => "actions",
+        }
+        .to_owned();
+        if !details.is_series {
+            if let Some(card) = self
+                .store
+                .hero()
+                .card
+                .filter(|card| card.key.kind == Kind::Movie)
+            {
+                frame.completed = card.progress.completed;
+                frame.position_secs = seconds(card.progress.position_ms);
+                frame.duration_secs = card
+                    .progress
+                    .duration_ms
+                    .and_then(seconds)
+                    .or(card.duration_secs)
+                    .filter(|secs| *secs > 0);
+            }
+            return;
+        }
+
+        let seasons = self.store.detail_seasons();
+        frame.seasons_total = count(seasons.len());
+        if let Some(at) = seasons.iter().position(|number| *number == details.season) {
+            let start = page_start(at);
+            frame.seasons_offset = count(start);
+            frame.seasons = seasons
+                .iter()
+                .skip(start)
+                .take(PAGE)
+                .map(|&number| {
+                    let selected = number == details.season;
+                    VodSeasonItem {
+                        number,
+                        title: format!("{} {number}", tr("Season")),
+                        selected,
+                        highlighted: selected && keys_shown && control == Control::Seasons,
+                        action: offers.offer(Command::Season(number)),
+                    }
+                })
+                .collect();
+            let mut neighbour = |at: Option<usize>| {
+                at.and_then(|at| seasons.get(at))
+                    .map_or(0, |number| offers.offer(Command::StepSeason(*number)))
+            };
+            frame.previous_season = neighbour(at.checked_sub(1));
+            frame.next_season = neighbour(Some(at + 1));
+        }
+
+        let total = details.season_episodes_len;
+        frame.episodes_total = count(total);
+        let chosen = details.chosen_episode_index.unwrap_or_default();
+        let start = page_start(chosen);
+        frame.episodes_offset = count(start);
+        frame.episodes = (start..total)
+            .take(PAGE)
+            .filter_map(|index| {
+                let episode = self.store.episode_at(index)?.episode;
+                let selected = details.chosen_episode_index == Some(index);
+                Some(VodEpisodeItem {
+                    index: count(index),
+                    number: episode.number,
+                    title: episode.title,
+                    completed: episode.progress.completed,
+                    position_secs: seconds(episode.progress.position_ms),
+                    duration_secs: episode
+                        .progress
+                        .duration_ms
+                        .and_then(seconds)
+                        .or(episode.duration_secs)
+                        .filter(|secs| *secs > 0),
+                    selected,
+                    highlighted: selected && keys_shown && control == Control::Episodes,
+                    select: offers.offer(Command::FocusEpisode(index)),
+                    play: offers.offer(Command::PlayEpisode(index)),
+                })
+            })
+            .collect();
+        // Another page follows the focus, exactly as far as this one moved.
+        if start > 0 {
+            frame.previous_episodes = offers.offer(Command::StepEpisodes(chosen - PAGE));
+        }
+        if start + PAGE < total {
+            frame.next_episodes =
+                offers.offer(Command::StepEpisodes((chosen + PAGE).min(total - 1)));
+        }
     }
 
     pub(crate) fn project(self) -> Projection {
@@ -270,55 +587,54 @@ impl Model {
         };
         let keys_shown = self.kit.is_none_or(Kit::keys_shown);
         let specs = super::detail_action_specs(self.store);
-        let mut actions = Vec::with_capacity(specs.len());
-        let mut action_items = Vec::with_capacity(specs.len());
-        for spec in specs {
-            let index = if !covered && !chrome.busy {
-                DetailActionTarget::read(self.store, &details, spec.control)
-                    .map(|target| {
-                        let action = DetailAction {
-                            control: spec.control,
-                            target,
-                        };
-                        let id = self.versions.with(|versions| versions.version(&action));
-                        actions.push((id, action));
-                        id
-                    })
-                    .unwrap_or(0)
-            } else {
-                0
-            };
-            let selected = chrome.control == spec.control;
-            action_items.push(VodActionItem {
-                id: spec.id.to_owned(),
-                title: spec.label,
-                selected,
-                highlighted: selected && keys_shown,
-                action: index,
-            });
+        let mut offers = Offers {
+            model: self,
+            details: &details,
+            covered,
+            busy: chrome.busy,
+            actions: Vec::with_capacity(specs.len()),
+        };
+        let action_items = specs
+            .into_iter()
+            // A full-screen page has its own season controls.
+            .filter(|spec| !self.full_screen || spec.control != Control::Seasons)
+            .map(|spec| {
+                let selected = chrome.control == spec.control;
+                VodActionItem {
+                    id: spec.id.to_owned(),
+                    title: spec.label,
+                    selected,
+                    highlighted: selected && keys_shown,
+                    action: offers.offer(Command::Control(spec.control)),
+                }
+            })
+            .collect();
+        let mut frame = VodFrame {
+            visible: true,
+            title,
+            metadata,
+            plot,
+            title_size,
+            body_size,
+            gap,
+            title_padding_right,
+            button_height,
+            button_padding_x,
+            button_radius: crate::theme::RADIUS,
+            button_text_size,
+            is_series: details.is_series,
+            actions: action_items,
+            ..VodFrame::default()
+        };
+        if self.full_screen {
+            frame.status = super::format_status(chrome.status);
+            frame.status_kind = super::status_kind(chrome.status).to_owned();
+            self.fill_page(&mut frame, &mut offers, chrome.control, keys_shown);
         }
+        let actions = offers.actions;
         self.versions
             .with(|versions| versions.active = actions.clone());
-        Projection {
-            frame: VodFrame {
-                visible: true,
-                title,
-                metadata,
-                plot,
-                title_size,
-                body_size,
-                gap,
-                title_padding_right,
-                button_height,
-                button_padding_x,
-                button_radius: crate::theme::RADIUS,
-                button_text_size,
-                is_series: details.is_series,
-                actions: action_items,
-                ..VodFrame::default()
-            },
-            actions,
-        }
+        Projection { frame, actions }
     }
 }
 
@@ -518,5 +834,254 @@ mod test_support {
             categories: Vec::new(),
             progress: Progress::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod full_screen_tests {
+    use iptv_core::vod::{Details, Episode, Key, Kind, Progress};
+    use iptv_nav::Action;
+    use iptv_presentation::vod::Control;
+    use nsh_core::element::Runtime;
+
+    use super::{Model, PAGE, VodFrame, VodHarness, sample_movie, sample_series};
+
+    fn episode(season: u32, number: u32) -> Episode {
+        Episode {
+            key: Key {
+                source: 1,
+                kind: Kind::Episode,
+                id: format!("private-{season}-{number}"),
+            },
+            season,
+            number,
+            title: format!("Generated {season}x{number}"),
+            plot: None,
+            duration_secs: Some(1_800),
+            progress: Progress::default(),
+        }
+    }
+
+    /// A series whose seasons hold `lengths` episodes, focused on the first.
+    fn series(lengths: &[u32]) -> VodHarness {
+        let item = sample_series("series", "Generated series", "Generated plot");
+        let episodes: Vec<_> = lengths
+            .iter()
+            .zip(1..)
+            .flat_map(|(length, season)| (1..=*length).map(move |number| episode(season, number)))
+            .collect();
+        let first = episodes[0].key.clone();
+        let harness = VodHarness::open(vec![item.clone()], None);
+        harness.store.return_from_player(
+            Details {
+                item,
+                incarnation: "synthetic".into(),
+                backdrop: None,
+                trailer: None,
+                episodes,
+                resume_episode: None,
+            },
+            &first,
+            false,
+        );
+        harness.store.set_control(Control::Play);
+        harness
+    }
+
+    fn page(model: Model) -> VodFrame {
+        model.project().frame
+    }
+
+    /// Sends `token` the way the transport does: only if it is still offered.
+    fn send(model: Model, token: u32) -> bool {
+        token != 0
+            && model
+                .project()
+                .resolve(token)
+                .is_some_and(|apply| apply(model))
+    }
+
+    #[test]
+    fn episode_pages_follow_native_focus_and_reject_old_pages() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let harness = series(&[30]);
+        let model = harness.model.with_full_screen();
+
+        let first = page(model);
+        assert!(first.full_screen && first.is_series);
+        assert_eq!((first.episodes_offset, first.episodes_total), (0, 30));
+        assert_eq!(first.episodes.len(), PAGE);
+        assert_eq!(first.previous_episodes, 0);
+        assert!(first.episodes[0].selected);
+        assert!(!format!("{first:?}").contains("private-"), "no episode ids");
+
+        assert!(send(model, first.next_episodes));
+        let second = page(model);
+        assert_eq!(second.episodes_offset, 12);
+        assert!(second.episodes[0].selected);
+        assert_eq!(second.focus_area, "episodes");
+        assert_eq!(harness.store.chrome().control, Control::Episodes);
+        assert!(
+            !send(model, first.next_episodes),
+            "a repeated press is stale"
+        );
+        assert_eq!(harness.store.details().chosen_episode_index, Some(12));
+        assert!(!send(model, first.episodes[3].play), "that row is gone");
+
+        assert!(send(model, second.episodes[11].select));
+        let end = page(model);
+        assert_eq!(end.episodes_offset, 12);
+        assert!(send(model, end.next_episodes));
+        let last = page(model);
+        assert_eq!((last.episodes_offset, last.episodes.len()), (24, 6));
+        assert_eq!(harness.store.details().chosen_episode_index, Some(29));
+        assert_eq!(last.next_episodes, 0);
+
+        // Remote input and the page share one focus.
+        harness.store.key(Action::MoveLeft);
+        assert!(page(model).episodes[4].selected);
+        assert!(send(model, page(model).previous_episodes));
+        assert_eq!(harness.store.details().chosen_episode_index, Some(16));
+        assert!(harness.state.borrow().plays.is_empty());
+        harness.dispose();
+    }
+
+    #[test]
+    fn seasons_are_all_reachable_and_retire_the_previous_seasons_rows() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let harness = series(&[2; 14]);
+        let model = harness.model.with_full_screen();
+
+        let first = page(model);
+        assert_eq!((first.seasons.len(), first.seasons_total), (PAGE, 14));
+        assert_eq!(first.previous_season, 0);
+        assert!(first.actions.iter().all(|item| item.id != "vod-season"));
+        assert_eq!(page(model), first, "tokens are stable while nothing moves");
+
+        assert!(send(model, first.seasons[11].action));
+        let twelfth = page(model);
+        assert!(send(model, twelfth.next_season));
+        let later = page(model);
+        assert!(
+            !send(model, twelfth.next_season),
+            "a repeated press is stale"
+        );
+        assert_eq!(harness.store.details().season, 13);
+        assert_eq!((later.seasons_offset, later.seasons.len()), (12, 2));
+        assert!(later.seasons[0].selected);
+        assert_eq!(later.focus_area, "seasons");
+        assert_eq!(later.episodes[0].title, "Generated 13x1");
+        assert!(!send(model, first.episodes[0].play), "season 1 row");
+        assert!(harness.state.borrow().plays.is_empty());
+
+        assert!(send(model, later.previous_season));
+        assert_eq!(harness.store.details().season, 12);
+        page(model);
+        assert!(
+            !send(model, twelfth.next_season),
+            "returning to the same season does not revive an old press"
+        );
+        assert_eq!(harness.store.details().season, 12);
+
+        // A step already taken from the frame rechecks the live focus itself.
+        let delayed = model.project().resolve(page(model).next_season).unwrap();
+        harness.store.set_control(Control::Seasons);
+        harness.store.key(Action::MoveLeft);
+        assert!(!delayed(model));
+        assert_eq!(harness.store.details().season, 11);
+        harness.dispose();
+    }
+
+    #[test]
+    fn an_episode_plays_itself_and_a_pending_play_leaves_only_back() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let harness = series(&[3]);
+        let model = harness.model.with_full_screen();
+        let (reply, pending) = futures_channel::oneshot::channel();
+        harness.state.borrow_mut().play_reply = Some(pending);
+
+        let before = page(model);
+        assert!(send(model, before.episodes[1].play));
+        assert_eq!(
+            harness.state.borrow().plays,
+            [(episode(1, 2).key, false)],
+            "the pressed row, not the focused one"
+        );
+        let busy = page(model);
+        assert_eq!(busy.status_kind, "loading");
+        assert!(!busy.status.is_empty());
+        assert!(busy.actions.iter().all(|item| item.action == 0));
+        assert!(
+            busy.episodes
+                .iter()
+                .all(|row| row.play == 0 && row.select == 0)
+        );
+        assert!(busy.seasons.iter().all(|season| season.action == 0));
+        assert!(!send(model, before.episodes[2].play));
+
+        assert!(send(model, busy.back));
+        assert!(harness.store.is_open());
+        assert!(harness.store.chrome().in_browser);
+        assert!(!page(model).visible);
+        assert!(
+            !send(model, busy.back),
+            "Back must not also close the shelf"
+        );
+        assert!(harness.store.is_open());
+        drop(reply);
+        harness.finish_pending();
+        harness.dispose();
+    }
+
+    #[test]
+    fn a_covered_page_offers_nothing_and_retires_earlier_presses() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let harness = series(&[13]);
+        let model = harness.model.with_full_screen();
+        let before = page(model);
+        let queued = model.project().resolve(before.back).unwrap();
+
+        harness.covered.set(true);
+        let covered = page(model);
+        assert!(covered.visible);
+        assert_eq!(
+            (covered.back, covered.next_episodes, covered.next_season),
+            (0, 0, 0)
+        );
+        assert!(!queued(model));
+        assert!(harness.store.chrome().has_details);
+
+        harness.covered.set(false);
+        assert!(!send(model, before.back));
+        assert!(send(model, page(model).back));
+        assert!(!harness.store.chrome().has_details);
+        harness.dispose();
+    }
+
+    #[test]
+    fn movies_report_progress_and_the_ordinary_frame_is_unchanged() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let mut movie = sample_movie("movie", "Generated movie", "Generated plot");
+        movie.progress.position_ms = 61_000;
+        let harness = VodHarness::open(vec![movie], Some(0));
+        let full = page(harness.model.with_full_screen());
+        assert!(!full.is_series && full.episodes.is_empty() && full.seasons.is_empty());
+        assert_eq!(full.position_secs, Some(61));
+        assert_eq!(full.duration_secs, Some(6_900));
+        assert_eq!(full.focus_area, "actions");
+        harness.dispose();
+
+        let harness = series(&[13]);
+        let ordinary = page(harness.model);
+        assert!(!ordinary.full_screen);
+        assert_eq!((ordinary.back, ordinary.episodes_total), (0, 0));
+        assert!(ordinary.seasons.is_empty() && ordinary.episodes.is_empty());
+        assert!(ordinary.actions.iter().any(|item| item.id == "vod-season"));
+        harness.dispose();
     }
 }

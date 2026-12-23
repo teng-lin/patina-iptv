@@ -1,10 +1,12 @@
+import { browseView } from "./FullViews";
 import { action, palette, screen } from "./ScreenSlot";
 import { catalogSlot } from "./SurfaceSlot";
 import { Image, nativeModule, Text, View } from "nsh";
 
 import type { VodBrowseFrame, VodBrowseTab, VodBrowseTool } from "./native";
 
-const { VodBrowsePilot } = nativeModule<typeof import("./native")>("patina/desktop");
+const { VodBrowsePilot } =
+  nativeModule<typeof import("./native")>("patina/desktop");
 
 // VOD browse non-virtualized controls (navigation rail, category heading,
 // source cycler, search/sort tools) and localized empty copy. Virtualized
@@ -17,20 +19,46 @@ export function vodBrowseText(value: VodBrowseFrame) {
     }
   };
 
+  if (value.part === "screen") return browseView(value, send);
+
   if (value.part === "shelf") {
     const kind = value.catalog[0]?.isSeries ? "shows" : "movies";
-    return screen(kind, draw => draw(Object.freeze({
-      kind,
-      theme: palette,
-      offset: value.catalogOffset,
-      total: value.catalogTotal,
-      columns: value.columns,
-      hasMore: value.hasMore,
-      previousPage: action(send, value.previousPage),
-      nextPage: action(send, value.nextPage),
-      cards: Object.freeze(value.catalog.map(({title, isSeries, focused, completed, positionSecs, durationSecs, action: code}) =>
-        Object.freeze({title, isSeries, focused, completed, positionSecs, durationSecs, select: action(send,code)}))),
-    })));
+    return screen(kind, (draw) =>
+      draw(
+        Object.freeze({
+          kind,
+          theme: palette,
+          offset: value.catalogOffset,
+          total: value.catalogTotal,
+          columns: value.columns,
+          hasMore: value.hasMore,
+          previousPage: action(send, value.previousPage),
+          nextPage: action(send, value.nextPage),
+          cards: Object.freeze(
+            value.catalog.map(
+              ({
+                title,
+                isSeries,
+                focused,
+                completed,
+                positionSecs,
+                durationSecs,
+                action: code,
+              }) =>
+                Object.freeze({
+                  title,
+                  isSeries,
+                  focused,
+                  completed,
+                  positionSecs,
+                  durationSecs,
+                  select: action(send, code),
+                }),
+            ),
+          ),
+        }),
+      ),
+    );
   }
 
   if (value.part === "empty") {
@@ -91,7 +119,9 @@ export function vodBrowseText(value: VodBrowseFrame) {
           paddingHorizontal: Math.round(16 * scale),
           justifyContent: "center",
           borderRadius: value.radius,
-          backgroundColor: value.sourceFocused ? value.focusedBg : "transparent",
+          backgroundColor: value.sourceFocused
+            ? value.focusedBg
+            : "transparent",
         }}
       >
         <Text
@@ -128,7 +158,10 @@ export function vodBrowseText(value: VodBrowseFrame) {
             backgroundColor: tool.focused ? value.focusedBg : "transparent",
           }}
         >
-          <Image src={tool.icon} style={{ width: iconSize, height: iconSize, tintColor: color }} />
+          <Image
+            src={tool.icon}
+            style={{ width: iconSize, height: iconSize, tintColor: color }}
+          />
         </View>
       );
     };
@@ -167,7 +200,10 @@ export function vodBrowseText(value: VodBrowseFrame) {
             backgroundColor: tab.focused ? value.focusedBg : "transparent",
           }}
         >
-          <Image src={tab.icon} style={{ width: iconSize, height: iconSize, tintColor: color }} />
+          <Image
+            src={tab.icon}
+            style={{ width: iconSize, height: iconSize, tintColor: color }}
+          />
           {value.navExpanded ? (
             <Text
               style={{
@@ -211,7 +247,11 @@ export function vodBrowseText(value: VodBrowseFrame) {
           >
             <Image
               src={value.closeIcon}
-              style={{ width: closeIconSize, height: closeIconSize, tintColor: value.color }}
+              style={{
+                width: closeIconSize,
+                height: closeIconSize,
+                tintColor: value.color,
+              }}
             />
           </View>
         ) : null}

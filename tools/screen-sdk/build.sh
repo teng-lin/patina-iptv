@@ -16,10 +16,10 @@ esac
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 cp "$1" "$stage/Plugin.tsx"
-cp "$here/../../mixed/"{ScreenSDK,SurfaceSDK}.ts "$stage/"
+cp "$here/../../mixed/"{ScreenSDK,SurfaceSDK,ViewSDK}.ts "$stage/"
 (
     cd "$stage"
-    echo 'import("./Plugin").then((m) => console.log(m.api, m.screens));' > App.tsx
+    echo 'import("./Plugin").then((m) => console.log(m.api, m));' > App.tsx
     echo '{"extends":"./.nsh/tsconfig.json","include":["*.ts","*.tsx"]}' > tsconfig.json
     "$cli" build --split App.tsx -o out
     "$cli" check App.tsx

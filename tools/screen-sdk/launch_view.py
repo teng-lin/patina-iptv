@@ -17,8 +17,8 @@ import sys
 import tempfile
 
 # What a view of each API must export besides api.
-SURFACES = {3: "render", 4: "screens"}
-SUPPORTED = " or ".join(map(str, SURFACES))
+SURFACES = {3: "render", 4: "screens", 5: "views"}
+SUPPORTED = ", ".join(map(str, list(SURFACES)[:-1])) + f" or {list(SURFACES)[-1]}"
 MAX_PLUGIN = 5 * 1024 * 1024  # Same limit as the app.
 MAX_MANIFEST = 64 * 1024
 FILES = {"manifest.json", "Plugin.js"}
@@ -79,10 +79,10 @@ def check_exports(source, api):
     # Minifiers reuse short names in inner scopes, so other numbers may also appear.
     if str(api) not in re.findall(assigned, source):
         raise Refused(f"Plugin.js must export a literal api = {api}")
-    if api == 4:
+    if api in (4, 5):
         opening = r"(?<![\w$.])" + re.escape(exported[surface]) + r"\s*=\s*(?:Object\.freeze\(\s*)?\{"
         if not re.search(opening, source):
-            raise Refused("Plugin.js must export screens as an object literal, such as { movies: (f) => ... }")
+            raise Refused(f"Plugin.js must export {surface} as an object literal, such as {{ movies: (f) => ... }}")
 
 
 def check_id(name):
@@ -147,8 +147,8 @@ def pack(source_file, name, out):
                       " build it as one file that imports only nsh")
     surfaces = exports(source).keys() & set(SURFACES.values())
     if len(surfaces) != 1:
-        raise Refused("Plugin.js must export api with either render (api 3) or screens (api 4), not both;"
-                      " the unbuilt placeholder has neither")
+        raise Refused("Plugin.js must export api with one of render (api 3), screens (api 4) or views (api 5),"
+                      " not multiple; the unbuilt placeholder has none")
     api = next(key for key, surface in SURFACES.items() if surface in surfaces)
     check_exports(source, api)
     digest = hashlib.sha256(plugin).hexdigest()

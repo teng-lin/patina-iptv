@@ -9,8 +9,8 @@ use iptv_core::recording::{Job, Status};
 use nsh_core::prelude::*;
 
 use super::super::{
-    action_label, action_selected, format_date_only, format_time_only, retired_lines, status,
-    translated_reason,
+    action_label, action_selected, format_date_only, format_time_only, requirements, retired_lines,
+    status, translated_reason,
 };
 use super::{Action, Model};
 use crate::kit::i18n::tr;
@@ -177,11 +177,15 @@ pub struct RecordingsFrame {
     pub mount: u32,
     pub version: u32,
     pub open: bool,
+    pub full_screen: bool,
+    pub title: String,
     pub close: u32,
     pub close_label: String,
     pub total: u32,
     pub active: u32,
     pub status_summary: String,
+    pub empty_message: String,
+    pub requirements_text: String,
     pub error: String,
     pub focused_title: String,
     pub focused_status: String,
@@ -232,6 +236,7 @@ impl Model {
             u32::try_from(actions.len()).expect("recordings action count fits in u32")
         };
 
+        let full_screen = self.is_full_screen();
         let delete_choice = store.read_screen(|s| s.delete_choice());
         if let Some(choice) = delete_choice {
             let (recording_title, focused_id) = store.read_screen(|s| {
@@ -253,6 +258,7 @@ impl Model {
             let confirm_action = register(Action::ConfirmDelete(choice));
             let frame = RecordingsFrame {
                 open: true,
+                full_screen,
                 confirm: Some(RecordingsDeleteConfirm {
                     title: tr("Delete this recording permanently?").to_owned(),
                     recording_title,
@@ -354,13 +360,23 @@ impl Model {
             0
         };
 
+        let empty_message = if total == 0 {
+            tr("No recordings here. Choose a program on now in the guide, then Record.").to_owned()
+        } else {
+            String::new()
+        };
+
         let mut frame = RecordingsFrame {
             open: true,
+            full_screen,
+            title: tr("Recordings").to_owned(),
             close,
             close_label: tr("Close").to_owned(),
             total,
             active,
             status_summary,
+            empty_message,
+            requirements_text: requirements(store).to_owned(),
             error,
             items_offset,
             items,

@@ -1,6 +1,6 @@
-# Patina collection layouts · experimental API 4
+# Patina screen layouts · experimental API 5
 
-Change the collection area of Movies, Shows, Recordings or Live TV in a local debug build. You can provide one layout or combine several in one module. Omitted collections keep their built-in views. The [Beacon example](Plugin.tsx) implements all four. Use it as the starting point for a coding agent.
+Replace the visible Live TV guide, Movies, Shows or Recordings pages in a local desktop debug build. Start with [Atlas](Atlas.tsx) for whole pages or [Beacon](Plugin.tsx) for API 4 collection areas. Omit any view to use its built-in renderer.
 
 **Only run code you trust.** The package runs inside Patina with access to the JavaScript engine. The digest pins the reviewed bytes. It does not grant isolation, restrict native module imports at runtime, or authenticate an author. Use generated data while developing. This experiment supports local desktop development. There is no installed-store, mobile distribution or release-mode loading path.
 
@@ -20,13 +20,14 @@ export LD_LIBRARY_PATH="$PWD/target/mpv-runtime-linux/lib${LD_LIBRARY_PATH:+:$LD
 
 ## Build and run a layout
 
-Copy the example outside the repository. Keep the two SDK files alongside it for editor support. The builder uses the repository's current declarations. It stages a single source file, type checks it with NSH and packages its split output.
+Copy the example outside the repository. Keep the three SDK files alongside it for editor support. The builder uses the repository's current declarations. It stages a single source file, type checks it with NSH and packages its split output.
 
 ```bash
 sdk=tools/screen-sdk
 work=$(mktemp -d)
-cp "$sdk/Plugin.tsx" mixed/{ScreenSDK,SurfaceSDK}.ts "$work/"
-pin=$("$sdk/build.sh" "$work/Plugin.tsx" local.beacon "$work/v1")
+cp "$sdk/Atlas.tsx" "$work/Plugin.tsx"
+cp mixed/{ViewSDK,ScreenSDK,SurfaceSDK}.ts "$work/"
+pin=$("$sdk/build.sh" "$work/Plugin.tsx" local.atlas "$work/v1")
 # Inspect Plugin.js and keep the approved digest separately.
 python3 "$sdk/launch_view.py" --package "$work/v1" \
   --expect-sha256 "$pin" --trust-local -- "$app"
@@ -40,7 +41,26 @@ For rollback, close the app and run the following command. Saved app data persis
 python3 "$sdk/launch_view.py" --builtin -- "$app"
 ```
 
-## Write a view
+## Write a full view
+
+Keep Atlas’s renderMedia function and its helpers to replace Movies alone.
+
+```tsx
+export const api = 5;
+export const views = { movies: renderMedia } satisfies Views;
+```
+
+The [view types](../../mixed/ViewSDK.ts) describe each snapshot. Render synchronously. Bind the commands from that snapshot to controls. An absent command means the operation is unavailable. Never replay a command after navigating. Returning null or throwing during rendering withdraws that view for the session. Restore it by restarting with a repaired package.
+
+| View | What the author draws | What the host retains |
+| --- | --- | --- |
+| guide | Preview surround, channel rows, programme and time navigation, empty states | Keep the preview rectangle transparent and reserve columnsWidth for the native drawer. The grid stays mounted for keys and scroll state. |
+| movies, shows | Category header, tools, pages, details, seasons and episodes | The host owns text entry, authorization, playback and focus. Follow native focus and distinguish episode selection from playback. |
+| recordings | Library, empty state, actions, status and storage disclosure | The host rechecks permissions, handles playback and draws the destructive confirmation. |
+
+Use only the displayed facts. A missing programme title can be intentional. Keep controls reachable by pointer and keep the focused entry visible during keyboard navigation. Atlas uses English demonstration labels.
+
+## Collection-only alternative (API 4)
 
 Use named exports and a literal screens object. Import NSH components and SDK types only. For instance, to replace Movies alone, keep Beacon's renderShelf helper and export the following object.
 
@@ -67,4 +87,4 @@ Run `python3 -B tools/screen-sdk/test_launch_view.py` for launcher checks. Run t
 tools/screen-sdk/test.sh
 ```
 
-To reuse an existing build, pass the mixed-pilot app test executable and the split desktop bundle as the two arguments. The script verifies the requested tests exist, supplies the opt-in environment and checks Beacon's controls. The older API 3 summary slots and Sports API 1 and 2 are separate contracts. One process loads one external module at a time.
+To reuse an existing build, pass the mixed-pilot app test executable and the split desktop bundle as the two arguments. The script verifies the requested tests exist, supplies the opt-in environment and checks Atlas, withdrawal, Beacon and built-in controls. The older API 3 summary slots and Sports API 1 and 2 are separate contracts. One process loads one external module at a time.

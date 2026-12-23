@@ -1,8 +1,9 @@
 //! What airs around the guide's time cursor: the focused programme's
 //! successor, and the visible rows beside it at the same minute.
 //!
-//! Read-only. The native grid keeps its cursor, scrolling and actions, and
-//! these rows carry no identity that a command could use.
+//! The native grid keeps its cursor, scrolling and actions. The rows carry no
+//! identity: `Lineup::targets` keeps it here, for commands of a full-screen
+//! layout to check against.
 
 use iptv_core::guide::{Airing, Listing, Program, Schedule, unix_of};
 use iptv_presentation::guide::Focus;
@@ -10,11 +11,25 @@ use iptv_presentation::lists::ListView;
 use nsh_core::prelude::*;
 
 use super::super::span;
+use super::{ChannelTarget, ProgramTarget};
 use crate::clock;
 use crate::kit::listing_labels;
 
 /// Rows shown on each side of the focused one.
 const BESIDE: usize = 3;
+
+/// Rows a layout for the whole screen gets.
+pub(super) const PAGE: usize = 9;
+
+/// Which rows to read.
+#[derive(Clone, Copy)]
+pub(super) enum Extent {
+    /// Those beside the focus that the native grid shows.
+    Beside(Option<(usize, usize)>),
+    /// `PAGE` rows around the focus. The focused row always has a place, so a
+    /// refused channel stands there without its name.
+    Page,
+}
 
 /// One channel at the cursor's minute.
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
@@ -23,12 +38,19 @@ pub struct GuideLineupRow {
     /// Empty when `state` is `hidden`.
     pub title: String,
     pub time_span: String,
-    /// `title`, `gap`, `loading` or `hidden` (a score the viewer keeps hidden).
+    /// `title`, `gap`, `loading`, `hidden` (a score the viewer keeps hidden) or
+    /// `unavailable` (the focused row of a full-screen layout, when its channel
+    /// is refused).
     pub state: String,
     /// Airing now, which can differ from the cursor's minute.
     pub live: bool,
     pub focused: bool,
     pub next: GuideLineupNext,
+    /// Plays the row or opens its details. On an `unavailable` row it asks
+    /// for the PIN or says it is blocked. 0 outside a full-screen layout.
+    pub select: u32,
+    /// Focuses the row and opens its menu.
+    pub menu: u32,
 }
 
 /// The programme after a row's own. Empty when it is not known.
@@ -43,6 +65,8 @@ pub(super) struct Lineup {
     pub(super) time: String,
     pub(super) next: GuideLineupNext,
     pub(super) rows: Vec<GuideLineupRow>,
+    /// What each row stood for. None where it cannot be told apart safely.
+    pub(super) targets: Vec<Option<ProgramTarget>>,
 }
 
 /// The parts of the native focus the rows depend on, so moves between panes
@@ -95,6 +119,13 @@ fn shown(row: usize, visible: Option<(usize, usize)>) -> std::ops::RangeInclusiv
     }
 }
 
+/// `PAGE` rows with the focus in the middle, or as near as the list's ends let
+/// it be.
+fn page(row: usize, len: usize) -> std::ops::RangeInclusive<usize> {
+    let first = row.saturating_sub(PAGE / 2).min(len.saturating_sub(PAGE));
+    first..=(first + PAGE - 1).max(row)
+}
+
 /// A listing's words and what they are. A title that looks scored stays
 /// hidden in every list while scores are, not only in Recently watched: these
 /// rows show channels the viewer did not choose.
@@ -117,24 +148,38 @@ fn words(listing: Option<Listing>) -> (&'static str, String) {
 pub(super) fn read(
     view: &ListView,
     place: Place,
-    visible: Option<(usize, usize)>,
+    extent: Extent,
     allows: impl Fn(usize) -> bool,
     includes: impl Fn(usize, Program) -> bool,
     label: impl Fn(String) -> String,
 ) -> Lineup {
     let catalog = &**view.catalog();
-    let rows: Vec<_> = shown(place.row, visible)
+    let range = match extent {
+        Extent::Beside(visible) => shown(place.row, visible),
+        Extent::Page => page(place.row, view.channel_count()),
+    };
+    let (rows, targets): (Vec<_>, Vec<_>) = range
         .filter_map(|row| {
             let channel = view.channel(row)?;
+            let refused = || {
+                (matches!(extent, Extent::Page) && row == place.row).then(|| {
+                    let row = GuideLineupRow {
+                        state: "unavailable".to_owned(),
+                        focused: true,
+                        ..GuideLineupRow::default()
+                    };
+                    (row, None)
+                })
+            };
             if !catalog.channel_usable(channel)
                 || !allows(channel)
                 || !place.readable(catalog, channel, place.cursor)
             {
-                return None;
+                return refused();
             }
             let program = catalog.program_at(channel, place.cursor);
             if !includes(channel, program) {
-                return None;
+                return refused();
             }
             let mut next = GuideLineupNext::default();
             if place.readable(catalog, channel, program.end) {
@@ -150,7 +195,12 @@ pub(super) fn read(
                 }
             }
             let (state, title) = words(catalog.listing(channel, program));
-            Some(GuideLineupRow {
+            let target = catalog.channel_key(channel).map(|key| ProgramTarget {
+                channel: ChannelTarget::Key(key),
+                start: unix_of(catalog, program.start),
+                end: unix_of(catalog, program.end),
+            });
+            let row = GuideLineupRow {
                 channel: listing_labels::history_channel(
                     label(catalog.channel_name(channel)),
                     true,
@@ -161,9 +211,12 @@ pub(super) fn read(
                 live: program.airing(place.now) == Airing::Live,
                 focused: row == place.row,
                 next,
-            })
+                select: 0,
+                menu: 0,
+            };
+            Some((row, target))
         })
-        .collect();
+        .unzip();
     if rows.is_empty() {
         return Lineup::default();
     }
@@ -175,6 +228,7 @@ pub(super) fn read(
             .map(|row| row.next.clone())
             .unwrap_or_default(),
         rows,
+        targets,
     }
 }
 
@@ -271,7 +325,14 @@ mod tests {
     }
 
     fn lineup(view: &ListView, place: Place, visible: Option<(usize, usize)>) -> Lineup {
-        read(view, place, visible, |_| true, |_, _| true, |name| name)
+        read(
+            view,
+            place,
+            Extent::Beside(visible),
+            |_| true,
+            |_, _| true,
+            |name| name,
+        )
     }
 
     fn channels(lineup: &Lineup) -> Vec<&str> {
@@ -345,6 +406,48 @@ mod tests {
     }
 
     #[test]
+    fn a_page_keeps_its_size_at_the_ends_and_hides_who_a_refused_focus_is() {
+        in_runtime(|| {
+            let view = view(schedule(20, &[(5, NOW, NOW + HOUR, "Amber")]));
+            let read = |row, allows: fn(usize) -> bool| {
+                read(
+                    &view,
+                    place(row, 0),
+                    Extent::Page,
+                    allows,
+                    |_, _| true,
+                    |name| name,
+                )
+            };
+            for row in [0, 5, 19] {
+                let page = read(row, |_| true);
+                assert_eq!(page.rows.len(), PAGE);
+                assert_eq!(page.targets.len(), PAGE);
+                let focused = page.rows.iter().find(|r| r.focused).unwrap();
+                assert_eq!(focused.channel, format!("Channel {row}"));
+            }
+
+            let locked = read(5, |channel| channel != 5 && channel != 6);
+            // The neighbour goes. The focus keeps a place that says nothing.
+            assert_eq!(locked.rows.len(), PAGE - 1);
+            let (row, target) = locked
+                .rows
+                .iter()
+                .zip(&locked.targets)
+                .find(|(row, _)| row.focused)
+                .unwrap();
+            let blank = GuideLineupRow {
+                state: "unavailable".to_owned(),
+                focused: true,
+                ..GuideLineupRow::default()
+            };
+            assert_eq!(*row, blank);
+            assert!(target.is_none());
+            assert_eq!(locked.next, GuideLineupNext::default());
+        });
+    }
+
+    #[test]
     fn refused_channels_leave_no_row_and_no_successor() {
         in_runtime(|| {
             let listings = [
@@ -370,7 +473,14 @@ mod tests {
             let open = view(schedule(3, &listings));
             assert_eq!(lineup(&open, place(1, 0), Some((0, 2))).next.title, "Cedar");
             let gated = |allows: fn(usize) -> bool| {
-                read(&open, place(1, 0), Some((0, 2)), allows, |_, _| true, |n| n)
+                read(
+                    &open,
+                    place(1, 0),
+                    Extent::Beside(Some((0, 2))),
+                    allows,
+                    |_, _| true,
+                    |n| n,
+                )
             };
             let locked = gated(|channel| channel != 1);
             assert_eq!(channels(&locked), ["Channel 0", "Channel 2"]);
@@ -381,7 +491,7 @@ mod tests {
             let game = read(
                 &open,
                 place(1, 0),
-                Some((0, 2)),
+                Extent::Beside(Some((0, 2))),
                 |_| true,
                 |channel, program| channel == 1 && program.start == 0,
                 |n| n,

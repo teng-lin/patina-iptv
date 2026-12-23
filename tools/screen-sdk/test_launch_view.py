@@ -12,6 +12,7 @@ import unittest
 LAUNCHER = Path(__file__).with_name("launch_view.py")
 GOOD = b"const api = 3;\nfunction render() { return null; }\nexport { api, render };\n"
 GOOD4 = b"const api = 4;\nconst screens = { movies: (f) => null };\nexport { api, screens };\n"
+GOOD5 = b"const api = 5;\nconst views = { movies: (f) => null };\nexport { api, views };\n"
 FAKE = '''import json, os, stat, sys
 from pathlib import Path
 out = Path(sys.argv[1])
@@ -125,10 +126,10 @@ class LauncherTest(unittest.TestCase):
         self.assertRefused(self.trusted(digest="abc"), "64 lowercase hex")
 
     def test_wrong_api_in_manifest(self):
-        for api in (1, 2, 5, 3.0, 4.0, True, "3", None):
+        for api in (1, 2, 6, 3.0, 4.0, 5.0, True, "3", None):
             with self.subTest(api=api):
                 self.write(api=api)
-                self.assertRefused(self.trusted(), "needs api 3 or 4")
+                self.assertRefused(self.trusted(), "needs api 3, 4 or 5")
 
     def test_exports(self):
         for js in (b"export const api = 3; export function render() {}",
@@ -151,8 +152,20 @@ class LauncherTest(unittest.TestCase):
         self.assertRefused(self.launch("--package", str(self.package), "--expect-sha256", self.digest), "--trust-local")
         self.assertEqual(self.launch("--builtin", **STALE)["env"], {})
 
+    def test_api_5_launches_like_api_3_and_4(self):
+        self.write(GOOD5, api=5)
+        seen = self.trusted()
+        self.assertEqual(seen["js"].encode(), GOOD5)
+        self.assertEqual(self.trusted("--headless", **LAB)["js"].encode(), GOOD5)
+        self.assertRefused(self.trusted(digest=hashlib.sha256(GOOD4).hexdigest()), "not the approved build")
+        self.assertRefused(self.launch("--package", str(self.package), "--expect-sha256", self.digest), "--trust-local")
+        self.assertEqual(self.launch("--builtin", **STALE)["env"], {})
+
     def test_manifest_and_code_must_agree(self):
         for api, js, reason in ((4, GOOD, "export api and screens"), (3, GOOD4, "export api and render"),
+                                (5, GOOD, "export api and views"), (5, GOOD4, "export api and views"),
+                                (4, GOOD5, "export api and screens"), (3, GOOD5, "export api and render"),
+                                (5, GOOD5.replace(b"5", b"4"), "literal api = 5"),
                                 (4, GOOD4.replace(b"4", b"3"), "literal api = 4"),
                                 (3, GOOD.replace(b"3", b"4"), "literal api = 3")):
             with self.subTest(api=api, js=js):
@@ -170,6 +183,17 @@ class LauncherTest(unittest.TestCase):
                 self.write(GOOD4.replace(b"{ movies: (f) => null }", value), api=4)
                 self.assertRefused(self.trusted(), "screens as an object")
 
+    def test_api_5_views_shapes(self):
+        for js in (b"export const api = 5; export const views = {};",
+                   b"var a=5,$=Object.freeze({movies:b,shows:c,guide:d,recordings:e});export{a as api,$ as views};"):
+            with self.subTest(js=js):
+                self.write(js, api=5)
+                self.assertIsNotNone(self.trusted(), self.result.stderr)
+        for value in (b"1", b"[]", b"() => {}", b"null"):
+            with self.subTest(value=value):
+                self.write(GOOD5.replace(b"{ movies: (f) => null }", value), api=5)
+                self.assertRefused(self.trusted(), "views as an object")
+
     def pack(self, js=GOOD4, *own, name="Plugin.js", view="demo.view", out="new"):
         folder = self.root / "out"
         folder.mkdir(exist_ok=True)
@@ -180,7 +204,7 @@ class LauncherTest(unittest.TestCase):
         return self.result
 
     def test_pack_then_launch(self):
-        for api, js in ((3, GOOD), (4, GOOD4)):
+        for api, js in ((3, GOOD), (4, GOOD4), (5, GOOD5)):
             with self.subTest(api=api):
                 self.assertEqual(self.pack(js, out=f"new{api}").returncode, 0, self.result.stderr)
                 digest = self.result.stdout.strip()
@@ -202,12 +226,15 @@ class LauncherTest(unittest.TestCase):
 
     def test_pack_refuses_unusable_input_and_creates_nothing(self):
         cases = ((b"const api = 0;\nexport { api };", "placeholder"),
-                 (GOOD + GOOD4, "not both"),
+                 (GOOD + GOOD4, "not multiple"),
+                 (GOOD4 + GOOD5, "not multiple"),
+                 (GOOD + GOOD5, "not multiple"),
+                 (GOOD5.replace(b"5", b"4"), "literal api = 5"),
                  (GOOD4.replace(b"4", b"3"), "literal api = 4"),
                  (GOOD.replace(b"3", b"2"), "literal api = 3"),
                  (b'import { x } from "./shared.js";\n' + GOOD4, "./shared.js"),
-                 (b'import"./a.js";' + GOOD4, "./a.js"),
-                 (GOOD4 + b'__nsh_import("Other.js", []);', "split point"),
+                 (b'import"./a.js";' + GOOD5, "./a.js"),
+                 (GOOD5 + b'__nsh_import("Other.js", []);', "split point"),
                  (b"\xff" + GOOD4, "UTF-8"), (b"", "placeholder"),
                  (GOOD4 + b" " * (5 * 1024 * 1024), "larger than"))
         for js, reason in cases:

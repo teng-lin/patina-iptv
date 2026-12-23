@@ -3335,7 +3335,11 @@ fn seed_screen_catalog(home: &crate::isolated::Home, base: &str, paged: bool) {
 #[cfg(feature = "mixed-pilot")]
 #[test]
 fn mixed_collection_pages_and_opens_movie_and_series_details() {
-    let Ok(design) = std::env::var("PATINA_TEST_COLLECTION") else {
+    let view = std::env::var("PATINA_TEST_VIEW");
+    let Ok(design) = view
+        .clone()
+        .or_else(|_| std::env::var("PATINA_TEST_COLLECTION"))
+    else {
         return;
     };
     let Some(home) = isolated!() else { return };
@@ -3344,10 +3348,12 @@ fn mixed_collection_pages_and_opens_movie_and_series_details() {
     let mut config = engine(nsh_core::platform::Idiom::Desktop);
     assert!(crate::headless::mount_mixed_bundle(&mut config));
     let mut app = Headless::start_controlled(config).unwrap();
-    step(app.wait_for_within(
-        "id:guide-row >> text:Generated live",
-        Duration::from_secs(20),
-    ));
+    let initial = if view.is_ok() {
+        format!("id:{design}-guide-0 >> text:/^Generated live/")
+    } else {
+        "id:guide-row >> text:Generated live".into()
+    };
+    step(app.wait_for_within(&initial, Duration::from_secs(20)));
     let main = "id:app-ui";
     step(app.press_key("mod+n"));
     let peer = "id:auxiliary-player-1";
@@ -3358,21 +3364,49 @@ fn mixed_collection_pages_and_opens_movie_and_series_details() {
     let first = format!("{main} >> id:{design}-movies-0");
     step(app.wait_for(&format!("{first} >> text:Generated Aurora")));
     assert_eq!(app.screen().count(&grid).unwrap(), 0);
+    if view.is_ok() {
+        assert_eq!(
+            app.screen()
+                .count(&format!("{main} >> id:tsx-vod-browse-tools"))
+                .unwrap(),
+            0
+        );
+    }
     step(app.press(&format!("{main} >> id:{design}-movies-next")));
     step(app.wait_for(&format!("{first} >> text:Generated G")));
     step(app.press(&format!("{main} >> id:{design}-movies-previous")));
     step(app.wait_for(&format!("{first} >> text:Generated Aurora")));
     step(app.press(&first));
-    step(app.wait_for(&format!(
-        "{main} >> id:vod-pilot-detail-header >> text:Generated Aurora"
-    )));
-    let close = format!("{main} >> id:vod-screen >> label:Close");
+    let close = if view.is_ok() {
+        step(app.wait_for(&format!(
+            "{main} >> id:{design}-movies-detail >> text:Generated Aurora"
+        )));
+        assert_eq!(
+            app.screen()
+                .count(&format!("{main} >> id:vod-pilot-detail-header"))
+                .unwrap(),
+            0
+        );
+        format!("{main} >> id:{design}-movies-close")
+    } else {
+        step(app.wait_for(&format!(
+            "{main} >> id:vod-pilot-detail-header >> text:Generated Aurora"
+        )));
+        format!("{main} >> id:vod-screen >> label:Close")
+    };
     step(app.press(&close));
     step(app.wait_for(&shelf));
     crate::desktop_workflows::open_window_rail_item(&mut app, peer, "Shows");
     let show = format!("{peer} >> id:{design}-shows-0");
     step(app.wait_for(&format!("{show} >> text:Generated Voyage")));
     step(app.press(&show));
-    step(app.wait_for(&format!("{peer} >> id:vod-season")));
+    if view.is_ok() {
+        let episode = format!("{peer} >> id:{design}-shows-episode-0");
+        step(app.wait_for(&format!("{episode} >> text:/Generated First/")));
+        step(app.press(&format!("{peer} >> id:{design}-shows-season-1")));
+        step(app.wait_for(&format!("{episode} >> text:/Generated Third/")));
+    } else {
+        step(app.wait_for(&format!("{peer} >> id:vod-season")));
+    }
     assert_eq!(app.screen().count(&shelf).unwrap(), 1);
 }

@@ -363,6 +363,35 @@ export interface GameCheckFrame {
   marginBottom: number;
 }
 
+/** What a layout for the whole browsing screen needs beside the header and the lineup. The view fills the guide from the window's top left, and the video lies behind it. An action of 0 is not offered. */
+export interface GuideFullFrame {
+  active: boolean;
+  /** `ready`, `loading` or `empty`. */
+  state: string;
+  /** A native prompt or menu is open over the guide. No action is offered. */
+  covered: boolean;
+  listName: string;
+  /** Where the player shows. Leave it clear. */
+  previewX: number;
+  previewY: number;
+  previewWidth: number;
+  previewHeight: number;
+  playing: boolean;
+  previewFocused: boolean;
+  /** The native rail or groups are open over the left edge. */
+  columnsOpen: boolean;
+  columnsWidth: number;
+  openPlayer: number;
+  /** Leaves an open game guide first. */
+  openGroups: number;
+  openRail: number;
+  closeColumns: number;
+  rowsUp: number;
+  rowsDown: number;
+  earlier: number;
+  later: number;
+}
+
 export interface GuideHeaderCommand {
   surface: number;
   mount: number;
@@ -405,8 +434,9 @@ export interface GuideHeaderFrame {
   /** The guide cursor's time, over `lineup`. */
   lineupTime: string;
   lineupNext: GuideLineupNext;
-  /** The focused row and the visible rows beside it at that time, in list order. Display only. */
+  /** The focused row and the visible rows beside it at that time, in list order. Only a full-screen layout gets actions on them. */
   lineup: (GuideLineupRow)[];
+  full: GuideFullFrame;
 }
 
 export interface GuideInspectCommand {
@@ -447,12 +477,16 @@ export interface GuideLineupRow {
   /** Empty when `state` is `hidden`. */
   title: string;
   timeSpan: string;
-  /** `title`, `gap`, `loading` or `hidden` (a score the viewer keeps hidden). */
+  /** `title`, `gap`, `loading`, `hidden` (a score the viewer keeps hidden) or `unavailable` (the focused row of a full-screen layout, when its channel is refused). */
   state: string;
   /** Airing now, which can differ from the cursor's minute. */
   live: boolean;
   focused: boolean;
   next: GuideLineupNext;
+  /** Plays the row or opens its details. On an `unavailable` row it asks for the PIN or says it is blocked. 0 outside a full-screen layout. */
+  select: number;
+  /** Focuses the row and opens its menu. */
+  menu: number;
 }
 
 export interface GuideRepairAction {
@@ -1122,11 +1156,15 @@ export interface RecordingsFrame {
   mount: number;
   version: number;
   open: boolean;
+  fullScreen: boolean;
+  title: string;
   close: number;
   closeLabel: string;
   total: number;
   active: number;
   statusSummary: string;
+  emptyMessage: string;
+  requirementsText: string;
   error: string;
   focusedTitle: string;
   focusedStatus: string;
@@ -1572,6 +1610,25 @@ export interface VodBrowseFrame {
   columns: number;
   previousPage: number;
   nextPage: number;
+  isSeries: boolean;
+  loading: boolean;
+  empty: boolean;
+  searchVisible: boolean;
+  categoryFocused: boolean;
+  retryFocused: boolean;
+  emptyFocused: boolean;
+  heroTitle: string;
+  heroMetadata: string;
+  status: string;
+  emptyText: string;
+  emptyLabel: string;
+  retryLabel: string;
+  loadMoreLabel: string;
+  previousCategory: number;
+  nextCategory: number;
+  retryAction: number;
+  emptyAction: number;
+  loadMoreAction: number;
 }
 
 export interface VodBrowseTab {
@@ -1597,6 +1654,20 @@ export interface VodCommand {
   action: number;
 }
 
+/** An episode of the shown season. `select` only moves the native focus; `play` does what a press on the native row does. */
+export interface VodEpisodeItem {
+  index: number;
+  number: number;
+  title: string;
+  completed: boolean;
+  positionSecs?: number | null;
+  durationSecs?: number | null;
+  selected: boolean;
+  highlighted: boolean;
+  select: number;
+  play: number;
+}
+
 export interface VodFrame {
   surface: number;
   mount: number;
@@ -1616,6 +1687,38 @@ export interface VodFrame {
   isSeries: boolean;
   seasonOnly: boolean;
   actions: (VodActionItem)[];
+  /** The renderer owns the whole page. The fields below are empty otherwise. */
+  fullScreen: boolean;
+  /** The input in use expects a visible Close. `back` works either way. */
+  showBack: boolean;
+  back: number;
+  status: string;
+  /** `loading`, `error`, `notice` or empty. */
+  statusKind: string;
+  /** Where the arrow keys are: `actions`, `seasons` or `episodes`. */
+  focusArea: string;
+  /** A movie's own progress. A series reports it per episode. */
+  completed: boolean;
+  positionSecs?: number | null;
+  durationSecs?: number | null;
+  seasons: (VodSeasonItem)[];
+  seasonsOffset: number;
+  seasonsTotal: number;
+  previousSeason: number;
+  nextSeason: number;
+  episodes: (VodEpisodeItem)[];
+  episodesOffset: number;
+  episodesTotal: number;
+  previousEpisodes: number;
+  nextEpisodes: number;
+}
+
+export interface VodSeasonItem {
+  number: number;
+  title: string;
+  selected: boolean;
+  highlighted: boolean;
+  action: number;
 }
 
 export interface WizardAction {

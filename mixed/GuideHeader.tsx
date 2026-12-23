@@ -1,13 +1,22 @@
+import { liveView } from "./FullViews";
 import { palette, screen } from "./ScreenSlot";
 import { guideSlot } from "./SurfaceSlot";
 import { cleanup, computed, Text, View, type Accessor } from "nsh";
 
-import type { GuideHeaderCommand, GuideHeaderFrame, GuideSurface } from "./native";
+import type {
+  GuideHeaderCommand,
+  GuideHeaderFrame,
+  GuideSurface,
+} from "./native";
 import { PATINA_THEME } from "./settingsTheme";
 
 type SendCommand = (command: GuideHeaderCommand) => void;
 
-function sendAction(panel: GuideHeaderFrame, action: number, send: SendCommand) {
+function sendAction(
+  panel: GuideHeaderFrame,
+  action: number,
+  send: SendCommand,
+) {
   if (!action) return;
   send({
     surface: panel.surface,
@@ -18,7 +27,11 @@ function sendAction(panel: GuideHeaderFrame, action: number, send: SendCommand) 
 }
 
 function ownsFrame(panel: GuideHeaderFrame, lease: GuideSurface) {
-  return panel.visible && panel.surface === lease.surface && panel.mount === lease.mount;
+  return (
+    panel.visible &&
+    panel.surface === lease.surface &&
+    panel.mount === lease.mount
+  );
 }
 
 function GuideHeaderProgram(
@@ -28,7 +41,9 @@ function GuideHeaderProgram(
   send: SendCommand,
 ) {
   let live = true;
-  cleanup(() => { live = false; });
+  cleanup(() => {
+    live = false;
+  });
   const openMenu = () => {
     const panel = read();
     if (live && ownsFrame(panel, lease) && panel.programTarget === target) {
@@ -67,7 +82,11 @@ function GuideHeaderProgram(
   );
 }
 
-function GuideHeaderDetails(read: Accessor<GuideHeaderFrame>, lease: GuideSurface, send: SendCommand) {
+function GuideHeaderDetails(
+  read: Accessor<GuideHeaderFrame>,
+  lease: GuideSurface,
+  send: SendCommand,
+) {
   const accent = () => read().accentColor || PATINA_THEME.focusedCell;
   const programTarget = computed(() => read().programTarget);
 
@@ -200,17 +219,20 @@ function GuideHeaderDetails(read: Accessor<GuideHeaderFrame>, lease: GuideSurfac
         </Text>
       </View>
 
-      {() => guideSlot(read()) ?? (
-      <Text
-        testID="guide-header-description"
-        style={{
-          fontSize: 15,
-          color: PATINA_THEME.secondaryText,
-          numberOfLines: 4,
-        }}
-      >
-        {read().description}
-      </Text>)}
+      {() =>
+        guideSlot(read()) ?? (
+          <Text
+            testID="guide-header-description"
+            style={{
+              fontSize: 15,
+              color: PATINA_THEME.secondaryText,
+              numberOfLines: 4,
+            }}
+          >
+            {read().description}
+          </Text>
+        )
+      }
     </View>
   );
 }
@@ -345,7 +367,7 @@ export function guideHeaderRenderers(
           testID="tsx-guide-header-details"
           style={{ flex: 1, minHeight: 0, overflow: "hidden" }}
         >
-          {() => mounted() ? GuideHeaderDetails(read, lease, send) : null}
+          {() => (mounted() ? GuideHeaderDetails(read, lease, send) : null)}
         </View>
       );
     },
@@ -353,19 +375,61 @@ export function guideHeaderRenderers(
       const read = frames[lease.surface];
       if (!read) return null;
       return (
-        <View testID="tsx-guide-lineup" style={{flex:1,minHeight:0,pointerEvents:"none"}}>
+        <View
+          testID="tsx-guide-lineup"
+          style={{
+            flex: 1,
+            minHeight: 0,
+            pointerEvents: read().full?.active ? "box-none" : "none",
+          }}
+        >
           {() => {
             const f = read();
-            if (!ownsFrame(f,lease) || !f.lineup?.length) return null;
-            return screen("guide", draw => draw(Object.freeze({
-              kind: "guide", keys:f.lineupKeys,
-              theme:Object.freeze({...palette,accent:f.accentColor || palette.accent}),
-              time:f.lineupTime,
-              rows:Object.freeze(f.lineup.map(({channel,title,timeSpan,state,live,focused,next}) =>
-                Object.freeze({channel,title,timeSpan,state,live,focused,
-                  next:Object.freeze({title:next.title,timeSpan:next.timeSpan})}))),
-              next:Object.freeze({title:f.lineupNext.title,timeSpan:f.lineupNext.timeSpan}),
-            })));
+            if (ownsFrame(f, lease) && f.full?.active)
+              return liveView(f, (action) => sendAction(f, action, send));
+            if (!ownsFrame(f, lease) || !f.lineup?.length) return null;
+            return screen("guide", (draw) =>
+              draw(
+                Object.freeze({
+                  kind: "guide",
+                  keys: f.lineupKeys,
+                  theme: Object.freeze({
+                    ...palette,
+                    accent: f.accentColor || palette.accent,
+                  }),
+                  time: f.lineupTime,
+                  rows: Object.freeze(
+                    f.lineup.map(
+                      ({
+                        channel,
+                        title,
+                        timeSpan,
+                        state,
+                        live,
+                        focused,
+                        next,
+                      }) =>
+                        Object.freeze({
+                          channel,
+                          title,
+                          timeSpan,
+                          state,
+                          live,
+                          focused,
+                          next: Object.freeze({
+                            title: next.title,
+                            timeSpan: next.timeSpan,
+                          }),
+                        }),
+                    ),
+                  ),
+                  next: Object.freeze({
+                    title: f.lineupNext.title,
+                    timeSpan: f.lineupNext.timeSpan,
+                  }),
+                }),
+              ),
+            );
           }}
         </View>
       );
@@ -376,11 +440,18 @@ export function guideHeaderRenderers(
       return (
         <View
           testID="tsx-guide-ruler-label"
-          style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" }}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            flexDirection: "row",
+            alignItems: "center",
+          }}
         >
           {() => {
             const panel = read();
-            return ownsFrame(panel, lease) ? GuideRulerLabel(panel, send) : null;
+            return ownsFrame(panel, lease)
+              ? GuideRulerLabel(panel, send)
+              : null;
           }}
         </View>
       );
@@ -402,7 +473,9 @@ export function guideHeaderRenderers(
         >
           {() => {
             const panel = read();
-            return ownsFrame(panel, lease) ? GuideEmptyState(panel, send) : null;
+            return ownsFrame(panel, lease)
+              ? GuideEmptyState(panel, send)
+              : null;
           }}
         </View>
       );

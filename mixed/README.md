@@ -1,6 +1,6 @@
 # TSX builds
 
-See the [collection layout SDK](../tools/screen-sdk/README.md) for trusted local desktop customization.
+See the [screen layout SDK (API 5 pages and API 4 collections)](../tools/screen-sdk/README.md) for trusted local desktop customization.
 
 Linux, macOS, Windows, Android and iOS release packages use embedded Screens by default. On Linux build and verify
 with `PATINA_LINUX_RENDERER=rust` for a [native rollback](rollout.md#linux-package-selection).

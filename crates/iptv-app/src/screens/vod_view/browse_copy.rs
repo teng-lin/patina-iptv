@@ -13,7 +13,7 @@ use iptv_core::vod::{Key, Kind, Sort};
 #[cfg(feature = "mixed-screens")]
 use iptv_presentation::browse::RailItem;
 #[cfg(feature = "mixed-screens")]
-use iptv_presentation::vod::{Control, Destination};
+use iptv_presentation::vod::{CatalogGroup, Control, Destination, EmptyAction};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
@@ -177,6 +177,25 @@ pub struct VodBrowseFrame {
     pub columns: u32,
     pub previous_page: u32,
     pub next_page: u32,
+    pub is_series: bool,
+    pub loading: bool,
+    pub empty: bool,
+    pub search_visible: bool,
+    pub category_focused: bool,
+    pub retry_focused: bool,
+    pub empty_focused: bool,
+    pub hero_title: String,
+    pub hero_metadata: String,
+    pub status: String,
+    pub empty_text: String,
+    pub empty_label: String,
+    pub retry_label: String,
+    pub load_more_label: String,
+    pub previous_category: u32,
+    pub next_category: u32,
+    pub retry_action: u32,
+    pub empty_action: u32,
+    pub load_more_action: u32,
 }
 
 impl Default for VodBrowseFrame {
@@ -215,6 +234,25 @@ impl Default for VodBrowseFrame {
             columns: 0,
             previous_page: 0,
             next_page: 0,
+            is_series: false,
+            loading: false,
+            empty: false,
+            search_visible: false,
+            category_focused: false,
+            retry_focused: false,
+            empty_focused: false,
+            hero_title: String::new(),
+            hero_metadata: String::new(),
+            status: String::new(),
+            empty_text: String::new(),
+            empty_label: String::new(),
+            retry_label: String::new(),
+            load_more_label: String::new(),
+            previous_category: 0,
+            next_category: 0,
+            retry_action: 0,
+            empty_action: 0,
+            load_more_action: 0,
         }
     }
 }
@@ -227,6 +265,42 @@ const ACTION_CARD_BASE: u32 = 100;
 const ACTION_PREVIOUS_PAGE: u32 = 20;
 #[cfg(feature = "mixed-screens")]
 const ACTION_NEXT_PAGE: u32 = 21;
+#[cfg(feature = "mixed-screens")]
+const PREVIOUS_CATEGORY: u32 = 22;
+#[cfg(feature = "mixed-screens")]
+const NEXT_CATEGORY: u32 = 23;
+#[cfg(feature = "mixed-screens")]
+const RETRY: u32 = 24;
+#[cfg(feature = "mixed-screens")]
+const EMPTY: u32 = 25;
+#[cfg(feature = "mixed-screens")]
+const LOAD_MORE: u32 = 26;
+
+// Keep the exact category and playlist targets in Rust. A replacement with
+// the same label must retire the command even when the page is empty.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, PartialEq, Eq)]
+struct ScreenOffers {
+    previous: Option<CatalogGroup>,
+    next: Option<CatalogGroup>,
+    retry: bool,
+    empty: Option<EmptyAction>,
+    more_at: Option<usize>,
+}
+
+#[cfg(feature = "mixed-screens")]
+fn group(store: VodStore, index: usize) -> Option<CatalogGroup> {
+    match index {
+        0 => Some(CatalogGroup::ContinueWatching),
+        1 => Some(CatalogGroup::All),
+        _ => store
+            .category_at(index)
+            .map(|category| CatalogGroup::Category {
+                source: category.source,
+                id: category.id,
+            }),
+    }
+}
 
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -259,6 +333,7 @@ struct CatalogEntry {
 pub(crate) struct BrowseProjection {
     catalog: Vec<CatalogEntry>,
     shelf: Option<ShelfPage>,
+    screen: Option<ScreenOffers>,
     generation: u64,
     authorization_intent: u64,
     kind: Kind,
@@ -287,6 +362,7 @@ pub(crate) struct BrowseModel {
     store: VodStore,
     catalog: Memo<VodCatalogView>,
     shelf: Option<Memo<bool>>,
+    full_screen: Option<Memo<bool>>,
     kit: Kit,
     size: Scale,
     covered: Memo<bool>,
@@ -301,6 +377,7 @@ impl BrowseModel {
             // Share the native focus lookup between projection and paint.
             catalog: computed(move || store.catalog()),
             shelf: None,
+            full_screen: None,
             kit,
             size,
             covered,
@@ -311,6 +388,13 @@ impl BrowseModel {
     pub(crate) fn with_shelf(self, shelf: Memo<bool>) -> Self {
         Self {
             shelf: Some(shelf),
+            ..self
+        }
+    }
+
+    pub(crate) fn with_full_screen(self, full: Memo<bool>) -> Self {
+        Self {
+            full_screen: Some(full),
             ..self
         }
     }
@@ -361,7 +445,22 @@ impl BrowseModel {
         // Only a complete native page can replace the grid. During layout
         // changes wait for the shelf's column count before offering movement.
         let ready = !chrome.busy && matches!(catalog.columns, 2 | 3);
-        let shelf = (self.shelf.is_some_and(|enabled| enabled.get())
+        let full = self.full_screen.is_some_and(|enabled| enabled.get());
+        let screen = full.then(|| {
+            let at = catalog.chosen_category_index;
+            ScreenOffers {
+                previous: (!chrome.one_pane && at > 0)
+                    .then(|| group(self.store, at - 1))
+                    .flatten(),
+                next: (!chrome.one_pane && at + 1 < catalog.category_count)
+                    .then(|| group(self.store, at + 1))
+                    .flatten(),
+                retry: chrome.can_retry,
+                empty: chrome.empty_action,
+                more_at: (!chrome.busy && catalog.has_more).then_some(catalog.cards_len),
+            }
+        });
+        let shelf = ((full || self.shelf.is_some_and(|enabled| enabled.get()))
             && catalog.focused_index.is_some()
             && !page.is_empty()
             && page.len() == (catalog.cards_len - start).min(PAGE_SIZE)
@@ -372,14 +471,15 @@ impl BrowseModel {
             next: ready && start + PAGE_SIZE < catalog.cards_len,
         });
         BrowseProjection {
+            screen,
             shelf,
             catalog: page,
             generation: catalog.generation,
             authorization_intent: self.store.authorization_intent(),
             kind: chrome.kind,
             one_pane: chrome.one_pane,
-            shows_navigation: chrome.shows_navigation,
-            shows_categories: chrome.shows_categories,
+            shows_navigation: full || chrome.shows_navigation,
+            shows_categories: (full && !chrome.one_pane) || chrome.shows_categories,
             back_controls: self.kit.back_controls(),
             destinations: chrome.destinations,
             sort: chrome.sort,
@@ -447,37 +547,26 @@ impl BrowseModel {
                 action: ACTION_SORT,
             },
         ];
-        VodBrowseFrame {
-            part: String::new(),
+        let mut frame = VodBrowseFrame {
             surface,
             mount,
             version,
             text: heading,
             source_label,
-            font_family: fonts::SANS.to_owned(),
             font_size: f32::from_bits(p.font_size_bits),
-            color: format!("#{:06X}", theme::LIST_TEXT),
-            focused_color: format!("#{:06X}", theme::FOCUSED_TEXT),
-            focused_bg: format!("#{:06X}", theme::FOCUSED_CELL),
-            panel_bg: format!("#{:06X}", theme::Theme::default().background.panel),
             touch_size: ui_kit::TOUCH * scale,
             radius: theme::RADIUS * scale,
             scale,
             action: ACTION_OPEN_CATEGORIES,
             source_action: ACTION_CYCLE_SOURCE,
-            source_focused: false,
             show_close: p.back_controls,
             close_label: tr("Close").to_owned(),
-            close_icon: ui_kit::icons::src(ui_kit::icons::Icon::Close),
             close_action: ACTION_CLOSE,
-            nav_expanded: false,
             nav_width: 70.0 * scale,
             tabs,
             tools,
             catalog: p.catalog.iter().map(|entry| entry.card.clone()).collect(),
             catalog_offset: p.catalog.first().map_or(0, |entry| entry.index as u32),
-            catalog_total: 0,
-            has_more: false,
             columns: p.shelf.map_or(0, |page| page.columns as u32),
             previous_page: if p.shelf.is_some_and(|page| page.previous) {
                 ACTION_PREVIOUS_PAGE
@@ -489,11 +578,58 @@ impl BrowseModel {
             } else {
                 0
             },
+            is_series: p.kind == Kind::Series,
+            ..VodBrowseFrame::default()
+        };
+        if let Some(screen) = &p.screen {
+            frame.part = Part::Screen.tag().to_owned();
+            frame.search_visible = p.search_visible;
+            frame.retry_label = tr("Retry").to_owned();
+            frame.load_more_label = tr("Load more").to_owned();
+            if !p.back_controls {
+                frame.close_action = 0;
+            }
+            if p.one_pane {
+                frame.action = 0;
+                frame.source_action = 0;
+            }
+            if screen.previous.is_some() {
+                frame.previous_category = PREVIOUS_CATEGORY;
+            }
+            if screen.next.is_some() {
+                frame.next_category = NEXT_CATEGORY;
+            }
+            if screen.retry {
+                frame.retry_action = RETRY;
+            }
+            if screen.more_at.is_some() {
+                frame.load_more_action = LOAD_MORE;
+            }
+            if let Some(action) = screen.empty {
+                frame.empty_action = EMPTY;
+                frame.empty_label = super::empty::label(action).to_owned();
+            }
         }
+        frame
     }
 
     pub(crate) fn paint(self, frame: &mut VodBrowseFrame) {
         let chrome = self.store.chrome();
+        if frame.part == Part::Screen.tag() {
+            frame.loading = chrome.busy;
+            frame.status = super::format_status(chrome.status);
+            frame.empty = chrome.show_empty;
+            if chrome.show_empty {
+                frame.empty_text = super::empty::message(chrome.empty_state, chrome.kind);
+            }
+            frame.category_focused =
+                matches!(chrome.control, Control::Category | Control::Continue);
+            frame.retry_focused = chrome.control == Control::Retry;
+            frame.empty_focused = chrome.control == Control::Catalog && frame.empty_action != 0;
+            let hero = self.store.hero();
+            frame.hero_metadata = super::browser::hero_metadata(&hero);
+            frame.hero_title = hero.card.map(|card| card.name).unwrap_or_default();
+        }
         let expanded = chrome.control == Control::Navigation && !chrome.one_pane;
         frame.nav_expanded = expanded;
         frame.nav_width = self.size.of(if expanded { 275.0 } else { 70.0 });
@@ -529,11 +665,37 @@ impl BrowseModel {
             }
         };
         match action {
+            BrowseAction::Category(group) => {
+                notify();
+                self.store.choose_category_group(group);
+                true
+            }
+            BrowseAction::Retry => {
+                notify();
+                self.store.retry();
+                true
+            }
+            BrowseAction::Empty(target) => {
+                if self.store.chrome().empty_action != Some(target) {
+                    return false;
+                }
+                notify();
+                self.store.run_empty_action();
+                true
+            }
+            BrowseAction::LoadMore => {
+                notify();
+                self.store.load_more_if_idle();
+                true
+            }
             BrowseAction::Page(direction) => {
                 let columns = self.catalog.with_untracked(|catalog| catalog.columns);
                 if self.store.chrome().busy
                     || !matches!(columns, 2 | 3)
-                    || !self.shelf.is_some_and(|enabled| enabled.get_untracked())
+                    || !(self.shelf.is_some_and(|enabled| enabled.get_untracked())
+                        || self
+                            .full_screen
+                            .is_some_and(|enabled| enabled.get_untracked()))
                 {
                     return false;
                 }
@@ -578,7 +740,11 @@ impl BrowseModel {
                 true
             }
             BrowseAction::CycleSource => {
-                if !self.store.chrome().shows_categories {
+                if !self.store.chrome().shows_categories
+                    && !self
+                        .full_screen
+                        .is_some_and(|enabled| enabled.get_untracked())
+                {
                     return false;
                 }
                 notify();
@@ -602,6 +768,10 @@ impl BrowseModel {
 
 #[cfg(feature = "mixed-screens")]
 enum BrowseAction {
+    Category(CatalogGroup),
+    Empty(EmptyAction),
+    Retry,
+    LoadMore,
     Page(iptv_nav::Action),
     Select { index: usize, key: Key },
     Close,
@@ -621,6 +791,11 @@ impl BrowseProjection {
             ACTION_CYCLE_SOURCE if self.shows_categories => BrowseAction::CycleSource,
             ACTION_SEARCH => BrowseAction::Search,
             ACTION_SORT => BrowseAction::Sort,
+            PREVIOUS_CATEGORY => BrowseAction::Category(self.screen.as_ref()?.previous.clone()?),
+            NEXT_CATEGORY => BrowseAction::Category(self.screen.as_ref()?.next.clone()?),
+            EMPTY => BrowseAction::Empty(self.screen.as_ref()?.empty?),
+            RETRY if self.screen.as_ref()?.retry => BrowseAction::Retry,
+            LOAD_MORE if self.screen.as_ref()?.more_at.is_some() => BrowseAction::LoadMore,
             ACTION_PREVIOUS_PAGE if self.shelf?.previous => {
                 BrowseAction::Page(iptv_nav::Action::MoveUp)
             }
@@ -655,13 +830,15 @@ pub(super) enum Part {
     Tools,
     #[cfg(feature = "mixed-screens")]
     Shelf,
+    #[cfg(feature = "mixed-screens")]
+    Screen,
 }
 
 impl Part {
     fn frame(self, mut frame: VodBrowseFrame) -> VodBrowseFrame {
         frame.part = self.tag().to_owned();
         #[cfg(feature = "mixed-screens")]
-        if matches!(self, Self::Shelf) {
+        if matches!(self, Self::Shelf | Self::Screen) {
             return frame;
         }
         frame.previous_page = 0;
@@ -681,6 +858,8 @@ impl Part {
             Self::Tools => "tools",
             #[cfg(feature = "mixed-screens")]
             Self::Shelf => "shelf",
+            #[cfg(feature = "mixed-screens")]
+            Self::Screen => "screen",
         }
     }
 }
@@ -721,6 +900,12 @@ impl BrowseCopy {
     #[cfg(feature = "mixed-screens")]
     pub(super) fn has_renderer(self) -> bool {
         self.renderer.is_some() && self.controls.is_some()
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    pub(super) fn screen_visible(self) -> bool {
+        self.controls
+            .is_some_and(|controls| controls.with(|frame| frame.part == Part::Screen.tag()))
     }
 
     #[cfg(feature = "mixed-screens")]

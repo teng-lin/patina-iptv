@@ -397,10 +397,11 @@ fn start_with_store(
             );
         }
     });
-    step(app.wait_for_within(
-        &format!("id:guide-ui >> text:{}", channel(1)),
-        Duration::from_secs(20),
-    ));
+    let initial = std::env::var("PATINA_TEST_VIEW").map_or_else(
+        |_| format!("id:guide-ui >> text:{}", channel(1)),
+        |view| format!("id:{view}-guide-0 >> text:/^Desk 01/"),
+    );
+    step(app.wait_for_within(&initial, Duration::from_secs(20)));
     #[cfg(feature = "mixed-pilot")]
     eprintln!("PILOT guide {}", pilot_start.elapsed().as_micros());
     Fixture {
@@ -2351,6 +2352,15 @@ fn close_while_recorder_starts_yields_to_system_shutdown() {
 /// Opens the guide's navigation rail in `root` (`id:app-ui` or
 /// `id:auxiliary-player-1`) and presses `label` (`Settings`, `Movies`, ...).
 pub(super) fn open_window_rail_item(app: &mut Headless, root: &str, label: &str) {
+    if let Ok(view) = std::env::var("PATINA_TEST_VIEW") {
+        let button = format!("{root} >> id:{view}-guide-open-rail");
+        step(app.wait_for(&button));
+        step(app.press(&button));
+        let item = format!("{root} >> id:navigation-rail >> label:{label}");
+        step(app.wait_for(&item));
+        step(app.press(&item));
+        return;
+    }
     let back = format!("{root} >> id:guide-corner-back >> label:Groups");
     if app.screen().matches(&back).unwrap() {
         step(app.press(&back));
@@ -5847,7 +5857,11 @@ fn recording_pair(home: crate::isolated::Home) -> Fixture {
 #[cfg(feature = "mixed-pilot")]
 #[test]
 fn mixed_collection_recording_opens_and_returns_to_the_same_list() {
-    let Ok(design) = std::env::var("PATINA_TEST_COLLECTION") else {
+    let view = std::env::var("PATINA_TEST_VIEW");
+    let Ok(design) = view
+        .clone()
+        .or_else(|_| std::env::var("PATINA_TEST_COLLECTION"))
+    else {
         return;
     };
     let Some(home) = isolated!() else { return };
@@ -5868,6 +5882,59 @@ fn mixed_collection_recording_opens_and_returns_to_the_same_list() {
     );
     step(app.press(&format!("{main} >> label:Video")));
     step(app.press(&format!("{main} >> id:play-bar-back")));
-    step(app.wait_for("id:recording-return-to-player >> text:Generated recording 01"));
+    if view.is_ok() {
+        step(app.wait_for(&format!("id:{design}-recordings-return")));
+        assert_eq!(app.screen().count("id:recordings-pilot-header").unwrap(), 0);
+    } else {
+        step(app.wait_for("id:recording-return-to-player >> text:Generated recording 01"));
+    }
     step(app.wait_for(&item));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_full_guide_routes_pointer_and_keeps_the_player() {
+    let Ok(design) = std::env::var("PATINA_TEST_VIEW") else {
+        return;
+    };
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let row = format!("id:{design}-guide-0");
+    step(app.wait_for(&row));
+    step(app.wait_for("id:guide-full-layer"));
+    let opens = iptv_app::player_opens(0);
+    let tunes = iptv_app::tune_requests(0);
+    step(app.press(&format!("id:{design}-guide-groups")));
+    step(app.wait_for("id:guide-groups >> text:Generated news"));
+    step(app.press("id:guide-groups >> text:Generated news"));
+    step(app.wait_for(&row));
+    assert_eq!(iptv_app::tune_requests(0), tunes);
+    step(app.press(&row));
+    // The native guide schedules the same delayed switch as a grid tap.
+    step(app.run_for(SWITCH_DELAY));
+    fixture.seen.wait(
+        app,
+        "selected channel plays",
+        Duration::from_secs(5),
+        |seen| iptv_app::player_has_source(0) && main_stream(seen).ends_with("/1.m3u8"),
+    );
+    assert_eq!(iptv_app::tune_requests(0), tunes + 1);
+    let playing = iptv_app::player_opens(0);
+    assert!(playing > opens);
+    if !video_full_screen(app) {
+        step(app.press(&format!("id:{design}-guide-preview")));
+    }
+    assert!(video_full_screen(app));
+    // Dismiss any open player panel before leaving full screen, as in play_then_guide.
+    for _ in 0..3 {
+        if !video_full_screen(app) {
+            break;
+        }
+        step(app.back());
+    }
+    assert!(!video_full_screen(app));
+    step(app.wait_for(&row));
+    assert_eq!(iptv_app::player_opens(0), playing);
+    assert_eq!(iptv_app::tune_requests(0), tunes + 1);
 }
