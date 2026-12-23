@@ -152,7 +152,7 @@ impl Model {
             Action::ChooseDestination(item) => {
                 if self.agenda.get()
                     || self.store.exploring()
-                    || !self.store.rail_items().contains(&item)
+                    || !self.store.navigation().rail_items.contains(&item)
                 {
                     return false;
                 }
@@ -163,11 +163,15 @@ impl Model {
                 if !crate::kit::layout::sports_spotlight() {
                     return false;
                 }
-                self.store.select_tab(GroupKey::Today, time);
+                self.store
+                    .select_group(crate::stores::sports::GroupSelection {
+                        group: GroupKey::Today,
+                        time,
+                    });
                 true
             }
             Action::SelectGroup(group) => {
-                if !self.store.groups().contains(&group) {
+                if !self.store.navigation().groups.contains(&group) {
                     return false;
                 }
                 self.store.select_group(group);

@@ -238,7 +238,7 @@ fn navigation(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> im
     use crate::kit::navigation_rail::{self as rail, ItemState};
     const TAB_WIDTH: f32 = 44.0;
     let rail_ref = element_ref();
-    let items = computed(move || store.rail_items());
+    let items = computed(move || store.navigation().rail_items);
     let offset = signal(0.0_f32);
     let focused = computed(move || {
         let Pane::Rail(item) = store.pane() else {
@@ -298,7 +298,7 @@ fn navigation(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> im
 }
 
 fn groups(store: SportsStore, touch: TouchHook, size: Scale) -> impl IntoElement {
-    let groups = computed(move || store.groups());
+    let groups = computed(move || store.navigation().groups);
     strip(size)
         .test_id("sports-agenda-groups")
         .child(dynamic(move || {

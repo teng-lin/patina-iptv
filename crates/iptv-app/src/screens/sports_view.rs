@@ -550,7 +550,7 @@ fn navigation(
 ) -> View {
     use crate::kit::navigation_rail::{self as rail, ItemState};
 
-    let items = computed(move || store.rail_items());
+    let items = computed(move || store.navigation().rail_items);
     let expanded = move || matches!(store.pane(), Pane::Rail(_));
     let height = move || {
         let inset = safe_area();
@@ -1039,7 +1039,7 @@ fn header_time(event: &Event, scores: Scores, now: i64) -> String {
 }
 
 fn groups(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
-    let groups = computed(move || store.groups());
+    let groups = computed(move || store.navigation().groups);
     view()
         .test_id("sports-groups")
         .w(move || size.px(GROUP_WIDTH))

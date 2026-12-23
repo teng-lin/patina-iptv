@@ -1,6 +1,6 @@
 import { Image, Scroll, Text, View, type ScrollRef } from "nsh";
 import type { SportsFrame, SportsItem, SportsSide } from "./native";
-import { SpotlightArt, headline, stadium } from "./SpotlightArt";
+import { ensureSportsFont, SpotlightArt, headline, stadium } from "./SpotlightArt";
 
 const white = "#FFFFFF",
   muted = "#FFFFFFC4",
@@ -25,6 +25,7 @@ export function Spotlight(
 ) {
   const t = panel.spotlight;
   if (!t || !panel.visible) return null;
+  ensureSportsFont();
   const {
     width: w,
     height: h,

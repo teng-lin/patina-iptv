@@ -1866,6 +1866,7 @@ pub(crate) fn asking(ui: Owner) -> bool {
 }
 
 /// Only a deliberate request turns a passive switch shortcut into a chooser.
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn expand_hint(ui: Owner, serial: u64) -> bool {
     let Some(watch) = state(ui) else { return false };
     if !untracked(|| question(ui)).is_some_and(|q| q.serial == serial && q.hint) {

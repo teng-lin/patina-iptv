@@ -99,6 +99,7 @@ SCREENS_TSX_SOURCES = (
     "Search.tsx",
     "Sports.tsx",
     "Spotlight.tsx",
+    "SpotlightAssets.ts",
     "SpotlightArt.tsx",
     "Updates.tsx",
     "Backup.tsx",

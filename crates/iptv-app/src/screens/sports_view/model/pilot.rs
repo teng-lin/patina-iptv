@@ -320,9 +320,10 @@ impl Model {
         let back = register(Action::Back);
 
         use crate::stores::sports::SpotlightTime;
-        let current = store.spotlight_time();
-        let groups = store
-            .tabs()
+        let navigation = store.navigation();
+        let current = navigation.time;
+        let groups = navigation
+            .tabs
             .into_iter()
             .map(|(group, time)| {
                 let active = focus.group == group && time == current;
@@ -603,7 +604,7 @@ impl Model {
                         caption_pad_x: chrome.size.of(10.0),
                         caption_pad_y: chrome.size.of(4.0),
                         back_shown,
-                        back_label: if !matchday || store.back_leaves_layer() {
+                        back_label: if !matchday || navigation.back_leaves_layer {
                             tr("Back")
                         } else if pane == Pane::Groups {
                             tr("Menu")
@@ -624,7 +625,7 @@ impl Model {
                     };
 
                     let rail_visible = !store.exploring();
-                    let items = store.rail_items();
+                    let items = navigation.rail_items;
                     let available = crate::kit::viewport::size().height.0
                         - layout.height
                         - inset.top.0

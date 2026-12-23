@@ -187,6 +187,31 @@ pub(crate) enum SpotlightTime {
     Upcoming,
 }
 
+pub(crate) struct SportsNavigation {
+    pub groups: Vec<GroupKey>,
+    pub rail_items: Vec<RailItem>,
+    #[cfg(feature = "mixed-screens")]
+    pub tabs: Vec<(GroupKey, SpotlightTime)>,
+    #[cfg(feature = "mixed-screens")]
+    pub time: SpotlightTime,
+    #[cfg(feature = "mixed-screens")]
+    pub back_leaves_layer: bool,
+}
+
+pub(crate) struct GroupSelection {
+    pub group: GroupKey,
+    pub time: SpotlightTime,
+}
+
+impl From<GroupKey> for GroupSelection {
+    fn from(group: GroupKey) -> Self {
+        Self {
+            group,
+            time: SpotlightTime::Today,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct HubHeader {
     pub event: Option<Event>,
@@ -603,7 +628,7 @@ impl SportsStore {
         }
     }
 
-    pub(crate) fn rail_items(self) -> Vec<RailItem> {
+    fn rail_items(self) -> Vec<RailItem> {
         self.hooks.with(|hooks| (hooks.rail_items)())
     }
 
@@ -686,7 +711,8 @@ impl SportsStore {
         self.surfaces.contains_untracked(&Surface::Sports)
     }
 
-    pub(crate) fn back_leaves_layer(self) -> bool {
+    #[cfg(feature = "mixed-screens")]
+    fn back_leaves_layer(self) -> bool {
         self.exploring()
             || self.surfaces.contains(&Surface::Search)
             || (self.pane() == Pane::Grid && self.surfaces.game().is_some())
@@ -1213,13 +1239,27 @@ impl SportsStore {
         keys
     }
 
-    pub(crate) fn groups(self) -> Vec<GroupKey> {
+    pub(crate) fn navigation(self) -> SportsNavigation {
+        let groups = self.groups();
+        SportsNavigation {
+            #[cfg(feature = "mixed-screens")]
+            tabs: Self::group_tabs(groups.iter().cloned()),
+            groups,
+            rail_items: self.rail_items(),
+            #[cfg(feature = "mixed-screens")]
+            time: self.spotlight_time(),
+            #[cfg(feature = "mixed-screens")]
+            back_leaves_layer: self.back_leaves_layer(),
+        }
+    }
+
+    fn groups(self) -> Vec<GroupKey> {
         let mut groups = vec![GroupKey::Today, GroupKey::Following];
         groups.extend(self.league_keys().into_iter().map(GroupKey::League));
         groups
     }
 
-    pub(crate) fn spotlight_time(self) -> SpotlightTime {
+    fn spotlight_time(self) -> SpotlightTime {
         if self.focus().group == GroupKey::Today {
             self.spotlight_time.get()
         } else {
@@ -1227,12 +1267,12 @@ impl SportsStore {
         }
     }
 
-    pub(crate) fn tabs(self) -> Vec<(GroupKey, SpotlightTime)> {
-        let mut tabs: Vec<_> = self
-            .groups()
-            .into_iter()
-            .map(|g| (g, SpotlightTime::Today))
-            .collect();
+    fn tabs(self) -> Vec<(GroupKey, SpotlightTime)> {
+        Self::group_tabs(self.groups().into_iter())
+    }
+
+    fn group_tabs(groups: impl Iterator<Item = GroupKey>) -> Vec<(GroupKey, SpotlightTime)> {
+        let mut tabs: Vec<_> = groups.map(|g| (g, SpotlightTime::Today)).collect();
         if crate::kit::layout::sports_spotlight() {
             tabs.insert(0, (GroupKey::Today, SpotlightTime::Live));
             tabs.insert(2, (GroupKey::Today, SpotlightTime::Upcoming));
@@ -1240,7 +1280,7 @@ impl SportsStore {
         tabs
     }
 
-    pub(crate) fn select_tab(self, group: GroupKey, time: SpotlightTime) {
+    fn select_tab(self, group: GroupKey, time: SpotlightTime) {
         batch(|| {
             self.spotlight_time.set(time);
             self.schedule_day.set(None);
@@ -1564,8 +1604,9 @@ impl SportsStore {
         self.reconcile();
     }
 
-    pub(crate) fn select_group(self, group: GroupKey) {
-        self.select_tab(group, SpotlightTime::Today);
+    pub(crate) fn select_group(self, selection: impl Into<GroupSelection>) {
+        let GroupSelection { group, time } = selection.into();
+        self.select_tab(group, time);
     }
 
     fn focus_group(self, group: GroupKey, events: &[Event], anchor: i64, prefer_final: bool) {

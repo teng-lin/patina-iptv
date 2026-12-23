@@ -108,6 +108,13 @@ recovery=(
     corrupt_library_recovery::corrupt_library_restore_backup_rejects_bad_archive_then_restores_valid_library
 )
 sports_workflows=(
+    sports_watch::mixed_matchday_drawer_restores_the_game_and_preview
+    sports_watch::mixed_matchday_remote_browses_then_watches_without_menu
+    sports_watch::mixed_matchday_switch_hint_expires_without_blocking_player_details
+    sports_watch::mixed_matchday_tries_both_candidates_then_opens_the_same_games_guide
+    sports_watch::mixed_spotlight_remote_browses_then_watches_without_menu
+    sports_watch::mixed_spotlight_renders_events_and_routes_score_visibility
+    sports_watch::mixed_spotlight_tries_both_candidates_then_opens_the_same_games_guide
     sports_ui::fixture_browsing_starts_enabled_and_back_returns_to_setup
     sports_playback::late_join_watch_live_opens_full_screen_and_back_restores_the_game
     sports_playback::late_join_start_from_beginning_opens_full_screen_and_back_restores_the_game
