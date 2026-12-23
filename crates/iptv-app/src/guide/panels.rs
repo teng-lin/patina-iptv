@@ -275,7 +275,7 @@ pub(crate) fn group_column(
                         text(crate::kit::i18n::tr("Groups"))
                             .flex_1()
                             .font_weight(crate::kit::fonts::MEDIUM)
-                            .text_size(px(19.0))
+                            .text_size(px(crate::kit::fonts::LIST_ITEM))
                             .text_color(rgb(0xFFFFFF)),
                     )
                     .child(
@@ -289,7 +289,11 @@ pub(crate) fn group_column(
                                 });
                             })
                             .p(px(10.0))
-                            .child(text("×").text_size(px(22.0)).text_color(rgb(0xDDDEE6))),
+                            .child(
+                                text("×")
+                                    .text_size(px(crate::kit::fonts::TITLE))
+                                    .text_color(rgb(0xDDDEE6)),
+                            ),
                     )
             },
         ))

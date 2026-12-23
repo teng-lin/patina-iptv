@@ -2622,7 +2622,7 @@ fn hold_ok_and_menu_open_the_game_panel_and_its_channel_row_watches_full_screen(
     }
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Up));
     wait_text(app, "menu-title", CURRENT_GAME);
-    wait_text(app, "menu-hint", "OK to watch full screen");
+    step(app.wait_for("id:menu-hint >> text:OK to watch full screen"));
     assert_eq!(iptv_app::player_opens(0), before, "a hold never previews");
     step(app.press_key("escape"));
     step(app.wait_for_gone("id:menu-title", WAIT));
