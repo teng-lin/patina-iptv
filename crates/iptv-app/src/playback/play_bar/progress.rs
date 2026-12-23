@@ -41,11 +41,6 @@ pub(super) fn program(store: PlayBarStore) -> (usize, iptv_core::guide::Program)
 
 /// The progress line with its times; in catch-up a press or a drag on it
 /// seeks.
-#[cfg(test)]
-fn line(store: PlayBarStore, kit: Kit) -> impl IntoElement {
-    transport_line(store, kit, Transport::Native)
-}
-
 pub(super) fn transport_line(
     store: PlayBarStore,
     kit: Kit,
@@ -410,13 +405,17 @@ mod tests {
     use nsh_testing::{TouchAction, TouchPointer};
 
     use super::{
-        SeekAction, SeekContinuation, SeekIdentity, SeekPhase, SeekSpan, TimelineDrag, line,
-        seek_target,
+        SeekAction, SeekContinuation, SeekIdentity, SeekPhase, SeekSpan, TimelineDrag, Transport,
+        seek_target, transport_line,
     };
     use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
     use crate::stores::fakes::play_bar::{FakePlayBarPort, FakePlayBarState, hooks as fake_hooks};
     use crate::stores::play_bar::PlayBarStore;
     use crate::stores::window::FixtureStores;
+
+    fn line(store: PlayBarStore, kit: Kit) -> impl IntoElement {
+        transport_line(store, kit, Transport::Native)
+    }
 
     fn span(session: u64, token: u64, length: i32) -> SeekSpan {
         SeekSpan {
