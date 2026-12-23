@@ -5,8 +5,12 @@ import { cleanup, signal, View, type JSX } from "nsh";
 import type { Screens, Palette } from "./ScreenSDK";
 import { PATINA_THEME } from "./settingsTheme";
 
-const names = ["movies", "shows", "recordings", "guide"] as const;
-type Name = (typeof names)[number];
+type ExactKeys<A, B> = [
+  Exclude<keyof A, keyof B> | Exclude<keyof B, keyof A>,
+] extends [never]
+  ? keyof A
+  : never;
+type Name = ExactKeys<Screens, Views>;
 type Renderers<T> = { -readonly [K in Name]?: K extends keyof T ? T[K] : never };
 // Everything one package draws. A host has one package at a time.
 type Installed = {
@@ -17,14 +21,20 @@ type Installed = {
 let installed: Installed = { screens: {}, views: {}, extensions: [] };
 // A fresh identity also fences reinstalling the same renderer function.
 const registrations = new Map<Name, object>();
-// Each slot reads its own signal while drawing. The selection below holds only
-// names, so it does not change when a package replaces another's same screen.
-const redraws = {
+// Single source of truth for slot names and per-slot redraw signals.
+// Statically fails if Screens and Views diverge, or if any SDK key is omitted or extra.
+function slotRegistry<
+  const R extends Record<Name, ReturnType<typeof signal<number>>>,
+>(entries: R & Record<Exclude<keyof R, Name>, never>): R {
+  return entries;
+}
+const redraws = slotRegistry({
   movies: signal(0),
   shows: signal(0),
   recordings: signal(0),
   guide: signal(0),
-};
+});
+const names = Object.keys(redraws) as Name[];
 const extensionRedraw = signal(0);
 let revision = 0;
 
@@ -184,6 +194,11 @@ function renderSlot<T>(
     );
   registrations.delete(name);
   delete installed[kind][name];
+  // Lineup pages show the guide view's channels, so they leave with it.
+  if (kind === "views" && name === "guide")
+    installed.extensions = installed.extensions.filter(
+      (d) => d.source !== "lineup",
+    );
   // Avoid mutating the render tree while its children are being evaluated.
   queueMicrotask(() => {
     publish?.();

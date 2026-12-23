@@ -390,6 +390,7 @@ class WindowsPreflightTests(unittest.TestCase):
                 "ToastBubble.tsx",
                 "VodBrowse.tsx",
                 "native.d.ts",
+                "slotCommands.ts",
             ):
                 with self.subTest(missing_source=name):
                     (source_copy / name).unlink()

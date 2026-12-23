@@ -68,7 +68,9 @@ function page(
     if (alive) message.set("Favorites are available for this session only");
   };
   if (d.source !== "lineup") {
-    Storage.getItem(key)
+    // A page that just closed may still be saving the same list.
+    saving
+      .then(() => Storage.getItem(key))
       .then((raw) => {
         if (!alive) return;
         const ids = savedIds(raw).filter((id) => !chosen.has(id));

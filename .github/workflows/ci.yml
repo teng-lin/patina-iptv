@@ -163,6 +163,10 @@ jobs:
           # Removing idle waits from about 281 scenarios increases CPU use per second.
           IPTV_RS_TEST_JOBS: ${{ inputs.app-test-jobs || (matrix.os == 'macos-15' && '12') || '6' }}
           IPTV_CI_TEST_THREADS: ${{ matrix.os == 'ubuntu-24.04' && inputs.app-test-jobs || '' }}
+      - name: Test plugin pages
+        if: matrix.part == 'app'
+        timeout-minutes: 2
+        run: python3 mixed/test-plugin-pages.py
       - name: Verify Screens TSX Settings headless path
         if: matrix.part == 'app'
         timeout-minutes: 5

@@ -239,13 +239,23 @@ class IosReleaseHostTests(unittest.TestCase):
             with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "desktop-only"):
                 HOST.verify(self.app, tool_runner=fake_device_tool)
 
-        # Desktop-only atom leaked into embedded bytecode fails closed (even self-contained).
-        bad_bytecode = mobile_screens_bytecode() + b"\x00supportsPipSoundBadge"
+        # Desktop-only atoms leaked into embedded bytecode fail closed (even self-contained).
+        for atom in (b"supportsPipSoundBadge", b"renderSportsPreview", b"renderSportsRail"):
+            bad_bytecode = mobile_screens_bytecode() + b"\x00" + atom
+            self.exe.write_bytes(
+                b"\xcf\xfa\xed\xfe " + HOST.RELEASE_MARKER + b" " + frame_bytecode(bad_bytecode)
+            )
+            with self.subTest(atom=atom), self.assertRaisesRegex(
+                ValueError, "bytecode contains desktop-only"
+            ):
+                HOST.verify(self.app, tool_runner=fake_device_tool)
+
+        # The shared Sports layouts draw the preview and rail on mobile too.
+        shared = mobile_screens_bytecode() + b"\x00tsx-sports-preview\x00tsx-sports-rail"
         self.exe.write_bytes(
-            b"\xcf\xfa\xed\xfe " + HOST.RELEASE_MARKER + b" " + frame_bytecode(bad_bytecode)
+            b"\xcf\xfa\xed\xfe " + HOST.RELEASE_MARKER + b" " + frame_bytecode(shared)
         )
-        with self.assertRaisesRegex(ValueError, "bytecode contains desktop-only"):
-            HOST.verify(self.app, tool_runner=fake_device_tool)
+        HOST.verify_image(self.exe, "mixed-screens", shared, tool_runner=fake_device_tool)
 
         # Mutated embedded bytecode without updating marker fails self-contained SHA-256 check.
         mutated_bytecode = mobile_screens_bytecode() + b"\x00extra"
