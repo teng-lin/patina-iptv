@@ -5933,3 +5933,53 @@ fn mixed_full_guide_routes_pointer_and_keeps_the_player() {
     assert_eq!(iptv_app::player_opens(0), playing);
     assert_eq!(iptv_app::tune_requests(0), tunes + 1);
 }
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_destinations_keep_external_handoff_separate_from_native_tune() {
+    if std::env::var_os("PATINA_TEST_DESTINATIONS").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let tunes = iptv_app::tune_requests(0);
+    let open = |app: &mut Headless, name: &str| {
+        let destination = format!("id:destination-{name}");
+        step(app.wait_for(&destination));
+        step(app.press(&destination));
+        step(app.wait_for("id:music-page"));
+    };
+    if app.screen().matches("id:orbit-guide-open-rail").unwrap() {
+        step(app.press("id:orbit-guide-open-rail"));
+    }
+    open(app, "songs");
+    step(app.press("id:music-star-0"));
+    step(app.press("id:music-filter"));
+    step(app.wait_for("id:music-open-0"));
+    step(app.press("id:music-open-0"));
+    assert_eq!(
+        app.screen().opened_urls(),
+        ["https://example.invalid/song/123"]
+    );
+    step(app.back());
+    step(app.wait_for_gone("id:music-page", Duration::from_secs(5)));
+    open(app, "mixes");
+    step(app.press("id:music-open-0"));
+    assert_eq!(
+        app.screen().opened_urls().last().unwrap(),
+        "https://example.invalid/mix/456"
+    );
+    step(app.press("id:destination-close"));
+    step(app.wait_for_gone("id:music-page", Duration::from_secs(5)));
+    assert_eq!(iptv_app::tune_requests(0), tunes);
+    open(app, "radio");
+    step(app.press("id:music-open-0"));
+    step(app.run_for(SWITCH_DELAY));
+    fixture
+        .seen
+        .wait(app, "station plays", Duration::from_secs(5), |seen| {
+            iptv_app::player_has_source(0) && main_stream(seen).ends_with("/1.m3u8")
+        });
+    assert_eq!(iptv_app::tune_requests(0), tunes + 1);
+}

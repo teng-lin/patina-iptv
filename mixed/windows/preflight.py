@@ -105,6 +105,8 @@ SCREENS_TSX_SOURCES = (
     "FullViews.tsx",
     "ScreenSDK.ts",
     "ViewSDK.ts",
+    "DestinationSDK.ts",
+    "Destinations.tsx",
     "SurfaceSDK.ts",
     "SlotSDK.ts",
     "Plugin.tsx",

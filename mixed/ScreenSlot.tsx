@@ -1,3 +1,4 @@
+import type { Destination } from "./DestinationSDK";
 import type { Views } from "./ViewSDK";
 import { cleanup, signal, View, type JSX } from "nsh";
 import type { Screens, Palette } from "./ScreenSDK";
@@ -15,10 +16,16 @@ export const palette: Palette = Object.freeze({
   background: "#141C21",
 });
 
+let extensions: Destination[] = [];
+export function destinations() {
+  return extensions;
+}
+
 function enabled() {
   return names
     .filter((name) => screens[name] || views[name])
     .map((name) => (views[name] ? "full-" + name : name))
+    .concat(extensions.map((d) => "extension-" + d.id))
     .join(",");
 }
 
@@ -36,6 +43,37 @@ export function screenSelection() {
 
 export function installScreens(module: unknown) {
   const item = module as { api?: number; screens?: Screens; views?: Views };
+  if (item?.api === 6) {
+    const bundle = module as {
+      destinations?: Record<string, Destination>;
+      lineup?: Views["guide"];
+    };
+    const known = new Set<string>();
+    extensions = Object.values(bundle.destinations ?? {})
+      .filter((d) => {
+        if (
+          !d ||
+          typeof d.id !== "string" ||
+          !/^[a-z][a-z0-9-]{0,31}$/.test(d.id) ||
+          known.has(d.id) ||
+          typeof d.title !== "string" ||
+          !d.title.trim() ||
+          d.title.length > 48 ||
+          typeof d.render !== "function" ||
+          !Array.isArray(d.items) ||
+          d.items.length > 100 ||
+          (d.source === "lineup" && typeof bundle.lineup !== "function")
+        )
+          return false;
+        known.add(d.id);
+        return true;
+      })
+      .slice(0, 4);
+    if (extensions.some((d) => d.source === "lineup") && bundle.lineup)
+      views.guide = bundle.lineup;
+    publish?.();
+    return;
+  }
   if (item?.api === 5 && item.views) {
     const accepted = names.filter(
       (name) => typeof item.views?.[name] === "function",

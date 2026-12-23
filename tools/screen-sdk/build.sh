@@ -16,7 +16,7 @@ esac
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 cp "$1" "$stage/Plugin.tsx"
-cp "$here/../../mixed/"{ScreenSDK,SurfaceSDK,ViewSDK}.ts "$stage/"
+cp "$here/../../mixed/"{ScreenSDK,SurfaceSDK,ViewSDK,DestinationSDK}.ts "$stage/"
 (
     cd "$stage"
     echo 'import("./Plugin").then((m) => console.log(m.api, m));' > App.tsx
