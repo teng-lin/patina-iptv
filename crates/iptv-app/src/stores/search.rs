@@ -149,6 +149,9 @@ pub(crate) trait SearchPort {
     fn prepare_search_channels(&self, version: u64);
     fn has_program_source(&self) -> bool;
     fn has_program_index(&self) -> bool;
+    fn has_program_entries(&self) -> bool {
+        self.has_program_index()
+    }
     fn begin_program_index(&self, version: u64) -> bool;
     fn finish_program_index(&self, version: u64) -> bool;
     fn build_program_index(&self) -> BoxFuture<Result<ProgramIndex, ()>>;
@@ -172,6 +175,10 @@ pub(crate) trait SearchPort {
     fn program_timing(&self, channel: usize) -> (UnixTime, u8);
     /// The channel, its number and its name.
     fn channel_info(&self, id: &ChannelId) -> Option<(usize, u32, String)>;
+    /// Human-readable playlist/group label for a channel result (never raw keys).
+    fn channel_detail(&self, _id: &ChannelId) -> Option<String> {
+        None
+    }
     fn channel_name(&self, channel: usize) -> String;
     fn guide_epoch(&self) -> UnixTime;
     fn format_clock_minute(&self, minute: i32, now_minute: i32) -> String;
@@ -359,6 +366,10 @@ impl SearchStore {
         self.screen.update(|s| {
             if let Some(s) = s {
                 s.programs = status;
+                let offered = !s.pick
+                    && s.scope == SearchScope::Library
+                    && status != ProgramSearch::Unavailable;
+                s.state.set_filter_offered(offered);
             }
         });
     }
@@ -436,7 +447,11 @@ impl SearchStore {
             return;
         }
         if port.has_program_index() {
-            self.set_programs(ProgramSearch::Ready);
+            self.set_programs(if port.has_program_entries() {
+                ProgramSearch::Ready
+            } else {
+                ProgramSearch::Unavailable
+            });
             return;
         }
         self.set_programs(ProgramSearch::Building);
@@ -454,8 +469,13 @@ impl SearchStore {
             }
             let ready = match index {
                 Ok(index) => {
+                    let has_entries = index.program_count() > 0;
                     port.install_program_index(index);
-                    ProgramSearch::Ready
+                    if has_entries {
+                        ProgramSearch::Ready
+                    } else {
+                        ProgramSearch::Unavailable
+                    }
                 }
                 Err(()) => ProgramSearch::Unavailable,
             };
@@ -882,6 +902,54 @@ impl SearchStore {
             name
         };
         Some((line, star, playing))
+    }
+
+    pub(crate) fn channel_row_detail(&self, id: &ChannelId, playing_label: &str) -> String {
+        let port = self.port();
+        let Some((c, _, name)) = port.channel_info(id) else {
+            return String::new();
+        };
+        let playing = (self.hooks().playing_channel)() == Some(c);
+        let label = port.channel_detail(id).unwrap_or_default();
+        let duplicate = self
+            .read_screen(|screen| {
+                let mut rank = 0usize;
+                let mut total = 0usize;
+                for hit in screen.state.channels() {
+                    let Some((_, _, hit_name)) = port.channel_info(&hit.identity) else {
+                        continue;
+                    };
+                    if hit_name != name {
+                        continue;
+                    }
+                    let hit_label = port.channel_detail(&hit.identity).unwrap_or_default();
+                    if hit_label != label {
+                        continue;
+                    }
+                    total += 1;
+                    if &hit.identity == id && rank == 0 {
+                        rank = total;
+                    }
+                }
+                (total > 1 && rank > 0).then(|| {
+                    crate::kit::i18n::trf(
+                        "Feed {rank} of {total}",
+                        &[("rank", rank.into()), ("total", total.into())],
+                    )
+                })
+            })
+            .flatten();
+        let mut parts: Vec<&str> = Vec::new();
+        if playing {
+            parts.push(playing_label);
+        }
+        if !label.is_empty() {
+            parts.push(&label);
+        }
+        if let Some(dup) = duplicate.as_deref() {
+            parts.push(dup);
+        }
+        parts.join(" · ")
     }
 
     pub(crate) fn program_row_line2(

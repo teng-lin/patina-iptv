@@ -51,10 +51,47 @@ fn key_words(text: &str) -> Vec<Box<str>> {
         .collect()
 }
 
+/// Strips leading uppercase/numeric provider prefixes such as `4K : `,
+/// `24/7: `, `CARIBBEAN : `, or `AFRICA : ` that `strip_tag_prefix` leaves
+/// intact, while preserving normal mixed-case titles (`Beta: The Show`).
+fn strip_provider_prefix(name: &str) -> Option<&str> {
+    let s = name.trim_start();
+    let sep = s.find([':', '|'])?;
+    let tag = s[..sep].trim();
+    let rest = s[sep + 1..].trim_start_matches([' ', ':', '|', '-']).trim();
+    let tag_ok = (2..=16).contains(&tag.len())
+        && tag.bytes().any(|b| b.is_ascii_alphanumeric())
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || matches!(b, b'/' | b'-' | b' '));
+    (tag_ok && !rest.is_empty()).then_some(rest)
+}
+
 fn name_keys(name: &str) -> impl Iterator<Item = Vec<Box<str>>> + '_ {
-    std::iter::once(name)
-        .chain(strip_tag_prefix(name))
-        .map(key_words)
+    let stripped = strip_tag_prefix(name).or_else(|| strip_provider_prefix(name));
+    std::iter::once(name).chain(stripped).map(key_words)
+}
+
+fn is_event_feed(keys: &[Vec<Box<str>>]) -> bool {
+    let Some(words) = keys.first() else {
+        return false;
+    };
+    let numbered_marker = words.windows(2).any(|pair| {
+        matches!(pair[0].as_ref(), "event" | "events" | "ppv" | "match" | "game")
+            && pair[1].bytes().all(|b| b.is_ascii_digit())
+    });
+    let zero_padded_slot = words.len() >= 2
+        && words.last().is_some_and(|w| {
+            w.len() >= 2 && w.starts_with('0') && w.bytes().all(|b| b.is_ascii_digit())
+        });
+    numbered_marker || zero_padded_slot
+}
+
+fn query_wants_event_feed(query: &str) -> bool {
+    tokens(query).iter().any(|word| {
+        word.bytes().any(|b| b.is_ascii_digit())
+            || matches!(word.as_str(), "event" | "events" | "ppv" | "match" | "game")
+    })
 }
 
 impl ChannelIndex {
@@ -147,6 +184,7 @@ impl ChannelIndex {
         favorites: &BTreeSet<usize>,
         opts: ChannelSearchOptions,
     ) -> Vec<ChannelHit> {
+        let demote_events = !query_wants_event_feed(query);
         let query = Query::parse(query);
         if query.is_empty() || opts.limit == 0 {
             return Vec::new();
@@ -158,8 +196,14 @@ impl ChannelIndex {
             })
             .collect();
         let fav = |channel: usize| opts.favorites_first && favorites.contains(&channel);
+        let event_feed = |channel: usize| demote_events && is_event_feed(&self.keys[channel]);
         // Rank borrowed positions first: only returned hits clone their owned identity.
-        hits.sort_by(|a, b| fav(b.0).cmp(&fav(a.0)).then(b.1.cmp(&a.1)));
+        hits.sort_by(|a, b| {
+            fav(b.0)
+                .cmp(&fav(a.0))
+                .then(b.1.cmp(&a.1))
+                .then(event_feed(a.0).cmp(&event_feed(b.0)))
+        });
         hits.truncate(opts.limit);
         hits.into_iter()
             .map(|(channel, score)| ChannelHit {
@@ -227,6 +271,37 @@ mod tests {
         assert_eq!(names("news orchard"), [5]);
         assert!(names("kestrel radio sports").is_empty());
         assert!(names("  ").is_empty());
+    }
+
+    #[test]
+    fn provider_prefixes_and_event_feed_demotion_rank_primary_channels_first() {
+        let names = [
+            "24/7: ESPN 30 For 30", // 0
+            "4K : ESPN",            // 1
+            "BR : ESPN",            // 2
+            "BR : ESPN 2",          // 3
+            "CARIBBEAN : ESPN",     // 4
+            "ESPN+ EVENT 001",      // 5
+            "ESPN+ EVENT 002",      // 6
+            "ESPN+ EVENT 012",      // 7
+        ];
+        let idx = ChannelIndex::from_names(names);
+        let hits: Vec<_> = idx
+            .search_channels("ESPN", &BTreeSet::new(), ChannelSearchOptions::default())
+            .into_iter()
+            .map(|h| h.channel)
+            .collect();
+        // Exact primary regional/quality feeds come before prefix feeds,
+        // and non-event prefix feeds come before numbered ESPN+ EVENT bursts.
+        assert_eq!(hits, [1, 2, 4, 0, 3, 5, 6, 7]);
+
+        // Queries naming an event or number still surface numbered event feeds directly.
+        let event_hits: Vec<_> = idx
+            .search_channels("ESPN 012", &BTreeSet::new(), ChannelSearchOptions::default())
+            .into_iter()
+            .map(|h| h.channel)
+            .collect();
+        assert_eq!(event_hits, [7]);
     }
 
     #[test]

@@ -268,6 +268,14 @@ impl SearchState {
         self
     }
 
+    /// Updates whether the filter row is offered, moving focus back to tabs if hidden.
+    pub fn set_filter_offered(&mut self, offered: bool) {
+        self.filter = offered;
+        if !self.filter_shown() && self.focus == Focus::Filter {
+            self.focus = Focus::Tabs;
+        }
+    }
+
     /// Program results include finished programs that cannot be replayed.
     pub fn past_without_replay(&self) -> bool {
         self.past_without_replay

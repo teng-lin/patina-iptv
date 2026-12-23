@@ -203,6 +203,18 @@ impl Store {
                     break;
                 }
             }
+            // One source can span multiple priority batches. Count only retained
+            // keys, but check the whole source even for single-channel admission.
+            let mut counts = BTreeMap::<SourceId, StationCounts>::new();
+            for ((_, _, source), rows) in &batches {
+                let ids = counts.entry(*source).or_default();
+                for id in rows.iter().filter_map(|row| row.epg_id.as_deref()) {
+                    let id = id.trim();
+                    if !id.is_empty() {
+                        ids.keys.insert(id.to_owned(), 0);
+                    }
+                }
+            }
             'batches: for ((_, _, source), selected) in batches {
                 let (source_name, incarnation): (String, String) = store.conn.query_row(
                     "SELECT s.name, r.incarnation FROM sources s
@@ -217,6 +229,7 @@ impl Store {
                     source,
                     incarnation,
                     source_name,
+                    station_counts: counts.entry(source).or_default(),
                     feeds: BTreeMap::new(),
                     output: &mut output,
                     wants_description: &wants_description,
@@ -697,6 +710,36 @@ impl Store {
 type FeedEvidence = (Option<String>, Option<i64>);
 type AiringFilter<'a> = dyn Fn(&str, Option<&str>, &str, Option<&str>, i64) -> bool + 'a;
 type DescriptionFilter<'a> = dyn Fn(&SportsDescriptionInput<'_>) -> bool + 'a;
+#[derive(Default)]
+struct StationCounts {
+    keys: std::collections::HashMap<String, u8>,
+    loaded: bool,
+}
+
+impl StationCounts {
+    fn unique(&mut self, store: &Store, source: SourceId, id: &str) -> crate::Result<bool> {
+        let id = id.trim();
+        if !self.keys.contains_key(id) {
+            return Ok(false);
+        }
+        // Only an otherwise eligible automatic binding needs the sibling check.
+        if !self.loaded {
+            let mut query = store.conn.prepare_cached(
+                "SELECT epg_id FROM channels WHERE source_id=?1 AND length(epg_id)<=512",
+            )?;
+            let mut rows = query.query([source.0])?;
+            while let Some(row) = rows.next()? {
+                let key: String = row.get(0)?;
+                if let Some(count) = self.keys.get_mut(key.trim()) {
+                    *count = count.saturating_add(1);
+                }
+            }
+            self.loaded = true;
+        }
+        Ok(self.keys.get(id) == Some(&1))
+    }
+}
+
 struct Collect<'a> {
     store: &'a Store,
     window: TimeWindow,
@@ -704,6 +747,7 @@ struct Collect<'a> {
     source: SourceId,
     incarnation: String,
     source_name: String,
+    station_counts: &'a mut StationCounts,
     feeds: BTreeMap<FeedId, FeedEvidence>,
     output: &'a mut SportsEvidence,
     wants_description: &'a DescriptionFilter<'a>,
@@ -819,7 +863,13 @@ impl Collect<'_> {
         }
         let verified = match kind {
             MatchKind::Override => explicit_binding.unwrap_or(false),
-            MatchKind::TvgId => mode.is_none() && unique_exact_id.unwrap_or(false),
+            MatchKind::TvgId => {
+                mode.is_none()
+                    && unique_exact_id.unwrap_or(false)
+                    && self
+                        .station_counts
+                        .unique(self.store, self.source, &epg_channel)?
+            }
             MatchKind::Name => false,
         };
         Ok(Some(Binding {

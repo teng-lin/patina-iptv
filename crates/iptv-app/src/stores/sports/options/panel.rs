@@ -653,6 +653,26 @@ impl SportsStore {
                     )
                 }
             });
+        // A source label can distinguish regional variants. Never use it
+        // as evidence, reveal a hidden score or repeat a locked listing.
+        let source = choice.source.trim();
+        let subtitle = if unlocked
+            && tag == PanelTag::NotVerified
+            && !source.is_empty()
+            && source != channel
+            && !source.contains("://")
+            && !source.contains('@')
+            && !source.chars().any(char::is_control)
+            && (!hidden || !looks_scored(source))
+        {
+            if subtitle.is_empty() {
+                source.to_owned()
+            } else {
+                format!("{subtitle} · {source}")
+            }
+        } else {
+            subtitle
+        };
         PanelLine {
             title,
             subtitle,

@@ -169,6 +169,8 @@ fn format_status(fact: VodStatusFact) -> String {
         VodStatusFact::Error(msg) => format_message(msg).to_owned(),
         VodStatusFact::Loading => tr("Loading…").to_owned(),
         VodStatusFact::Notice(msg) => format_message(msg).to_owned(),
+        // Importing and Failed read the same for movies and shows.
+        VodStatusFact::Missing(state) => empty::message(Some(state), Kind::Movie),
         VodStatusFact::Idle => String::new(),
     }
 }
@@ -178,7 +180,7 @@ fn status_kind(fact: VodStatusFact) -> &'static str {
     match fact {
         VodStatusFact::Error(_) => "error",
         VodStatusFact::Loading => "loading",
-        VodStatusFact::Notice(_) => "notice",
+        VodStatusFact::Notice(_) | VodStatusFact::Missing(_) => "notice",
         VodStatusFact::Idle => "",
     }
 }

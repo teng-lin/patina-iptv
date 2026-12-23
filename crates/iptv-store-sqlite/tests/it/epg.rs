@@ -93,21 +93,29 @@ fn sports_channels_with_multiple_groups_do_not_inherit_an_arbitrary_league() {
 
 #[test]
 fn sports_evidence_fetches_only_requested_descriptions_using_the_unshifted_start() {
-    check_sports_descriptions(false);
+    check_sports_descriptions(false, false);
 }
 
 #[test]
 fn multiple_groups_still_record_occupancy_for_filtered_programs() {
-    check_sports_descriptions(true);
+    check_sports_descriptions(true, false);
 }
 
-fn check_sports_descriptions(multiple: bool) {
+#[test]
+fn a_second_stream_sharing_the_guide_id_keeps_the_listing_unverified() {
+    check_sports_descriptions(false, true);
+}
+
+fn check_sports_descriptions(multiple: bool, shared: bool) {
     use iptv_core::organization::GroupPreference;
     use iptv_library::GuideSource;
     use iptv_library::inspection::{Query, TimeWindow};
 
     let (mut store, source, _) = store_with_sources();
-    let mut catalog = common::catalog(1, 2, "generated");
+    let mut catalog = common::catalog(if shared { 2 } else { 1 }, 2, "generated");
+    if shared {
+        catalog.channels[1].epg_id = catalog.channels[0].epg_id.clone();
+    }
     if multiple {
         catalog.channels[0]
             .groups
@@ -207,6 +215,7 @@ fn check_sports_descriptions(multiple: bool) {
             }
         ]
     );
+    assert_eq!(evidence.airings[0].station_verified, !shared);
     let descriptions: Vec<_> = evidence
         .airings
         .iter()

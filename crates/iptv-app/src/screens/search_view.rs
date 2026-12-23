@@ -843,13 +843,7 @@ fn result_row(
                 }
             })
             .unwrap_or_default(),
-        Some((ResultId::Channel(id), _))
-            if store
-                .channel_row_info(&id)
-                .is_some_and(|(_, _, playing)| playing) =>
-        {
-            tr("Playing").to_owned()
-        }
+        Some((ResultId::Channel(id), _)) => store.channel_row_detail(&id, tr("Playing")),
         Some((_, Some(h))) => store.program_row_line2(h.channel, h.start, h.end),
         _ => String::new(),
     };

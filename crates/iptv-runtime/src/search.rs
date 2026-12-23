@@ -286,6 +286,14 @@ impl crate::Runtime {
     pub fn has_program_index(&self) -> bool {
         self.search.indexes.borrow().programs.is_some()
     }
+    pub fn has_program_entries(&self) -> bool {
+        self.search
+            .indexes
+            .borrow()
+            .programs
+            .as_ref()
+            .is_some_and(|index| index.program_count() > 0)
+    }
     pub fn begin_program_index(&self, version: u64) -> bool {
         let mut indexes = self.search.indexes.borrow_mut();
         let wanted = indexes.version == Some(version) && indexes.programs.is_none();

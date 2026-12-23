@@ -2137,7 +2137,7 @@ impl SportsStore {
         }
     }
 
-    /// Prefer a verified feed, then an eligible candidate, then the game guide.
+    /// Play verified feeds directly. Let the viewer choose among possible feeds.
     fn activate_direct(self, key: &EventKey) -> Option<String> {
         use crate::kit::sports_words::event_time_for_league;
 
@@ -2157,20 +2157,17 @@ impl SportsStore {
             return None;
         }
 
-        let possible = self
-            .choices(key, ChoiceOrder::PANEL)
-            .into_iter()
-            .find(|choice| {
-                sports::candidate(
-                    &choice.option,
-                    choice.in_schedule,
-                    choice.start_over,
-                    now,
-                    sports::Try::Now,
-                )
-            });
-        if let Some(choice) = possible {
-            self.play(choice.option, PlaybackIntent::Live, true);
+        let possible = self.choices(key, ChoiceOrder::PANEL).iter().any(|choice| {
+            sports::candidate(
+                &choice.option,
+                choice.in_schedule,
+                choice.start_over,
+                now,
+                sports::Try::Now,
+            )
+        });
+        if possible {
+            self.show_details(key.clone(), false);
         } else {
             self.details_action(DetailsAction::Guide(event.key));
         }

@@ -1296,7 +1296,10 @@ fn a_live_games_panel_lists_its_channels_verified_first_and_the_score_last() {
                 .iter()
                 .find(|(_, line)| line.title == "Generated Local 11")
                 .expect("unverified row");
-            assert_eq!(unsure_line.1.subtitle, "Guide says “live live”");
+            assert_eq!(
+                unsure_line.1.subtitle,
+                "Guide says “live live” · Generated lineup"
+            );
 
             let item = lines
                 .iter()
@@ -2102,6 +2105,39 @@ fn bye_panels_use_the_directory_when_no_listing_names_the_team() {
         assert_eq!(rows.rows[0].1.title, "Bye week");
         assert!(rows.rows.iter().all(|(_, line)| line.title != rows.title));
         assert!(actions(store, &panel).contains(&"Remove Harbor City from Favorites".into()));
+    });
+}
+
+#[test]
+fn candidate_source_respects_score_privacy_and_keeps_region_labels_distinct() {
+    with_store(Hooks::default(), |store| {
+        let live = event("live", -120, EventStatus::Live);
+        let options = ["Generated East", "Generated West", "Game 21-17"]
+            .into_iter()
+            .zip(1_i64..)
+            .map(|(source, index)| {
+                let mut feed = choice(&live, "Regional");
+                feed.option.channel.source = index;
+                feed.option.status = WatchStatus::Possible;
+                feed.source = source.to_owned();
+                feed.listing = None;
+                feed
+            })
+            .collect();
+        store.publish(Some(Snapshot {
+            events: vec![live.clone()],
+            options,
+            ..Snapshot::default()
+        }));
+        let rows = store.panel_rows(&game(&live)).unwrap();
+        for name in ["Generated East", "Generated West"] {
+            assert!(rows.rows.iter().any(|(_, line)| line.subtitle == name));
+        }
+        assert!(
+            rows.rows
+                .iter()
+                .all(|(_, line)| !line.subtitle.contains("21"))
+        );
     });
 }
 
@@ -3391,7 +3427,7 @@ fn a_failed_saved_club_stays_focused_with_retry_in_mixed_today() {
 }
 
 #[test]
-fn spotlight_prefers_verified_then_ranked_current_candidates_then_the_games_guide() {
+fn spotlight_plays_verified_asks_for_candidates_and_falls_back_to_the_guide() {
     for expected in [Some("Verified"), Some("Favorite"), None] {
         let played = Rc::new(RefCell::new(Vec::new()));
         let log = Rc::clone(&played);
@@ -3434,6 +3470,15 @@ fn spotlight_prefers_verified_then_ranked_current_candidates_then_the_games_guid
                 }));
                 assert!(store.focus_event(None, &fixture.key));
                 assert_eq!(store.activate_direct(&fixture.key), None);
+                if expected == Some("Favorite") {
+                    assert!(played.borrow().is_empty());
+                    assert!(guided.borrow().is_none());
+                    assert!(matches!(
+                        store.surfaces().panel_untracked(),
+                        Some((Panel::Game { event, .. }, _)) if event == fixture.key
+                    ));
+                    return;
+                }
                 assert!(store.surfaces().panel_untracked().is_none());
                 if let Some(name) = expected {
                     assert_eq!(

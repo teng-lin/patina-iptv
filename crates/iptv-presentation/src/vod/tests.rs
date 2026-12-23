@@ -2004,3 +2004,115 @@ fn the_next_episode_can_be_offered_in_existing_or_reopened_details() {
     assert_eq!(screen.season, Some(season));
     assert_eq!(screen.notice.as_deref(), Some("Ready"));
 }
+
+fn failed_gap(source: i64) -> Gap {
+    Gap {
+        source,
+        problem: Some(ImportProblem::Refused),
+        importing: false,
+    }
+}
+#[test]
+fn an_empty_catalogs_action_imports_every_playlist_in_the_same_state_once() {
+    let empty = |source| Gap {
+        problem: None,
+        ..failed_gap(source)
+    };
+    let mut s = Screen::default();
+    s.set_library(VodState::Failed {
+        source: 1,
+        problem: ImportProblem::Refused,
+    });
+    s.set_gaps(vec![failed_gap(1), empty(2), failed_gap(3)]);
+    let generation = s.begin(Kind::Movie);
+    assert!(s.import_targets().is_empty(), "nothing while loading");
+    s.publish(generation, Vec::new(), false, false);
+    assert_eq!(s.empty_action(), Some(EmptyAction::Retry(1)));
+    assert_eq!(s.import_targets(), [1, 3]);
+    // The empty screen's own action is the only Retry.
+    assert!(!s.offers_retry());
+    s.set_library(VodState::Importing);
+    assert!(s.import_targets().is_empty());
+    s.set_gaps(vec![empty(1), empty(2)]);
+    s.set_library(VodState::Empty { source: 1 });
+    assert_eq!(s.import_targets(), [1, 2]);
+    s.set_library(VodState::ImportsDisabled { source: 4 });
+    assert!(s.import_targets().is_empty());
+}
+#[test]
+fn titles_on_screen_tell_which_failed_playlists_are_missing() {
+    let mut s = Screen::default();
+    s.set_library(VodState::Available);
+    s.columns = 3;
+    let generation = s.begin(Kind::Movie);
+    s.publish(generation, vec![card("a")], false, false);
+    assert_eq!(s.missing(), None);
+    // A playlist that imported and has no titles is not missing.
+    s.set_gaps(vec![Gap {
+        problem: None,
+        ..failed_gap(2)
+    }]);
+    assert_eq!(s.missing(), None);
+    s.set_gaps(vec![failed_gap(2), failed_gap(3)]);
+    assert_eq!(
+        s.missing(),
+        Some(VodState::Failed {
+            source: 2,
+            problem: ImportProblem::Refused
+        })
+    );
+    assert_eq!(s.import_targets(), [2, 3]);
+    assert_eq!(s.empty_action(), None);
+    // The remote reaches Retry above the titles.
+    s.control = Control::Catalog;
+    s.browse_vertical(-1);
+    assert_eq!(s.control, Control::Retry);
+    // Retried: nothing to press, and the remote goes back to the titles.
+    s.set_gaps(vec![
+        Gap {
+            importing: true,
+            ..failed_gap(2)
+        },
+        failed_gap(3),
+    ]);
+    assert_eq!(s.missing(), Some(VodState::Importing));
+    assert!(s.import_targets().is_empty() && !s.offers_retry());
+    assert_eq!(s.control, Control::Catalog);
+    // Another playlist alone is complete; the failed one alone is not.
+    s.set_gaps(vec![failed_gap(2)]);
+    s.query.source = Some(1);
+    assert_eq!(s.missing(), None);
+    s.query.source = Some(2);
+    assert_eq!(s.import_targets(), [2]);
+    s.query.source = None;
+    s.query.category = Some((1, "generated".into()));
+    assert_eq!(s.missing(), None);
+    s.query.category = None;
+    // A failed read tells its own story, and its Retry repeats the read.
+    s.fail("generated failure", Operation::List);
+    assert_eq!(s.missing(), None);
+    assert!(s.offers_retry() && s.import_targets().is_empty());
+}
+#[test]
+fn gaps_name_only_playlists_that_could_have_titles() {
+    let source = |source| SourceVod {
+        source,
+        eligible: true,
+        imports_enabled: true,
+        failed: Some(ImportProblem::Refused),
+        ..Default::default()
+    };
+    let m3u = SourceVod {
+        eligible: false,
+        ..source(1)
+    };
+    let off = SourceVod {
+        imports_enabled: false,
+        ..source(2)
+    };
+    let stocked = SourceVod {
+        has_titles: true,
+        ..source(3)
+    };
+    assert_eq!(Gap::of(&[m3u, off, stocked, source(4)]), [failed_gap(4)]);
+}

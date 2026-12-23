@@ -1710,10 +1710,16 @@ below wins, after "some playlist has titles".
 | State | Message says | Action |
 |---|---|---|
 | Import in progress | Importing movies and shows… | None; the list fills when it finishes |
-| Import failed (whole import, or its movie or series list) | Last refresh failed, and why by error kind (no provider text) | Retry: runs that playlist's refresh again |
+| Import failed (whole import, or its movie or series list) | Last refresh failed, and why by error kind (no provider text) | Retry: refreshes every playlist whose import failed, once each |
 | Imports turned off for the source | Movie and series imports are off for this playlist | Playlist settings: opens that playlist's actions at its "Movies and series" switch |
-| Imported, but the catalog is empty | No movies (or shows) found; refresh the playlist to look for new ones | Refresh now |
+| Imported, but the catalog is empty | No movies (or shows) found; refresh the playlist to look for new ones | Refresh now: refreshes every playlist that imported none |
 | No source can provide movies or series (no playlist yet; once every enabled playlist is M3U, Movies and Shows are not offered) | Movies and shows come from Xtream Codes and Stalker playlists; M3U has live channels only | Add playlist |
+
+When some playlist has titles and another one's import failed without any, the
+titles show with that failure above them and Retry, which refreshes only the
+failed playlists. It covers the playlists the list reads: choosing one playlist
+hides another's failure. While they import again the line says so and Retry
+goes; the list then gains their titles in place.
 
 Where the remote goes:
 

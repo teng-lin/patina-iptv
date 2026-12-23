@@ -92,6 +92,31 @@ impl From<FailureKind> for ImportProblem {
     }
 }
 
+/// A playlist that can list titles of the kind shown and has none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gap {
+    pub source: i64,
+    /// Why its last import brought none, if it failed.
+    pub problem: Option<ImportProblem>,
+    /// A refresh of it is running now.
+    pub importing: bool,
+}
+
+impl Gap {
+    /// The gaps among `sources`, in their order.
+    pub fn of(sources: &[SourceVod]) -> Vec<Self> {
+        sources
+            .iter()
+            .filter(|s| s.eligible && s.imports_enabled && !s.has_titles)
+            .map(|s| Self {
+                source: s.source,
+                problem: s.failed,
+                importing: s.importing,
+            })
+            .collect()
+    }
+}
+
 /// The on-demand state of the playlists on screen, for one kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum VodState {
@@ -117,9 +142,10 @@ pub enum EmptyAction {
     AddPlaylist,
     /// Open this playlist's actions at its movie and series import.
     PlaylistSettings(i64),
-    /// Run this playlist's import again.
+    /// Import again: this playlist, whose failure the screen tells, and every
+    /// other one that failed ([`super::Screen::import_targets`]).
     Retry(i64),
-    /// Refresh this playlist.
+    /// Refresh this playlist and every other one that imported no titles.
     Refresh(i64),
 }
 

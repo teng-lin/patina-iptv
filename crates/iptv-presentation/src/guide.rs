@@ -5,7 +5,7 @@ pub mod moves;
 pub mod timeline;
 pub use floor::view_range;
 
-use iptv_core::guide::{Airing, Program, Schedule, VISIBLE};
+use iptv_core::guide::{Airing, HOUR, Listing, Program, Schedule, VISIBLE};
 
 /// Minutes before now in the default guide window.
 pub const PAST: i32 = 30;
@@ -161,8 +161,10 @@ impl Focus {
         if now == self.now {
             return false;
         }
-        let following =
-            self.pane == Pane::Guide && self.program(s).airing(self.now) == Airing::Live;
+        // A future cursor can lie inside a live placeholder.
+        let following = self.pane == Pane::Guide
+            && self.cursor <= self.now
+            && self.program(s).airing(self.now) == Airing::Live;
         let home = self.window == home_window(self.now);
         let old = self.now;
         self.now = now;
@@ -200,17 +202,40 @@ impl Focus {
             }
             // Left shows the groups after the earliest retained listing.
             (Pane::Guide, Move::Left) => match self.previous(s) {
-                Some(p) => self.cursor = p.start.max(self.floor(s)),
+                Some(p) => {
+                    self.cursor = self
+                        .adjacent_minute(s, self.program(s), p.start)
+                        .max(self.floor(s));
+                }
                 None => self.pane = Pane::Groups,
             },
             (Pane::Guide, Move::Right) => {
                 let current = s.program_at(self.channel, self.cursor);
-                if current.end <= self.bounds(s).1 {
-                    self.cursor = current.end;
+                let last = self.bounds(s).1;
+                if current.end <= last {
+                    self.cursor = self.adjacent_minute(s, current, current.end).min(last);
                 }
             }
         }
         self.keep_cursor_visible(s);
+    }
+
+    /// Hourly gaps are artificial boundaries. Carry the minute within a slot
+    /// across them so Left can undo Right after a vertical move. A real
+    /// listing or a clipped gap still starts at its own boundary.
+    fn adjacent_minute(&self, s: &dyn Schedule, current: Program, start: i32) -> i32 {
+        let hourly_gap = |p: Program| {
+            p.end.checked_sub(p.start) == Some(HOUR)
+                && s.listing(self.channel, p) == Some(Listing::Gap)
+        };
+        if self.cursor != current.start
+            && hourly_gap(current)
+            && hourly_gap(s.program_at(self.channel, start))
+        {
+            start + (self.cursor - current.start)
+        } else {
+            start
+        }
     }
 
     /// One program back, down to the row's floor, never to the groups
@@ -586,6 +611,15 @@ mod tests {
         f.enter_past(&S);
         assert!(f.return_to_now(&S));
         assert_eq!((f.cursor, f.window), (f.now, home_window(f.now)));
+    }
+
+    #[test]
+    fn a_tick_preserves_a_future_minute_within_the_current_interval() {
+        let mut f = Focus::at(0);
+        f.cursor = 2;
+        assert_eq!(f.program(&S).airing(f.now), Airing::Live);
+        f.tick(1, &S);
+        assert_eq!(f.cursor, 2);
     }
 
     #[test]

@@ -3564,6 +3564,10 @@ fn tries_both_candidates_then_opens_the_same_games_guide(
     step(app.wait_for("id:sports-focused-event >> text:/[Rr][Ee][Dd] [Vv][Aa][Ll][Ll][Ee][Yy]/"));
     let opens = iptv_app::player_opens(0);
     step(app.press("id:sports-event-0-1"));
+    let first = "id:menu-panel >> role:menuitem[/^Local [AC] ·/] >> nth=0";
+    step(app.wait_for(first));
+    assert_eq!(iptv_app::player_opens(0), opens);
+    step(app.press(first));
     wait_open(app, opens);
     let no = "id:tsx-game-check >> id:game-check-no";
     let hint = "id:game-switch-hint";

@@ -5,7 +5,10 @@
 //! operations (parental prompts, playback handoff, rail navigation, empty-state
 //! library actions) through [`VodHooks`] wired by the composition root.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use iptv_core::parental::Target;
 use iptv_core::playback::PlaySource;
@@ -14,8 +17,8 @@ use iptv_core::vod::{
 };
 use iptv_nav::Action;
 use iptv_presentation::vod::{
-    BackOutcome, CatalogGroup, Control, Destination, EmptyAction, Operation, Screen, SourceVod,
-    VodState,
+    BackOutcome, CatalogGroup, Control, Destination, EmptyAction, Gap, Operation, Screen,
+    SourceVod, VodState,
 };
 use iptv_runtime::model::SourceId;
 use iptv_runtime::model::{VodListPage as ListPage, VodListQuery as ListQuery};
@@ -81,6 +84,8 @@ pub(crate) enum VodStatusFact {
     Error(VodMessage),
     Loading,
     Notice(VodMessage),
+    /// Titles show, but a playlist's are missing ([`Screen::missing`]).
+    Missing(VodState),
     Idle,
 }
 
@@ -107,6 +112,8 @@ pub(crate) struct VodChrome {
     pub(crate) show_empty: bool,
     pub(crate) empty_state: Option<VodState>,
     pub(crate) empty_action: Option<EmptyAction>,
+    /// The playlists Retry or Refresh now imports ([`Screen::import_targets`]).
+    pub(crate) import_targets: Vec<i64>,
 }
 
 /// Catalog, search, and category-pane facts for the VOD browser and shelves.
@@ -436,6 +443,8 @@ impl VodStore {
                 VodStatusFact::Loading
             } else if let Some(msg) = notice {
                 VodStatusFact::Notice(msg)
+            } else if let Some(state) = s.missing() {
+                VodStatusFact::Missing(state)
             } else {
                 VodStatusFact::Idle
             };
@@ -453,13 +462,14 @@ impl VodStore {
                 shows_categories: s.shows_categories(),
                 destination: s.destination,
                 destinations: s.destinations().to_vec(),
-                can_retry: s.retry.is_some() && !s.busy,
+                can_retry: s.offers_retry() && !s.busy,
                 error,
                 notice,
                 status,
                 show_empty: s.cards.is_empty() && !s.busy && s.error.is_none(),
                 empty_state: s.empty_state(),
                 empty_action: s.empty_action(),
+                import_targets: s.import_targets(),
             }
         })
     }
@@ -747,28 +757,64 @@ impl VodStore {
 
     // --- Reactive browser effects (empty state, navigation, preview) ---
 
+    /// Follows the playlists' on-demand state: what an empty or partly filled
+    /// catalog says, and reading the list again when a playlist fills it.
+    fn bind_library(self, deps: &Deps) {
+        let kind = computed(move || self.screen.with(|s| s.query.kind));
+        let source_vods = Rc::clone(&deps.hooks.source_vods);
+        let library = computed(move || {
+            let kind = kind.get();
+            let sources = source_vods(kind);
+            (kind, VodState::of(&sources), Gap::of(&sources))
+        });
+        let first = Cell::new(true);
+        let before = RefCell::new(None::<(Kind, Vec<Gap>)>);
+        effect(move || {
+            let (kind, state, gaps) = library.get();
+            // A playlist imported its titles while others were on screen:
+            // the state stays Available, but the list lacks them.
+            let filled = before
+                .replace(Some((kind, gaps.clone())))
+                .is_some_and(|(was, old)| {
+                    was == kind
+                        && old
+                            .iter()
+                            .any(|gap| gaps.iter().all(|now| now.source != gap.source))
+                });
+            let (moved, regapped, untitled) = self.screen.with_untracked(|s| {
+                (
+                    s.library != state,
+                    s.gaps() != gaps,
+                    s.cards.is_empty() && s.details.is_none(),
+                )
+            });
+            if moved || regapped {
+                self.screen.update(|s| {
+                    if moved {
+                        s.set_library(state);
+                    }
+                    s.set_gaps(gaps);
+                });
+            }
+            if !moved {
+                first.set(false);
+            }
+            if moved && untitled {
+                if !first.replace(false) {
+                    self.reload(false);
+                }
+            } else if filled {
+                self.refresh_list();
+            }
+        });
+    }
+
     pub(crate) fn bind_browser_effects(self) {
         let Some(deps) = self.deps() else {
             return;
         };
         // 1. Empty-state VodState tracker.
-        let kind = computed(move || self.screen.with(|s| s.query.kind));
-        let source_vods = Rc::clone(&deps.hooks.source_vods);
-        let state = computed(move || VodState::of(&source_vods(kind.get())));
-        let first = Cell::new(true);
-        effect(move || {
-            let state = state.get();
-            let Some(untitled) = self.screen.with_untracked(|s| {
-                (s.library != state).then(|| s.cards.is_empty() && s.details.is_none())
-            }) else {
-                first.set(false);
-                return;
-            };
-            self.screen.update(|s| s.set_library(state));
-            if untitled && !first.replace(false) {
-                self.reload(false);
-            }
-        });
+        self.bind_library(&deps);
 
         // 2. Offered navigation destinations.
         let nav_offered = Rc::clone(&deps.hooks.navigation_offered);
@@ -1036,17 +1082,40 @@ impl VodStore {
                 self.close();
                 (deps.hooks.open_playlist_on_demand)(SourceId(id));
             }
-            EmptyAction::Retry(id) | EmptyAction::Refresh(id) => {
-                #[cfg(feature = "test-support")]
-                crate::test_support::playback::acknowledge_now(
-                    0,
-                    crate::test_support::playback::PlaybackContinuation::VodRefreshDispatched {
-                        source: id,
-                    },
-                );
-                deps.port.refresh_playlist(SourceId(id));
-            }
+            EmptyAction::Retry(_) | EmptyAction::Refresh(_) => self.import_missing(),
         }
+    }
+
+    /// Imports every playlist the action on screen stands for, once each.
+    /// The targets are read first: the first import to start already takes
+    /// the action off the screen.
+    fn import_missing(self) {
+        let Some(deps) = self.deps() else {
+            return;
+        };
+        for id in self.screen.with_untracked(Screen::import_targets) {
+            #[cfg(feature = "test-support")]
+            crate::test_support::playback::acknowledge_now(
+                0,
+                crate::test_support::playback::PlaybackContinuation::VodRefreshDispatched {
+                    source: id,
+                },
+            );
+            deps.port.refresh_playlist(SourceId(id));
+        }
+    }
+
+    /// Reads the list again in the background: the focus, the pages loaded
+    /// and an open details page stay.
+    fn refresh_list(self) {
+        let Some(deps) = self.deps() else {
+            return;
+        };
+        let list = self.progress_refresh.with(|state| state.list);
+        let tasks = Rc::clone(&deps.tasks);
+        tasks.spawn(Box::pin(async move {
+            self.refresh_progress(list, &*deps.port).await;
+        }));
     }
 
     pub(crate) fn reload(self, append: bool) {
@@ -1308,7 +1377,7 @@ impl VodStore {
             if let Some(queued) = queued {
                 queued.await;
                 self.refresh_progress(list, &*deps.port).await;
-            } else if append {
+            } else {
                 self.refresh_if_deferred(list, &*deps.port).await;
             }
         }));
@@ -1359,6 +1428,11 @@ impl VodStore {
             return;
         }
         let Some(operation) = self.screen.with_untracked(|s| s.retry_operation()) else {
+            // No failed operation: Retry stands for the playlists missing
+            // from the titles on screen, never for the empty screen's action.
+            if self.screen.with_untracked(Screen::offers_retry) {
+                self.import_missing();
+            }
             return;
         };
         match operation {
@@ -2020,7 +2094,6 @@ impl VodStore {
 mod tests {
     use super::*;
     use nsh_core::element::create_root;
-    use std::cell::RefCell;
     use std::task::{Context, Poll, Waker};
 
     #[derive(Default)]
@@ -3682,6 +3755,153 @@ mod tests {
             ]
         );
         assert_eq!(*plays.borrow(), vec![first.key]);
+        owner.dispose();
+    }
+
+    type Sources = Signal<Vec<SourceVod>>;
+
+    fn failing(source: i64) -> SourceVod {
+        SourceVod {
+            source,
+            eligible: true,
+            imports_enabled: true,
+            failed: Some(iptv_presentation::vod::ImportProblem::Refused),
+            ..Default::default()
+        }
+    }
+
+    /// Movies open over `sources`, following their state.
+    fn open_over(
+        sources: Vec<SourceVod>,
+        cards: Vec<Card>,
+    ) -> (
+        Owner,
+        VodStore,
+        Sources,
+        Rc<TestQueue>,
+        Rc<RefCell<FakeVodState>>,
+    ) {
+        let queue = Rc::new(TestQueue::default());
+        let state = Rc::new(RefCell::new(FakeVodState {
+            cards,
+            ..Default::default()
+        }));
+        let (owner, (store, sources)) = create_root(|| {
+            let sources = signal(sources);
+            let hooks = VodHooks {
+                source_vods: Rc::new(move |_| sources.get()),
+                ..VodHooks::default()
+            };
+            let store = VodStore::new(
+                0,
+                FakeVodPort(Rc::clone(&state)),
+                QueuePort(Rc::clone(&queue)),
+                hooks,
+            );
+            store.open(Kind::Movie);
+            store.bind_library(&store.deps().unwrap());
+            (store, sources)
+        });
+        queue.pump();
+        (owner, store, sources, queue, state)
+    }
+
+    #[test]
+    fn one_retry_imports_every_failed_playlist_and_shows_each_as_it_recovers() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (owner, store, sources, queue, state) =
+            open_over(vec![failing(1), failing(2)], Vec::new());
+        assert_eq!(store.chrome().empty_action, Some(EmptyAction::Retry(1)));
+        store.run_empty_action();
+        assert_eq!(state.borrow().refreshed, [SourceId(1), SourceId(2)]);
+
+        // Both import: there is no action, so a second press asks nothing.
+        let running = |source| SourceVod {
+            importing: true,
+            ..failing(source)
+        };
+        sources.set(vec![running(1), running(2)]);
+        queue.pump();
+        store.run_empty_action();
+        store.retry();
+        assert_eq!(state.borrow().refreshed.len(), 2);
+
+        // The first playlist's titles arrive while the second still imports.
+        let stocked = |source| SourceVod {
+            failed: None,
+            has_titles: true,
+            ..failing(source)
+        };
+        state.borrow_mut().cards = vec![card("a")];
+        sources.set(vec![stocked(1), running(2)]);
+        queue.pump();
+        assert_eq!(store.catalog().cards_len, 1);
+        assert_eq!(
+            store.chrome().status,
+            VodStatusFact::Missing(VodState::Importing)
+        );
+        assert!(!store.chrome().can_retry);
+
+        // The second arrives later: the list gains its titles too.
+        let mut second = card("b");
+        second.key.source = 2;
+        state.borrow_mut().cards.push(second);
+        sources.set(vec![stocked(1), stocked(2)]);
+        queue.pump();
+        assert_eq!(store.catalog().cards_len, 2);
+        assert_eq!(store.chrome().status, VodStatusFact::Idle);
+        owner.dispose();
+    }
+
+    #[test]
+    fn a_playlist_recovering_during_the_reload_is_read_after_it() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (owner, store, sources, queue, state) =
+            open_over(vec![failing(1), failing(2)], Vec::new());
+        let stocked = |source| SourceVod {
+            failed: None,
+            has_titles: true,
+            ..failing(source)
+        };
+        let (release, held) = futures_channel::oneshot::channel();
+        state.borrow_mut().cards = vec![card("a")];
+        state.borrow_mut().list_reply = Some(held);
+        sources.set(vec![stocked(1), failing(2)]);
+        queue.pump();
+        assert!(store.chrome().busy, "the first playlist's read is held");
+        let mut second = card("b");
+        second.key.source = 2;
+        state.borrow_mut().cards.push(second);
+        sources.set(vec![stocked(1), stocked(2)]);
+        queue.pump();
+        release.send(()).unwrap();
+        queue.pump();
+        assert_eq!(store.catalog().cards_len, 2);
+        owner.dispose();
+    }
+
+    #[test]
+    fn a_partly_failed_library_says_so_and_retries_only_what_is_missing() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let stocked = SourceVod {
+            failed: None,
+            has_titles: true,
+            ..failing(1)
+        };
+        let (owner, store, _sources, _queue, state) =
+            open_over(vec![stocked, failing(2)], vec![card("a")]);
+        let chrome = store.chrome();
+        assert!(matches!(
+            chrome.status,
+            VodStatusFact::Missing(VodState::Failed { source: 2, .. })
+        ));
+        assert!(chrome.can_retry && chrome.empty_action.is_none());
+        assert_eq!(chrome.import_targets, [2]);
+        store.retry();
+        assert_eq!(state.borrow().refreshed, [SourceId(2)]);
         owner.dispose();
     }
 }
