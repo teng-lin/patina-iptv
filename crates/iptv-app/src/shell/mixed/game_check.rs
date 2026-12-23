@@ -78,7 +78,7 @@ impl Panel for Model {
         GameCheckFrame {
             visible: true,
             hint: p.hint,
-            matchday: crate::kit::layout::sports_matchday(),
+            matchday: crate::kit::layout::sports_drawer(),
             stacked: p.stacked,
             caption: p.caption.clone(),
             question: p.question.clone(),
@@ -88,7 +88,7 @@ impl Panel for Model {
             later_label: p.later_label.clone(),
             yes_label: p.yes_label.clone(),
             no_label: p.no_label.clone(),
-            find_label: if crate::kit::layout::sports_spotlight() {
+            find_label: if crate::kit::layout::sports_custom() {
                 crate::kit::i18n::tr("Find channels").into()
             } else {
                 String::new()

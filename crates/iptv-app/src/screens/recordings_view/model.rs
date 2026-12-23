@@ -16,6 +16,9 @@ pub(crate) mod pilot;
 pub(crate) enum Action {
     Close,
     ReturnToPlayer(JobId),
+    Activate(JobId),
+    Select(JobId),
+    PageFocus(isize),
     Row(JobId, RecordingAction),
     CancelDelete(DeleteChoice),
     ConfirmDelete(DeleteChoice),
@@ -26,6 +29,7 @@ pub(crate) struct Model {
     pub(super) store: RecordingsStore,
     covered: Memo<bool>,
     pub(super) section_style: Memo<pilot::RecordingsSectionStyle>,
+    full_screen: Option<Memo<bool>>,
 }
 
 impl Model {
@@ -38,7 +42,17 @@ impl Model {
             store,
             covered,
             section_style,
+            full_screen: None,
         }
+    }
+
+    pub(crate) fn with_full_screen(mut self, full_screen: Memo<bool>) -> Self {
+        self.full_screen = Some(full_screen);
+        self
+    }
+
+    pub(super) fn is_full_screen(self) -> bool {
+        self.full_screen.is_some_and(|flag| flag.get())
     }
 
     pub(crate) fn visible(self) -> bool {
@@ -56,6 +70,34 @@ impl Model {
                     && self.store.read_screen(|s| s.delete_choice().is_none())
                 {
                     self.store.return_to_player();
+                }
+            }
+            Action::Activate(id) => {
+                if self.store.read_screen(|s| s.delete_choice().is_none()) {
+                    self.store.activate_job(id);
+                }
+            }
+            Action::Select(id) => {
+                if self
+                    .store
+                    .read_screen(|s| s.delete_choice().is_none() && !s.row_busy(id))
+                {
+                    self.store.select_job(id);
+                }
+            }
+            Action::PageFocus(delta) => {
+                if self
+                    .store
+                    .read_screen(|s| !s.actions && s.delete_choice().is_none())
+                {
+                    let key = if delta < 0 {
+                        iptv_nav::Action::MoveUp
+                    } else {
+                        iptv_nav::Action::MoveDown
+                    };
+                    for _ in 0..delta.unsigned_abs() {
+                        self.store.key(key);
+                    }
                 }
             }
             Action::Row(id, action) => self.store.perform(id, action),
@@ -105,6 +147,7 @@ mod test_support {
         pub(crate) model: Model,
         state: Rc<FakeRecordingsState>,
         covered: Signal<bool>,
+        full_screen: Signal<bool>,
     }
 
     impl RecordingsHarness {
@@ -112,7 +155,7 @@ mod test_support {
             let state = Rc::new(FakeRecordingsState::default());
             *state.jobs.borrow_mut() = jobs;
             let state_for_root = Rc::clone(&state);
-            let (owner, (model, covered)) = create_root(move || {
+            let (owner, (model, covered, full_screen)) = create_root(move || {
                 let played = Rc::clone(&state_for_root);
                 let store = RecordingsStore::new(
                     FakeRecordingsPort {
@@ -140,13 +183,16 @@ mod test_support {
                     },
                 );
                 let covered = signal(false);
+                let full_screen = signal(false);
                 (
                     Model::mount(
                         store,
                         computed(move || covered.get()),
                         computed(Default::default),
-                    ),
+                    )
+                    .with_full_screen(computed(move || full_screen.get())),
                     covered,
+                    full_screen,
                 )
             });
             model.store.open();
@@ -155,6 +201,7 @@ mod test_support {
                 model,
                 state,
                 covered,
+                full_screen,
             }
         }
 
@@ -185,6 +232,10 @@ mod test_support {
             self.state.calls.borrow().clone()
         }
 
+        pub(crate) fn played_count(&self) -> usize {
+            self.state.played.get()
+        }
+
         pub(crate) fn clear_calls(&self) {
             self.state.calls.borrow_mut().clear();
         }
@@ -197,6 +248,10 @@ mod test_support {
 
         pub(crate) fn set_covered(&self, covered: bool) {
             self.covered.set(covered);
+        }
+
+        pub(crate) fn set_full_screen(&self, enabled: bool) {
+            self.full_screen.set(enabled);
         }
 
         pub(crate) fn visible_count(&self) -> usize {

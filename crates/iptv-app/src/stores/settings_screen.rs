@@ -1,6 +1,8 @@
 //! Feature store for the settings screen (`screens/settings_view.rs`).
 
 mod mappings;
+#[cfg(debug_assertions)]
+use crate::kit::layout::sports_choices;
 mod vpn;
 use vpn::VpnControls;
 pub(crate) use vpn::{VpnAction, VpnEditorView};
@@ -104,7 +106,11 @@ pub(crate) const PAGES: &[Page] = &[
     },
     Page {
         key: "sports",
-        parts: &[Part::Section(Section::Sports)],
+        parts: &[
+            Part::Section(Section::Sports),
+            #[cfg(debug_assertions)]
+            Part::LocalCommand(&sports_choices::COMMAND),
+        ],
     },
     Page {
         key: "vpn",
@@ -246,6 +252,14 @@ struct VpnTicket {
 }
 
 pub(crate) trait SettingsPort {
+    #[cfg(debug_assertions)]
+    fn sports_layout(&self) -> Option<sports_choices::Layout> {
+        None
+    }
+    #[cfg(debug_assertions)]
+    fn save_sports_layout(&self, _id: &str) -> bool {
+        false
+    }
     fn vpn_state(&self) -> VpnState;
     fn vpn_command(&self, cmd: VpnCommand) -> BoxFuture<VpnReply>;
     fn mapping_catalog(&self) -> BoxFuture<Option<Vec<Entry>>>;
@@ -446,6 +460,8 @@ struct DraftBaseline {
 pub(crate) struct SettingsStore {
     owner: Owner,
     screen: Signal<Option<Screen>>,
+    #[cfg(debug_assertions)]
+    sports_layout: Signal<Option<sports_choices::Layout>>,
     draft: Signal<Option<DraftBaseline>>,
     session_epoch: Stored<u64>,
     mapping: Signal<Option<mappings::EditorState>>,
@@ -479,6 +495,8 @@ impl SettingsStore {
         Self {
             owner: Owner::current(),
             screen: signal(None),
+            #[cfg(debug_assertions)]
+            sports_layout: signal(None),
             draft: signal(None),
             session_epoch: stored(0),
             mapping: signal(None),
@@ -581,6 +599,14 @@ impl SettingsStore {
     }
 
     fn offer_for(&self, port: &dyn SettingsPort, key: &str) -> Offer {
+        #[cfg(debug_assertions)]
+        if key == sports_choices::KEY {
+            return if self.sports_layout.with_untracked(Option::is_some) {
+                Offer::Active
+            } else {
+                Offer::Hidden
+            };
+        }
         self.vpn_summary
             .with(|summary| port.offer_with_vpn(key, Some(summary)))
     }
@@ -591,6 +617,20 @@ impl SettingsStore {
         let hooks = self.hooks();
         match effect {
             Effect::None => {}
+            #[cfg(debug_assertions)]
+            Effect::Set {
+                key: sports_choices::KEY,
+                value,
+            } => {
+                if let Value::Enum(id) = value {
+                    self.guard_session_action(
+                        self.session_epoch(),
+                        Box::new(move || {
+                            store.save_layout(&id);
+                        }),
+                    );
+                }
+            }
             Effect::Set { key, value } => {
                 let expected_rev = self
                     .draft
@@ -890,6 +930,8 @@ impl SettingsStore {
         }
         if !self.is_open() {
             self.next_session_epoch();
+            #[cfg(debug_assertions)]
+            self.sports_layout.set(port.sports_layout());
             (self.hooks().backup_command)(BackupCommand::ProbePickers);
             let settings = port.settings();
             let offer = |key: &str| self.offer_for(&*port, key);
@@ -1316,6 +1358,35 @@ impl SettingsStore {
                             lit,
                         }
                     }
+                    #[cfg(debug_assertions)]
+                    Row::Command(c) if c.key == sports_choices::KEY => {
+                        let (value, note) = match self.sports_layout.get() {
+                            Some(sports_choices::Layout {
+                                saved: sports_choices::Saved::Missing(id),
+                                ..
+                            }) => (
+                                tr("Unavailable"),
+                                trf(
+                                    "{name} is not available. Classic will open on next launch.",
+                                    &[("name", id.as_str().into())],
+                                ),
+                            ),
+                            Some(sports_choices::Layout {
+                                catalog,
+                                saved: sports_choices::Saved::Offered(id),
+                            }) => (catalog.name(id), tr("Applies on next launch").to_owned()),
+                            None => ("", String::new()),
+                        };
+                        SettingsRowView {
+                            id,
+                            kind: SettingsRowKind::Button,
+                            title: tr("Sports layout").into(),
+                            note,
+                            value: value.into(),
+                            swatch: None,
+                            lit,
+                        }
+                    }
                     Row::Command(c) if c.key == "general.vpn" => {
                         let state = port.vpn_state();
                         let summary = self.vpn_summary.get();
@@ -1518,6 +1589,22 @@ impl SettingsStore {
             };
             let setting = e.setting()?;
             let choices = setting.ty.editor_choices()?;
+            #[cfg(debug_assertions)]
+            if setting.key == sports_choices::KEY {
+                let catalog = self.sports_layout.get()?.catalog;
+                return Some(ChoiceEditorView {
+                    subject: tr("Sports layout · Next launch"),
+                    focus: *focus,
+                    selected: *selected,
+                    options: choices
+                        .variants
+                        .iter()
+                        .map(|id| (catalog.name(id).into(), None))
+                        .collect(),
+                    #[cfg(feature = "mixed-screens")]
+                    conflict_revision: self.editor_conflict_revision(),
+                });
+            }
             let options = choices
                 .variants
                 .iter()
@@ -1984,6 +2071,8 @@ impl SettingsStore {
                     }
                 }));
             }
+            #[cfg(debug_assertions)]
+            sports_choices::KEY => self.open_layout(),
             "sports.mappings" => self.open_mappings(),
             "history.clear" => {
                 (hooks.reset_watch_history)();
@@ -2078,6 +2167,41 @@ impl SettingsStore {
 
 #[cfg(all(test, feature = "mixed-screens"))]
 pub(crate) use tests::{SharedWindowPort, SharedWindowState};
+
+#[cfg(debug_assertions)]
+impl SettingsStore {
+    fn open_layout(&self) {
+        let Some(layout) = self.port().sports_layout() else {
+            return;
+        };
+        let catalog = layout.catalog;
+        let selected = catalog.position(&layout.saved);
+        self.sports_layout.set(Some(layout));
+        self.update_screen(|screen| {
+            if let Some(screen) = screen {
+                screen.open_local_choice(&catalog.editor, selected);
+            }
+        });
+    }
+
+    fn save_layout(&self, choice: &str) {
+        let Some(mut layout) = self.sports_layout.get_untracked() else {
+            return;
+        };
+        let Some(id) = layout.catalog.intern(choice) else {
+            return;
+        };
+        let port = self.port();
+        if port.save_sports_layout(id) {
+            layout.saved = sports_choices::Saved::Offered(id);
+            self.sports_layout.set(Some(layout));
+        } else {
+            port.notify_raw(tr(
+                "Could not save the Sports layout. The previous choice is unchanged.",
+            ));
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

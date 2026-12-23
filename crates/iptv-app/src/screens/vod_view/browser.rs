@@ -349,7 +349,10 @@ fn native_tools(store: VodStore, touch: TouchHook, size: Scale) -> View {
 }
 
 pub(super) fn hero_summary(store: VodStore) -> String {
-    let hero = store.hero();
+    hero_metadata(&store.hero())
+}
+
+pub(super) fn hero_metadata(hero: &crate::stores::vod::VodHeroView) -> String {
     let mut line = hero.card.as_ref().map(summary).unwrap_or_default();
     if let Some(count) = hero.seasons_count.filter(|count| *count > 0) {
         let label = if count == 1 {
@@ -570,6 +573,46 @@ fn poster(
         )
 }
 
+#[cfg(feature = "mixed-screens")]
+fn shelf_columns(bounds: &Bounds<Points>, size: Scale) -> usize {
+    if bounds.size.width.0 < size.of(450.0) {
+        2
+    } else {
+        3
+    }
+}
+
+fn posters(
+    store: VodStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    copy: BrowseCopy,
+) -> AnyElement {
+    let native = move || grid(store, kit, touch, size);
+    #[cfg(feature = "mixed-screens")]
+    if copy.has_renderer() {
+        return when(
+            move || copy.shelf_visible(),
+            move || {
+                view()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .test_id("vod-poster-shelf")
+                    .on_layout(move |bounds: &Bounds<Points>| {
+                        store.set_columns(shelf_columns(bounds, size));
+                    })
+                    .child(copy.control(Part::Shelf, native))
+            },
+        )
+        .otherwise(native)
+        .into_element();
+    }
+    #[cfg(not(feature = "mixed-screens"))]
+    let _ = copy;
+    native().into_element()
+}
+
 fn grid(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
     let rows = element_ref();
     let width = signal(size.of(150.0));
@@ -670,6 +713,27 @@ fn category_heading(
     )
 }
 
+fn search_field(store: VodStore, size: Scale) -> impl IntoElement {
+    let field = element_ref();
+    crate::kit::input::bind_field_focus(field, move || store.catalog().search_focused);
+    when(
+        move || store.catalog().search_visible,
+        move || {
+            ui_kit::field(size, input())
+                .element_ref(&field)
+                .test_id("vod-search")
+                .value(move || store.catalog().search_text)
+                .placeholder(tr("Search movies and series"))
+                .on_change(move |text: &str| store.set_search_text(text))
+                .auto_correct(false)
+                .auto_capitalize(AutoCapitalize::None)
+                .return_key_type(ReturnKeyType::Search)
+                .on_submit(move |_: &str| store.close_search())
+                .on_focus(move || store.set_control(Control::Search))
+        },
+    )
+}
+
 pub(super) fn screen(
     store: VodStore,
     kit: Kit,
@@ -677,7 +741,7 @@ pub(super) fn screen(
     size: Scale,
     covered: impl Fn() -> bool + Copy + 'static,
     copy: BrowseCopy,
-) -> View {
+) -> AnyElement {
     store.bind_browser_effects();
     let compact = computed(move || {
         use crate::kit::layout::Class;
@@ -687,17 +751,52 @@ pub(super) fn screen(
     effect(move || {
         store.set_compact(compact.get());
     });
-    let field = element_ref();
-    crate::kit::input::bind_field_focus(field, move || store.catalog().search_focused);
-    view()
-        .absolute()
-        .inset_0()
-        .pt_safe_area()
-        .pb_safe_area()
-        .flex_row()
-        .test_id("vod-screen")
-        .bg(move || rgb(kit.with_theme(|t| t.background.window)))
-        .accessibility_elements_hidden(covered)
+    let root = move || {
+        view()
+            .absolute()
+            .inset_0()
+            .pt_safe_area()
+            .pb_safe_area()
+            .test_id("vod-screen")
+            .bg(move || rgb(kit.with_theme(|t| t.background.window)))
+            .accessibility_elements_hidden(covered)
+    };
+    let native = move || native_body(root(), store, kit, touch, size, copy);
+    #[cfg(feature = "mixed-screens")]
+    if copy.has_renderer() {
+        // A covered session deliberately returns a blank frame. Never interpret
+        // that as a request to remount the original catalog under the modal.
+        return when(
+            move || !covered(),
+            move || {
+                when(
+                    move || copy.screen_visible(),
+                    move || {
+                        root()
+                            .on_layout(move |bounds: &Bounds<Points>| {
+                                store.set_columns(shelf_columns(bounds, size));
+                            })
+                            .child(search_field(store, size))
+                            .child(copy.control(Part::Screen, view))
+                    },
+                )
+                .otherwise(native)
+            },
+        )
+        .into_element();
+    }
+    native().into_element()
+}
+
+fn native_body(
+    root: View,
+    store: VodStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    copy: BrowseCopy,
+) -> View {
+    root.flex_row()
         .child(when(
             move || store.chrome().shows_navigation,
             move || navigation(store, kit, touch, size, copy),
@@ -730,22 +829,7 @@ pub(super) fn screen(
                                 .unwrap_or_default()
                         })),
                 )
-                .child(when(
-                    move || store.catalog().search_visible,
-                    move || {
-                        ui_kit::field(size, input())
-                            .element_ref(&field)
-                            .test_id("vod-search")
-                            .value(move || store.catalog().search_text)
-                            .placeholder(tr("Search movies and series"))
-                            .on_change(move |text: &str| store.set_search_text(text))
-                            .auto_correct(false)
-                            .auto_capitalize(AutoCapitalize::None)
-                            .return_key_type(ReturnKeyType::Search)
-                            .on_submit(move |_: &str| store.close_search())
-                            .on_focus(move || store.set_control(Control::Search))
-                    },
-                ))
+                .child(search_field(store, size))
                 .child(ui_kit::caption(size, move || {
                     format_status(store.chrome().status)
                 }))
@@ -765,7 +849,7 @@ pub(super) fn screen(
                     },
                 ))
                 .child(super::empty::screen(store, kit, touch, size, copy))
-                .child(grid(store, kit, touch, size))
+                .child(posters(store, kit, touch, size, copy))
                 .child(when(
                     move || store.catalog().has_more,
                     move || {

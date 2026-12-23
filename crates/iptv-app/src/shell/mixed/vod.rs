@@ -943,6 +943,336 @@ mod tests {
     }
 
     #[test]
+    fn browse_full_screen_tracks_native_state_and_retires_withdrawn_actions() {
+        use super::{BrowseModel, VodBrowseCommand, bind_browse, dispatch_browse};
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
+        use crate::kit::scale::Scale;
+        use crate::stores::fakes::playback_controllers_tests::seeded::{
+            SeedOptions, run_seeded_async,
+        };
+        use iptv_core::vod::Kind;
+        use nsh_core::prelude::*;
+
+        run_seeded_async(SeedOptions::default(), |_env| {
+            Box::pin(async move {
+                let kit = Kit::new(
+                    ThemeFacts::new(signal(crate::theme::Theme::default())),
+                    InputFacts::new(signal(crate::Input::Pointer)),
+                );
+                for kind in [Kind::Movie, Kind::Series] {
+                    let h = VodHarness::open(Vec::new(), None);
+                    if kind == Kind::Series {
+                        h.store.open(kind);
+                    }
+                    let enabled = signal(true);
+                    let (touch, touches) = VodHarness::touch_hook();
+                    let frame = h.owner.run(|| {
+                        bind_browse(
+                            0,
+                            BrowseModel::mount(
+                                h.store,
+                                kit,
+                                Scale::new(),
+                                computed(move || h.covered.get()),
+                            )
+                            .with_shelf(computed(|| false))
+                            .with_full_screen(computed(move || enabled.get())),
+                            touch,
+                        )
+                    });
+                    let press = |f: &super::VodBrowseFrame, action| {
+                        dispatch_browse(VodBrowseCommand {
+                            surface: f.surface,
+                            mount: f.mount,
+                            version: f.version,
+                            action,
+                        })
+                    };
+                    let empty = frame.get();
+                    assert_eq!(empty.part, "screen");
+                    assert_eq!(empty.is_series, kind == Kind::Series);
+                    assert!(empty.empty && !empty.empty_text.is_empty());
+                    assert!(empty.catalog.is_empty() && empty.hero_title.is_empty());
+                    assert_eq!((empty.retry_action, empty.load_more_action), (0, 0));
+
+                    h.state.borrow_mut().fail_next_catalog = true;
+                    h.store.reload(false);
+                    let failed = frame.get();
+                    assert!(!failed.empty && !failed.status.is_empty());
+                    assert_ne!(failed.retry_action, 0);
+                    assert!(!press(&empty, failed.retry_action));
+                    let (reply, pending) = futures_channel::oneshot::channel();
+                    {
+                        let mut state = h.state.borrow_mut();
+                        state.catalog_page_size = Some(40);
+                        state.cards = (0..41)
+                            .map(|i| {
+                                let title = format!("Generated {i}");
+                                let id = format!("private-{i}");
+                                if kind == Kind::Series {
+                                    sample_series(&id, &title, "Private plot")
+                                } else {
+                                    sample_movie(&id, &title, "Private plot")
+                                }
+                            })
+                            .collect();
+                        state.list_reply = Some(pending);
+                    }
+                    assert!(press(&failed, failed.retry_action));
+                    let loading = frame.get();
+                    assert!(loading.loading && !loading.empty);
+                    assert_eq!(loading.retry_action, 0);
+                    assert!(!press(&failed, failed.retry_action));
+                    reply.send(()).unwrap();
+                    h.finish_pending();
+                    h.store.set_columns(3);
+                    let loaded = frame.get();
+                    assert!(!loaded.loading && loaded.has_more);
+                    assert_eq!(loaded.catalog_total, 40);
+                    assert_eq!(loaded.hero_title, "Generated 0");
+                    assert!(press(&loaded, loaded.load_more_action));
+                    let all = frame.get();
+                    assert_eq!(all.catalog_total, 41);
+                    assert_eq!(all.load_more_action, 0);
+                    assert!(!press(&loaded, loaded.load_more_action));
+                    assert!(press(&all, all.next_page));
+                    let page = frame.get();
+                    assert_eq!(page.hero_title, "Generated 6");
+                    assert!(page.catalog[0].focused);
+                    assert!(press(&page, page.previous_category));
+                    assert!(h.store.catalog().continue_watching);
+                    let recent = frame.get();
+                    assert_eq!(recent.previous_category, 0);
+                    assert!(press(&recent, recent.next_category));
+                    assert!(!h.store.catalog().continue_watching);
+                    let active = frame.get();
+                    h.covered.set(true);
+                    assert_eq!(frame.get().mount, 0);
+                    assert!(!press(&active, active.catalog[0].action));
+                    h.covered.set(false);
+                    let restored = frame.get();
+                    enabled.set(false);
+                    assert!(!press(&restored, restored.previous_category));
+                    let fallback = frame.get();
+                    assert!(fallback.part.is_empty());
+                    assert!(!press(&fallback, restored.previous_category));
+                    assert_eq!(touches.get(), 5);
+                    h.dispose();
+                }
+            })
+        });
+    }
+
+    #[test]
+    fn browse_shelf_pages_native_focus_and_rejects_stale_controls() {
+        use super::{BrowseModel, VodBrowseCommand, bind_browse, dispatch_browse};
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
+        use crate::kit::scale::Scale;
+        use crate::stores::fakes::playback_controllers_tests::seeded::{
+            SeedOptions, run_seeded_async,
+        };
+        use iptv_core::vod::Kind;
+        use nsh_core::prelude::*;
+
+        run_seeded_async(SeedOptions::default(), |_env| {
+            Box::pin(async move {
+                let kit = Kit::new(
+                    ThemeFacts::new(signal(crate::theme::Theme::default())),
+                    InputFacts::new(signal(crate::Input::Pointer)),
+                );
+                for (kind, columns) in [(Kind::Movie, 3), (Kind::Series, 2)] {
+                    let cards = (0..13)
+                        .map(|i| {
+                            let id = format!("generated-{i}");
+                            if kind == Kind::Series {
+                                sample_series(&id, "Repeated title", "")
+                            } else {
+                                sample_movie(&id, "Repeated title", "")
+                            }
+                        })
+                        .collect();
+                    let h = VodHarness::open(cards, None);
+                    if kind == Kind::Series {
+                        h.store.open(kind);
+                    }
+                    h.store.set_columns(columns);
+                    h.store.set_control(Control::Sort);
+                    let (touch, touches) = VodHarness::touch_hook();
+                    let enabled = signal(false);
+                    let frame = h.owner.run(|| {
+                        bind_browse(
+                            0,
+                            BrowseModel::mount(
+                                h.store,
+                                kit,
+                                Scale::new(),
+                                computed(move || h.covered.get()),
+                            )
+                            .with_shelf(computed(move || enabled.get())),
+                            touch,
+                        )
+                    });
+                    let press = |f: &super::VodBrowseFrame, action| {
+                        dispatch_browse(VodBrowseCommand {
+                            surface: f.surface,
+                            mount: f.mount,
+                            version: f.version,
+                            action,
+                        })
+                    };
+                    let legacy = frame.get();
+                    assert_eq!(legacy.catalog.len(), 6);
+                    assert_eq!((legacy.columns, legacy.next_page), (0, 0));
+                    enabled.set(true);
+                    let first = frame.get();
+                    assert_eq!(first.columns, columns as u32);
+                    assert_eq!((first.catalog_offset, first.catalog_total), (0, 13));
+                    assert!(!first.has_more);
+                    assert_eq!(first.previous_page, 0);
+                    assert_ne!(first.next_page, 0);
+                    assert!(!press(&legacy, first.next_page));
+                    assert!(press(&first, first.next_page));
+                    assert_eq!(h.store.chrome().control, Control::Catalog);
+                    assert_eq!(h.store.catalog().focused_index, Some(6));
+                    let middle = frame.get();
+                    assert_eq!(middle.catalog_offset, 6);
+                    assert!(middle.catalog[0].focused);
+                    assert!(!press(&first, first.next_page));
+                    assert!(!press(&first, first.catalog[0].action));
+                    assert!(!press(&middle, 0));
+                    h.store.key(iptv_nav::Action::MoveRight);
+                    assert!(frame.get().catalog[1].focused);
+                    assert!(press(&middle, middle.next_page));
+                    let last = frame.get();
+                    assert_eq!(last.catalog_offset, 12);
+                    assert_eq!(last.catalog.len(), 1);
+                    assert!(last.catalog[0].focused);
+                    assert_eq!(last.next_page, 0);
+                    assert!(!press(&last, middle.next_page));
+                    assert!(press(&last, last.previous_page));
+                    assert_eq!(h.store.catalog().focused_index, Some(6));
+                    let restored = frame.get();
+                    enabled.set(false);
+                    assert!(!press(&restored, restored.previous_page));
+                    let fallback = frame.get();
+                    assert_eq!(fallback.columns, 0);
+                    assert!(!press(&fallback, restored.next_page));
+                    assert_eq!(touches.get(), 3);
+                    h.dispose();
+                }
+            })
+        });
+    }
+
+    #[test]
+    fn browse_catalog_bounds_focus_and_fences_movie_and_series_selection() {
+        use super::{BrowseModel, VodBrowseCommand, bind_browse, dispatch_browse};
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
+        use crate::kit::scale::Scale;
+        use crate::stores::fakes::playback_controllers_tests::seeded::{
+            SeedOptions, run_seeded_async,
+        };
+        use iptv_core::vod::Kind;
+        use nsh_core::prelude::*;
+
+        run_seeded_async(SeedOptions::default(), |_env| {
+            Box::pin(async move {
+                let kit = Kit::new(
+                    ThemeFacts::new(signal(crate::theme::Theme::default())),
+                    InputFacts::new(signal(crate::Input::Pointer)),
+                );
+                for kind in [Kind::Movie, Kind::Series] {
+                    let mut cards: Vec<_> = (0..7)
+                        .map(|i| {
+                            let id = format!("private-{i}");
+                            if kind == Kind::Series {
+                                sample_series(&id, "Same title", "Private plot")
+                            } else {
+                                sample_movie(&id, "Same title", "Private plot")
+                            }
+                        })
+                        .collect();
+                    cards[0].progress.position_ms = 42_800;
+                    cards[0].progress.duration_ms = Some(180_500);
+                    cards[6].progress.completed = true;
+                    let target = cards[6].key.clone();
+                    let h = VodHarness::open(cards, None);
+                    if kind == Kind::Series {
+                        h.store.open(kind);
+                    }
+                    h.store.set_columns(1);
+                    h.store.set_control(Control::Catalog);
+                    let (touch, touches) = VodHarness::touch_hook();
+                    let frame = h.owner.run(|| {
+                        bind_browse(
+                            0,
+                            BrowseModel::mount(
+                                h.store,
+                                kit,
+                                Scale::new(),
+                                computed(move || h.covered.get()),
+                            ),
+                            touch,
+                        )
+                    });
+                    let press = |f: &super::VodBrowseFrame, action| {
+                        dispatch_browse(VodBrowseCommand {
+                            surface: f.surface,
+                            mount: f.mount,
+                            version: f.version,
+                            action,
+                        })
+                    };
+                    let first = frame.get();
+                    assert_eq!(first.catalog.len(), 6);
+                    let card = &first.catalog[0];
+                    assert_eq!(card.title, "Same title");
+                    assert_eq!(card.is_series, kind == Kind::Series);
+                    assert!(card.focused);
+                    assert_eq!(card.position_secs, Some(42));
+                    assert_eq!(card.duration_secs, Some(180));
+                    assert_eq!(
+                        first.catalog[1].duration_secs,
+                        (kind == Kind::Movie).then_some(6900)
+                    );
+                    h.store.key(iptv_nav::Action::MoveDown);
+                    let next = frame.get();
+                    assert_eq!(next.version, first.version);
+                    assert!(!next.catalog[0].focused && next.catalog[1].focused);
+                    for _ in 1..6 {
+                        h.store.key(iptv_nav::Action::MoveDown);
+                    }
+                    let last = frame.get();
+                    assert_eq!(last.catalog.len(), 1);
+                    assert!(last.catalog[0].completed && last.catalog[0].focused);
+                    assert_ne!(last.version, first.version);
+                    assert!(!press(&first, card.action));
+                    assert!(!press(&last, first.catalog[1].action));
+                    h.covered.set(true);
+                    assert!(frame.get().catalog.is_empty());
+                    assert!(!press(&last, last.catalog[0].action));
+                    h.covered.set(false);
+                    let fresh = frame.get();
+                    assert_eq!(touches.get(), 0);
+                    let (reply, pending) = futures_channel::oneshot::channel();
+                    h.parental_state.check_reply.replace(Some(pending));
+                    assert!(press(&fresh, fresh.catalog[0].action));
+                    assert!(h.parental_state.check_reply.borrow().is_none());
+                    assert!(!h.store.chrome().has_details);
+                    assert!(!press(&fresh, fresh.catalog[0].action));
+                    reply.send(()).unwrap();
+                    h.finish_pending();
+                    assert!(h.store.details_item_is(&target));
+                    assert!(frame.get().catalog.is_empty());
+                    assert!(!press(&fresh, fresh.catalog[0].action));
+                    assert_eq!(touches.get(), 1);
+                    h.dispose();
+                }
+            })
+        });
+    }
+
+    #[test]
     fn browse_pending_select_retires_pre_select_commands() {
         browse_command_identity(false);
     }

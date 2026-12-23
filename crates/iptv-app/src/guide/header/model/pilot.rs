@@ -7,11 +7,12 @@
 
 use iptv_core::guide::Airing;
 use iptv_presentation::guide::timeline::MARGIN;
-use iptv_presentation::guide::{PAST, Pane};
+use iptv_presentation::guide::{PAST, Pane, STEP};
 use iptv_presentation::lists::{FAVORITES, RECENT};
 use nsh_core::prelude::*;
 
-use super::super::{channel_labels, left, program_description, span};
+use super::super::{PREVIEW_MARGIN, channel_labels, left, program_description, span};
+use super::lineup::{GuideLineupNext, GuideLineupRow};
 use super::{Action, Model, ProgramTarget};
 use crate::clock;
 use crate::kit::i18n::tr;
@@ -47,6 +48,38 @@ impl GuideSurface {
     }
 }
 
+/// What a layout for the whole browsing screen needs beside the header and the
+/// lineup. The view fills the guide from the window's top left, and the video
+/// lies behind it. An action of 0 is not offered.
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct GuideFullFrame {
+    pub active: bool,
+    /// `ready`, `loading` or `empty`.
+    pub state: String,
+    /// A native prompt or menu is open over the guide. No action is offered.
+    pub covered: bool,
+    pub list_name: String,
+    /// Where the player shows. Leave it clear.
+    pub preview_x: f32,
+    pub preview_y: f32,
+    pub preview_width: f32,
+    pub preview_height: f32,
+    pub playing: bool,
+    pub preview_focused: bool,
+    /// The native rail or groups are open over the left edge.
+    pub columns_open: bool,
+    pub columns_width: f32,
+    pub open_player: u32,
+    /// Leaves an open game guide first.
+    pub open_groups: u32,
+    pub open_rail: u32,
+    pub close_columns: u32,
+    pub rows_up: u32,
+    pub rows_down: u32,
+    pub earlier: u32,
+    pub later: u32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct GuideHeaderFrame {
     pub surface: u32,
@@ -78,11 +111,39 @@ pub struct GuideHeaderFrame {
     pub empty_action_label: String,
     pub empty_action_focused: bool,
     pub empty_action: u32,
+    /// Whether keys move in the guide now, and not in the groups or the rail.
+    pub lineup_keys: bool,
+    /// The guide cursor's time, over `lineup`.
+    pub lineup_time: String,
+    pub lineup_next: GuideLineupNext,
+    /// The focused row and the visible rows beside it at that time, in list
+    /// order. Only a full-screen layout gets actions on them.
+    pub lineup: Vec<GuideLineupRow>,
+    pub full: GuideFullFrame,
 }
 
 impl Model {
     pub(crate) fn paint_focus(self, frame: &mut GuideHeaderFrame) {
         frame.empty_action_focused &= self.keys_shown.get();
+    }
+
+    /// Fills the rows after the command stamp. They offer no action, so a
+    /// neighbour's change must not retire a press on the focused programme.
+    /// A full-screen layout's rows do, and `project` has filled them.
+    pub(crate) fn paint_lineup(self, frame: &mut GuideHeaderFrame) {
+        if frame.visible {
+            frame.lineup_keys = self.keys_shown.get() && self.store.focus_pane() == Pane::Guide;
+            if frame.full.active {
+                frame.full.preview_focused =
+                    self.keys_shown.get() && self.store.focus_pane() == Pane::Preview;
+                return;
+            }
+            self.lineup.with(|lineup| {
+                frame.lineup_time.clone_from(&lineup.time);
+                frame.lineup_next.clone_from(&lineup.next);
+                frame.lineup.clone_from(&lineup.rows);
+            });
+        }
     }
 
     pub(crate) fn project(self) -> Projection {
@@ -112,16 +173,29 @@ impl Model {
 
         let focused = self.program.get();
         let catalog = (hooks.catalog)();
+        let full = self.full.get();
+        let mut lineup = if full {
+            self.lineup.get()
+        } else {
+            super::lineup::Lineup::default()
+        };
+        // A full-screen layout says no more about the focused programme over
+        // its rows than in them.
+        let focused_row = lineup.rows.iter().find(|row| row.focused).cloned();
+        let withheld = full
+            && focused_row
+                .as_ref()
+                .is_none_or(|row| row.state == "unavailable");
         let (
-            channel_name,
+            mut channel_name,
             source_label,
             favorite,
-            program_title,
+            mut program_title,
             time_span,
             time_left,
             live,
             progress_pct,
-        ) = if let Some((_, now, _, ch, program)) = focused {
+        ) = if let Some((_, now, _, ch, program)) = focused.filter(|_| !withheld) {
             (hooks.library_version)();
             (hooks.data_version)();
             let single_playlist = (hooks.single_playlist_name)();
@@ -163,19 +237,31 @@ impl Model {
             )
         };
 
+        if full && let Some(row) = &focused_row {
+            channel_name.clone_from(&row.channel);
+            program_title.clone_from(&row.title);
+        }
+
         // Description uses the 160ms debounced `settled` signal so rapid held-key
         // navigation does not churn description text across the JS bridge.
         (hooks.guide_pages)();
+        let described = !full || focused_row.is_some_and(|row| row.state == "title");
         let description = self
             .settled
             .with(|p| {
-                let (_, _, _, ch, program) = (*p)?;
+                let (_, _, row, ch, program) = (*p)?;
+                // The settled programme can be one the focus has just left.
+                let stale =
+                    focused.map(|(_, _, row, ch, p)| (row, ch, p)) != Some((row, ch, program));
+                if !described || (full && stale) {
+                    return None;
+                }
                 program_description(&*catalog, ch, program)
             })
             .unwrap_or_default();
 
         let inline_order_open = (hooks.inline_order_open)();
-        let current_target = (!covered && !inline_order_open)
+        let current_target = (!covered && !inline_order_open && !withheld)
             .then(|| ProgramTarget::of(focused, &*catalog))
             .flatten();
         let program_target = self.program_target.with(|state| {
@@ -267,6 +353,72 @@ impl Model {
             (String::new(), String::new(), String::new(), false, 0)
         };
 
+        let full = if full {
+            for (row, target) in lineup.rows.iter_mut().zip(lineup.targets) {
+                if let Some(target) = target.filter(|_| !covered) {
+                    row.select = register(Action::Watch(target.clone()));
+                    row.menu = register(Action::RowMenu(target));
+                }
+            }
+            // OK on the remote asks for the PIN here, so a press can too. Only
+            // on what airs now: anything else opens details, which name it.
+            if withheld
+                && !covered
+                && focused.is_some_and(|(_, now, _, _, p)| p.airing(now) == Airing::Live)
+                && let Some(target) = ProgramTarget::of(focused, &*catalog)
+                && let Some(row) = lineup.rows.iter_mut().find(|row| row.focused)
+            {
+                row.select = register(Action::WatchFocused(target));
+            }
+            let mut offer = |offered: bool, action: Action| {
+                if offered && !covered {
+                    register(action)
+                } else {
+                    0
+                }
+            };
+            let (row, len) = (store.focus_channel(), store.list_len());
+            let columns_open = (hooks.columns_shown)();
+            let playing = (hooks.has_active_playback)();
+            let page = super::lineup::PAGE as isize;
+            // A game guide stays at its kickoff, and the time moves only while
+            // the rows have the focus.
+            let timed = len > 0 && facts.game_guide.is_none() && store.focus_pane() == Pane::Guide;
+            let (preview_width, preview_height) = (hooks.guide_header)().preview;
+            GuideFullFrame {
+                active: true,
+                state: if len == 0 {
+                    "empty"
+                } else if lineup.rows.is_empty() {
+                    "loading"
+                } else {
+                    "ready"
+                }
+                .to_owned(),
+                covered,
+                list_name: (hooks.list_name)(),
+                preview_x: PREVIEW_MARGIN,
+                preview_y: self.ruler.top() + PREVIEW_MARGIN,
+                preview_width,
+                preview_height,
+                playing,
+                preview_focused: false,
+                columns_open,
+                columns_width: crate::guide::rail::width(store)
+                    + crate::guide::panels::groups_width(store),
+                open_player: offer(playing, Action::OpenPlayer),
+                open_groups: offer(true, Action::OpenGroups),
+                open_rail: offer(true, Action::OpenRail),
+                close_columns: offer(columns_open, Action::CloseColumns),
+                rows_up: offer(row > 0, Action::Rows(-page)),
+                rows_down: offer(row + 1 < len, Action::Rows(page)),
+                earlier: offer(timed, Action::Minutes(-STEP)),
+                later: offer(timed, Action::Minutes(STEP)),
+            }
+        } else {
+            GuideFullFrame::default()
+        };
+
         let frame = GuideHeaderFrame {
             visible: true,
             accent_color: hex_rgb(self.accent_light.get()),
@@ -294,6 +446,10 @@ impl Model {
             empty_action_label,
             empty_action_focused,
             empty_action,
+            lineup_time: lineup.time,
+            lineup_next: lineup.next,
+            lineup: lineup.rows,
+            full,
             ..GuideHeaderFrame::default()
         };
 

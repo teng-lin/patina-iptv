@@ -23,7 +23,7 @@ fn reason(problem: ImportProblem) -> &'static str {
     }
 }
 
-fn message(state: Option<VodState>, kind: Kind) -> String {
+pub(super) fn message(state: Option<VodState>, kind: Kind) -> String {
     let Some(state) = state else {
         return tr("No titles found.").to_owned();
     };
@@ -50,7 +50,7 @@ fn message(state: Option<VodState>, kind: Kind) -> String {
     }
 }
 
-fn label(action: EmptyAction) -> &'static str {
+pub(super) fn label(action: EmptyAction) -> &'static str {
     match action {
         EmptyAction::AddPlaylist => tr("Add playlist"),
         EmptyAction::PlaylistSettings(_) => tr("Playlist settings"),

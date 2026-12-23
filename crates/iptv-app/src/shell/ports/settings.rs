@@ -1,5 +1,7 @@
 //! Live shell port for `SettingsStore`.
 
+#[cfg(debug_assertions)]
+mod sports_layout;
 pub(crate) mod vpn;
 
 use iptv_core::sports::mappings::{Entry, Priority, Subject, Target as MappingTarget};
@@ -7,6 +9,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::host::vpn::{VpnCommand, VpnReply};
+#[cfg(debug_assertions)]
+use crate::kit::layout::sports_choices::Layout;
 
 use iptv_core::vpn::VpnState;
 use iptv_presentation::settings as presentation_settings;
@@ -32,6 +36,16 @@ impl LiveSettingsPort {
 }
 
 impl SettingsPort for LiveSettingsPort {
+    #[cfg(debug_assertions)]
+    fn sports_layout(&self) -> Option<Layout> {
+        sports_layout::read()
+    }
+
+    #[cfg(debug_assertions)]
+    fn save_sports_layout(&self, id: &str) -> bool {
+        sports_layout::write(id).is_ok()
+    }
+
     fn vpn_state(&self) -> VpnState {
         self.runtime
             .network()

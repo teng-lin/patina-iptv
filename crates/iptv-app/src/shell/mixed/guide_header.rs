@@ -1,7 +1,7 @@
 //! NSH transport for the Guide header, ruler label, and empty-state
 //! mixed-screens TSX slice.
 //!
-//! Three optional renderers share one mount lease per Guide surface. Commands are
+//! Four optional renderers share one mount lease per Guide surface. Commands are
 //! resolved strictly against the `(surface, mount, version)` projection that
 //! emitted them.
 
@@ -28,6 +28,7 @@ impl Panel for Model {
     type Frame = Frame;
     fn paint(self, frame: &mut Self::Frame) {
         self.paint_focus(frame);
+        self.paint_lineup(frame);
     }
     fn visible(self) -> bool {
         Model::visible(self)
@@ -46,6 +47,15 @@ impl Panel for Model {
 }
 
 pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) -> Memo<Frame> {
+    if let Some(renderers) = super::guide_renderers(surface) {
+        model.host_lineup(
+            renderers.lineup,
+            computed(|| super::custom_surface("guide")),
+            computed(|| super::custom_surface("full-guide")),
+            // Read here and not in the model: it needs a window.
+            computed(|| safe_area().top.0),
+        );
+    }
     Sessions::bind(surface, model, Some(touch));
     Sessions::<Model>::frame(surface as u32)
 }
@@ -91,7 +101,7 @@ mod tests {
         SourceBuilder, StoreOptions,
     };
     use iptv_guide::{EpgSchedule, GuideChannel};
-    use iptv_presentation::lists::ChannelList;
+    use iptv_presentation::lists::{ChannelList, ListView};
     use nsh_core::element::{Runtime, create_root};
     use nsh_core::prelude::*;
 
@@ -352,6 +362,419 @@ mod tests {
         program.set(None);
         empty_mode.set(true);
         let _ = empty_settings_calls;
+
+        owner.dispose();
+    }
+
+    #[test]
+    fn lineup_changes_keep_the_stamp_and_ask_the_parental_check_again_after_a_cover() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let menu_opens = Rc::new(Cell::new(0usize));
+        let menu_for_hook = Rc::clone(&menu_opens);
+        // As in the app, the check itself is not reactive.
+        let allowed = Rc::new(Cell::new(true));
+        let allowed_for_hook = Rc::clone(&allowed);
+        let schedule = sample_schedule("synthetic-ch-lineup");
+
+        let (owner, (unlocked, settled, covered)) = create_root(move || {
+            let unlocked = signal(true);
+            let covered = signal(false);
+            let list = Rc::new(ChannelList::new(0, vec![0]));
+            let list_for_view = Rc::clone(&list);
+            let schedule_for_view = Rc::clone(&schedule);
+            let program = schedule.program_at(0, 0);
+            let hooks = GuideHooks {
+                catalog: Rc::new(move || Rc::clone(&schedule) as Rc<dyn Schedule>),
+                list_view: Rc::new(move || {
+                    ListView::new(
+                        Rc::clone(&schedule_for_view) as Rc<dyn Schedule>,
+                        Rc::clone(&list_for_view),
+                    )
+                }),
+                parental_allows: Rc::new(move |_| unlocked.get() && allowed_for_hook.get()),
+                open_menu: Rc::new(move || menu_for_hook.set(menu_for_hook.get() + 1)),
+                ..GuideHooks::default()
+            };
+            let focused = Some((1_u64, 0_i32, 0_usize, 0_usize, program));
+            let settled = signal(focused);
+            let model = Model::mount(
+                GuideStore::new(list, hooks),
+                computed(move || focused),
+                settled,
+                computed(|| false),
+                computed(move || covered.get()),
+                computed(|| true),
+                computed(|| 0x8EC0E4_u32),
+                computed(|| 0xC8DDEB_u32),
+                RulerBinding::new(),
+            );
+            bind(0, model, TouchHook::new(|| {}));
+            (unlocked, settled, covered)
+        });
+
+        let open = current_frame(0);
+        assert_eq!(open.lineup.len(), 1);
+        assert_eq!(open.lineup[0].channel, "Channel One");
+        assert_eq!(open.lineup[0].title, "Synthetic Headline News");
+        assert_eq!(open.lineup[0].state, "title");
+        assert!(open.lineup[0].live && open.lineup[0].focused);
+        assert!(!open.lineup_time.is_empty());
+
+        // Rows are display only: losing them neither changes the version nor
+        // retires a press that began before.
+        unlocked.set(false);
+        let locked = current_frame(0);
+        assert!(locked.lineup.is_empty() && locked.lineup_time.is_empty());
+        assert_eq!(locked.version, open.version);
+        assert_eq!(locked.program_target, open.program_target);
+        dispatch(GuideHeaderCommand {
+            surface: open.surface,
+            mount: open.mount,
+            version: open.version,
+            action: open.open_menu,
+        });
+        assert_eq!(menu_opens.get(), 1);
+        unlocked.set(true);
+        assert_eq!(current_frame(0).lineup, open.lineup);
+
+        // Blank while keys repeat.
+        let focused = settled.get_untracked();
+        settled.set(None);
+        assert!(current_frame(0).lineup.is_empty());
+        settled.set(focused);
+        assert_eq!(current_frame(0).lineup, open.lineup);
+
+        // Locking happens under a prompt. Closing it asks again.
+        covered.set(true);
+        assert_eq!(current_frame(0).lineup, open.lineup);
+        allowed.set(false);
+        covered.set(false);
+        assert!(current_frame(0).lineup.is_empty());
+
+        owner.dispose();
+    }
+
+    #[test]
+    fn a_placed_lineup_follows_each_key_and_leaves_with_its_request_or_the_keys() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let schedule = sample_schedule("synthetic-ch-placed");
+
+        let (owner, (settled, keys, wanted, rendered)) = create_root(move || {
+            let list = Rc::new(ChannelList::new(0, vec![0]));
+            let list_for_view = Rc::clone(&list);
+            let schedule_for_view = Rc::clone(&schedule);
+            let program = schedule.program_at(0, 0);
+            let hooks = GuideHooks {
+                catalog: Rc::new(move || Rc::clone(&schedule) as Rc<dyn Schedule>),
+                list_view: Rc::new(move || {
+                    ListView::new(
+                        Rc::clone(&schedule_for_view) as Rc<dyn Schedule>,
+                        Rc::clone(&list_for_view),
+                    )
+                }),
+                parental_allows: Rc::new(|_| true),
+                ..GuideHooks::default()
+            };
+            let focused = Some((1_u64, 0_i32, 0_usize, 0_usize, program));
+            let settled = signal(focused);
+            let keys = signal(true);
+            let wanted = signal(false);
+            let rendered = signal(true);
+            let model = Model::mount(
+                GuideStore::new(list, hooks),
+                computed(move || focused),
+                settled,
+                computed(|| false),
+                computed(|| false),
+                computed(move || keys.get()),
+                computed(|| 0x8EC0E4_u32),
+                computed(|| 0xC8DDEB_u32),
+                RulerBinding::new(),
+            );
+            bind(0, model, TouchHook::new(|| {}));
+            model.host_lineup(
+                Prop::bind(move || {
+                    rendered
+                        .get()
+                        .then(|| Renderer::new(|_: &super::GuideSurface| view()))
+                }),
+                computed(move || wanted.get()),
+                computed(|| false),
+                computed(|| 0.0),
+            );
+            (settled, keys, wanted, rendered)
+        });
+
+        let rest = current_frame(0);
+        assert_eq!(rest.lineup.len(), 1);
+
+        // Mid-repeat, the rows wait unless they stand in for the native ones.
+        settled.set(None);
+        assert!(current_frame(0).lineup.is_empty());
+        wanted.set(true);
+        assert_eq!(current_frame(0).lineup, rest.lineup);
+
+        for off in [wanted, keys, rendered] {
+            off.set(false);
+            assert!(current_frame(0).lineup.is_empty());
+            off.set(true);
+            assert_eq!(current_frame(0).lineup, rest.lineup);
+        }
+
+        owner.dispose();
+    }
+
+    /// The app's own autoplay (`browse_playback::bind`), settings and guide
+    /// store. Time stands still, so a preview that would start stays pending.
+    #[test]
+    fn looking_around_a_full_screen_guide_never_tunes_with_autoplay_on() {
+        use crate::root::shared::SharedCommand;
+        use crate::stores::fakes::playback_controllers_tests::with_fixture;
+        use crate::stores::guide::GuideCommand;
+        use crate::stores::window::FixtureStores;
+
+        with_fixture(|fx| {
+            fx.runtime
+                .set_setting("guide.autoplay", iptv_settings::Value::Bool(true))
+                .unwrap();
+            fx.shared.apply(SharedCommand::SetLibraryCatalogShown(true));
+            let (shared, chrome, player) = (fx.shared, fx.chrome, fx.player_store);
+            let (window, guide) = create_root(move || {
+                let ui = Owner::current();
+                let schedule = crate::wiring::runtime_owner::schedule();
+                let list = Rc::new(ChannelList::new(
+                    iptv_presentation::lists::ALL,
+                    (0..30).collect(),
+                ));
+                let guide = GuideStore::new(
+                    list,
+                    GuideHooks {
+                        catalog: Rc::new(move || Rc::clone(&schedule)),
+                        list_view: Rc::new(move || crate::guide::lists::view(ui)),
+                        ..GuideHooks::default()
+                    },
+                );
+                FixtureStores::default()
+                    .with(shared)
+                    .with(chrome)
+                    .with(player)
+                    .with(guide)
+                    .provide();
+                crate::playback::browse_playback::bind(ui);
+                let model = Model::mount(
+                    guide,
+                    computed(|| None),
+                    signal(None),
+                    computed(|| false),
+                    computed(|| false),
+                    computed(|| false),
+                    computed(|| 0x8EC0E4_u32),
+                    computed(|| 0xC8DDEB_u32),
+                    RulerBinding::new(),
+                );
+                bind(0, model, TouchHook::new(|| {}));
+                model.host_lineup(
+                    Prop::bind(|| Some(Renderer::new(|_: &super::GuideSurface| view()))),
+                    computed(|| false),
+                    computed(|| true),
+                    computed(|| 0.0),
+                );
+                guide
+            });
+            let view = || crate::guide::lists::view(window);
+            let tuning = || guide.browse_playback_untracked().tune_pending();
+            let go_to = |row| guide.command(GuideCommand::ShowChannel { row, view: view() });
+
+            // An event may arrive in a batch of the host's or on its own.
+            for batched in [false, true] {
+                let press = |pick: fn(&super::Frame) -> u32| {
+                    let frame = current_frame(0);
+                    let action = pick(&frame);
+                    assert!(action > 0, "the action is offered");
+                    let send = || {
+                        dispatch(GuideHeaderCommand {
+                            surface: frame.surface,
+                            mount: frame.mount,
+                            version: frame.version,
+                            action,
+                        });
+                    };
+                    if batched { batch(send) } else { send() }
+                };
+
+                // Keys do start a preview: autoplay is on and bound.
+                go_to(1);
+                assert!(tuning(), "batched {batched}");
+
+                press(|f| f.full.rows_down);
+                assert_eq!(guide.focus_untracked().channel, 10);
+                assert!(!tuning(), "batched {batched}: rows down");
+                // Leaving the rows and coming back, as around a menu.
+                guide.command(GuideCommand::OpenGroups);
+                guide.command(GuideCommand::CloseColumns { clear_hint: false });
+                assert!(!tuning(), "batched {batched}: back on the rows");
+                press(|f| f.full.rows_up);
+                assert_eq!(guide.focus_untracked().channel, 1);
+                assert!(!tuning(), "batched {batched}: rows up");
+
+                let before = guide.focus_untracked();
+                press(|f| f.full.later);
+                let ahead = guide.focus_untracked();
+                assert!(ahead.cursor > before.cursor);
+                assert!(!tuning(), "batched {batched}: later");
+                // The programme looked at goes on air.
+                guide.command(GuideCommand::Tick {
+                    now: ahead.cursor,
+                    view: view(),
+                });
+                assert!(!tuning(), "batched {batched}: it starts");
+                press(|f| f.full.earlier);
+                assert!(!tuning(), "batched {batched}: earlier");
+
+                // A choice still plays, and moving on by keys previews again.
+                go_to(1);
+                assert!(!tuning());
+                guide.command(GuideCommand::BrowseSelect(0));
+                assert!(tuning(), "batched {batched}: chosen");
+                go_to(5);
+                assert!(tuning(), "batched {batched}: keys");
+            }
+            window.dispose();
+            fx.dispose();
+        });
+    }
+
+    #[test]
+    fn full_screen_rows_act_by_stamped_identity_and_say_nothing_of_a_locked_channel() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let watched = Rc::new(Cell::new(0usize));
+        let watched_for_hook = Rc::clone(&watched);
+        // As in the app, the check itself is not reactive.
+        let allowed = Rc::new(Cell::new(true));
+        let allowed_for_hook = Rc::clone(&allowed);
+        let schedule = sample_schedule("synthetic-ch-full");
+
+        let (owner, (full, covered, ordering, keys)) = create_root(move || {
+            let list = Rc::new(ChannelList::new(0, vec![0]));
+            let list_for_view = Rc::clone(&list);
+            let schedule_for_view = Rc::clone(&schedule);
+            let program = schedule.program_at(0, 0);
+            let ordering = signal(false);
+            let hooks = GuideHooks {
+                catalog: Rc::new(move || Rc::clone(&schedule) as Rc<dyn Schedule>),
+                list_view: Rc::new(move || {
+                    ListView::new(
+                        Rc::clone(&schedule_for_view) as Rc<dyn Schedule>,
+                        Rc::clone(&list_for_view),
+                    )
+                }),
+                list_name: Rc::new(|| "News".to_owned()),
+                parental_allows: Rc::new(move |_| allowed_for_hook.get()),
+                watch_focused: Rc::new(move || watched_for_hook.set(watched_for_hook.get() + 1)),
+                guide_order_open: Rc::new(move || ordering.get()),
+                ..GuideHooks::default()
+            };
+            let focused = Some((1_u64, 0_i32, 0_usize, 0_usize, program));
+            let full = signal(false);
+            let covered = signal(false);
+            let keys = signal(true);
+            let model = Model::mount(
+                GuideStore::new(list, hooks),
+                computed(move || focused),
+                signal(focused),
+                computed(|| false),
+                computed(move || covered.get()),
+                computed(move || keys.get()),
+                computed(|| 0x8EC0E4_u32),
+                computed(|| 0xC8DDEB_u32),
+                RulerBinding::new(),
+            );
+            bind(0, model, TouchHook::new(|| {}));
+            model.host_lineup(
+                Prop::bind(|| Some(Renderer::new(|_: &super::GuideSurface| view()))),
+                computed(|| false),
+                computed(move || full.get()),
+                computed(|| 24.0),
+            );
+            (full, covered, ordering, keys)
+        });
+        let send = |frame: &super::Frame, action: u32| {
+            dispatch(GuideHeaderCommand {
+                surface: frame.surface,
+                mount: frame.mount,
+                version: frame.version,
+                action,
+            });
+        };
+
+        // API 4 and before: no actions on rows.
+        let plain = current_frame(0);
+        assert!(!plain.full.active);
+        assert_eq!((plain.lineup[0].select, plain.lineup[0].menu), (0, 0));
+
+        full.set(true);
+        keys.set(false);
+        let ready = current_frame(0);
+        assert!(ready.full.active);
+        assert_eq!(ready.full.state, "ready");
+        assert_eq!(ready.full.list_name, "News");
+        assert_eq!(
+            ready.full.preview_y,
+            24.0 + crate::kit::layout::PREVIEW_MARGIN
+        );
+        assert_eq!(ready.channel_name, "Channel One");
+        assert_eq!(ready.description, "Detailed evening summary.");
+        assert!(ready.lineup[0].select > 0 && ready.lineup[0].menu > 0);
+        // One row, nothing playing.
+        assert_eq!((ready.full.rows_up, ready.full.rows_down), (0, 0));
+        assert_eq!(ready.full.open_player, 0);
+        send(&ready, ready.lineup[0].select);
+        assert_eq!(watched.get(), 1);
+
+        // Locked since the frame was drawn: refused with no new frame.
+        allowed.set(false);
+        send(&ready, ready.lineup[0].select);
+        assert_eq!(watched.get(), 1);
+
+        // A prompt covers the guide: nothing to press, old frames included.
+        covered.set(true);
+        let under = current_frame(0);
+        assert!(under.full.covered);
+        assert_eq!((under.full.open_groups, under.lineup[0].select), (0, 0));
+        send(&ready, ready.lineup[0].select);
+        assert_eq!(watched.get(), 1);
+
+        // Closing it asks again, and the locked focus keeps a blank place.
+        covered.set(false);
+        let locked = current_frame(0);
+        assert_eq!(locked.lineup.len(), 1);
+        assert_eq!(locked.lineup[0].state, "unavailable");
+        assert_eq!((locked.lineup[0].menu, locked.open_menu), (0, 0));
+        for said in [
+            &locked.channel_name,
+            &locked.program_title,
+            &locked.time_span,
+            &locked.description,
+            &locked.lineup[0].channel,
+        ] {
+            assert_eq!(said, "");
+        }
+        // A press on it goes to native playback, which asks for the PIN.
+        assert!(locked.lineup[0].select > 0);
+        send(&locked, locked.lineup[0].select);
+        assert_eq!(watched.get(), 2);
+
+        // Reordering is native. So is everything once the request goes.
+        ordering.set(true);
+        assert!(!current_frame(0).full.active);
+        ordering.set(false);
+        assert!(current_frame(0).full.active);
+        full.set(false);
+        assert!(!current_frame(0).full.active);
 
         owner.dispose();
     }

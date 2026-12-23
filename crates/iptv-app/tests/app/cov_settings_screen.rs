@@ -1332,3 +1332,168 @@ fn mixed_tablet_touch_settings_rotation_draft_keyboard_and_stale_mount_safety() 
     step(app.press("id:tsx-settings >> id:page-appearance"));
     row_value(app, "Video showing through screens", "15 %");
 }
+
+/// Drive the launcher preference through real Settings. The parent keeps the
+/// temp directory alive for the child, which reads the inherited destination.
+#[cfg(debug_assertions)]
+#[test]
+fn sports_layout_for_next_launch() {
+    fn here() {}
+    let dir = tempfile::tempdir().unwrap();
+    let choice = dir.path().join("view");
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_VIEW_CHOICE_FILE", choice.to_str().unwrap()),
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "1"),
+        ],
+    ) else {
+        return;
+    };
+    let path = std::path::PathBuf::from(std::env::var_os("PATINA_VIEW_CHOICE_FILE").unwrap());
+    std::fs::write(&path, "spotlight\n").unwrap();
+    let mut fixture = open_sports_settings(home);
+    let app = &mut fixture.app;
+    row_value(app, "Sports layout", "Spotlight");
+    step(app.wait_for("id:settings-content >> text:Applies on next launch"));
+    step(app.press_settings_row("sports.layout", "Sports layout", "button"));
+    step(app.wait_for("text:✓  Spotlight"));
+    step(app.press_key("down"));
+    step(app.press_key("enter"));
+    step(app.wait_for_gone("text:✓  Spotlight", GONE));
+    row_value(app, "Sports layout", "Matchday");
+    step(app.wait_outside("exact Matchday preference", GONE, || {
+        std::fs::read(&path).is_ok_and(|bytes| bytes == b"matchday\n")
+    }));
+
+    step(app.press_settings_row("sports.layout", "Sports layout", "button"));
+    step(app.wait_for("text:✓  Matchday"));
+    let timeline = if crate::headless::mixed_settings_active() {
+        "id:tsx-settings >> role:option[Timeline]"
+    } else {
+        "text:Timeline"
+    };
+    step(app.press(timeline));
+    step(app.wait_for_gone("text:✓  Matchday", GONE));
+    row_value(app, "Sports layout", "Timeline");
+    step(app.wait_outside("exact Timeline preference", GONE, || {
+        std::fs::read(&path).is_ok_and(|bytes| bytes == b"timeline\n")
+    }));
+}
+
+/// A synthetic library with Settings open on Sports.
+#[cfg(debug_assertions)]
+fn open_sports_settings(home: crate::isolated::Home) -> crate::personalization::Fixture {
+    let mut settings = iptv_settings::Settings::new();
+    for key in ["general.resume_last_channel", "guide.autoplay"] {
+        settings.set(key, Value::Bool(false)).unwrap();
+    }
+    let mut fixture = crate::personalization::start_with_playlist(
+        home,
+        settings,
+        "#EXTM3U\n#EXTINF:-1,Local A\nhttp://127.0.0.1:1/generated.ts\n",
+    );
+    let app = &mut fixture.app;
+    crate::browse_fixture::open_rail_item(app, "Settings");
+    step(app.open_settings_page("sports", "Sports"));
+    step(app.wait_for_settings_row("sports.layout", "Sports layout", "button"));
+    fixture
+}
+
+/// Runs in its own process, which reads the launcher's catalog once.
+#[cfg(debug_assertions)]
+fn with_layout_catalog(
+    here: &str,
+    catalog: &str,
+    saved: &str,
+    journey: impl FnOnce(&mut Headless, &Path),
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let choice = dir.path().join("view");
+    let layouts = dir.path().join("layouts.tsv");
+    let Some(home) = crate::isolated::run_with_env(
+        here,
+        &[
+            ("PATINA_VIEW_CHOICE_FILE", choice.to_str().unwrap()),
+            ("PATINA_VIEW_CATALOG_FILE", layouts.to_str().unwrap()),
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "1"),
+        ],
+    ) else {
+        return;
+    };
+    let file = |name| std::path::PathBuf::from(std::env::var_os(name).unwrap());
+    let choice = file("PATINA_VIEW_CHOICE_FILE");
+    std::fs::write(&choice, saved).unwrap();
+    std::fs::write(file("PATINA_VIEW_CATALOG_FILE"), catalog).unwrap();
+    let mut fixture = open_sports_settings(home);
+    journey(&mut fixture.app, &choice);
+}
+
+/// L2. The new ID comes from the synthetic catalog alone. A picker still on
+/// the compiled list shows Classic, and one that keeps both lists shows
+/// Spotlight. The checked entry proves the list is open before a key or a
+/// look for what is absent, and the file proves the save.
+#[cfg(debug_assertions)]
+#[test]
+fn sports_layout_catalog_offers_a_layout_patina_was_not_built_with() {
+    fn here() {}
+    with_layout_catalog(
+        std::any::type_name_of_val(&here),
+        "fan-wall\tFan Wall\nplanner_2\tWatch Planner\n",
+        "fan-wall\n",
+        |app, choice| {
+            row_value(app, "Sports layout", "Fan Wall");
+            step(app.press_settings_row("sports.layout", "Sports layout", "button"));
+            step(app.wait_for("text:✓  Fan Wall"));
+            let entries = app.screen().texts();
+            assert!(entries.iter().any(|text| text.trim() == "Classic"));
+            assert!(!entries.iter().any(|text| text.trim() == "Spotlight"));
+            step(app.press_key("down"));
+            step(app.press_key("enter"));
+            step(app.wait_for_gone("text:✓  Fan Wall", GONE));
+            row_value(app, "Sports layout", "Watch Planner");
+            step(app.wait_outside("the new layout's preference", GONE, || {
+                std::fs::read(choice).is_ok_and(|bytes| bytes == b"planner_2\n")
+            }));
+        },
+    );
+}
+
+/// L2. A launcher that lost the saved layout. Showing it as a chosen Classic
+/// fails on the row's value, and a repair on opening or on Back fails on the
+/// file: the row is read back after each, and only a pick writes.
+#[cfg(debug_assertions)]
+#[test]
+fn sports_layout_missing_from_the_catalog_keeps_the_saved_choice() {
+    fn here() {}
+    with_layout_catalog(
+        std::any::type_name_of_val(&here),
+        "planner\tWatch Planner\n",
+        "fan-wall\n",
+        |app, choice| {
+            let kept = || std::fs::read(choice).unwrap() == b"fan-wall\n";
+            let note = "id:settings-content >> text:fan-wall is not available. Classic will open on next launch.";
+            row_value(app, "Sports layout", "Unavailable");
+            step(app.wait_for(note));
+            step(app.press_settings_row("sports.layout", "Sports layout", "button"));
+            step(app.wait_for("text:✓  Classic"));
+            step(app.press_key("backspace"));
+            step(app.wait_for_gone("text:✓  Classic", GONE));
+            row_value(app, "Sports layout", "Unavailable");
+            assert!(kept());
+
+            step(app.press_settings_row("sports.layout", "Sports layout", "button"));
+            step(app.wait_for("text:✓  Classic"));
+            assert!(kept());
+            step(app.press_key("enter"));
+            step(app.wait_for_gone("text:✓  Classic", GONE));
+            row_value(app, "Sports layout", "Classic");
+            step(app.wait_for("id:settings-content >> text:Applies on next launch"));
+            step(app.wait_outside("the picked Classic", GONE, || {
+                std::fs::read(choice).is_ok_and(|bytes| bytes == b"classic\n")
+            }));
+        },
+    );
+}

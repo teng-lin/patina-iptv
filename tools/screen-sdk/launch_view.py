@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Package a compiled view, or launch Patina with one trusted, digest-pinned view or none.
+
+This is NOT a sandbox. The digest shows the bytes are the ones you approved.
+It says nothing about whether they are safe. See report.md.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+
+# What a view of each API must export besides api.
+SURFACES = {3: "render", 4: "screens", 5: "views"}
+SUPPORTED = ", ".join(map(str, list(SURFACES)[:-1])) + f" or {list(SURFACES)[-1]}"
+MAX_PLUGIN = 5 * 1024 * 1024  # Same limit as the app.
+MAX_MANIFEST = 64 * 1024
+FILES = {"manifest.json", "Plugin.js"}
+ID = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+REFUSED = 125  # Nothing was launched or packaged.
+
+# Every inherited choice of view. PATINA_LAB_SLOTS and PATINA_MIXED_BUNDLE stay.
+OVERRIDES = {"PATINA_TRUST_LOCAL_VIEW", "PATINA_LOCAL_VIEW", "PATINA_TEST_SPORTS_PLUGIN",
+             "PATINA_VIEW_CHOICE_FILE", "PATINA_VIEW_CATALOG_FILE"}
+OVERRIDE_PREFIX = "PATINA_SPORTS_"
+
+
+class Refused(Exception):
+    pass
+
+
+def read_file(folder, name, limit):
+    """Read a regular file, relative to an open folder if given, without following links."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+    except OSError as error:
+        raise Refused(f"cannot open {name} (links are not allowed): {error.strerror}") from error
+    with os.fdopen(fd, "rb") as file:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise Refused(f"{name} is not a regular file")
+        data = file.read(limit + 1)
+    if len(data) > limit:
+        raise Refused(f"{name} is larger than {limit} bytes")
+    return data
+
+
+def unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate field")
+    return result
+
+
+def exports(source):
+    """Map each exported name to its name inside the bundle."""
+    found = {}
+    for block in re.findall(r"\bexport\s*\{([^}]*)\}", source):
+        for item in filter(None, (part.strip() for part in block.split(","))):
+            local, _, public = item.partition(" as ")
+            found[(public or local).strip()] = local.strip()
+    for name in re.findall(r"\bexport\s+(?:const|let|var|function)\s+([\w$]+)", source):
+        found[name] = name
+    return found
+
+
+def check_exports(source, api):
+    """Early compatibility check on the bundler's output. The host has the final say."""
+    exported, surface = exports(source), SURFACES[api]
+    if not {"api", surface} <= exported.keys():
+        raise Refused(f"an api {api} Plugin.js must export api and {surface}")
+    assigned = r"(?<![\w$.])" + re.escape(exported["api"]) + r"\s*=\s*(\d+)(?![\w.])"
+    # Minifiers reuse short names in inner scopes, so other numbers may also appear.
+    if str(api) not in re.findall(assigned, source):
+        raise Refused(f"Plugin.js must export a literal api = {api}")
+    if api in (4, 5):
+        opening = r"(?<![\w$.])" + re.escape(exported[surface]) + r"\s*=\s*(?:Object\.freeze\(\s*)?\{"
+        if not re.search(opening, source):
+            raise Refused(f"Plugin.js must export {surface} as an object literal, such as {{ movies: (f) => ... }}")
+
+
+def check_id(name):
+    if not isinstance(name, str) or len(name) > 64 or not ID.fullmatch(name):
+        raise Refused("the id is not valid: use up to 64 lowercase letters and digits,"
+                      " with single . _ or - between them")
+
+
+def decode(plugin):
+    try:
+        return plugin.decode()
+    except UnicodeDecodeError as error:
+        raise Refused("Plugin.js is not UTF-8 text") from error  # The app would ignore it silently.
+
+
+def load(package, approved):
+    """Return (id, exact plugin bytes) once every check has passed."""
+    if not SHA256.fullmatch(approved):
+        raise Refused("the approved digest must be 64 lowercase hex characters")
+    try:
+        # abspath drops a trailing slash, which would otherwise follow a link.
+        folder = os.open(os.path.abspath(package), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as error:
+        raise Refused(f"cannot open the package folder (links are not allowed): {error.strerror}") from error
+    try:
+        if set(os.listdir(folder)) != FILES:
+            raise Refused("the package must hold exactly manifest.json and Plugin.js")
+        try:
+            manifest = json.loads(read_file(folder, "manifest.json", MAX_MANIFEST).decode(),
+                                  object_pairs_hook=unique)
+        except (ValueError, RecursionError) as error:
+            raise Refused(f"manifest.json is not valid: {error}") from error
+        if not isinstance(manifest, dict) or manifest.keys() != {"api", "id", "sha256"}:
+            raise Refused("manifest.json must have exactly api, id and sha256")
+        api, name = manifest["api"], manifest["id"]
+        if type(api) is not int or api not in SURFACES:
+            raise Refused(f"this launcher needs api {SUPPORTED}")
+        check_id(name)
+        plugin = read_file(folder, "Plugin.js", MAX_PLUGIN)
+    finally:
+        os.close(folder)
+    actual = hashlib.sha256(plugin).hexdigest()
+    if manifest["sha256"] != actual:
+        raise Refused("Plugin.js does not match its manifest")
+    if approved != actual:
+        raise Refused("Plugin.js is not the approved build")
+    check_exports(decode(plugin), api)
+    return name, plugin
+
+
+def pack(source_file, name, out):
+    """Create a new package folder from one compiled Plugin.js. Return its api and digest."""
+    check_id(name)
+    if Path(source_file).name != "Plugin.js":
+        raise Refused("supply the compiled Plugin.js that nsh build --split wrote, not its source or bundle.js")
+    plugin = read_file(None, source_file, MAX_PLUGIN)
+    source = decode(plugin)
+    # Only this file is shipped, so any other import would fail inside the app.
+    other = re.search(r"""(?:^|;)\s*(?:import|export)\b[^;"'()]*["'](?!nsh["':])([^"'\n]+)["']""", source, re.M)
+    if other or "__nsh_import(" in source:
+        raise Refused(f"Plugin.js needs another file ({other[1] if other else 'a second split point'});"
+                      " build it as one file that imports only nsh")
+    surfaces = exports(source).keys() & set(SURFACES.values())
+    if len(surfaces) != 1:
+        raise Refused("Plugin.js must export api with one of render (api 3), screens (api 4) or views (api 5),"
+                      " not multiple; the unbuilt placeholder has none")
+    api = next(key for key, surface in SURFACES.items() if surface in surfaces)
+    check_exports(source, api)
+    digest = hashlib.sha256(plugin).hexdigest()
+    manifest = json.dumps({"api": api, "id": name, "sha256": digest}) + "\n"
+    folder = Path(out)
+    try:
+        folder.mkdir()
+    except FileExistsError as error:
+        raise Refused(f"{out} already exists; choose a new folder") from error
+    except OSError as error:
+        raise Refused(f"cannot create {out}: {error.strerror}") from error
+    try:
+        (folder / "Plugin.js").write_bytes(plugin)
+        (folder / "manifest.json").write_text(manifest, encoding="utf-8")
+        load(folder, digest)  # The launcher must accept exactly what was written.
+    except BaseException:
+        for file in FILES:
+            (folder / file).unlink(missing_ok=True)
+        folder.rmdir()
+        raise
+    return api, digest
+
+
+def clean_environment():
+    return {key: value for key, value in os.environ.items()
+            if key not in OVERRIDES and not key.startswith(OVERRIDE_PREFIX)}
+
+
+def run(command, environment):
+    """Run in the foreground, pass on signals, and return the exit status."""
+    child, pending = None, []
+
+    def forward(number, _frame):
+        if child is None:
+            pending.append(number)
+        elif child.poll() is None:
+            child.send_signal(number)
+
+    # Handled signals return to their defaults in the child, ignored ones would not.
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    previous = {number: signal.signal(number, forward) for number in signals}
+    try:
+        try:
+            child = subprocess.Popen(command, env=environment)
+        except OSError as error:
+            raise Refused(f"cannot start {command[0]}: {error.strerror}") from error
+        for number in pending:
+            child.send_signal(number)
+        code = child.wait()
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+    return 128 - code if code < 0 else code
+
+
+def launch(options, command):
+    if options.headless:
+        if os.environ.get("PATINA_LAB_SLOTS") != "1" or not os.environ.get("PATINA_MIXED_BUNDLE"):
+            raise Refused("--headless needs PATINA_LAB_SLOTS=1 and PATINA_MIXED_BUNDLE")
+    environment = clean_environment()
+    if options.builtin:
+        if options.approved or options.trust:
+            raise Refused("--builtin takes no digest and no trust")
+        print("launching the built-in view", file=sys.stderr)
+        return run(command, environment)
+    if not options.trust:
+        raise Refused("this code gets the app's access; pass --trust-local to accept that")
+    if not options.approved:
+        raise Refused("--expect-sha256 is required")
+    name, plugin = load(options.package, options.approved)
+    # mkdtemp makes the folder private to this user (0700).
+    with tempfile.TemporaryDirectory(prefix="patina-view-") as staged:
+        path = Path(staged, "Plugin.js")
+        with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400), "wb") as file:
+            file.write(plugin)
+        if options.headless:
+            environment["PATINA_TEST_SPORTS_PLUGIN"] = str(path)
+        else:
+            environment["PATINA_TRUST_LOCAL_VIEW"] = "1"
+            environment["PATINA_LOCAL_VIEW"] = str(path)
+        print(f"launching with {name} {options.approved[:12]}", file=sys.stderr)
+        return run(command, environment)
+
+
+def main(arguments):
+    # Split by hand so nothing after -- is ever read as our own option.
+    split = arguments.index("--") if "--" in arguments else len(arguments)
+    own, command = arguments[:split], arguments[split + 1:]
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
+                                     usage="\n  %(prog)s --pack Plugin.js --id ID --out NEW_DIR"
+                                           "\n  %(prog)s --package DIR --expect-sha256 HEX --trust-local"
+                                           " [--headless] -- COMMAND [ARG ...]"
+                                           "\n  %(prog)s --builtin [--headless] -- COMMAND [ARG ...]")
+    view = parser.add_mutually_exclusive_group(required=True)
+    view.add_argument("--package", help="folder with manifest.json and Plugin.js")
+    view.add_argument("--builtin", action="store_true", help="roll back: no trust, no local view")
+    view.add_argument("--pack", metavar="Plugin.js",
+                      help="package one compiled view and print its digest; launches nothing")
+    parser.add_argument("--id", help="with --pack: name of the view, such as demo.view")
+    parser.add_argument("--out", metavar="NEW_DIR", help="with --pack: folder to create")
+    parser.add_argument("--expect-sha256", dest="approved", metavar="HEX",
+                        help="digest you approved, kept outside the package")
+    parser.add_argument("--trust-local", dest="trust", action="store_true",
+                        help="accept that the view is not sandboxed")
+    parser.add_argument("--headless", action="store_true",
+                        help="for the test executable: PATINA_TEST_SPORTS_PLUGIN, no trust variable")
+    options = parser.parse_args(own)
+    packing = options.pack is not None
+    if packing and (split < len(arguments) or options.approved or options.trust or options.headless):
+        parser.error("--pack takes only --id and --out")
+    if packing and not (options.id and options.out):
+        parser.error("--pack needs --id and --out")
+    if not packing and (options.id is not None or options.out is not None):
+        parser.error("--id and --out go with --pack")
+    if not packing and not command:
+        parser.error("put the command after --")
+    try:
+        if packing:
+            api, digest = pack(options.pack, options.id, options.out)
+            print(f"created {options.out} (api {api}). Keep this digest outside the folder.", file=sys.stderr)
+            print(digest)
+            return 0
+        return launch(options, command)
+    except (Refused, OSError) as error:
+        print(f"refused: {error}", file=sys.stderr)
+        return REFUSED
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

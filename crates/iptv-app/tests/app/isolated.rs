@@ -142,6 +142,7 @@ fn run_with_env_inner(
     default_sports: bool,
 ) -> Option<Home> {
     const SPORTS_LAYOUT_FLAGS: &[&str] = &[
+        "PATINA_SPORTS_GEOMETRY",
         "PATINA_SPORTS_SPOTLIGHT",
         "PATINA_SPORTS_MATCHDAY",
         "PATINA_SPORTS_BOARD",

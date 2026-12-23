@@ -17,7 +17,7 @@ test = false
 [features]
 # Desktop embedding uses the JS runtime for the full Screens TSX surface
 # without test-support, fixture ports or input injection.
-mixed-screens = ["nsh-platform-linux/js", "nsh-platform-macos/js", "nsh-platform-windows/js"]
+mixed-screens = ["dep:nsh-engine", "nsh-platform-linux/js", "nsh-platform-macos/js", "nsh-platform-windows/js"]
 mixed-pilot = ["mixed-screens", "nsh-core/declarations", "nsh-engine/js", "test-support"]
 # Linux development builds include the separately built engine.
 vpn = []
@@ -30,6 +30,7 @@ test-support = ["iptv-runtime/test-support", "iptv-cast/test-support", "iptv-pla
 work-ledger = ["iptv-import/work-ledger"]
 
 [dependencies]
+nsh-engine = { workspace = true, optional = true }
 iptv-runtime.workspace = true
 iptv-sync.workspace = true
 iptv-library.workspace = true

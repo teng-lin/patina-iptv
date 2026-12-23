@@ -3433,7 +3433,7 @@ fn spotlight_prefers_verified_then_ranked_current_candidates_then_the_games_guid
                     ..Snapshot::default()
                 }));
                 assert!(store.focus_event(None, &fixture.key));
-                assert_eq!(store.activate_spotlight(&fixture.key), None);
+                assert_eq!(store.activate_direct(&fixture.key), None);
                 assert!(store.surfaces().panel_untracked().is_none());
                 if let Some(name) = expected {
                     assert_eq!(
@@ -3470,7 +3470,7 @@ fn spotlight_does_not_tune_pregame_coverage_or_open_details_implicitly() {
             }));
             assert!(store.focus_event(None, &fixture.key));
             store.panel.set(Pane::Grid);
-            assert!(store.activate_spotlight(&fixture.key).is_some());
+            assert!(store.activate_direct(&fixture.key).is_some());
             assert_eq!(store.pane(), Pane::Grid);
             assert!(store.surfaces().panel_untracked().is_none());
             store.key(Action::ShowMenu);

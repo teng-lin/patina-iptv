@@ -511,7 +511,7 @@ pub(crate) fn mixed_playlist_layer(
 
 /// Width shared by the side panel and notices beside it.
 fn game_sheet(store: MenuStore) -> Option<iptv_presentation::sports::Panel> {
-    if !crate::kit::layout::sports_spotlight() {
+    if !crate::kit::layout::sports_custom() {
         return None;
     }
     match store.sports_panel()? {

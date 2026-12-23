@@ -120,7 +120,7 @@ impl Model {
     }
 
     pub(crate) fn find_channels(self, serial: u64) -> bool {
-        if !crate::kit::layout::sports_spotlight()
+        if !crate::kit::layout::sports_custom()
             || !question(self.ui).is_some_and(|q| q.serial == serial && !q.hint)
         {
             return false;

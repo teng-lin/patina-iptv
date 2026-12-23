@@ -1,5 +1,7 @@
 # TSX builds
 
+See the [screen layout SDK (API 5 pages and API 4 collections)](../tools/screen-sdk/README.md) for trusted local desktop customization.
+
 Linux, macOS, Windows, Android and iOS release packages use embedded Screens by default. On Linux build and verify
 with `PATINA_LINUX_RENDERER=rust` for a [native rollback](rollout.md#linux-package-selection).
 On macOS set `PATINA_MACOS_RENDERER=rust` for both packaging and verification.
@@ -166,3 +168,36 @@ keyboard behavior and `./mixed/remote-check.sh` for TV focus and Back.
 `python3 mixed/check-features.py` checks the locked desktop feature graphs.
 `python3 mixed/test-embedded-ui.py` checks desktop staging with the pinned CLI.
 See [local qualification](qualify.md) for portable checks and host evidence.
+
+## Try a Sports layout on Linux
+
+Matchday is built in. To try a separate Sports layout, use a debug desktop
+build with one replaceable chunk. Follow the build setup above, including
+the pinned NSH CLI and the mpv runtime. From the repository root, with a
+reviewed [patina-plugins](https://github.com/teng-lin/patina-plugins)
+checkout next to this repository, run
+
+```sh
+./mixed/run.sh --split-desktop
+PATINA_COMPILED_UI="$PWD/target/mixed/split-desktop/bundle.js" \
+  cargo build --locked -p iptv-app --features mixed-screens --bin iptv-app
+python3 ../patina-plugins/tools/gallery.py fetch ./layouts
+python3 tools/sports-layouts/launch.py --app "${CARGO_TARGET_DIR:-target}/debug/iptv-app" \
+  --catalog ../patina-plugins/catalog/index.json --packages ./layouts \
+  --choice ./sports-choice.txt --trust-local-code
+```
+
+Use a writable location for the choice file. Choose a layout under
+Settings → Sports, quit, and rerun the launcher with the same paths.
+Without the trust flag only Classic and embedded Matchday are available.
+A missing or rejected selection opens Classic and preserves the saved key.
+Remove the choice file to return to the first-launch default.
+
+**Only run code and catalogs you trust.** The launcher checks each package
+against the supplied catalog and snapshots the selected bytes for this run.
+Those checks cannot establish who wrote the catalog. The chunk runs inside
+the app's JS engine and has no independent security boundary. This path is
+for local development. Release builds omit the external chunk loader.
+
+Run the launcher tests with
+`python3 -B -m unittest discover -s tools/sports-layouts -v`.

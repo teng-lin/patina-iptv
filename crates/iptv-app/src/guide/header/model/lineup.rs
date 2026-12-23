@@ -1,0 +1,564 @@
+//! What airs around the guide's time cursor: the focused programme's
+//! successor, and the visible rows beside it at the same minute.
+//!
+//! The native grid keeps its cursor, scrolling and actions. The rows carry no
+//! identity: `Lineup::targets` keeps it here, for commands of a full-screen
+//! layout to check against.
+
+use iptv_core::guide::{Airing, Listing, Program, Schedule, unix_of};
+use iptv_presentation::guide::Focus;
+use iptv_presentation::lists::ListView;
+use nsh_core::prelude::*;
+
+use super::super::span;
+use super::{ChannelTarget, ProgramTarget};
+use crate::clock;
+use crate::kit::listing_labels;
+
+/// Rows shown on each side of the focused one.
+const BESIDE: usize = 3;
+
+/// Rows a layout for the whole screen gets.
+pub(super) const PAGE: usize = 9;
+
+/// Which rows to read.
+#[derive(Clone, Copy)]
+pub(super) enum Extent {
+    /// Those beside the focus that the native grid shows.
+    Beside(Option<(usize, usize)>),
+    /// `PAGE` rows around the focus. The focused row always has a place, so a
+    /// refused channel stands there without its name.
+    Page,
+}
+
+/// One channel at the cursor's minute.
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct GuideLineupRow {
+    pub channel: String,
+    /// Empty when `state` is `hidden`.
+    pub title: String,
+    pub time_span: String,
+    /// `title`, `gap`, `loading`, `hidden` (a score the viewer keeps hidden) or
+    /// `unavailable` (the focused row of a full-screen layout, when its channel
+    /// is refused).
+    pub state: String,
+    /// Airing now, which can differ from the cursor's minute.
+    pub live: bool,
+    pub focused: bool,
+    pub next: GuideLineupNext,
+    /// Plays the row or opens its details. On an `unavailable` row it asks
+    /// for the PIN or says it is blocked. 0 outside a full-screen layout.
+    pub select: u32,
+    /// Focuses the row and opens its menu.
+    pub menu: u32,
+}
+
+/// The programme after a row's own. Empty when it is not known.
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct GuideLineupNext {
+    pub title: String,
+    pub time_span: String,
+}
+
+#[derive(Clone, Default, PartialEq)]
+pub(super) struct Lineup {
+    pub(super) time: String,
+    pub(super) next: GuideLineupNext,
+    pub(super) rows: Vec<GuideLineupRow>,
+    /// What each row stood for. None where it cannot be told apart safely.
+    pub(super) targets: Vec<Option<ProgramTarget>>,
+}
+
+/// The parts of the native focus the rows depend on, so moves between panes
+/// do not read the guide again.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Place {
+    row: usize,
+    cursor: i32,
+    window: i32,
+    visible: i32,
+    now: i32,
+}
+
+impl From<Focus> for Place {
+    fn from(focus: Focus) -> Self {
+        Self {
+            row: focus.channel,
+            cursor: focus.cursor,
+            window: focus.window,
+            visible: focus.visible,
+            now: focus.now,
+        }
+    }
+}
+
+impl Place {
+    /// Whether `minute` can be read on `channel` without asking for a stored
+    /// day: the native grid reads its own window, and later or recent listings
+    /// are in memory. Any other read could start a page load.
+    fn readable(self, catalog: &dyn Schedule, channel: usize, minute: i32) -> bool {
+        if (self.window..self.window.saturating_add(self.visible)).contains(&minute) {
+            return true;
+        }
+        iptv_guide::combined::epg_channel(catalog, channel).is_none_or(|(epg, local)| {
+            epg.loaded_from()
+                .is_none_or(|from| epg.stored_epg_time(local, unix_of(catalog, minute)) >= from)
+        })
+    }
+}
+
+/// The rows from `BESIDE` above to `BESIDE` below the focus that the grid
+/// shows. Only the focused row until the grid reports what it shows, or when
+/// the focus is scrolled out of view.
+fn shown(row: usize, visible: Option<(usize, usize)>) -> std::ops::RangeInclusive<usize> {
+    match visible {
+        Some((first, last)) if (first..=last).contains(&row) => {
+            first.max(row.saturating_sub(BESIDE))..=last.min(row.saturating_add(BESIDE))
+        }
+        _ => row..=row,
+    }
+}
+
+/// `PAGE` rows with the focus in the middle, or as near as the list's ends let
+/// it be.
+fn page(row: usize, len: usize) -> std::ops::RangeInclusive<usize> {
+    let first = row.saturating_sub(PAGE / 2).min(len.saturating_sub(PAGE));
+    first..=(first + PAGE - 1).max(row)
+}
+
+/// A listing's words and what they are. A title that looks scored stays
+/// hidden in every list while scores are, not only in Recently watched: these
+/// rows show channels the viewer did not choose.
+fn words(listing: Option<Listing>) -> (&'static str, String) {
+    let state = match &listing {
+        Some(Listing::Title(_) | Listing::Live(_)) => "title",
+        Some(Listing::Loading) => "loading",
+        Some(Listing::Gap) | None => "gap",
+    };
+    let text = listing_labels::listing(listing);
+    if state != "title" || text.is_empty() {
+        return (state, text);
+    }
+    let safe = listing_labels::history_title(text, true);
+    (if safe.is_empty() { "hidden" } else { state }, safe)
+}
+
+/// `allows` answers for a catalog channel, and `includes` for one of its
+/// programmes. A channel either refuses is left out without a trace.
+pub(super) fn read(
+    view: &ListView,
+    place: Place,
+    extent: Extent,
+    allows: impl Fn(usize) -> bool,
+    includes: impl Fn(usize, Program) -> bool,
+    label: impl Fn(String) -> String,
+) -> Lineup {
+    let catalog = &**view.catalog();
+    let range = match extent {
+        Extent::Beside(visible) => shown(place.row, visible),
+        Extent::Page => page(place.row, view.channel_count()),
+    };
+    let (rows, targets): (Vec<_>, Vec<_>) = range
+        .filter_map(|row| {
+            let channel = view.channel(row)?;
+            let refused = || {
+                (matches!(extent, Extent::Page) && row == place.row).then(|| {
+                    let row = GuideLineupRow {
+                        state: "unavailable".to_owned(),
+                        focused: true,
+                        ..GuideLineupRow::default()
+                    };
+                    (row, None)
+                })
+            };
+            if !catalog.channel_usable(channel)
+                || !allows(channel)
+                || !place.readable(catalog, channel, place.cursor)
+            {
+                return refused();
+            }
+            let program = catalog.program_at(channel, place.cursor);
+            if !includes(channel, program) {
+                return refused();
+            }
+            let mut next = GuideLineupNext::default();
+            if place.readable(catalog, channel, program.end) {
+                let after = catalog.program_at(channel, program.end);
+                if after.start >= program.end && includes(channel, after) {
+                    let (state, title) = words(catalog.listing(channel, after));
+                    if state == "title" && !title.is_empty() {
+                        next = GuideLineupNext {
+                            title,
+                            time_span: span(after),
+                        };
+                    }
+                }
+            }
+            let (state, title) = words(catalog.listing(channel, program));
+            let target = catalog.channel_key(channel).map(|key| ProgramTarget {
+                channel: ChannelTarget::Key(key),
+                start: unix_of(catalog, program.start),
+                end: unix_of(catalog, program.end),
+            });
+            let row = GuideLineupRow {
+                channel: listing_labels::history_channel(
+                    label(catalog.channel_name(channel)),
+                    true,
+                ),
+                title,
+                time_span: span(program),
+                state: state.to_owned(),
+                live: program.airing(place.now) == Airing::Live,
+                focused: row == place.row,
+                next,
+                select: 0,
+                menu: 0,
+            };
+            Some((row, target))
+        })
+        .unzip();
+    if rows.is_empty() {
+        return Lineup::default();
+    }
+    Lineup {
+        time: clock(place.cursor),
+        next: rows
+            .iter()
+            .find(|row| row.focused)
+            .map(|row| row.next.clone())
+            .unwrap_or_default(),
+        rows,
+        targets,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::collections::HashMap;
+    use std::rc::Rc;
+
+    use iptv_epg::{
+        ChannelKey, EpgRef, FeedId, GuideStore as EpgStore, MatchKind, ProgramData, SourceBuilder,
+        StoreOptions,
+    };
+    use iptv_guide::pages::PagedWindow;
+    use iptv_guide::{EpgSchedule, GuideChannel, Organization};
+    use iptv_presentation::lists::ChannelList;
+
+    use super::*;
+
+    const NOW: i64 = 1_800_000_000;
+    const HOUR: i64 = 3600;
+
+    /// Channels `ch-0`.. with one listing per `(channel, start, stop, title)`.
+    fn schedule(channels: usize, listings: &[(usize, i64, i64, &str)]) -> EpgSchedule {
+        let key = |i: usize| ChannelKey::new(format!("ch-{i}"));
+        let mut builder = SourceBuilder::new(FeedId(1), 0, StoreOptions::default(), NOW);
+        for (channel, start, stop, title) in listings {
+            builder.push_data(
+                &format!("epg-{channel}"),
+                &ProgramData {
+                    start: *start,
+                    stop: Some(*stop),
+                    title,
+                    ..Default::default()
+                },
+            );
+        }
+        let mut store = EpgStore::new();
+        store.replace_source(builder.finish());
+        store.set_matches(
+            (0..channels)
+                .map(|i| {
+                    (
+                        key(i),
+                        vec![EpgRef {
+                            source: FeedId(1),
+                            epg_id: format!("epg-{i}"),
+                            kind: MatchKind::TvgId,
+                        }],
+                    )
+                })
+                .collect::<HashMap<_, _>>(),
+        );
+        EpgSchedule::new(
+            vec![(
+                "Synthetic".into(),
+                (0..channels)
+                    .map(|i| GuideChannel {
+                        key: key(i),
+                        name: format!("Channel {i}"),
+                        number: 1,
+                        catchup_days: 0,
+                    })
+                    .collect(),
+            )],
+            store,
+            NOW,
+        )
+    }
+
+    fn view(schedule: EpgSchedule) -> ListView {
+        let channels = (0..schedule.channel_count()).collect();
+        ListView::new(Rc::new(schedule), Rc::new(ChannelList::new(0, channels)))
+    }
+
+    /// Labels read the clock, language and Sports context.
+    fn in_runtime(body: impl FnOnce()) {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) =
+            nsh_core::element::create_root(|| crate::kit::i18n::in_language("en", body));
+        owner.dispose();
+    }
+
+    /// The focus on `row` at `cursor`, in a two-hour window that starts there.
+    fn place(row: usize, cursor: i32) -> Place {
+        Place {
+            row,
+            cursor,
+            window: cursor,
+            visible: 120,
+            now: 0,
+        }
+    }
+
+    fn lineup(view: &ListView, place: Place, visible: Option<(usize, usize)>) -> Lineup {
+        read(
+            view,
+            place,
+            Extent::Beside(visible),
+            |_| true,
+            |_, _| true,
+            |name| name,
+        )
+    }
+
+    fn channels(lineup: &Lineup) -> Vec<&str> {
+        lineup.rows.iter().map(|r| r.channel.as_str()).collect()
+    }
+
+    #[test]
+    fn rows_follow_the_cursor_and_the_successor_is_the_focused_channels() {
+        in_runtime(|| {
+            let view = view(schedule(
+                2,
+                &[
+                    (0, NOW, NOW + HOUR, "Amber"),
+                    (0, NOW + HOUR, NOW + 2 * HOUR, "Birch"),
+                    (1, NOW, NOW + 2 * HOUR, "Cedar"),
+                    (1, NOW + 2 * HOUR, NOW + 3 * HOUR, "Dune"),
+                ],
+            ));
+            let now = lineup(&view, place(0, 0), Some((0, 1)));
+            assert_eq!(now.time, clock(0));
+            assert_eq!(now.next.title, "Birch");
+            assert_eq!(now.rows[0].next, now.next);
+            assert_eq!(now.rows[1].next.title, "Dune");
+            assert_eq!(
+                now.next.time_span,
+                span(Program {
+                    start: 60,
+                    end: 120
+                })
+            );
+            let titles = |l: &Lineup| {
+                l.rows
+                    .iter()
+                    .map(|r| (r.title.clone(), r.live, r.focused))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                titles(&now),
+                [("Amber".into(), true, true), ("Cedar".into(), true, false)]
+            );
+
+            // An hour on, the long programme still airs now and the first does not.
+            let later = lineup(&view, place(0, 60), Some((0, 1)));
+            assert_eq!(later.time, clock(60));
+            assert_eq!(
+                titles(&later),
+                [("Birch".into(), false, true), ("Cedar".into(), true, false)]
+            );
+            // Nothing is listed after it.
+            assert_eq!(later.next, GuideLineupNext::default());
+        });
+    }
+
+    #[test]
+    fn only_rows_on_screen_near_the_focus_are_read() {
+        in_runtime(|| {
+            let view = view(schedule(20, &[]));
+            let read = |row, visible| lineup(&view, place(row, 0), visible).rows.len();
+            assert_eq!(read(10, Some((0, 19))), 2 * BESIDE + 1);
+            assert_eq!(
+                channels(&lineup(&view, place(10, 0), Some((9, 11)))),
+                ["Channel 9", "Channel 10", "Channel 11"]
+            );
+            assert_eq!(read(0, Some((0, 19))), BESIDE + 1);
+            // Not laid out yet, and scrolled away: the focused row alone.
+            assert_eq!(read(10, None), 1);
+            assert_eq!(read(10, Some((0, 5))), 1);
+            // A stale range or focus past the end of the list reads nothing.
+            assert!(lineup(&view, place(25, 0), Some((20, 29))) == Lineup::default());
+        });
+    }
+
+    #[test]
+    fn a_page_keeps_its_size_at_the_ends_and_hides_who_a_refused_focus_is() {
+        in_runtime(|| {
+            let view = view(schedule(20, &[(5, NOW, NOW + HOUR, "Amber")]));
+            let read = |row, allows: fn(usize) -> bool| {
+                read(
+                    &view,
+                    place(row, 0),
+                    Extent::Page,
+                    allows,
+                    |_, _| true,
+                    |name| name,
+                )
+            };
+            for row in [0, 5, 19] {
+                let page = read(row, |_| true);
+                assert_eq!(page.rows.len(), PAGE);
+                assert_eq!(page.targets.len(), PAGE);
+                let focused = page.rows.iter().find(|r| r.focused).unwrap();
+                assert_eq!(focused.channel, format!("Channel {row}"));
+            }
+
+            let locked = read(5, |channel| channel != 5 && channel != 6);
+            // The neighbour goes. The focus keeps a place that says nothing.
+            assert_eq!(locked.rows.len(), PAGE - 1);
+            let (row, target) = locked
+                .rows
+                .iter()
+                .zip(&locked.targets)
+                .find(|(row, _)| row.focused)
+                .unwrap();
+            let blank = GuideLineupRow {
+                state: "unavailable".to_owned(),
+                focused: true,
+                ..GuideLineupRow::default()
+            };
+            assert_eq!(*row, blank);
+            assert!(target.is_none());
+            assert_eq!(locked.next, GuideLineupNext::default());
+        });
+    }
+
+    #[test]
+    fn refused_channels_leave_no_row_and_no_successor() {
+        in_runtime(|| {
+            let listings = [
+                (0, NOW, NOW + HOUR, "Amber"),
+                (1, NOW, NOW + HOUR, "Birch"),
+                (1, NOW + HOUR, NOW + 2 * HOUR, "Cedar"),
+                (2, NOW, NOW + HOUR, "Dune"),
+            ];
+            // Blocked in the playlist's organization.
+            let blocked = schedule(3, &listings);
+            let mut organization = Organization::default();
+            organization.blocks.channels.insert("ch-1".to_owned());
+            blocked.set_organization(organization);
+            let blocked_view = view(blocked);
+            assert!(!blocked_view.catalog().channel_usable(1));
+            let beside = lineup(&blocked_view, place(0, 0), Some((0, 2)));
+            assert_eq!(channels(&beside), ["Channel 0", "Channel 2"]);
+            let on_it = lineup(&blocked_view, place(1, 0), Some((0, 2)));
+            assert_eq!(channels(&on_it), ["Channel 0", "Channel 2"]);
+            assert_eq!(on_it.next, GuideLineupNext::default());
+
+            // Refused by the parental check.
+            let open = view(schedule(3, &listings));
+            assert_eq!(lineup(&open, place(1, 0), Some((0, 2))).next.title, "Cedar");
+            let gated = |allows: fn(usize) -> bool| {
+                read(
+                    &open,
+                    place(1, 0),
+                    Extent::Beside(Some((0, 2))),
+                    allows,
+                    |_, _| true,
+                    |n| n,
+                )
+            };
+            let locked = gated(|channel| channel != 1);
+            assert_eq!(channels(&locked), ["Channel 0", "Channel 2"]);
+            assert_eq!(locked.next, GuideLineupNext::default());
+            assert!(gated(|_| false) == Lineup::default());
+
+            // A programme outside the open game guide.
+            let game = read(
+                &open,
+                place(1, 0),
+                Extent::Beside(Some((0, 2))),
+                |_| true,
+                |channel, program| channel == 1 && program.start == 0,
+                |n| n,
+            );
+            assert_eq!(channels(&game), ["Channel 1"]);
+            assert_eq!(game.next, GuideLineupNext::default());
+            assert_eq!(game.rows[0].next, GuideLineupNext::default());
+        });
+    }
+
+    #[test]
+    fn hidden_scores_and_gaps_are_marked_and_never_offered_as_next() {
+        in_runtime(|| {
+            // No Sports context: scores are hidden.
+            let scored = "Northport 2-1 Lake City (FT)";
+            let view = view(schedule(
+                3,
+                &[
+                    (0, NOW, NOW + HOUR, "Amber"),
+                    (0, NOW + HOUR, NOW + 2 * HOUR, scored),
+                    (1, NOW, NOW + HOUR, scored),
+                ],
+            ));
+            let lineup = lineup(&view, place(0, 0), Some((0, 2)));
+            assert_eq!(lineup.next, GuideLineupNext::default());
+            let states: Vec<_> = lineup.rows.iter().map(|r| r.state.as_str()).collect();
+            assert_eq!(states, ["title", "hidden", "gap"]);
+            assert_eq!(lineup.rows[1].title, "");
+        });
+    }
+
+    #[test]
+    fn the_successor_never_asks_for_a_stored_day() {
+        in_runtime(|| {
+            const DAY: i64 = 24 * HOUR;
+            let requests = Rc::new(Cell::new(0));
+            let seen = Rc::clone(&requests);
+            let paged = schedule(1, &[(0, NOW, NOW + 4 * HOUR, "Amber")]).with_pages(
+                PagedWindow {
+                    loaded_from: NOW - DAY,
+                    oldest: NOW - 9 * DAY,
+                },
+                HashMap::new(),
+                move |_| seen.set(seen.get() + 1),
+            );
+            let view = view(paged);
+            let catalog = &**view.catalog();
+
+            // Past the visible window, but in memory: read.
+            let current = place(0, 0);
+            assert!(!(current.window..current.window + current.visible).contains(&240));
+            assert!(current.readable(catalog, 0, 240));
+            assert_eq!(lineup(&view, current, None).rows[0].title, "Amber");
+            assert_eq!(requests.get(), 0);
+
+            // A stored day outside the window: refused, not requested.
+            let old = -5 * 24 * 60;
+            let away = Place {
+                cursor: old,
+                ..place(0, 0)
+            };
+            assert!(!away.readable(catalog, 0, old));
+            assert!(lineup(&view, away, None) == Lineup::default());
+            assert_eq!(requests.get(), 0);
+            // The same read without the guard does ask.
+            let _ = catalog.program_at(0, old);
+            assert_eq!(requests.get(), 1);
+        });
+    }
+}

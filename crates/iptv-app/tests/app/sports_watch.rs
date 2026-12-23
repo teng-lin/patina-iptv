@@ -3156,9 +3156,7 @@ fn sports_navigation_case(name: &str, timeline: bool) {
     let overrides: &[(&str, &str)] = if timeline {
         &[
             ("PATINA_SPORTS_HUB", "1"),
-            ("PATINA_SPORTS_SPOTLIGHT", "1"),
-            ("PATINA_SPORTS_MATCHDAY", "1"),
-            ("PATINA_SPORTS_TIMELINE", "1"),
+            ("PATINA_SPORTS_GEOMETRY", "lanes"),
         ]
     } else {
         &[("PATINA_SPORTS_HUB", "1")]
@@ -3174,6 +3172,9 @@ fn sports_navigation_case(name: &str, timeline: bool) {
     });
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
+    if let Ok(marker) = std::env::var("PATINA_TEST_SPORTS_EXPECT") {
+        step(app.wait_for(&format!("id:{marker}")));
+    }
 
     let drawer = "id:sports-navigation-rail";
     step(app.wait_for("id:tsx-sports-matchday >> id:sports-preview"));
@@ -3290,7 +3291,10 @@ fn mixed_spotlight_renders_events_and_routes_score_visibility() {
     fn here() {}
     let Some(home) = crate::isolated::run_with_env(
         std::any::type_name_of_val(&here),
-        &[("PATINA_SPORTS_HUB", "1"), ("PATINA_SPORTS_SPOTLIGHT", "1")],
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_SPORTS_GEOMETRY", "rail"),
+        ],
     ) else {
         return;
     };
@@ -3303,6 +3307,9 @@ fn mixed_spotlight_renders_events_and_routes_score_visibility() {
     );
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
+    if let Ok(marker) = std::env::var("PATINA_TEST_SPORTS_EXPECT") {
+        step(app.wait_for(&format!("id:{marker}")));
+    }
 
     step(app.wait_for("id:tsx-sports-spotlight >> text:/Northport/"));
     step(app.wait_for("id:sports-spotlight-strip >> id:sports-event-0-0"));
@@ -3428,8 +3435,7 @@ fn mixed_matchday_switch_hint_expires_without_blocking_player_details() {
         std::any::type_name_of_val(&here),
         &[
             ("PATINA_SPORTS_HUB", "1"),
-            ("PATINA_SPORTS_SPOTLIGHT", "1"),
-            ("PATINA_SPORTS_MATCHDAY", "1"),
+            ("PATINA_SPORTS_GEOMETRY", "grid"),
         ],
     ) else {
         return;
@@ -3440,6 +3446,9 @@ fn mixed_matchday_switch_hint_expires_without_blocking_player_details() {
     });
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
+    if let Ok(marker) = std::env::var("PATINA_TEST_SPORTS_EXPECT") {
+        step(app.wait_for(&format!("id:{marker}")));
+    }
     step(app.wait_for("id:sports-event-0-1"));
     let opens = iptv_app::player_opens(0);
     step(app.press("id:sports-event-0-1"));
@@ -3512,14 +3521,23 @@ fn tries_both_candidates_then_opens_the_same_games_guide(
     test_name: &'static str,
     matchday: &'static str,
 ) {
+    let pattern = std::env::var("PATINA_TEST_SPORTS_PATTERN")
+        .ok()
+        .filter(|_| matchday == "centre");
     let board = matches!(matchday, "centre" | "desk");
     let Some(home) = crate::isolated::run_with_env(
         test_name,
         &[
             ("PATINA_SPORTS_HUB", "1"),
-            ("PATINA_SPORTS_MATCHDAY", if board { "1" } else { matchday }),
-            ("PATINA_SPORTS_BOARD", if board { matchday } else { "" }),
-            ("PATINA_SPORTS_SPOTLIGHT", "1"),
+            (
+                "PATINA_SPORTS_GEOMETRY",
+                match matchday {
+                    "centre" => pattern.as_deref().unwrap_or("list"),
+                    "desk" => "cards",
+                    "1" => "grid",
+                    _ => "rail",
+                },
+            ),
         ],
     ) else {
         return;
@@ -3528,6 +3546,9 @@ fn tries_both_candidates_then_opens_the_same_games_guide(
     let mut fixture = launch_candidates(&server, home, |_| {});
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
+    if let Ok(marker) = std::env::var("PATINA_TEST_SPORTS_EXPECT") {
+        step(app.wait_for(&format!("id:{marker}")));
+    }
     step(app.wait_for("id:sports-focused-event >> text:/[Nn][Oo][Rr][Tt][Hh][Pp][Oo][Rr][Tt]/"));
     if board {
         step(app.press("id:sports-corner-back"));
@@ -3619,14 +3640,23 @@ fn mixed_desk_remote_browses_then_watches_without_menu() {
 fn remote_browses_then_watches_without_menu(test_name: &'static str, matchday: &'static str) {
     use crate::AppHeadlessExt;
     use nsh_tv::RemoteKey;
+    let pattern = std::env::var("PATINA_TEST_SPORTS_PATTERN")
+        .ok()
+        .filter(|_| matchday == "centre");
     let board = matches!(matchday, "centre" | "desk");
     let Some(home) = crate::isolated::run_with_env(
         test_name,
         &[
             ("PATINA_SPORTS_HUB", "1"),
-            ("PATINA_SPORTS_MATCHDAY", if board { "1" } else { matchday }),
-            ("PATINA_SPORTS_BOARD", if board { matchday } else { "" }),
-            ("PATINA_SPORTS_SPOTLIGHT", "1"),
+            (
+                "PATINA_SPORTS_GEOMETRY",
+                match matchday {
+                    "centre" => pattern.as_deref().unwrap_or("list"),
+                    "desk" => "cards",
+                    "1" => "grid",
+                    _ => "rail",
+                },
+            ),
             ("IPTV_TEST_PLATFORM", "android"),
             ("IPTV_TEST_DEVICE_SIGNALS", "1"),
         ],
@@ -3641,9 +3671,14 @@ fn remote_browses_then_watches_without_menu(test_name: &'static str, matchday: &
     });
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
+    if let Ok(marker) = std::env::var("PATINA_TEST_SPORTS_EXPECT") {
+        step(app.wait_for(&format!("id:{marker}")));
+    }
     step(app.wait_for("id:sports-focused-event >> text:/[Nn][Oo][Rr][Tt][Hh][Pp][Oo][Rr][Tt]/"));
     if board {
-        step(app.wait_for(if matchday == "desk" {
+        step(app.wait_for(if pattern.is_some() {
+            "id:sports-mosaic"
+        } else if matchday == "desk" {
             "id:sports-desk"
         } else {
             "id:sports-centre"
@@ -3652,6 +3687,12 @@ fn remote_browses_then_watches_without_menu(test_name: &'static str, matchday: &
         step(app.wait_for("id:matchday-groups"));
         step(app.remote_tap(RemoteKey::Right));
         step(app.wait_for_gone("id:matchday-groups", WAIT));
+    }
+    if matchday == "centre" {
+        step(app.remote_tap(RemoteKey::Right));
+        step(
+            app.wait_for("id:sports-focused-event >> text:/[Nn][Oo][Rr][Tt][Hh][Pp][Oo][Rr][Tt]/"),
+        );
     }
     step(app.remote_tap(if matchday == "centre" {
         RemoteKey::Down

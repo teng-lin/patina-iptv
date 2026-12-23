@@ -397,10 +397,11 @@ fn start_with_store(
             );
         }
     });
-    step(app.wait_for_within(
-        &format!("id:guide-ui >> text:{}", channel(1)),
-        Duration::from_secs(20),
-    ));
+    let initial = std::env::var("PATINA_TEST_VIEW").map_or_else(
+        |_| format!("id:guide-ui >> text:{}", channel(1)),
+        |view| format!("id:{view}-guide-0 >> text:/^Desk 01/"),
+    );
+    step(app.wait_for_within(&initial, Duration::from_secs(20)));
     #[cfg(feature = "mixed-pilot")]
     eprintln!("PILOT guide {}", pilot_start.elapsed().as_micros());
     Fixture {
@@ -2351,6 +2352,15 @@ fn close_while_recorder_starts_yields_to_system_shutdown() {
 /// Opens the guide's navigation rail in `root` (`id:app-ui` or
 /// `id:auxiliary-player-1`) and presses `label` (`Settings`, `Movies`, ...).
 pub(super) fn open_window_rail_item(app: &mut Headless, root: &str, label: &str) {
+    if let Ok(view) = std::env::var("PATINA_TEST_VIEW") {
+        let button = format!("{root} >> id:{view}-guide-open-rail");
+        step(app.wait_for(&button));
+        step(app.press(&button));
+        let item = format!("{root} >> id:navigation-rail >> label:{label}");
+        step(app.wait_for(&item));
+        step(app.press(&item));
+        return;
+    }
     let back = format!("{root} >> id:guide-corner-back >> label:Groups");
     if app.screen().matches(&back).unwrap() {
         step(app.press(&back));
@@ -3325,6 +3335,14 @@ fn mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions() 
         step(app.wait_for(&format!("{detail} >> id:guide-header-times")));
         step(app.wait_for("id:tsx-guide-ruler-label >> id:guide-ruler-datetime"));
         step(app.wait_for("id:native-guide-host >> id:guide-row"));
+        if let Ok(design) = std::env::var("PATINA_TEST_SURFACE") {
+            let marker = format!("id:{design}-guide");
+            step(app.run_until(
+                "the guide settles and renders the extension",
+                Duration::from_secs(3),
+                |screen| screen.matches(&marker).unwrap(),
+            ));
+        }
     }
 
     step(app.right_click(&title));
@@ -3722,30 +3740,7 @@ fn mixed_recording_return_banner_preserves_native_list_and_player() {
         return;
     }
     let Some(home) = isolated!() else { return };
-    use iptv_core::recording::{JobId, Status};
-    let media = iptv_runtime::recordings::media_directory(&home.data_dir());
-    let mut fixture = start_with_store(
-        home,
-        |_| {},
-        3,
-        2,
-        Os::Linux,
-        |store| {
-            let id = JobId(890);
-            assert!(
-                store
-                    .transition_recording(id, Status::Scheduled, Status::Completed, 18800, "")
-                    .unwrap()
-            );
-            std::fs::create_dir_all(&media).unwrap();
-            std::fs::write(media.join("890.ts"), vec![0x47; 18800]).unwrap();
-            assert!(
-                store
-                    .transition_recording(JobId(891), Status::Scheduled, Status::Canceled, 0, "")
-                    .unwrap()
-            );
-        },
-    );
+    let mut fixture = recording_pair(home);
     let app = &mut fixture.app;
     let main = "id:app-ui";
     let library = "id:app-ui >> id:recordings-screen";
@@ -3757,6 +3752,9 @@ fn mixed_recording_return_banner_preserves_native_list_and_player() {
     step(app.wait_for(&format!("{peer} >> id:guide-ui")));
     open_window_rail_item(app, main, "Recordings");
     step(app.wait_for(&format!("{library} >> id:recording-job")));
+    if let Ok(design) = std::env::var("PATINA_TEST_SURFACE") {
+        step(app.wait_for(&format!("id:{design}-recordings")));
+    }
     assert!(
         !app.screen()
             .matches("id:recording-return-to-player")
@@ -5826,4 +5824,112 @@ fn mixed_peer_remote_editor_and_custom_groups_isolate_and_reopen() {
         "id:auxiliary-player-2 >> id:tsx-custom-groups",
         Duration::from_secs(5),
     ));
+}
+
+#[cfg(feature = "mixed-pilot")]
+fn recording_pair(home: crate::isolated::Home) -> Fixture {
+    use iptv_core::recording::{JobId, Status};
+    let media = iptv_runtime::recordings::media_directory(&home.data_dir());
+    start_with_store(
+        home,
+        |_| {},
+        3,
+        2,
+        Os::Linux,
+        |store| {
+            let id = JobId(890);
+            assert!(
+                store
+                    .transition_recording(id, Status::Scheduled, Status::Completed, 18800, "")
+                    .unwrap()
+            );
+            std::fs::create_dir_all(&media).unwrap();
+            std::fs::write(media.join("890.ts"), vec![0x47; 18800]).unwrap();
+            assert!(
+                store
+                    .transition_recording(JobId(891), Status::Scheduled, Status::Canceled, 0, "")
+                    .unwrap()
+            );
+        },
+    )
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_collection_recording_opens_and_returns_to_the_same_list() {
+    let view = std::env::var("PATINA_TEST_VIEW");
+    let Ok(design) = view
+        .clone()
+        .or_else(|_| std::env::var("PATINA_TEST_COLLECTION"))
+    else {
+        return;
+    };
+    let Some(home) = isolated!() else { return };
+    let mut fixture = recording_pair(home);
+    let app = &mut fixture.app;
+    let main = "id:app-ui";
+    open_window_rail_item(app, main, "Recordings");
+    let item = format!("id:{design}-recordings >> label:/^Generated recording 01/");
+    step(app.wait_for(&item));
+    assert_eq!(app.screen().count("id:recording-job").unwrap(), 0);
+    step(app.press(&item));
+    step(app.wait_for_gone("id:recordings-screen", Duration::from_secs(10)));
+    fixture.seen.wait(
+        app,
+        "recorded source published",
+        Duration::from_secs(10),
+        |state| state.has_published_source(0) && state.prop(0, "source")["live"] == false,
+    );
+    step(app.press(&format!("{main} >> label:Video")));
+    step(app.press(&format!("{main} >> id:play-bar-back")));
+    if view.is_ok() {
+        step(app.wait_for(&format!("id:{design}-recordings-return")));
+        assert_eq!(app.screen().count("id:recordings-pilot-header").unwrap(), 0);
+    } else {
+        step(app.wait_for("id:recording-return-to-player >> text:Generated recording 01"));
+    }
+    step(app.wait_for(&item));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_full_guide_routes_pointer_and_keeps_the_player() {
+    let Ok(design) = std::env::var("PATINA_TEST_VIEW") else {
+        return;
+    };
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let row = format!("id:{design}-guide-0");
+    step(app.wait_for(&row));
+    step(app.wait_for("id:guide-full-layer"));
+    let opens = iptv_app::player_opens(0);
+    let tunes = iptv_app::tune_requests(0);
+    step(app.press(&format!("id:{design}-guide-groups")));
+    step(app.wait_for("id:guide-groups >> text:Generated news"));
+    step(app.press("id:guide-groups >> text:Generated news"));
+    step(app.wait_for(&row));
+    assert_eq!(iptv_app::tune_requests(0), tunes);
+    step(app.press(&row));
+    // The native guide schedules the same delayed switch as a grid tap.
+    step(app.run_for(SWITCH_DELAY));
+    fixture.seen.wait(
+        app,
+        "selected channel plays",
+        Duration::from_secs(5),
+        |seen| iptv_app::player_has_source(0) && main_stream(seen).ends_with("/1.m3u8"),
+    );
+    assert_eq!(iptv_app::tune_requests(0), tunes + 1);
+    let playing = iptv_app::player_opens(0);
+    assert!(playing > opens);
+    if !video_full_screen(app) {
+        step(app.press(&format!("id:{design}-guide-preview")));
+    }
+    assert!(video_full_screen(app));
+    step(app.back_until("custom guide returns", 3, |screen| {
+        screen.matches(&row) == Ok(true)
+    }));
+    assert!(!video_full_screen(app));
+    assert_eq!(iptv_app::player_opens(0), playing);
+    assert_eq!(iptv_app::tune_requests(0), tunes + 1);
 }

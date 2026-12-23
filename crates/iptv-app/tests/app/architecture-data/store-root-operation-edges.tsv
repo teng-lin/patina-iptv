@@ -18,6 +18,7 @@ guide/guide_clock.rs	root::guide::GuideCommand
 guide/guide_clock.rs	root::guide::command
 guide/guide_clock.rs	root::guide::focus_now
 guide/header.rs	stores::guide::GuideStore
+guide/header/model.rs	stores::guide::GuideCommand
 guide/header/model.rs	stores::guide::GuideStore
 guide/lists.rs	root::channels_list::set_state
 guide/lists.rs	root::channels_list::state
@@ -676,6 +677,7 @@ root/guide.rs	root::shared::guide_pages
 root/guide.rs	root::shared::library_shown
 root/guide.rs	root::shared::library_version
 root/guide.rs	root::shared::now_ms
+root/guide.rs	root::shared::settings_version
 root/guide.rs	root::sports_watch::score_privacy
 root/guide.rs	stores::guide::FocusStep
 root/guide.rs	stores::guide::GuideCommand
@@ -1322,6 +1324,7 @@ screens/parental_view.rs	stores::parental::StatusFact
 screens/recordings_view.rs	stores::recordings::RecordingAction
 screens/recordings_view.rs	stores::recordings::RecordingsStore
 screens/recordings_view/model.rs	stores::recordings::RecordingsStore
+screens/recordings_view/model/pilot.rs	stores::recordings::RecordingsStore
 screens/search_view.rs	stores::search::LIMIT
 screens/search_view.rs	stores::search::ProgramSearch
 screens/search_view.rs	stores::search::SearchStore
@@ -1393,7 +1396,9 @@ screens/updates_view/model.rs	stores::updates::UpdatesStore
 screens/vod_view.rs	stores::vod::VodMessage
 screens/vod_view.rs	stores::vod::VodStatusFact
 screens/vod_view.rs	stores::vod::VodStore
+screens/vod_view/browse_copy.rs	stores::vod::VodCatalogView
 screens/vod_view/browse_copy.rs	stores::vod::VodStore
+screens/vod_view/browser.rs	stores::vod::VodHeroView
 screens/vod_view/browser.rs	stores::vod::VodStore
 screens/vod_view/empty.rs	stores::vod::VodStore
 screens/vod_view/model.rs	stores::vod::VodDetailsView

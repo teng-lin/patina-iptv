@@ -318,7 +318,7 @@ impl SportsStore {
         }
         // A confirmed listing may still be the wrong broadcast for this provider.
         if first_candidate
-            || (crate::kit::layout::sports_spotlight()
+            || (crate::kit::layout::sports_custom()
                 && !finished
                 && !channels.is_empty()
                 && !(only_guesses && profile.prefer_guide_for_candidates))

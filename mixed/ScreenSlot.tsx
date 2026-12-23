@@ -1,0 +1,101 @@
+import type { Views } from "./ViewSDK";
+import { cleanup, signal, View, type JSX } from "nsh";
+import type { Screens, Palette } from "./ScreenSDK";
+import { PATINA_THEME } from "./settingsTheme";
+
+const names = ["movies", "shows", "recordings", "guide"] as const;
+type Name = (typeof names)[number];
+const screens: Partial<{ [K in Name]: Screens[K] }> = {};
+const views: Partial<{ [K in Name]: Views[K] }> = {};
+let publish: (() => void) | undefined;
+export const palette: Palette = Object.freeze({
+  accent: PATINA_THEME.focusedCell,
+  text: PATINA_THEME.listText,
+  muted: PATINA_THEME.secondaryText,
+  background: "#141C21",
+});
+
+function enabled() {
+  return names
+    .filter((name) => screens[name] || views[name])
+    .map((name) => (views[name] ? "full-" + name : name))
+    .join(",");
+}
+
+// Scope the signal to the mounted host. A late module load or render failure
+// must not update a disposed owner.
+export function screenSelection() {
+  const selection = signal(enabled());
+  const update = () => selection.set(enabled());
+  publish = update;
+  cleanup(() => {
+    if (publish === update) publish = undefined;
+  });
+  return selection;
+}
+
+export function installScreens(module: unknown) {
+  const item = module as { api?: number; screens?: Screens; views?: Views };
+  if (item?.api === 5 && item.views) {
+    const accepted = names.filter(
+      (name) => typeof item.views?.[name] === "function",
+    );
+    for (const name of accepted)
+      Object.assign(views, { [name]: item.views[name] });
+    publish?.();
+    return;
+  }
+  if (item?.api !== 4 || !item.screens) return;
+  const accepted = names.filter(
+    (name) => typeof item.screens?.[name] === "function",
+  );
+  for (const name of accepted)
+    Object.assign(screens, { [name]: item.screens[name] });
+  publish?.();
+}
+
+export function screen<K extends Name>(
+  name: K,
+  draw: (fn: NonNullable<Screens[K]>) => JSX.Element | null,
+) {
+  return renderSlot(screens[name], draw, "screen-" + name, () => {
+    delete screens[name];
+  });
+}
+
+export function fullView<K extends Name>(
+  name: K,
+  draw: (fn: NonNullable<Views[K]>) => JSX.Element | null,
+) {
+  return renderSlot(views[name], draw, "full-" + name, () => {
+    delete views[name];
+  });
+}
+
+function renderSlot<T>(
+  fn: T | undefined,
+  draw: (fn: NonNullable<T>) => JSX.Element | null,
+  id: string,
+  withdraw: () => void,
+) {
+  if (!fn) return null;
+  try {
+    const content = draw(fn);
+    if (content)
+      return (
+        <View testID={id} style={{ flex: 1, minHeight: 0 }}>
+          {content}
+        </View>
+      );
+  } catch {
+    // Withdrawal is scoped to this collection. Do not log private frame values.
+  }
+  withdraw();
+  // Avoid mutating the render tree while its children are being evaluated.
+  queueMicrotask(() => publish?.());
+  return null;
+}
+
+export function action(send: (code: number) => void, code: number) {
+  return code ? () => send(code) : undefined;
+}

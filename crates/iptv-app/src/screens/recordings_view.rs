@@ -325,7 +325,17 @@ pub(crate) fn layer(
 }
 
 #[cfg(feature = "mixed-screens")]
+pub(crate) struct Layouts {
+    pub(crate) custom_list: fn() -> bool,
+    pub(crate) full_screen: fn() -> bool,
+}
+
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
+    Layouts {
+        custom_list,
+        full_screen,
+    }: Layouts,
     render: Option<Prop<Option<Renderer<model::pilot::RecordingsFrame>>>>,
     bind: impl Fn(model::Model) -> Memo<model::pilot::RecordingsFrame> + Copy + 'static,
     covered: impl Fn() -> bool + Copy + 'static,
@@ -340,13 +350,23 @@ pub(crate) fn mixed_layer(
             move || {
                 let confirming =
                     computed(move || store.read_screen(|s| s.delete_choice().is_some()));
+                let full_screen = computed(move || render.get().is_some() && full_screen());
                 let section_style = computed(move || style::mixed_sections(size));
-                let frame = bind(model::Model::mount(store, computed(covered), section_style));
+                let frame = bind(
+                    model::Model::mount(store, computed(covered), section_style)
+                        .with_full_screen(full_screen),
+                );
+                let custom_list = computed(move || {
+                    !full_screen.get()
+                        && render.get().is_some()
+                        && custom_list()
+                        && frame.with(|f| !f.items.is_empty())
+                });
                 let render_chrome = move || {
                     dynamic(move || {
                         let render = render.get()?;
                         let frame = frame.get();
-                        // Keep the native list outside the keyed chrome.
+                        // The native list stays outside the renderer when it owns the rows.
                         frame.open.then(|| {
                             let key = format!("{}:{}", frame.surface, frame.mount);
                             render.render(key, frame)
@@ -365,37 +385,104 @@ pub(crate) fn mixed_layer(
                             .pb_safe_area()
                             .bg(rgb(style::WINDOW))
                             .child(
-                                view()
-                                    .flex_shrink_0()
-                                    .child(when(move || !confirming.get(), render_chrome)),
-                            )
-                            // The covered session has no active frame. Preserve the native
-                            // sections above the list without accepting input through the cover.
-                            .child(when(
-                                move || covered() && !confirming.get(),
-                                move || {
-                                    library_sections(store, touch, size)
-                                        .pointer_events(PointerEvents::None)
-                                },
-                            ))
-                            .child(
-                                view()
-                                    .flex_1()
-                                    .min_h(px(0.0))
-                                    .accessibility_elements_hidden(move || confirming.get())
-                                    .pointer_events(move || {
-                                        if confirming.get() {
-                                            PointerEvents::None
-                                        } else {
-                                            PointerEvents::Auto
-                                        }
-                                    })
-                                    .child(recording_list(store, kit, touch, size))
-                                    .child(
-                                        ui_kit::caption(size, requirements(store))
-                                            .px(move || size.px(24.0))
-                                            .py(move || size.px(16.0)),
-                                    ),
+                                when(
+                                    move || full_screen.get(),
+                                    move || {
+                                        view()
+                                            .flex_1()
+                                            .min_h(px(0.0))
+                                            .child(when(move || !confirming.get(), render_chrome))
+                                            // The covered session has no active frame. Preserve the
+                                            // native sections without accepting input through the cover.
+                                            .child(when(
+                                                move || covered() && !confirming.get(),
+                                                move || {
+                                                    library_sections(store, touch, size)
+                                                        .pointer_events(PointerEvents::None)
+                                                },
+                                            ))
+                                    },
+                                )
+                                .otherwise(move || {
+                                    view()
+                                        .flex_1()
+                                        .min_h(px(0.0))
+                                        .child(
+                                            when(
+                                                move || custom_list.get(),
+                                                move || {
+                                                    view()
+                                                        .flex_1()
+                                                        .min_h(px(0.0))
+                                                        .child(when(
+                                                            move || !confirming.get(),
+                                                            render_chrome,
+                                                        ))
+                                                        // The covered session has no active frame.
+                                                        // Preserve the native sections without
+                                                        // accepting input through the cover.
+                                                        .child(when(
+                                                            move || covered() && !confirming.get(),
+                                                            move || {
+                                                                library_sections(store, touch, size)
+                                                                    .pointer_events(
+                                                                        PointerEvents::None,
+                                                                    )
+                                                            },
+                                                        ))
+                                                },
+                                            )
+                                            .otherwise(move || {
+                                                view()
+                                                    .flex_1()
+                                                    .min_h(px(0.0))
+                                                    .child(view().flex_shrink_0().child(when(
+                                                        move || !confirming.get(),
+                                                        render_chrome,
+                                                    )))
+                                                    // The covered session has no active frame.
+                                                    // Preserve the native sections above the list
+                                                    // without accepting input through the cover.
+                                                    .child(when(
+                                                        move || covered() && !confirming.get(),
+                                                        move || {
+                                                            library_sections(store, touch, size)
+                                                                .pointer_events(PointerEvents::None)
+                                                        },
+                                                    ))
+                                                    .child(
+                                                        view()
+                                                            .flex_1()
+                                                            .min_h(px(0.0))
+                                                            .accessibility_elements_hidden(
+                                                                move || confirming.get(),
+                                                            )
+                                                            .pointer_events(move || {
+                                                                if confirming.get() {
+                                                                    PointerEvents::None
+                                                                } else {
+                                                                    PointerEvents::Auto
+                                                                }
+                                                            })
+                                                            .child(recording_list(
+                                                                store, kit, touch, size,
+                                                            )),
+                                                    )
+                                            }),
+                                        )
+                                        .child(
+                                            view()
+                                                .flex_shrink_0()
+                                                .accessibility_elements_hidden(move || {
+                                                    confirming.get()
+                                                })
+                                                .child(
+                                                    ui_kit::caption(size, requirements(store))
+                                                        .px(move || size.px(24.0))
+                                                        .py(move || size.px(16.0)),
+                                                ),
+                                        )
+                                }),
                             ),
                     )
                     .child(when(

@@ -687,4 +687,343 @@ mod tests {
 
         harness.dispose();
     }
+
+    #[test]
+    fn frame_projects_bounded_visible_items_around_focus_and_retires_when_covered_or_confirming() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let jobs: Vec<_> = (0..30)
+            .map(|i| {
+                let status = match i {
+                    0 => Status::Recording,
+                    1 => Status::Scheduled,
+                    2 => Status::Failed,
+                    _ => Status::Completed,
+                };
+                let mut job = sample_job(i + 1, &format!("Recording {i}"), status);
+                if i == 1 {
+                    job.bytes = 0;
+                }
+                if i == 2 {
+                    job.message = "raw/internal/path/secret.ts".to_owned();
+                }
+                job
+            })
+            .collect();
+
+        let harness = RecordingsHarness::open(jobs);
+        let (touch, _) = RecordingsHarness::touch_hook();
+        harness.owner.run(|| bind(0, harness.model, touch));
+
+        let initial = current_frame(0);
+        assert!(initial.open);
+        assert_eq!(initial.total, 30);
+        assert_eq!(initial.items_offset, 0);
+        assert_eq!(initial.items.len(), 24);
+        assert_eq!(initial.items[0].title, "Recording 0");
+        assert_eq!(initial.items[0].channel_name, "Alpha");
+        assert_eq!(initial.items[0].status_kind, "recording");
+        assert_eq!(initial.items[0].duration_secs, 3600);
+        assert_eq!(initial.items[0].captured_mib, Some(1.0));
+        assert!(initial.items[0].focused);
+        assert_eq!(initial.items.iter().filter(|item| item.focused).count(), 1);
+        assert_eq!(initial.items[1].status_kind, "scheduled");
+        assert_eq!(initial.items[1].captured_mib, None);
+        assert_eq!(initial.items[2].status_kind, "failed");
+        assert!(
+            !initial.items[2].reason.contains("secret.ts"),
+            "uncataloged raw paths/messages must never leak into projected items"
+        );
+
+        // Move focus deep into the list; bounded window shifts to keep focus inside.
+        for _ in 0..25 {
+            harness.store().key(iptv_nav::Action::MoveDown);
+        }
+        let shifted = current_frame(0);
+        assert_eq!(shifted.total, 30);
+        assert_eq!(shifted.items.len(), 24);
+        assert_eq!(shifted.items_offset, 6);
+        assert_eq!(shifted.items.iter().filter(|item| item.focused).count(), 1);
+        assert!(shifted.items[25 - shifted.items_offset as usize].focused);
+        assert_eq!(
+            shifted.items[25 - shifted.items_offset as usize].title,
+            "Recording 25"
+        );
+
+        // Covered screen hides all projected recordings.
+        harness.set_covered(true);
+        let covered = current_frame(0);
+        assert!(!covered.open);
+        assert!(covered.items.is_empty());
+        assert_eq!(covered.items_offset, 0);
+
+        // Uncover and enter delete confirmation: confirmation owns the frame and retires items.
+        harness.set_covered(false);
+        harness
+            .store()
+            .row_action(JobId(26), RecordingAction::Delete);
+        let confirming = current_frame(0);
+        assert!(confirming.open);
+        assert!(confirming.confirm.is_some());
+        assert!(confirming.items.is_empty());
+        assert_eq!(confirming.items_offset, 0);
+        assert_eq!(confirming.prev_page, 0);
+        assert_eq!(confirming.next_page, 0);
+
+        harness.dispose();
+    }
+
+    #[test]
+    fn item_actions_activate_select_and_reject_stale_or_covered_commands() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let harness = RecordingsHarness::open(vec![
+            sample_job(1, "First Show", Status::Completed),
+            sample_job(2, "Second Show", Status::Completed),
+            sample_job(3, "Future Show", Status::Scheduled),
+        ]);
+        let (touch, touches) = RecordingsHarness::touch_hook();
+        harness.owner.run(|| bind(0, harness.model, touch));
+
+        let initial = current_frame(0);
+        assert_eq!(initial.items.len(), 3);
+        for item in &initial.items {
+            assert!(item.action > 0);
+            assert!(item.options_action > 0);
+            assert_ne!(item.action, item.options_action);
+        }
+
+        // Activating a scheduled recording opens non-destructive actions, never deletes or plays.
+        dispatch(RecordingsCommand {
+            surface: initial.surface,
+            mount: initial.mount,
+            version: initial.version,
+            action: initial.items[2].action,
+        });
+        let after_sched = current_frame(0);
+        assert_eq!(after_sched.focused_title, "Future Show");
+        assert!(!after_sched.actions.is_empty());
+        assert_eq!(harness.played_count(), 0);
+        assert!(!harness.has_delete_confirmation());
+
+        // Stale per-item options_action from before opening actions must be refused.
+        let touches_before_stale = touches.get();
+        dispatch(RecordingsCommand {
+            surface: initial.surface,
+            mount: initial.mount,
+            version: initial.version,
+            action: initial.items[1].options_action,
+        });
+        assert_eq!(current_frame(0).focused_title, "Future Show");
+        assert_eq!(touches.get(), touches_before_stale);
+
+        // Close actions and activate completed "Second Show": plays it via native activate_job.
+        harness.store().key(iptv_nav::Action::Back);
+        let fresh = current_frame(0);
+        assert!(fresh.actions.is_empty());
+        dispatch(RecordingsCommand {
+            surface: fresh.surface,
+            mount: fresh.mount,
+            version: fresh.version,
+            action: fresh.items[1].action,
+        });
+        assert_eq!(harness.played_count(), 1);
+        assert!(!harness.is_open());
+        assert!(!harness.has_delete_confirmation());
+
+        // Reopen recordings library; a covered screen (e.g. parental prompt) rejects per-item commands.
+        harness.store().open();
+        let before_cover = current_frame(0);
+        assert!(before_cover.open);
+        assert_eq!(before_cover.items.len(), 3);
+        harness.set_covered(true);
+        dispatch(RecordingsCommand {
+            surface: before_cover.surface,
+            mount: before_cover.mount,
+            version: before_cover.version,
+            action: before_cover.items[0].action,
+        });
+        dispatch(RecordingsCommand {
+            surface: before_cover.surface,
+            mount: before_cover.mount,
+            version: before_cover.version,
+            action: before_cover.items[0].options_action,
+        });
+        assert_eq!(harness.played_count(), 1);
+        assert!(!current_frame(0).open);
+
+        harness.dispose();
+    }
+
+    #[test]
+    fn paging_actions_shift_bounded_window_and_retire_when_stale_or_actions_open() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let jobs: Vec<_> = (0..30)
+            .map(|i| sample_job(i + 1, &format!("Episode {i}"), Status::Completed))
+            .collect();
+        let harness = RecordingsHarness::open(jobs);
+        let (touch, touches) = RecordingsHarness::touch_hook();
+        harness.owner.run(|| bind(0, harness.model, touch));
+
+        let initial = current_frame(0);
+        assert_eq!(initial.items_offset, 0);
+        assert_eq!(initial.prev_page, 0);
+        assert!(initial.next_page > 0);
+
+        // Next page shifts host focus and advances the bounded window to the end.
+        dispatch(RecordingsCommand {
+            surface: initial.surface,
+            mount: initial.mount,
+            version: initial.version,
+            action: initial.next_page,
+        });
+        let paged = current_frame(0);
+        assert_eq!(paged.items_offset, 6);
+        assert!(paged.prev_page > 0);
+        assert_eq!(paged.next_page, 0);
+        assert_eq!(paged.items.iter().filter(|item| item.focused).count(), 1);
+
+        // Stale next_page command from initial version is refused.
+        let touches_before_stale = touches.get();
+        dispatch(RecordingsCommand {
+            surface: initial.surface,
+            mount: initial.mount,
+            version: initial.version,
+            action: initial.next_page,
+        });
+        assert_eq!(touches.get(), touches_before_stale);
+
+        // Opening actions retires paging controls while the drawer owns input.
+        harness.open_actions();
+        let with_actions = current_frame(0);
+        assert_eq!(with_actions.prev_page, 0);
+        assert_eq!(with_actions.next_page, 0);
+
+        // Closing actions restores prev_page and steps back to offset 0.
+        harness.store().key(iptv_nav::Action::Back);
+        let back_to_list = current_frame(0);
+        assert!(back_to_list.prev_page > 0);
+        dispatch(RecordingsCommand {
+            surface: back_to_list.surface,
+            mount: back_to_list.mount,
+            version: back_to_list.version,
+            action: back_to_list.prev_page,
+        });
+        let top = current_frame(0);
+        assert_eq!(top.items_offset, 0);
+        assert_eq!(top.prev_page, 0);
+        assert!(top.next_page > 0);
+
+        harness.dispose();
+    }
+
+    #[test]
+    fn full_screen_mode_projects_chrome_empty_covered_confirm_and_restores_on_toggle() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let harness = RecordingsHarness::open(vec![sample_job(1, "Match Live", Status::Completed)]);
+        let (touch, touches) = RecordingsHarness::touch_hook();
+        harness.owner.run(|| bind(0, harness.model, touch));
+
+        let api4 = current_frame(0);
+        assert!(api4.open);
+        assert!(!api4.full_screen);
+        assert_eq!(api4.title, "Recordings");
+        assert!(api4.empty_message.is_empty());
+        assert!(!api4.requirements_text.is_empty());
+
+        // Enable API 5 full-screen mode: frame projects fullScreen=true and advances version.
+        harness.set_full_screen(true);
+        let full = current_frame(0);
+        assert!(full.open);
+        assert!(full.full_screen);
+        assert!(full.version > api4.version);
+        assert_eq!(full.items.len(), 1);
+        assert_eq!(full.title, "Recordings");
+        assert!(full.empty_message.is_empty());
+        assert!(!full.requirements_text.is_empty());
+
+        // Stale pre-full-screen close command must be refused.
+        dispatch(RecordingsCommand {
+            surface: api4.surface,
+            mount: api4.mount,
+            version: api4.version,
+            action: api4.close,
+        });
+        assert!(harness.is_open());
+        assert_eq!(touches.get(), 0);
+
+        // Empty library in API 5 full-screen mode keeps fullScreen=true and supplies empty_message.
+        harness.replace_jobs(vec![]);
+        let empty = current_frame(0);
+        assert!(empty.open);
+        assert!(empty.full_screen);
+        assert_eq!(empty.total, 0);
+        assert!(empty.items.is_empty());
+        assert!(!empty.empty_message.is_empty());
+        assert!(!empty.requirements_text.is_empty());
+        assert!(empty.close > 0);
+
+        // Covered screen hides full-screen frame and refuses stale commands.
+        harness.set_covered(true);
+        let covered = current_frame(0);
+        assert!(!covered.open);
+        assert!(!covered.full_screen);
+        dispatch(RecordingsCommand {
+            surface: empty.surface,
+            mount: empty.mount,
+            version: empty.version,
+            action: empty.close,
+        });
+        assert!(harness.is_open());
+        assert_eq!(touches.get(), 0);
+
+        // Uncover, restore a job, and verify delete confirmation preserves protective overlay.
+        harness.set_covered(false);
+        harness.replace_jobs(vec![sample_job(2, "Evening Doc", Status::Completed)]);
+        harness
+            .store()
+            .row_action(JobId(2), RecordingAction::Delete);
+        let confirming = current_frame(0);
+        assert!(confirming.open);
+        assert!(confirming.full_screen);
+        assert!(confirming.confirm.is_some());
+        assert!(confirming.items.is_empty());
+        assert!(confirming.actions.is_empty());
+        assert_eq!(confirming.close, 0);
+
+        // Cancel delete, then withdraw full_screen -> reactively restores non-full-screen frame.
+        let cancel_action = confirming.confirm.as_ref().unwrap().cancel_action;
+        dispatch(RecordingsCommand {
+            surface: confirming.surface,
+            mount: confirming.mount,
+            version: confirming.version,
+            action: cancel_action,
+        });
+        let restored_full = current_frame(0);
+        assert!(restored_full.full_screen);
+        harness.set_full_screen(false);
+        let withdrawn = current_frame(0);
+        assert!(withdrawn.open);
+        assert!(!withdrawn.full_screen);
+        assert!(withdrawn.version > restored_full.version);
+
+        // Stale full-screen command after withdrawal is refused.
+        let touches_before = touches.get();
+        dispatch(RecordingsCommand {
+            surface: restored_full.surface,
+            mount: restored_full.mount,
+            version: restored_full.version,
+            action: restored_full.close,
+        });
+        assert!(harness.is_open());
+        assert_eq!(touches.get(), touches_before);
+
+        harness.dispose();
+    }
 }

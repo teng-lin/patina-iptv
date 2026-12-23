@@ -32,6 +32,7 @@ pub(super) fn ruler(
     now_x: Memo<Option<f32>>,
     width: Signal<f32>,
     #[cfg(feature = "mixed-screens")] tsx_ruler_label: Memo<bool>,
+    #[cfg(feature = "mixed-screens")] lineup_shown: Memo<bool>,
 ) -> impl IntoElement {
     let button = move |label: fn() -> &'static str| {
         text(label)
@@ -42,6 +43,15 @@ pub(super) fn ruler(
             .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA))
             .font_family(SANS)
             .text_size(move || size.text_px(RULER))
+    };
+    // Slot times and the now mark measure the native cells: with the lineup
+    // over those, they would point at nothing.
+    let scale_opacity = move || {
+        #[cfg(feature = "mixed-screens")]
+        if lineup_shown.get() {
+            return 0.0_f32;
+        }
+        1.0_f32
     };
     // Back to now, once the view left it.
     let timeline_controls = move || !(store.hooks().guide_order_open)();
@@ -139,6 +149,7 @@ pub(super) fn ruler(
                         .flex_1()
                         .h_full()
                         .overflow_hidden()
+                        .opacity(scale_opacity)
                         .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
                         .child(
                             view()
@@ -162,6 +173,7 @@ pub(super) fn ruler(
                     .h(move || px(SEPARATOR_H + size.of(DOT)))
                     .left(move || px(column()))
                     .right(px(0.0))
+                    .opacity(scale_opacity)
                     .overflow_hidden()
                     .pointer_events(PointerEvents::None)
                     .child(

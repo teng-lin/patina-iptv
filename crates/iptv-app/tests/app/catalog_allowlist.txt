@@ -10,6 +10,8 @@
 [untranslated]
 
 [not-shown]
+# Name of the debug-only NSH module registered on the desktop host.
+iptv-app/src/main.rs	Plugin.js
 # Deserialization error for invalid cached fixture intervals.
 iptv-core/src/sports.rs	invalid time interval
 iptv-core/src/sports/leagues.rs	association football

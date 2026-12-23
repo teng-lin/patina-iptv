@@ -547,7 +547,7 @@ fn commit(ui: Owner, watch: Watch, id: TuneId, selection: Selection) {
     } = selection;
     // A game started in the hub, or over the video of one that was, keeps
     // the video the hub's; one started elsewhere hands it back.
-    let hint = crate::kit::layout::sports_matchday() && game.from_hub && !replay;
+    let hint = crate::kit::layout::sports_drawer() && game.from_hub && !replay;
     watch.hub_owned.set(game.from_hub);
     let channel = game.option.channel.clone();
     let replay_banner = replay && game.fixture_replay.is_some();
@@ -1400,7 +1400,7 @@ fn watch_choice(
         ask,
         overlap,
         fullscreen: match from {
-            From::Hub { fullscreen: true } if crate::kit::layout::sports_spotlight() => {
+            From::Hub { fullscreen: true } if crate::kit::layout::sports_custom() => {
                 Some(Fullscreen::Direct)
             }
             From::Hub { fullscreen } => fullscreen.then_some(Fullscreen::WithPlayingPanel),
@@ -1893,7 +1893,7 @@ pub(crate) fn unverified_badge(ui: Owner) -> Option<String> {
         return None;
     }
     let (_, game) = checking_game(ui)?;
-    if crate::kit::layout::sports_matchday() && game.from_hub && !replaying(ui) {
+    if crate::kit::layout::sports_drawer() && game.from_hub && !replaying(ui) {
         return None;
     }
     (sure(ui, &game) == Sure::Unsure).then(|| {
@@ -2124,7 +2124,7 @@ pub(crate) fn answer(ui: Owner, answer: Answer) {
                 }
                 candidates.insert(0, next);
                 watch_unsure(ui, candidates, 0, From::Player);
-            } else if crate::kit::layout::sports_spotlight()
+            } else if crate::kit::layout::sports_custom()
                 && game.from_hub
                 && !replaying(ui)
                 && sure(ui, &game) == Sure::Unsure

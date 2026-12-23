@@ -76,6 +76,9 @@ pub enum Status {
 /// One part of a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
+    /// An opt-in debug command supplied by the app outside the persisted catalog.
+    #[cfg(debug_assertions)]
+    LocalCommand(&'static Command),
     /// A catalog section's rows.
     Section(Section),
     /// Settings or commands by key, in this order (shown whatever their
@@ -231,13 +234,20 @@ fn rows_with(page: &Page, ctx: &Ctx, playlists: &[PlaylistRow]) -> Vec<Row> {
     let several = page
         .parts
         .iter()
-        .filter(|p| !matches!(p, Part::Playlists | Part::Keys(_) | Part::Offered(_)))
+        .filter(|p| matches!(p, Part::Section(_) | Part::Advanced))
         .count()
         > 1;
     let tree = catalog::tree(false);
     let mut rows = Vec::new();
     for part in page.parts {
         let section = match part {
+            #[cfg(debug_assertions)]
+            Part::LocalCommand(command) => {
+                if ctx.offered(command.key) {
+                    rows.push(Row::Command(command));
+                }
+                continue;
+            }
             Part::Advanced => {
                 rows.extend(advanced_rows(ctx));
                 continue;
@@ -877,6 +887,23 @@ impl Screen {
         self.set_focus(Some(id));
         self.playlist_control = PlaylistControl::Visibility;
         self.activate(row, ctx)
+    }
+
+    /// Reuse the normal keyboard and tap editor for an app-owned command.
+    #[cfg(debug_assertions)]
+    pub fn open_local_choice(&mut self, setting: &'static Setting, selected: usize) {
+        if self.focus_id() == Some(RowId::Key(setting.key))
+            && setting
+                .ty
+                .editor_choices()
+                .is_some_and(|c| selected < c.variants.len())
+        {
+            self.editor = Some(Editor::Choice {
+                setting,
+                focus: selected,
+                selected,
+            });
+        }
     }
 
     /// Picks entry `index` of an open choice list.

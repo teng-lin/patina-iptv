@@ -50,6 +50,7 @@ const _: () = assert!(
 pub struct MixedRootProps {
     pub render_custom_groups: Prop<Option<Renderer<custom_groups::Frame>>>,
     pub guide: Prop<Option<Slot>>,
+    pub render_guide_lineup: Prop<Option<Renderer<guide_header::GuideSurface>>>,
     pub render_guide_header: Prop<Option<Renderer<guide_header::GuideSurface>>>,
     pub render_guide_ruler: Prop<Option<Renderer<guide_header::GuideSurface>>>,
     pub render_guide_empty: Prop<Option<Renderer<guide_header::GuideSurface>>>,
@@ -87,6 +88,7 @@ pub struct MixedRootProps {
     pub render_multiview_controls: Prop<
         Option<Renderer<crate::playback::multiview_view::mixed_controls::MultiviewControlsFrame>>,
     >,
+    pub custom_surfaces: Prop<Option<String>>,
     // Older bundles expose the header callback but cannot draw the full screen.
     pub supports_recording_sections: Prop<Option<bool>>,
     pub render_recordings: Prop<Option<Renderer<recordings::Frame>>>,
@@ -599,12 +601,14 @@ pub(crate) fn chooser_slot(surface: usize, leave: bool) -> Option<Prop<Option<Sl
 pub(crate) use guide_header::bind as bind_guide_header;
 #[derive(Clone, Copy)]
 pub(crate) struct GuideRenderers {
+    pub(crate) lineup: Prop<Option<Renderer<guide_header::GuideSurface>>>,
     pub(crate) header: Prop<Option<Renderer<guide_header::GuideSurface>>>,
     pub(crate) ruler: Prop<Option<Renderer<guide_header::GuideSurface>>>,
     pub(crate) empty: Prop<Option<Renderer<guide_header::GuideSurface>>>,
 }
 pub(crate) fn guide_renderers(surface: usize) -> Option<GuideRenderers> {
     surface_route(surface, |props| GuideRenderers {
+        lineup: props.render_guide_lineup,
         header: props.render_guide_header,
         ruler: props.render_guide_ruler,
         empty: props.render_guide_empty,
@@ -845,6 +849,16 @@ pub(crate) use vod::{bind as bind_vod, bind_browse as bind_vod_browse};
 pub(crate) fn vod_detail_renderer() -> Option<crate::screens::vod_view::VodDetailRenderer> {
     global::<Option<MixedRootProps>>()
         .with_untracked(|config| config.as_ref().map(|props| props.render_vod_detail))
+}
+
+/// The mounted bundle opts in per surface and can withdraw after a failed render.
+/// Older bundles leave this property unset and keep every native collection.
+pub(crate) fn custom_surface(name: &str) -> bool {
+    global::<Option<MixedRootProps>>().with_untracked(|host| {
+        host.as_ref()
+            .and_then(|props| props.custom_surfaces.get())
+            .is_some_and(|names| names.split(',').any(|entry| entry == name))
+    })
 }
 
 pub(crate) fn vod_browse_renderer() -> Option<Prop<Option<Renderer<vod::VodBrowseFrame>>>> {

@@ -173,6 +173,16 @@ fn format_status(fact: VodStatusFact) -> String {
     }
 }
 
+#[cfg(feature = "mixed-screens")]
+fn status_kind(fact: VodStatusFact) -> &'static str {
+    match fact {
+        VodStatusFact::Error(_) => "error",
+        VodStatusFact::Loading => "loading",
+        VodStatusFact::Notice(_) => "notice",
+        VodStatusFact::Idle => "",
+    }
+}
+
 pub(super) fn button(
     store: VodStore,
     kit: Kit,
@@ -724,12 +734,41 @@ fn library_screen(
         .child(content)
 }
 
+/// The details page: its content inside the native screen, and what replaces
+/// that whole screen while `full` holds.
+struct DetailPage<C, F> {
+    content: C,
+    full: Option<(Memo<bool>, F)>,
+}
+
+fn full_detail_screen(
+    kit: Kit,
+    covered: impl Fn() -> bool + Copy + 'static,
+    content: AnyElement,
+) -> View {
+    view()
+        .absolute()
+        .inset_0()
+        .pt_safe_area()
+        .pb_safe_area()
+        .bg(move || rgb(kit.with_theme(|t| t.background.window)))
+        .test_id("vod-screen")
+        .accessibility_elements_hidden(covered)
+        .child(view().flex_1().child(content))
+}
+
 fn layer_with_details(
     store: VodStore,
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
-    detail_content: impl Fn(Scale) -> AnyElement + Copy + 'static,
+    DetailPage {
+        content: detail_content,
+        full: full_detail,
+    }: DetailPage<
+        impl Fn(Scale) -> AnyElement + Copy + 'static,
+        impl Fn(Scale) -> AnyElement + Copy + 'static,
+    >,
     browse_renderer: Option<Prop<Option<Renderer<browse_copy::VodBrowseFrame>>>>,
     bind_browse: Option<
         impl Fn(Scale, Memo<bool>) -> Memo<browse_copy::VodBrowseFrame> + Copy + 'static,
@@ -757,10 +796,21 @@ fn layer_with_details(
             )
             .otherwise(move || {
                 when(
-                    move || store.chrome().has_details,
-                    move || detail_screen(store, kit, touch, size, covered, detail_content),
+                    move || full_detail.is_some_and(|(active, _)| active.get()),
+                    move || {
+                        full_detail
+                            .map(|(_, content)| full_detail_screen(kit, covered, content(size)))
+                    },
                 )
-                .otherwise(move || library_screen(store, kit, touch, size, covered, detail_content))
+                .otherwise(move || {
+                    when(
+                        move || store.chrome().has_details,
+                        move || detail_screen(store, kit, touch, size, covered, detail_content),
+                    )
+                    .otherwise(move || {
+                        library_screen(store, kit, touch, size, covered, detail_content)
+                    })
+                })
             })
         },
     )
@@ -791,7 +841,10 @@ pub(crate) fn layer(
         kit,
         touch,
         covered,
-        move |size| native_details(store, kit, touch, size),
+        DetailPage {
+            content: move |size| native_details(store, kit, touch, size),
+            full: None::<(Memo<bool>, fn(Scale) -> AnyElement)>,
+        },
         None,
         None::<fn(Scale, Memo<bool>) -> Memo<browse_copy::VodBrowseFrame>>,
     )
@@ -802,6 +855,7 @@ pub(crate) type VodDetailRenderer = Prop<Option<Renderer<model::VodFrame>>>;
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) struct VodRenderers {
+    pub(crate) custom_surface: fn(&str) -> bool,
     pub(crate) detail: Option<VodDetailRenderer>,
     pub(crate) browse: Option<Prop<Option<Renderer<browse_copy::VodBrowseFrame>>>>,
 }
@@ -811,6 +865,7 @@ pub(crate) fn mixed_layer(
     VodRenderers {
         detail: render,
         browse: browse_renderer,
+        custom_surface,
     }: VodRenderers,
     bind: impl Fn(model::Model) -> Memo<model::VodFrame> + Copy + 'static,
     bind_browse: impl Fn(browse_copy::BrowseModel) -> Memo<browse_copy::VodBrowseFrame> + Copy + 'static,
@@ -819,57 +874,102 @@ pub(crate) fn mixed_layer(
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
+    // The open title decides, not the list it came from: a mixed shelf such as
+    // Continue watching opens both movies and shows.
+    let full = render.map(|render| {
+        let active = computed(move || {
+            render.get().is_some()
+                && store.is_open()
+                && store.chrome().has_details
+                && custom_surface(if store.details().is_series {
+                    "full-shows"
+                } else {
+                    "full-movies"
+                })
+        });
+        (active, move |size: Scale| {
+            let frame =
+                bind(model::Model::mount(store, kit, size, computed(covered)).with_full_screen());
+            dynamic(move || {
+                let render = render.get()?;
+                let frame = frame.get();
+                frame.visible.then(|| {
+                    let key = format!("vod-detail-full:{}:{}", frame.surface, frame.mount);
+                    render.render(key, frame).absolute().inset_0()
+                })
+            })
+            .into_element()
+        })
+    });
+    let content = move |size: Scale| {
+        let Some(render) = render else {
+            return native_details(store, kit, touch, size);
+        };
+        when(
+            move || render.get().is_some(),
+            move || {
+                let frame = bind(model::Model::mount(store, kit, size, computed(covered)));
+                let part = move |season_only: bool| {
+                    dynamic(move || {
+                        let render = render.get()?;
+                        let mut frame = frame.get();
+                        if !frame.visible {
+                            return None;
+                        }
+                        frame.season_only = season_only;
+                        let key =
+                            format!("vod-detail:{}:{}:{season_only}", frame.surface, frame.mount);
+                        Some(render.render(key, frame).w(percentage(1.0)))
+                    })
+                    .into_element()
+                };
+                details(
+                    store,
+                    kit,
+                    touch,
+                    size,
+                    move |_| part(false),
+                    move || part(true),
+                    true,
+                )
+            },
+        )
+        .otherwise(move || native_details(store, kit, touch, size))
+        .into_element()
+    };
     layer_with_details(
         store,
         kit,
         touch,
         covered,
-        move |size| {
-            let Some(render) = render else {
-                return native_details(store, kit, touch, size);
-            };
-            when(
-                move || render.get().is_some(),
-                move || {
-                    let frame = bind(model::Model::mount(store, kit, size, computed(covered)));
-                    let part = move |season_only: bool| {
-                        dynamic(move || {
-                            let render = render.get()?;
-                            let mut frame = frame.get();
-                            if !frame.visible {
-                                return None;
-                            }
-                            frame.season_only = season_only;
-                            let key = format!(
-                                "vod-detail:{}:{}:{season_only}",
-                                frame.surface, frame.mount
-                            );
-                            Some(render.render(key, frame).w(percentage(1.0)))
-                        })
-                        .into_element()
-                    };
-                    details(
-                        store,
-                        kit,
-                        touch,
-                        size,
-                        move |_| part(false),
-                        move || part(true),
-                        true,
-                    )
-                },
-            )
-            .otherwise(move || native_details(store, kit, touch, size))
-            .into_element()
-        },
+        DetailPage { content, full },
         browse_renderer,
         Some(move |size, covered_memo| {
-            bind_browse(browse_copy::BrowseModel::mount(
-                store,
-                kit,
-                size,
-                covered_memo,
-            ))
+            let shelf = computed(move || {
+                if !browse_renderer.is_some_and(|renderer| renderer.get().is_some()) {
+                    return false;
+                }
+                match store.chrome().kind {
+                    Kind::Movie => custom_surface("movies"),
+                    Kind::Series => custom_surface("shows"),
+                    Kind::Episode => false,
+                }
+            });
+            let full = computed(move || {
+                if !browse_renderer.is_some_and(|renderer| renderer.get().is_some()) {
+                    return false;
+                }
+                match store.chrome().kind {
+                    Kind::Movie => custom_surface("full-movies"),
+                    Kind::Series => custom_surface("full-shows"),
+                    Kind::Episode => false,
+                }
+            });
+            bind_browse(
+                browse_copy::BrowseModel::mount(store, kit, size, covered_memo)
+                    .with_shelf(shelf)
+                    .with_full_screen(full),
+            )
         }),
     )
     .into_element()
@@ -971,6 +1071,7 @@ mod tests {
         if props.use_mixed_none {
             mixed_layer(
                 super::VodRenderers {
+                    custom_surface: |_| false,
                     detail: None,
                     browse: None,
                 },
@@ -1044,6 +1145,7 @@ mod tests {
             .flex_1()
             .child(mixed_layer(
                 super::VodRenderers {
+                    custom_surface: |_| false,
                     detail: Some(props.render_vod_detail),
                     browse: None,
                 },
@@ -1161,6 +1263,237 @@ mod tests {
         );
     }
 
+    /// Whether the test's renderer asks for the whole movie page.
+    struct FullMovies(Signal<bool>);
+    impl Default for FullMovies {
+        fn default() -> Self {
+            Self(signal(true))
+        }
+    }
+
+    fn full_movies(name: &str) -> bool {
+        let requested = global::<FullMovies>().with_untracked(|state| state.0);
+        name == "full-movies" && requested.get()
+    }
+
+    #[component]
+    fn FullDetailHost(props: MountedSlotHostProps) -> impl IntoElement {
+        let kit = test_kit();
+        let touch = TouchHook::new(|| {});
+        let store = make_store(vec![test_card("m-one", "First Voyage", "Synthetic plot.")]);
+        let requested = global::<FullMovies>().with_untracked(|state| state.0);
+        view()
+            .flex_1()
+            .child(mixed_layer(
+                super::VodRenderers {
+                    custom_surface: full_movies,
+                    detail: Some(props.render_vod_detail),
+                    browse: None,
+                },
+                move |model: model::Model| crate::mixed::bind_vod(0, model, touch),
+                move |model: super::BrowseModel| crate::mixed::bind_vod_browse(0, model, touch),
+                store,
+                kit,
+                touch,
+                || false,
+            ))
+            .child(
+                view()
+                    .absolute()
+                    .bottom(px(10.0))
+                    .right(px(10.0))
+                    .w(px(120.0))
+                    .h(px(40.0))
+                    .test_id("test-withdraw-full")
+                    .role(AccessibilityRole::Button)
+                    .label("Withdraw")
+                    .on_press(move || requested.set(!requested.get_untracked())),
+            )
+    }
+
+    #[test]
+    fn a_full_screen_renderer_replaces_the_page_and_its_withdrawal_restores_it() {
+        let mut registry = crate::mixed::registry();
+        registry.register::<FullDetailHost>();
+        let bundle = nsh_engine::Bundle::source(
+            r#"
+            import { component, element, insert, prop } from "nsh:rt";
+            import { mount, nativeModule } from "nsh";
+            const { FullDetailHost } = nativeModule("patina/desktop");
+            mount(() => component(FullDetailHost, {
+                renderVodDetail(f) {
+                    const label = element("text");
+                    prop(label, "testID", f.fullScreen ? "custom-page" : "ordinary-part");
+                    insert(label, () => f.title);
+                    return label;
+                }
+            }));
+        "#
+            .to_string(),
+        );
+        let mut config = nsh_engine::EngineConfig::new(bundle);
+        config.ui_sets.push(registry);
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        let hero = "id:vod-focused-metadata";
+
+        app.wait_for("id:custom-page").unwrap();
+        assert_eq!(app.screen().count(hero).unwrap(), 0, "no native page");
+        assert_eq!(app.screen().count("id:ordinary-part").unwrap(), 0);
+
+        app.press("id:test-withdraw-full").unwrap();
+        app.wait_for("id:ordinary-part").unwrap();
+        assert_eq!(app.screen().count("id:custom-page").unwrap(), 0);
+        assert_eq!(app.screen().count(hero).unwrap(), 1, "native page is back");
+
+        app.press("id:test-withdraw-full").unwrap();
+        app.wait_for("id:custom-page").unwrap();
+        assert_eq!(app.screen().count(hero).unwrap(), 0);
+    }
+
+    /// A 30-episode series page that counts what the native transport accepts.
+    #[component]
+    fn SeriesDispatchHost(props: MountedSlotHostProps) -> impl IntoElement {
+        let kit = test_kit();
+        let touches = signal(0);
+        let blocks = signal(0);
+        let touch = TouchHook::new(move || touches.update(|count| *count += 1));
+        let mut item = test_card("series", "Generated series", "Synthetic plot.");
+        item.key.kind = Kind::Series;
+        let episodes: Vec<_> = (1..=30)
+            .map(|number| iptv_core::vod::Episode {
+                key: Key {
+                    source: 1,
+                    kind: Kind::Episode,
+                    id: format!("episode-{number}"),
+                },
+                season: 1,
+                number,
+                title: format!("Generated episode {number}"),
+                plot: None,
+                duration_secs: None,
+                progress: Progress::default(),
+            })
+            .collect();
+        let first = episodes[0].key.clone();
+        let store = VodStore::new(
+            0,
+            FakeVodPort(Rc::new(std::cell::RefCell::new(FakeVodState::default()))),
+            ReadyTasks,
+            VodHooks {
+                block_parental: Rc::new(move |_, _| blocks.update(|count| *count += 1)),
+                ..Default::default()
+            },
+        );
+        store.open(Kind::Series);
+        store.return_from_player(
+            iptv_core::vod::Details {
+                item,
+                incarnation: "synthetic".into(),
+                backdrop: None,
+                trailer: None,
+                episodes,
+                resume_episode: None,
+            },
+            &first,
+            false,
+        );
+        view()
+            .flex_1()
+            .child(mixed_layer(
+                super::VodRenderers {
+                    custom_surface: |name| name == "full-shows",
+                    detail: Some(props.render_vod_detail),
+                    browse: None,
+                },
+                move |model: model::Model| crate::mixed::bind_vod(0, model, touch),
+                move |model: super::BrowseModel| crate::mixed::bind_vod_browse(0, model, touch),
+                store,
+                kit,
+                touch,
+                || false,
+            ))
+            // Clear of the buttons under test.
+            .child(
+                view()
+                    .absolute()
+                    .bottom(px(10.0))
+                    .right(px(10.0))
+                    .child(text(move || {
+                        format!(
+                            "blocks:{} touches:{} episode:{}",
+                            blocks.get(),
+                            touches.get(),
+                            store.details().chosen_episode_index.unwrap_or_default()
+                        )
+                    })),
+            )
+    }
+
+    #[test]
+    fn native_dispatch_rejects_a_repeated_or_returning_episode_page_press() {
+        let mut registry = crate::mixed::registry();
+        registry.register::<SeriesDispatchHost>();
+        // Each press ends with Block. Commands run in order, so its count shows
+        // that every earlier command of that press was accepted or rejected.
+        let bundle = nsh_engine::Bundle::source(
+            r#"
+            import { append, component, element, insert, prop } from "nsh:rt";
+            import { mount, nativeModule } from "nsh";
+            const { SeriesDispatchHost, VodPilot } = nativeModule("patina/desktop");
+            let latest, first;
+            const send = (action) => VodPilot.send({
+                surface: latest.surface, mount: latest.mount, action,
+            });
+            const block = () =>
+                latest.actions.find((item) => item.id === "vod-action-block").action;
+            const button = (id, press) => {
+                const box = element("view");
+                prop(box, "testID", id);
+                prop(box, "style", { width: 100, height: 60 });
+                prop(box, "onPress", press);
+                return box;
+            };
+            mount(() => component(SeriesDispatchHost, {
+                renderVodDetail(f) {
+                    latest = f;
+                    const page = element("view");
+                    append(page, [
+                        button("next-twice", () => {
+                            latest = f;
+                            first = f.nextEpisodes;
+                            const last = block();
+                            send(first); send(first); send(last);
+                        }),
+                        button("back-then-old-next", () => {
+                            latest = f;
+                            const previous = f.previousEpisodes, last = block();
+                            send(previous); send(first); send(last);
+                        }),
+                    ]);
+                    const title = element("text");
+                    insert(title, () => `offset:${f.episodesOffset}`);
+                    append(page, title);
+                    return page;
+                }
+            }));
+        "#
+            .to_string(),
+        );
+        let mut config = nsh_engine::EngineConfig::new(bundle);
+        config.ui_sets.push(registry);
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+
+        app.wait_for("text:blocks:0 touches:0 episode:0").unwrap();
+        app.wait_for("text:offset:0").unwrap();
+        app.press("id:next-twice").unwrap();
+        // An accepted repeat would make this three touches.
+        app.wait_for("text:blocks:1 touches:2 episode:12").unwrap();
+        app.wait_for("text:offset:12").unwrap();
+        app.press("id:back-then-old-next").unwrap();
+        // An accepted old press would add a touch and return to episode 12.
+        app.wait_for("text:blocks:2 touches:4 episode:0").unwrap();
+    }
+
     #[derive(Clone, PartialEq, Props)]
     struct BrowseFallbackHostProps {
         attach_renderer: bool,
@@ -1180,6 +1513,7 @@ mod tests {
             .flex_1()
             .child(mixed_layer(
                 super::VodRenderers {
+                    custom_surface: |_| false,
                     detail: None,
                     browse: browse_renderer,
                 },
