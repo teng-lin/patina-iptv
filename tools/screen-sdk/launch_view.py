@@ -22,6 +22,12 @@ SURFACES = {3: "render", 4: "screens", 5: "views", 6: "destinations"}
 SUPPORTED = ", ".join(map(str, list(SURFACES)[:-1])) + f" or {list(SURFACES)[-1]}"
 MAX_PLUGIN = 5 * 1024 * 1024  # Same limit as the app.
 MAX_MANIFEST = 64 * 1024
+MAX_CREDENTIAL_SOURCE = 16 * 1024
+MAX_STAGED_CREDENTIAL = 8192
+MAX_ROUTES = 64
+MAX_ROUTE_LEN = 2048
+ROUTE_PATH = re.compile(r"^[A-Za-z0-9._~/-]+$")
+ROUTE_QUERY = re.compile(r"^(?:[A-Za-z0-9._~=&,+:/-]|%[0-9A-Fa-f]{2})+$")
 FILES = {"manifest.json", "Plugin.js"}
 ID = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -205,19 +211,53 @@ def run(command, environment):
     return 128 - code if code < 0 else code
 
 
+def validate_routes(routes):
+    """Validate 1..64 unique exact GET-only /path[?query] routes matching the native p8 contract."""
+    if not isinstance(routes, list) or not (1 <= len(routes) <= MAX_ROUTES):
+        raise ValueError
+    seen = set()
+    validated = []
+    for route in routes:
+        if not isinstance(route, str) or not (1 <= len(route) <= MAX_ROUTE_LEN):
+            raise ValueError
+        if not route.isascii():
+            raise ValueError
+        if not route.startswith("/") or route.startswith("//"):
+            raise ValueError
+        path_part, has_query, query_part = route.partition("?")
+        if not ROUTE_PATH.fullmatch(path_part) or "//" in path_part:
+            raise ValueError
+        if any(seg in (".", "..") for seg in path_part.split("/")):
+            raise ValueError
+        if has_query:
+            if not query_part or not ROUTE_QUERY.fullmatch(query_part):
+                raise ValueError
+        if route in seen:
+            raise ValueError
+        seen.add(route)
+        validated.append(route)
+    return validated
+
+
 def credential(path, name, digest, origin):
-    """Bind one locally approved request header to one build and origin."""
+    """Bind one locally approved GET-only header and exact route policy to one build and origin.
+
+    Staged native wire format (ASCII, <= 8192 bytes, no trailing LF):
+        <header>\\n<value>\\n<compact JSON array of route strings>
+    """
     try:
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
         with os.fdopen(os.open(path, flags), "rb") as source:
             meta = os.fstat(source.fileno())
             if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
                 raise ValueError
-            raw = source.read(8193)
-        if len(raw) > 8192:
+            raw = source.read(MAX_CREDENTIAL_SOURCE + 1)
+        if len(raw) > MAX_CREDENTIAL_SOURCE:
             raise ValueError
         record = json.loads(raw.decode(), object_pairs_hook=unique)
-        if not isinstance(record, dict) or record.keys() != {"id", "sha256", "origin", "header", "value"}:
+        if not isinstance(record, dict) or record.keys() != {
+            "id", "sha256", "origin", "header", "value", "routes"
+        }:
             raise ValueError
         if (record["id"], record["sha256"], record["origin"]) != (name, digest, origin):
             raise ValueError
@@ -226,7 +266,12 @@ def credential(path, name, digest, origin):
             raise ValueError
         if not re.fullmatch(r"[ -~]{1,4096}", value) or value != value.strip():
             raise ValueError
-        return (key + "\n" + value).encode("ascii")
+        routes = validate_routes(record["routes"])
+        routes_json = json.dumps(routes, separators=(",", ":"), ensure_ascii=True)
+        staged = f"{key}\n{value}\n{routes_json}".encode("ascii")
+        if len(staged) > MAX_STAGED_CREDENTIAL:
+            raise ValueError
+        return staged
     except (ValueError, TypeError, OSError, RecursionError, Refused):
         raise Refused("credential unavailable or outside approved scope") from None
 

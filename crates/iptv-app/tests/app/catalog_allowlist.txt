@@ -639,14 +639,13 @@ iptv-app/src/host/vpn_handoff.rs	text/html; charset=utf-8
 iptv-app/src/host/vpn_handoff.rs	text/plain; charset=utf-8
 
 # Local provider relay HTTP protocol values and non-UI transport errors.
-iptv-app/src/host/native/provider.rs\tAccept
-iptv-app/src/host/native/provider.rs\tAuthorization
-iptv-app/src/host/native/provider.rs\tContent-Security-Policy
-iptv-app/src/host/native/provider.rs\tContent-Type
-iptv-app/src/host/native/provider.rs\tX-Content-Type-Options
-iptv-app/src/host/native/provider.rs\tdefault-src 'none'
-iptv-app/src/host/native/provider.rs\tno-store
-iptv-app/src/host/native/provider.rs\tnosniff
-iptv-app/src/host/native/provider.rs\tprovider read failed
-iptv-app/src/host/native/provider.rs\tprovider route retired
-iptv-app/src/host/native/provider.rs\troute retired
+iptv-app/src/host/native/provider.rs	Accept
+iptv-app/src/host/native/provider.rs	Authorization
+iptv-app/src/host/native/provider.rs	Content-Security-Policy
+iptv-app/src/host/native/provider.rs	X-Content-Type-Options
+iptv-app/src/host/native/provider.rs	default-src 'none'
+iptv-app/src/host/native/provider.rs	no-store
+iptv-app/src/host/native/provider.rs	nosniff
+iptv-app/src/host/native/provider.rs	provider read failed
+iptv-app/src/host/native/provider.rs	provider route retired
+iptv-app/src/host/native/provider.rs	route retired

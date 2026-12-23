@@ -16,24 +16,20 @@ function endpoint(path: string): string {
   return url.href;
 }
 
-/** Same-origin read or bounded POST. The host blocks redirects. */
+/** Same-origin GET. The host validates credentialed routes and blocks redirects. */
 export async function providerFetch(
   path: string,
   options: {
     json?: boolean;
-    body?: string;
-    contentType?: string;
     signal?: AbortSignal;
   } = {},
 ): Promise<Response> {
-  const { body, contentType, signal } = options;
+  const { signal } = options;
   return fetch(endpoint(path), {
-    method: body === undefined ? "GET" : "POST",
+    method: "GET",
     headers: {
-      ...(contentType ? { "Content-Type": contentType } : {}),
       ...(options.json ? { "X-Patina-JSON": "1" } : {}),
     },
-    body,
     signal,
   });
 }

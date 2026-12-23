@@ -1,10 +1,11 @@
 //! Desktop development host for a reviewed TypeScript provider. Only Patina
 //! can choose an upstream origin. Every connection goes through its gateway.
+//! One reviewed plugin per process. Terminate the process to revoke its grant.
 use super::credential_key::vpn::control;
 use futures_util::{StreamExt, stream};
 use iptv_core::vpn::VpnState;
 
-use http_body_util::{BodyExt, Empty, Full, Limited, StreamBody, combinators::UnsyncBoxBody};
+use http_body_util::{BodyExt, Empty, Full, StreamBody, combinators::UnsyncBoxBody};
 use hyper::{
     Method, Request, Response, StatusCode,
     body::{Bytes, Frame, Incoming},
@@ -138,10 +139,60 @@ impl Preview {
 
 // The launcher verifies the id, build, origin and file owner before staging.
 // Consume the private copy before executing any view code.
-struct Credential(zeroize::Zeroizing<String>);
+struct Credential {
+    header: zeroize::Zeroizing<String>,
+    routes: Vec<String>,
+}
+
+fn valid_route(route: &str) -> bool {
+    if !route.starts_with('/') || route.len() > 2048 {
+        return false;
+    }
+    let (path, query) = match route.split_once('?') {
+        Some((_, "")) => return false,
+        Some(parts) => parts,
+        None => (route, ""),
+    };
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"._~/-".contains(&b);
+    if path.contains("//")
+        || path.split('/').any(|part| matches!(part, "." | ".."))
+        || !path.bytes().all(plain)
+    {
+        return false;
+    }
+    let mut bytes = query.bytes();
+    while let Some(b) = bytes.next() {
+        if b == b'%' {
+            if !(0..2).all(|_| bytes.next().is_some_and(|c| c.is_ascii_hexdigit())) {
+                return false;
+            }
+        } else if !plain(b) && !b"=&,+:".contains(&b) {
+            return false;
+        }
+    }
+    true
+}
+
 impl Credential {
-    fn parse(raw: zeroize::Zeroizing<String>) -> Option<Self> {
-        let (name, value) = raw.split_once('\n')?;
+    // Staged by the launcher as header LF value LF JSON array. No legacy fallback.
+    fn parse(mut raw: zeroize::Zeroizing<String>) -> Option<Self> {
+        if raw.len() > 8192 || !raw.is_ascii() {
+            return None;
+        }
+        let (name, rest) = raw.split_once('\n')?;
+        let (value, policy) = rest.split_once('\n')?;
+        if policy.contains(['\r', '\n']) {
+            return None;
+        }
+        let routes: Vec<String> = serde_json::from_str(policy).ok()?;
+        if !(1..=64).contains(&routes.len())
+            || routes
+                .iter()
+                .enumerate()
+                .any(|(i, route)| !valid_route(route) || routes[..i].contains(route))
+        {
+            return None;
+        }
         if name != "Authorization" {
             let key = name.strip_prefix("X-")?.strip_suffix("-Token")?;
             if !(1..=32).contains(&key.len()) || !key.bytes().all(|c| c.is_ascii_alphanumeric()) {
@@ -154,12 +205,20 @@ impl Credential {
         {
             return None;
         }
-        Some(Self(raw))
+        let header_len = name.len() + 1 + value.len();
+        raw.truncate(header_len);
+        Some(Self {
+            header: raw,
+            routes,
+        })
     }
     fn consume() -> Option<Self> {
+        use std::io::Read;
         let path = audio_directory()?.parent()?.join("credential");
-        let raw = zeroize::Zeroizing::new(std::fs::read_to_string(&path).ok()?);
+        let file = std::fs::File::open(&path).ok()?;
         std::fs::remove_file(path).ok()?;
+        let mut raw = zeroize::Zeroizing::new(String::new());
+        file.take(8193).read_to_string(&mut raw).ok()?;
         Self::parse(raw)
     }
 }
@@ -239,7 +298,18 @@ impl Bridge {
         if relative.starts_with('/') || relative.contains(['\\', '#']) || relative.len() > 8192 {
             return None;
         }
+        // Match the raw path and query before URL parsing can normalize either.
+        // The trailing slash in the private ticket is the leading slash of the route.
+        let route = path.strip_prefix(self.prefix.strip_suffix('/')?)?;
+        if let Some(auth) = &self.auth
+            && !auth.routes.iter().any(|allowed| allowed == route)
+        {
+            return None;
+        }
         let url = self.origin.join(relative).ok()?;
+        if self.auth.is_some() && &url[url::Position::BeforePath..] != route {
+            return None;
+        }
         (url.origin() == self.origin.origin()
             && url.username().is_empty()
             && url.password().is_none())
@@ -255,13 +325,14 @@ impl Bridge {
                 .port(),
         );
         grant.schemes.push("http".into());
-        grant.methods = ["GET", "HEAD", "POST"].map(String::from).to_vec();
+        grant.methods = vec!["GET".into()];
         grant.path_prefixes.push(self.prefix.clone());
         grant
     }
-    async fn forward(&self, req: Request<Incoming>) -> Result<Response<Body>, StatusCode> {
+    fn prepare<B>(&self, req: &Request<B>) -> Result<HttpRequest, StatusCode> {
         let deny = StatusCode::FORBIDDEN;
-        if req.uri().authority().is_some()
+        if req.method() != Method::GET
+            || req.uri().authority().is_some()
             || req
                 .headers()
                 .get(header::HOST)
@@ -284,37 +355,20 @@ impl Bridge {
                 .push(("Accept".into(), "application/json".into()));
         }
         if let Some(auth) = &self.auth {
-            let (name, value) = auth.0.split_once('\n').ok_or(deny)?;
+            let (name, value) = auth.header.split_once('\n').ok_or(deny)?;
             upstream.headers.push((name.into(), value.into()));
         }
-        let head = req.method() == Method::HEAD;
-        let preview = req.method() == Method::GET && req.headers().contains_key("x-patina-preview");
-        match *req.method() {
-            Method::GET | Method::HEAD => {}
-            Method::POST => {
-                upstream.method = iptv_providers::Method::Post;
-                if let Some(content) = req.headers().get(header::CONTENT_TYPE) {
-                    upstream.headers.push((
-                        "Content-Type".into(),
-                        content.to_str().map_err(|_| deny)?.into(),
-                    ));
-                }
-                let data = Limited::new(req.into_body(), 256 * 1024)
-                    .collect()
-                    .await
-                    .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
-                upstream.body = Some(data.to_bytes().to_vec());
-            }
-            _ => return Err(deny),
-        }
-        let offline = StatusCode::SERVICE_UNAVAILABLE;
-        self.routed(upstream, head, preview, control::changes().ok_or(offline)?)
-            .await
+        Ok(upstream)
+    }
+    async fn forward(&self, req: Request<Incoming>) -> Result<Response<Body>, StatusCode> {
+        let upstream = self.prepare(&req)?;
+        let preview = req.headers().contains_key("x-patina-preview");
+        let status = control::changes().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        self.routed(upstream, preview, status).await
     }
     async fn routed(
         &self,
         upstream: HttpRequest,
-        head: bool,
         preview: bool,
         mut status: watch::Receiver<VpnState>,
     ) -> Result<Response<Body>, StatusCode> {
@@ -362,9 +416,7 @@ impl Bridge {
         {
             builder = builder.header(header::CONTENT_TYPE, content_type);
         }
-        let body = if head {
-            empty()
-        } else {
+        let body = {
             let chunks = stream::try_unfold(
                 (response.body, route, status),
                 |(mut body, route, mut status)| async move {
@@ -500,12 +552,116 @@ mod tests {
     }
 
     #[test]
+    fn credential_requires_complete_exact_routes() {
+        let parse =
+            |policy: &str| Credential::parse(format!("Authorization\nexample\n{policy}").into());
+        assert!(Credential::parse("Authorization\nexample".to_owned().into()).is_none());
+        for policy in [
+            "",
+            "null",
+            "[]",
+            "{}",
+            "/read\n",
+            "[3]",
+            r#"["/a","/a"]"#,
+            "[\"/a\"]\n",
+            r#"["/a",null]"#,
+            r#"["/a"] trailing"#,
+        ] {
+            assert!(parse(policy).is_none());
+        }
+        for bad in [
+            "", "relative", "//host", "/a//b", "/../a", "/a/.", "/%2e/a", "/a#x", "/a\\b", "/a*",
+            "/a b", "/a\nb", "/ä", "/a?", "/a?q=*", "/a?q=%2", "/a?q=%zz", "/a?q=x?y", "/a?q=#",
+        ] {
+            // One malformed entry invalidates the whole policy.
+            assert!(parse(&serde_json::to_string(&["/read", bad]).unwrap()).is_none());
+        }
+        let mut routes: Vec<_> = (0..64).map(|i| format!("/item/{i}")).collect();
+        assert!(parse(&serde_json::to_string(&routes).unwrap()).is_some());
+        routes.push("/extra".into());
+        assert!(parse(&serde_json::to_string(&routes).unwrap()).is_none());
+        let route = format!("/{}", "a".repeat(2047));
+        assert!(parse(&serde_json::to_string(&[&route]).unwrap()).is_some());
+        assert!(parse(&serde_json::to_string(&[format!("{route}b")]).unwrap()).is_none());
+        let oversized: Vec<_> = (0..5)
+            .map(|i| format!("/{i}{}", "a".repeat(1900)))
+            .collect();
+        assert!(parse(&serde_json::to_string(&oversized).unwrap()).is_none());
+    }
+
+    #[test]
+    fn credential_only_reaches_an_exact_get_including_query() {
+        let mut b = fixture();
+        b.auth = Some(
+            Credential::parse(
+                "X-App-Token\nexample\n[\"/items?limit=1&sort=a%2Fb\",\"/audio/2\",\"/\"]"
+                    .to_owned()
+                    .into(),
+            )
+            .unwrap(),
+        );
+        let request = |method: Method, uri: &str| {
+            let req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header(header::HOST, b.authority.as_str())
+                .header("x-patina-preview", "1")
+                .header("x-patina-json", "1")
+                .header("X-App-Token", "untrusted")
+                .body(())
+                .unwrap();
+            b.prepare(&req)
+        };
+        let approved = "/ticket/items?limit=1&sort=a%2Fb";
+        let upstream = request(Method::GET, approved).unwrap();
+        assert_eq!(
+            upstream.url,
+            "https://media.invalid/items?limit=1&sort=a%2Fb"
+        );
+        assert_eq!(upstream.header("X-App-Token"), Some("example"));
+        assert!(request(Method::GET, "/ticket/audio/2").is_ok());
+        assert_eq!(
+            request(Method::GET, "/ticket/").unwrap().url,
+            "https://media.invalid/"
+        );
+        for method in [Method::HEAD, Method::POST, Method::PUT, Method::DELETE] {
+            assert!(matches!(
+                request(method, approved),
+                Err(StatusCode::FORBIDDEN)
+            ));
+        }
+        for path in [
+            "/ticket/?action=extra",
+            "/ticket/items",
+            "/ticket/items?limit=2&sort=a%2Fb",
+            "/ticket/items?sort=a%2Fb&limit=1",
+            "/ticket/items?limit=1&sort=a%2fb",
+            "/ticket/items?limit=1&sort=a%2Fb&limit=1",
+            "/ticket/audio/2?extra=1",
+            "/ticket/audio/20",
+            "/ticket/other/../audio/2",
+            "/ticket/%2e/audio/2",
+            "/ticket/account",
+            "/wrong/audio/2",
+            "https://media.invalid/ticket/audio/2",
+        ] {
+            assert!(matches!(
+                request(Method::GET, path),
+                Err(StatusCode::FORBIDDEN)
+            ));
+        }
+    }
+
+    #[test]
     fn provider_grant_covers_the_relay_only() {
         let b = fixture();
         let access = policy(Some(b.grant())).access();
         let song = "http://127.0.0.1:38970/ticket/audio";
         assert!(access.allows_media(song));
-        assert!(access.allows_http("POST", song));
+        assert!(access.allows_http("GET", song));
+        assert!(!access.allows_http("POST", song));
+        assert!(!access.allows_http("HEAD", song));
         assert!(!access.allows_http("DELETE", song));
         for target in [
             "https://media.invalid/audio",
@@ -581,14 +737,14 @@ pub(crate) async fn routed_probe(
     let mut req = HttpRequest::get(format!("http://stream.test:8080/bytes/{length}"));
     req.public_only = public;
     req.same_origin_only = true;
-    let response = bridge.routed(req, false, false, status).await.ok()?;
+    let response = bridge.routed(req, false, status).await.ok()?;
     response.status().is_success().then(|| response.into_body())
 }
 
 #[test]
 fn credential_is_one_bounded_header() {
     for good in ["Authorization\nBearer example", "X-App-Token\nexample"] {
-        assert!(Credential::parse(good.to_owned().into()).is_some());
+        assert!(Credential::parse(format!("{good}\n[\"/read\"]").into()).is_some());
     }
     for bad in [
         "Host\nother",
@@ -597,7 +753,7 @@ fn credential_is_one_bounded_header() {
         "X-Forwarded-For\nhost",
         "X--Token\nabc",
     ] {
-        assert!(Credential::parse(bad.to_owned().into()).is_none());
+        assert!(Credential::parse(format!("{bad}\n[\"/read\"]").into()).is_none());
     }
 }
 

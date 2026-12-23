@@ -26,6 +26,17 @@ if path:
         Path(os.environ["FAKE_EDIT"]).write_text("changed after launch")
     seen["js"] = Path(path).read_text()
     seen["modes"] = [stat.S_IMODE(os.stat(p).st_mode) for p in (path, os.path.dirname(path))]
+    cred = Path(path).with_name("credential")
+    if cred.exists():
+        raw_cred = cred.read_bytes()
+        parts = raw_cred.decode("ascii").split("\\n")
+        seen["cred_mode"] = stat.S_IMODE(os.stat(cred).st_mode)
+        seen["cred_len"] = len(raw_cred)
+        seen["cred_trailing_lf"] = raw_cred.endswith(b"\\n")
+        seen["cred_parts"] = len(parts)
+        seen["cred_header"] = parts[0] if parts else ""
+        seen["cred_routes_raw"] = parts[2] if len(parts) > 2 else ""
+        seen["cred_routes"] = json.loads(parts[2]) if len(parts) > 2 else []
 out.write_text(json.dumps(seen))
 if os.environ.get("FAKE_WAIT"):
     import time
@@ -97,14 +108,23 @@ class LauncherTest(unittest.TestCase):
     def test_credentials_are_private_and_bound_to_the_approved_package(self):
         origin = "https://library.invalid"
         grant = {"origin": origin, "sha256": self.digest, "id": "demo.view",
-                 "header": "Authorization", "value": "Bearer fixture"}
+                 "header": "Authorization", "value": "Bearer fixture",
+                 "routes": ["/Users/u1/Items?SearchTerm=Aurora&IncludeItemTypes=Audio"]}
         path = self.root / "secret"
         args = ("--credential-file", str(path))
         for change in ({"origin": "https://other.invalid"}, {"id": "other"}, {"sha256": "0" * 64},
-                       {"header": "Host"}, {"value": "a\r\nb"}, {"extra": ""}):
+                       {"header": "Host"}, {"value": "a\r\nb"}, {"extra": ""},
+                       {"routes": []}, {"routes": ["/ok", "/ok"]},
+                       {"routes": [f"/r/{i}" for i in range(65)]}):
             path.write_text(json.dumps(grant | change))
             path.chmod(0o600)
             self.assertRefused(self.trusted(*args, PATINA_PROVIDER_ORIGIN=origin), "credential")
+        # Missing routes field altogether must be refused.
+        without_routes = {k: v for k, v in grant.items() if k != "routes"}
+        path.write_text(json.dumps(without_routes))
+        path.chmod(0o600)
+        self.assertRefused(self.trusted(*args, PATINA_PROVIDER_ORIGIN=origin), "credential")
+
         path.write_text(json.dumps(grant))
         path.chmod(0o644)
         self.assertRefused(self.trusted(*args, PATINA_PROVIDER_ORIGIN=origin), "credential")
@@ -114,8 +134,106 @@ class LauncherTest(unittest.TestCase):
         self.assertRefused(self.trusted(args[0], str(link), PATINA_PROVIDER_ORIGIN=origin), "credential")
         seen = self.trusted(*args, PATINA_PROVIDER_ORIGIN=origin)
         self.assertEqual(seen["env"]["PATINA_PROVIDER_AUTH"], "1")
+        self.assertEqual(seen["cred_mode"], 0o400)
+        self.assertEqual(seen["cred_trailing_lf"], False)
+        self.assertEqual(seen["cred_parts"], 3)
+        self.assertEqual(seen["cred_header"], "Authorization")
+        self.assertEqual(seen["cred_routes"], grant["routes"])
+        self.assertEqual(
+            seen["cred_routes_raw"],
+            json.dumps(grant["routes"], separators=(",", ":")),
+        )
         self.assertNotIn("Bearer fixture", str(seen) + self.result.stderr)
         self.assertNotIn("PATINA_PROVIDER_AUTH", self.trusted(PATINA_PROVIDER_AUTH="1")["env"])
+
+    @unittest.skipUnless(sys.platform == "linux", "private desktop staging")
+    def test_credential_routes_support_jellyfin_and_plex_and_reject_unsafe_paths(self):
+        origin = "https://media.invalid"
+        path = self.root / "secret"
+        args = ("--credential-file", str(path))
+
+        # Plex + Jellyfin exact GET routes matching strict p8 path + query char rules.
+        media_routes = [
+            "/",
+            "/library/sections",
+            "/library/sections/7/all?type=10&title=Aurora",
+            "/library/sections/7/all?type=10&sort=titleSort:asc&filter=a,b+c%20d",
+            "/library/metadata/trk-aurora-01",
+            "/Users/u1/Items?SearchTerm=Aurora&IncludeItemTypes=Audio",
+            "/Audio/item-1/stream?static=true&path=%2Flibrary%2Fmetadata%2F1",
+        ]
+        plex_grant = {
+            "origin": origin,
+            "sha256": self.digest,
+            "id": "demo.view",
+            "header": "X-Plex-Token",
+            "value": "plex-synthetic-token-001",
+            "routes": media_routes,
+        }
+        path.write_text(json.dumps(plex_grant))
+        path.chmod(0o600)
+        seen = self.trusted(*args, PATINA_PROVIDER_ORIGIN=origin)
+        self.assertEqual(seen["cred_header"], "X-Plex-Token")
+        self.assertEqual(seen["cred_trailing_lf"], False)
+        self.assertEqual(seen["cred_parts"], 3)
+        self.assertEqual(seen["cred_routes"], media_routes)
+        self.assertLessEqual(seen["cred_len"], 8192)
+        self.assertNotIn("plex-synthetic-token-001", str(seen) + self.result.stderr)
+
+        # Boundary checks: 2048-byte route accepted; 2049-byte route refused.
+        max_route = "/" + "a" * 2047
+        path.write_text(json.dumps(plex_grant | {"routes": [max_route]}))
+        path.chmod(0o600)
+        seen_max = self.trusted(*args, PATINA_PROVIDER_ORIGIN=origin)
+        self.assertEqual(seen_max["cred_routes"], [max_route])
+
+        # Boundary checks: exact 8192-byte staged payload accepted; 8193-byte staged payload refused.
+        # header (12) + \n (1) + value (24) + \n (1) = 38 bytes; need 8154 bytes for JSON array.
+        # 4 routes of 2035 chars -> 4 * (2035 + 2 quotes) + 3 commas + 2 brackets = 8153 bytes (total 8191 <= 8192)
+        ok_routes = [f"/r{i}/" + "a" * 2031 for i in range(4)]
+        path.write_text(json.dumps(plex_grant | {"routes": ok_routes}))
+        path.chmod(0o600)
+        seen_8k = self.trusted(*args, PATINA_PROVIDER_ORIGIN=origin)
+        self.assertLessEqual(seen_8k["cred_len"], 8192)
+
+        too_big_routes = [f"/r{i}/" + "a" * 2035 for i in range(4)]
+        path.write_text(json.dumps(plex_grant | {"routes": too_big_routes}))
+        path.chmod(0o600)
+        self.assertRefused(self.trusted(*args, PATINA_PROVIDER_ORIGIN=origin), "credential")
+
+        # Unsafe routes: wildcards, absolute URLs, protocol-relative, traversal, fragments,
+        # backslashes, whitespace, double slashes, percent-escapes or colons in path,
+        # empty query, malformed %HH in query, non-ASCII, and >2048 bytes.
+        unsafe_routes = [
+            "",
+            "library/sections",
+            "https://media.invalid/library/sections",
+            "//evil.invalid/library/sections",
+            "/library/*",
+            "/library/sections*",
+            "/library/sections#frag",
+            "/library/../admin",
+            "/library/./sections",
+            "/library/%2e%2e/admin",
+            "/library/%2fadmin",
+            "/library/%20space",
+            "/music/:/transcode",
+            "/library//sections",
+            "/library\\sections",
+            "/library/sections?",
+            "/library/sections?a=1 b=2",
+            "/library/sections?a=%2",
+            "/library/sections?a=%ZZ",
+            "/library/sections?a=1?b=2",
+            "/library/sections\n/evil",
+            "/library/caf\u00e9",
+            "/" + "a" * 2048,
+        ]
+        for bad in unsafe_routes:
+            with self.subTest(bad=bad):
+                path.write_text(json.dumps(plex_grant | {"routes": [bad]}))
+                path.chmod(0o600)
+                self.assertRefused(self.trusted(*args, PATINA_PROVIDER_ORIGIN=origin), "credential")
 
     def test_trusted_view_replaces_every_inherited_override(self):
         seen = self.trusted(**STALE)
