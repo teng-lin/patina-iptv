@@ -1125,7 +1125,7 @@ class Selection(unittest.TestCase):
         for doc in ("mixed/README.md", "mixed/rollout.md"):
             with self.subTest(doc=doc):
                 plan = v.select([doc])
-                self.assertTrue(plan["mixed_qualify"], doc)
+                self.assertFalse(plan["mixed_qualify"], doc)
                 self.assertFalse(plan["host"], doc)
         self.assertTrue(v.select([], "full")["mixed_qualify"])
         self.assertTrue(v.select([], "release")["mixed_qualify"])
@@ -1162,10 +1162,11 @@ class Selection(unittest.TestCase):
                      "mixed/ios/release-runner/src/main.rs"),
              ("ios",), ("packages", "windows-package", "android", "smoke"), None),
             ("doc", ("mixed/README.md", "mixed/rollout.md", "mixed/linux/README.md", "mixed/ios/README.md"),
-             ("mixed_qualify",), ("host", "packages", "windows-package", "android", "smoke", "ios"), None),
-            ("helper", ("mixed/build_desktop_test.py", "mixed/android/build_android_test.py",
-                        "mixed/ios/build_ios_test.py", "mixed/linux/package_check_test.py",
-                        "mixed/qualify.py", "mixed/retirement-inventory.json"),
+             (), ("mixed_qualify", "host", "packages", "windows-package", "android", "smoke", "ios"), None),
+            ("helper_test", ("mixed/build_desktop_test.py", "mixed/android/build_android_test.py",
+                             "mixed/ios/build_ios_test.py", "mixed/linux/package_check_test.py"),
+             ("helpers_full", "mixed_qualify"), ("host", "packages", "windows-package", "android", "smoke", "ios"), None),
+            ("helper", ("mixed/qualify.py", "mixed/retirement-inventory.json"),
              ("host", "mixed_qualify"), ("packages", "windows-package", "android", "smoke", "ios"), None),
         )
         for group, paths, expected_true, expected_false, platforms in groups:
@@ -1272,7 +1273,7 @@ class Selection(unittest.TestCase):
 
     def test_graph_changes_validate_every_pr_lane(self):
         for path in (".github/workflows/validation.yml", ".github/actions/setup/action.yml", "tools/ci/apt-install.sh",
-                     "tools/ci/native-candidates.json", "tools/ci/native_candidates.py", "tools/ci/run-xvfb.py"):
+                     "tools/ci/native-candidates.json", "tools/ci/native_candidates.py"):
             plan = v.select([path])
             self.assertEqual([lane for lane in v.LANES if not plan[lane]], ["coverage"], path)
 
@@ -1844,6 +1845,32 @@ class ScopedCiInputs(unittest.TestCase):
         self.assertEqual([lane for lane in v.LANES if plan[lane]], ["host"])
         self.assertEqual(v.gate(plan, Aggregate.successful_needs(plan)), [])
 
+    def test_run_xvfb_selects_only_host_lane_and_keeps_full_coverage(self):
+        plan = v.select(["tools/ci/run-xvfb.py"])
+        self.assertEqual([lane for lane in v.LANES if plan[lane]], ["host"])
+        self.assertTrue(plan["helpers_full"])
+        self.assertEqual(v.gate(plan, Aggregate.successful_needs(plan)), [])
+        self.assertTrue(v.select(["tools/ci/run-xvfb.py"], "full")["coverage"])
+        self.assertTrue(v.select(["tools/ci/run-xvfb.py"], "release")["coverage"])
+        users = subprocess.check_output(
+            ["git", "grep", "-l", "run-xvfb.py", "--", ".github", "tools", "hosts", "mixed"],
+            timeout=30,
+            cwd=v.ROOT,
+            text=True,
+        ).split()
+        expected = {
+            "tools/ci/check-plan.py",
+            "tools/ci/coverage.sh",
+            "tools/ci/run-xvfb.py",
+            "tools/ci/validation-plan.py",
+            "tools/performance/journeys.py",
+        }
+        self.assertLessEqual(
+            {path for path in users if not re.search(r"(^|/)test[-_]", path)},
+            expected,
+            "a new consumer of run-xvfb.py: extend SCOPED_CI or drop the scope",
+        )
+
     def test_scoped_inputs_with_any_other_ci_input_select_every_pr_lane(self):
         for other in ("tools/ci/apt-install.sh", ".github/workflows/validation.yml", "tools/ci/pins.py"):
             for scoped in v.SCOPED_CI:
@@ -2411,6 +2438,43 @@ class WaiveUnacquiredMacOSHost(unittest.TestCase):
             self.assertIn("macOS runner not acquired for host / host-tests (macos-15)", summary.read_text())
             self.assertIn("macos_waived=true", output.read_text())
             self.assertIn("not acquired", stderr.getvalue())
+
+
+class NarrowHelperFastSkip(unittest.TestCase):
+    def test_explicit_helper_executed_tests_skip_host_and_keep_helpers(self):
+        for path in v.HELPER_TEST_PATHS:
+            with self.subTest(path=path):
+                self.assertTrue((v.ROOT / path).is_file(), f"missing explicit helper test: {path}")
+                plan = v.select([path])
+                self.assertFalse(plan["host"], path)
+                self.assertEqual(plan["macos_host"], "skip", path)
+                self.assertFalse(plan["macos_app"], path)
+                self.assertFalse(plan["windows"], path)
+                self.assertFalse(plan["android"], path)
+                self.assertFalse(plan["packages"], path)
+                self.assertFalse(plan["windows-package"], path)
+                self.assertFalse(plan["ios"], path)
+                self.assertFalse(plan["smoke"], path)
+                self.assertTrue(plan["helpers_full"], path)
+                self.assertEqual(plan["mixed_qualify"], path.startswith("mixed/"), path)
+
+    def test_unwired_test_fixtures_and_screen_sdk_remain_on_host(self):
+        for path in (
+            "mixed/test-fixtures/PeerLibraryProbe.tsx",
+            "mixed/ios/preflight_test.py",
+            "mixed/test-editor-callbacks.py",
+            "tools/screen-sdk/test_launch_view.py",
+        ):
+            with self.subTest(path=path):
+                plan = v.select([path])
+                self.assertTrue(plan["host"], f"{path} must not skip host without helper execution")
+                self.assertEqual(plan["macos_host"], "host", path)
+
+    def test_update_manifest_keys_is_runtime_build_input(self):
+        plan = v.select(["tools/ci/update-manifest-keys.txt"])
+        for lane in ("host", "macos_app", "windows", "android", "ios", "smoke", "packages", "windows-package", "helpers_full"):
+            self.assertTrue(plan[lane], f"tools/ci/update-manifest-keys.txt must select {lane}")
+        self.assertEqual(plan["macos_host"], "host")
 
 
 if __name__ == "__main__":
