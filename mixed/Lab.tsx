@@ -1,3 +1,4 @@
+import {screenSelection} from "./ScreenSlot";
 // Full desktop Screens entry for packaged builds and headless TSX checks.
 import { nativeModule } from "nsh";
 import { renderBackup } from "./Backup";
@@ -161,6 +162,7 @@ const [
 // The closed JS window keeps NSH from synthesizing another main window.
 // Patina owns the actual main window, secondary windows and native surfaces.
 mount(() => {
+  const selectedScreens = screenSelection();
   const [org, orgPeer, orgPeer2, orgPeer3] = [organizationMain, organizationPeer, organizationPeer2, organizationPeer3].map((read) => organizationChrome(read, OrganizationPilot));
   const sendGuideHeader = (command: GuideHeaderCommand) => GuideHeaderPilot.send(command);
   const guideHeader = guideHeaderRenderers(
@@ -181,6 +183,7 @@ mount(() => {
     <>
       <Window id="tsx-root-mixed-screens-v1" open={false}>{null}</Window>
       <MixedRoot
+        customSurfaces={selectedScreens()}
         renderBackup={renderBackup}
         renderCustomGroups={customGroupsChrome}
         deviceSync={<View testID="tsx-device-sync" style={{ flex: 1 }}>{() => DeviceSync(deviceSyncMain())}</View>}
@@ -244,6 +247,7 @@ mount(() => {
         peerChooserItems3={chooserSlot(chooserPeer3, false)}
         peerLeaveItems3={chooserSlot(leavePeer3, true)}
         renderGuideHeader={guideHeader.header}
+        renderGuideLineup={guideHeader.lineup}
         renderGuideRuler={guideHeader.ruler}
         renderGuideEmpty={guideHeader.empty}
         renderMenu={menu.menu}

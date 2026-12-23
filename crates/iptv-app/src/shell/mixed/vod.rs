@@ -943,6 +943,107 @@ mod tests {
     }
 
     #[test]
+    fn browse_shelf_pages_native_focus_and_rejects_stale_controls() {
+        use super::{BrowseModel, VodBrowseCommand, bind_browse, dispatch_browse};
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
+        use crate::kit::scale::Scale;
+        use crate::stores::fakes::playback_controllers_tests::seeded::{
+            SeedOptions, run_seeded_async,
+        };
+        use iptv_core::vod::Kind;
+        use nsh_core::prelude::*;
+
+        run_seeded_async(SeedOptions::default(), |_env| {
+            Box::pin(async move {
+                let kit = Kit::new(
+                    ThemeFacts::new(signal(crate::theme::Theme::default())),
+                    InputFacts::new(signal(crate::Input::Pointer)),
+                );
+                for (kind, columns) in [(Kind::Movie, 3), (Kind::Series, 2)] {
+                    let cards = (0..13)
+                        .map(|i| {
+                            let id = format!("generated-{i}");
+                            if kind == Kind::Series {
+                                sample_series(&id, "Repeated title", "")
+                            } else {
+                                sample_movie(&id, "Repeated title", "")
+                            }
+                        })
+                        .collect();
+                    let h = VodHarness::open(cards, None);
+                    if kind == Kind::Series {
+                        h.store.open(kind);
+                    }
+                    h.store.set_columns(columns);
+                    h.store.set_control(Control::Sort);
+                    let (touch, touches) = VodHarness::touch_hook();
+                    let enabled = signal(false);
+                    let frame = h.owner.run(|| {
+                        bind_browse(
+                            0,
+                            BrowseModel::mount(
+                                h.store,
+                                kit,
+                                Scale::new(),
+                                computed(move || h.covered.get()),
+                            )
+                            .with_shelf(computed(move || enabled.get())),
+                            touch,
+                        )
+                    });
+                    let press = |f: &super::VodBrowseFrame, action| {
+                        dispatch_browse(VodBrowseCommand {
+                            surface: f.surface,
+                            mount: f.mount,
+                            version: f.version,
+                            action,
+                        })
+                    };
+                    let legacy = frame.get();
+                    assert_eq!(legacy.catalog.len(), 6);
+                    assert_eq!((legacy.columns, legacy.next_page), (0, 0));
+                    enabled.set(true);
+                    let first = frame.get();
+                    assert_eq!(first.columns, columns as u32);
+                    assert_eq!((first.catalog_offset, first.catalog_total), (0, 13));
+                    assert!(!first.has_more);
+                    assert_eq!(first.previous_page, 0);
+                    assert_ne!(first.next_page, 0);
+                    assert!(!press(&legacy, first.next_page));
+                    assert!(press(&first, first.next_page));
+                    assert_eq!(h.store.chrome().control, Control::Catalog);
+                    assert_eq!(h.store.catalog().focused_index, Some(6));
+                    let middle = frame.get();
+                    assert_eq!(middle.catalog_offset, 6);
+                    assert!(middle.catalog[0].focused);
+                    assert!(!press(&first, first.next_page));
+                    assert!(!press(&first, first.catalog[0].action));
+                    assert!(!press(&middle, 0));
+                    h.store.key(iptv_nav::Action::MoveRight);
+                    assert!(frame.get().catalog[1].focused);
+                    assert!(press(&middle, middle.next_page));
+                    let last = frame.get();
+                    assert_eq!(last.catalog_offset, 12);
+                    assert_eq!(last.catalog.len(), 1);
+                    assert!(last.catalog[0].focused);
+                    assert_eq!(last.next_page, 0);
+                    assert!(!press(&last, middle.next_page));
+                    assert!(press(&last, last.previous_page));
+                    assert_eq!(h.store.catalog().focused_index, Some(6));
+                    let restored = frame.get();
+                    enabled.set(false);
+                    assert!(!press(&restored, restored.previous_page));
+                    let fallback = frame.get();
+                    assert_eq!(fallback.columns, 0);
+                    assert!(!press(&fallback, restored.next_page));
+                    assert_eq!(touches.get(), 3);
+                    h.dispose();
+                }
+            })
+        });
+    }
+
+    #[test]
     fn browse_catalog_bounds_focus_and_fences_movie_and_series_selection() {
         use super::{BrowseModel, VodBrowseCommand, bind_browse, dispatch_browse};
         use crate::kit::facts::{InputFacts, Kit, ThemeFacts};

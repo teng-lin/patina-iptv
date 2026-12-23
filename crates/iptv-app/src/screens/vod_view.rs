@@ -802,6 +802,7 @@ pub(crate) type VodDetailRenderer = Prop<Option<Renderer<model::VodFrame>>>;
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) struct VodRenderers {
+    pub(crate) custom_surface: fn(&str) -> bool,
     pub(crate) detail: Option<VodDetailRenderer>,
     pub(crate) browse: Option<Prop<Option<Renderer<browse_copy::VodBrowseFrame>>>>,
 }
@@ -811,6 +812,7 @@ pub(crate) fn mixed_layer(
     VodRenderers {
         detail: render,
         browse: browse_renderer,
+        custom_surface,
     }: VodRenderers,
     bind: impl Fn(model::Model) -> Memo<model::VodFrame> + Copy + 'static,
     bind_browse: impl Fn(browse_copy::BrowseModel) -> Memo<browse_copy::VodBrowseFrame> + Copy + 'static,
@@ -864,12 +866,19 @@ pub(crate) fn mixed_layer(
         },
         browse_renderer,
         Some(move |size, covered_memo| {
-            bind_browse(browse_copy::BrowseModel::mount(
-                store,
-                kit,
-                size,
-                covered_memo,
-            ))
+            let shelf = computed(move || {
+                if !browse_renderer.is_some_and(|renderer| renderer.get().is_some()) {
+                    return false;
+                }
+                match store.chrome().kind {
+                    Kind::Movie => custom_surface("movies"),
+                    Kind::Series => custom_surface("shows"),
+                    Kind::Episode => false,
+                }
+            });
+            bind_browse(
+                browse_copy::BrowseModel::mount(store, kit, size, covered_memo).with_shelf(shelf),
+            )
         }),
     )
     .into_element()
@@ -971,6 +980,7 @@ mod tests {
         if props.use_mixed_none {
             mixed_layer(
                 super::VodRenderers {
+                    custom_surface: |_| false,
                     detail: None,
                     browse: None,
                 },
@@ -1044,6 +1054,7 @@ mod tests {
             .flex_1()
             .child(mixed_layer(
                 super::VodRenderers {
+                    custom_surface: |_| false,
                     detail: Some(props.render_vod_detail),
                     browse: None,
                 },
@@ -1180,6 +1191,7 @@ mod tests {
             .flex_1()
             .child(mixed_layer(
                 super::VodRenderers {
+                    custom_surface: |_| false,
                     detail: None,
                     browse: browse_renderer,
                 },

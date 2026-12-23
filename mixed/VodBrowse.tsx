@@ -1,3 +1,4 @@
+import { action, palette, screen } from "./ScreenSlot";
 import { catalogSlot } from "./SurfaceSlot";
 import { Image, nativeModule, Text, View } from "nsh";
 
@@ -15,6 +16,22 @@ export function vodBrowseText(value: VodBrowseFrame) {
       VodBrowsePilot.send({ surface, mount, version, action });
     }
   };
+
+  if (value.part === "shelf") {
+    const kind = value.catalog[0]?.isSeries ? "shows" : "movies";
+    return screen(kind, draw => draw(Object.freeze({
+      kind,
+      theme: palette,
+      offset: value.catalogOffset,
+      total: value.catalogTotal,
+      columns: value.columns,
+      hasMore: value.hasMore,
+      previousPage: action(send, value.previousPage),
+      nextPage: action(send, value.nextPage),
+      cards: Object.freeze(value.catalog.map(({title, isSeries, focused, completed, positionSecs, durationSecs, action: code}) =>
+        Object.freeze({title, isSeries, focused, completed, positionSecs, durationSecs, select: action(send,code)}))),
+    })));
+  }
 
   if (value.part === "empty") {
     return (

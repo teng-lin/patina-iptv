@@ -1,7 +1,7 @@
 //! NSH transport for the Guide header, ruler label, and empty-state
 //! mixed-screens TSX slice.
 //!
-//! Three optional renderers share one mount lease per Guide surface. Commands are
+//! Four optional renderers share one mount lease per Guide surface. Commands are
 //! resolved strictly against the `(surface, mount, version)` projection that
 //! emitted them.
 
@@ -47,6 +47,12 @@ impl Panel for Model {
 }
 
 pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) -> Memo<Frame> {
+    if let Some(renderers) = super::guide_renderers(surface) {
+        model.host_lineup(
+            renderers.lineup,
+            computed(|| super::custom_surface("guide")),
+        );
+    }
     Sessions::bind(surface, model, Some(touch));
     Sessions::<Model>::frame(surface as u32)
 }
@@ -443,6 +449,75 @@ mod tests {
         allowed.set(false);
         covered.set(false);
         assert!(current_frame(0).lineup.is_empty());
+
+        owner.dispose();
+    }
+
+    #[test]
+    fn a_placed_lineup_follows_each_key_and_leaves_with_its_request_or_the_keys() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let schedule = sample_schedule("synthetic-ch-placed");
+
+        let (owner, (settled, keys, wanted, rendered)) = create_root(move || {
+            let list = Rc::new(ChannelList::new(0, vec![0]));
+            let list_for_view = Rc::clone(&list);
+            let schedule_for_view = Rc::clone(&schedule);
+            let program = schedule.program_at(0, 0);
+            let hooks = GuideHooks {
+                catalog: Rc::new(move || Rc::clone(&schedule) as Rc<dyn Schedule>),
+                list_view: Rc::new(move || {
+                    ListView::new(
+                        Rc::clone(&schedule_for_view) as Rc<dyn Schedule>,
+                        Rc::clone(&list_for_view),
+                    )
+                }),
+                parental_allows: Rc::new(|_| true),
+                ..GuideHooks::default()
+            };
+            let focused = Some((1_u64, 0_i32, 0_usize, 0_usize, program));
+            let settled = signal(focused);
+            let keys = signal(true);
+            let wanted = signal(false);
+            let rendered = signal(true);
+            let model = Model::mount(
+                GuideStore::new(list, hooks),
+                computed(move || focused),
+                settled,
+                computed(|| false),
+                computed(|| false),
+                computed(move || keys.get()),
+                computed(|| 0x8EC0E4_u32),
+                computed(|| 0xC8DDEB_u32),
+                RulerBinding::new(),
+            );
+            bind(0, model, TouchHook::new(|| {}));
+            model.host_lineup(
+                Prop::bind(move || {
+                    rendered
+                        .get()
+                        .then(|| Renderer::new(|_: &super::GuideSurface| view()))
+                }),
+                computed(move || wanted.get()),
+            );
+            (settled, keys, wanted, rendered)
+        });
+
+        let rest = current_frame(0);
+        assert_eq!(rest.lineup.len(), 1);
+
+        // Mid-repeat, the rows wait unless they stand in for the native ones.
+        settled.set(None);
+        assert!(current_frame(0).lineup.is_empty());
+        wanted.set(true);
+        assert_eq!(current_frame(0).lineup, rest.lineup);
+
+        for off in [wanted, keys, rendered] {
+            off.set(false);
+            assert!(current_frame(0).lineup.is_empty());
+            off.set(true);
+            assert_eq!(current_frame(0).lineup, rest.lineup);
+        }
 
         owner.dispose();
     }

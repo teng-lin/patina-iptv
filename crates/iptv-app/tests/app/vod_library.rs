@@ -2902,33 +2902,7 @@ fn an_import_switched_off_opens_that_playlists_import_switch() {
 fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot() {
     let Some(home) = isolated!() else { return };
     let base = provider_server_with_series(provider(false, true), true);
-    let (path, source) = provider_playlist(&home, &base, true);
-    let mut store = crate::isolated::open_database(&path).unwrap();
-    let live = iptv_providers::m3u::parse_m3u(
-        "#EXTM3U\n#EXTINF:-1 group-title=\"Generated group\",Generated live\nhttps://example.test/live.ts\n",
-    );
-    let movies = iptv_providers::xtream::parse_vod_streams(&HttpResponse::ok(
-        r#"[
-            {"stream_id":10,"name":"Generated Aurora","added":"1700000200","rating":"8.4","container_extension":"mp4"},
-            {"stream_id":11,"name":"Generated Beacon","added":"1700000100","rating":"7.6","container_extension":"mp4"}
-        ]"#,
-    ))
-    .unwrap();
-    let series = iptv_providers::xtream::parse_series_list(&HttpResponse::ok(
-        r#"[{"series_id":19,"name":"Generated Voyage","last_modified":"1700000200"}]"#,
-    ))
-    .unwrap();
-    store
-        .replace_catalog(
-            source,
-            &live.groups,
-            &live.channels.items,
-            &movies.items,
-            &series.items,
-        )
-        .unwrap();
-    drop(store);
-
+    seed_screen_catalog(&home, &base, false);
     let config = engine(nsh_core::platform::Idiom::Desktop);
     #[cfg(feature = "mixed-pilot")]
     let (config, mounted_tsx) = {
@@ -3315,4 +3289,90 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
         "{replacement} >> id:vod-episode >> text:/Generated Third/"
     )));
     assert_eq!(app.screen().id(&main_title).unwrap(), main_node);
+}
+
+fn seed_screen_catalog(home: &crate::isolated::Home, base: &str, paged: bool) {
+    let (path, source) = provider_playlist(home, base, true);
+    let mut store = crate::isolated::open_database(&path).unwrap();
+    let live = iptv_providers::m3u::parse_m3u(
+        "#EXTM3U\n#EXTINF:-1 group-title=\"Generated group\",Generated live\nhttps://example.test/live.ts\n",
+    );
+    let movies = iptv_providers::xtream::parse_vod_streams(&HttpResponse::ok(
+        if paged {
+            r#"[
+              {"stream_id":10,"name":"Generated Aurora","added":"1700000200","container_extension":"mp4"},
+              {"stream_id":11,"name":"Generated Beacon","added":"1700000100","container_extension":"mp4"},
+              {"stream_id":12,"name":"Generated C","added":"1700000090","container_extension":"mp4"},
+              {"stream_id":13,"name":"Generated D","added":"1700000080","container_extension":"mp4"},
+              {"stream_id":14,"name":"Generated E","added":"1700000070","container_extension":"mp4"},
+              {"stream_id":15,"name":"Generated F","added":"1700000060","container_extension":"mp4"},
+              {"stream_id":16,"name":"Generated G","added":"1700000050","container_extension":"mp4"}
+            ]"#
+        } else {
+            r#"[
+            {"stream_id":10,"name":"Generated Aurora","added":"1700000200","rating":"8.4","container_extension":"mp4"},
+            {"stream_id":11,"name":"Generated Beacon","added":"1700000100","rating":"7.6","container_extension":"mp4"}
+        ]"#
+        },
+    ))
+    .unwrap();
+    let series = iptv_providers::xtream::parse_series_list(&HttpResponse::ok(
+        r#"[{"series_id":19,"name":"Generated Voyage","last_modified":"1700000200"}]"#,
+    ))
+    .unwrap();
+    store
+        .replace_catalog(
+            source,
+            &live.groups,
+            &live.channels.items,
+            &movies.items,
+            &series.items,
+        )
+        .unwrap();
+    drop(store);
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_collection_pages_and_opens_movie_and_series_details() {
+    let Ok(design) = std::env::var("PATINA_TEST_COLLECTION") else {
+        return;
+    };
+    let Some(home) = isolated!() else { return };
+    let base = provider_server_with_series(provider(false, true), true);
+    seed_screen_catalog(&home, &base, true);
+    let mut config = engine(nsh_core::platform::Idiom::Desktop);
+    assert!(crate::headless::mount_mixed_bundle(&mut config));
+    let mut app = Headless::start_controlled(config).unwrap();
+    step(app.wait_for_within(
+        "id:guide-row >> text:Generated live",
+        Duration::from_secs(20),
+    ));
+    let main = "id:app-ui";
+    step(app.press_key("mod+n"));
+    let peer = "id:auxiliary-player-1";
+    step(app.wait_for(&format!("{peer} >> id:guide-ui")));
+    crate::desktop_workflows::open_window_rail_item(&mut app, main, "Movies");
+    let grid = format!("{main} >> id:vod-poster-grid");
+    let shelf = format!("{main} >> id:{design}-movies");
+    let first = format!("{main} >> id:{design}-movies-0");
+    step(app.wait_for(&format!("{first} >> text:Generated Aurora")));
+    assert_eq!(app.screen().count(&grid).unwrap(), 0);
+    step(app.press(&format!("{main} >> id:{design}-movies-next")));
+    step(app.wait_for(&format!("{first} >> text:Generated G")));
+    step(app.press(&format!("{main} >> id:{design}-movies-previous")));
+    step(app.wait_for(&format!("{first} >> text:Generated Aurora")));
+    step(app.press(&first));
+    step(app.wait_for(&format!(
+        "{main} >> id:vod-pilot-detail-header >> text:Generated Aurora"
+    )));
+    let close = format!("{main} >> id:vod-screen >> label:Close");
+    step(app.press(&close));
+    step(app.wait_for(&shelf));
+    crate::desktop_workflows::open_window_rail_item(&mut app, peer, "Shows");
+    let show = format!("{peer} >> id:{design}-shows-0");
+    step(app.wait_for(&format!("{show} >> text:Generated Voyage")));
+    step(app.press(&show));
+    step(app.wait_for(&format!("{peer} >> id:vod-season")));
+    assert_eq!(app.screen().count(&shelf).unwrap(), 1);
 }

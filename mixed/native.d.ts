@@ -400,6 +400,8 @@ export interface GuideHeaderFrame {
   emptyActionLabel: string;
   emptyActionFocused: boolean;
   emptyAction: number;
+  /** Whether keys move in the guide now, and not in the groups or the rail. */
+  lineupKeys: boolean;
   /** The guide cursor's time, over `lineup`. */
   lineupTime: string;
   lineupNext: GuideLineupNext;
@@ -433,7 +435,7 @@ export interface GuideInspectFrame {
   back: number;
 }
 
-/** The programme after the focused one. Empty when it is not known. */
+/** The programme after a row's own. Empty when it is not known. */
 export interface GuideLineupNext {
   title: string;
   timeSpan: string;
@@ -450,6 +452,7 @@ export interface GuideLineupRow {
   /** Airing now, which can differ from the cursor's minute. */
   live: boolean;
   focused: boolean;
+  next: GuideLineupNext;
 }
 
 export interface GuideRepairAction {
@@ -1130,6 +1133,8 @@ export interface RecordingsFrame {
   focusedBusy: boolean;
   itemsOffset: number;
   items: (RecordingsItem)[];
+  prevPage: number;
+  nextPage: number;
   actions: (RecordingsActionItem)[];
   confirm?: RecordingsDeleteConfirm | null;
   nowPlaying?: RecordingsNowPlaying | null;
@@ -1150,6 +1155,8 @@ export interface RecordingsItem {
   focused: boolean;
   busy: boolean;
   playing: boolean;
+  action: number;
+  optionsAction: number;
 }
 
 export interface RecordingsNowPlaying {
@@ -1559,6 +1566,12 @@ export interface VodBrowseFrame {
   tabs: (VodBrowseTab)[];
   tools: (VodBrowseTool)[];
   catalog: (VodBrowseCard)[];
+  catalogOffset: number;
+  catalogTotal: number;
+  hasMore: boolean;
+  columns: number;
+  previousPage: number;
+  nextPage: number;
 }
 
 export interface VodBrowseTab {
@@ -1652,6 +1665,7 @@ export interface WizardRow {
 export interface MixedRootProps extends ComponentHostProps {
   renderCustomGroups?: (value: CustomGroupsFrame) => JSX.Element;
   guide?: JSX.Element;
+  renderGuideLineup?: (value: GuideSurface) => JSX.Element;
   renderGuideHeader?: (value: GuideSurface) => JSX.Element;
   renderGuideRuler?: (value: GuideSurface) => JSX.Element;
   renderGuideEmpty?: (value: GuideSurface) => JSX.Element;
@@ -1684,6 +1698,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerGuideSourcesModal3?: JSX.Element;
   multiviewMenu?: JSX.Element;
   renderMultiviewControls?: (value: MultiviewControlsFrame) => JSX.Element;
+  customSurfaces?: string | null;
   supportsRecordingSections?: boolean | null;
   renderRecordings?: (value: RecordingsFrame) => JSX.Element;
   renderGuideAssignTitle?: (value: PickerChromeFrame) => JSX.Element;

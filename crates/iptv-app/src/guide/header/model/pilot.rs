@@ -79,6 +79,8 @@ pub struct GuideHeaderFrame {
     pub empty_action_label: String,
     pub empty_action_focused: bool,
     pub empty_action: u32,
+    /// Whether keys move in the guide now, and not in the groups or the rail.
+    pub lineup_keys: bool,
     /// The guide cursor's time, over `lineup`.
     pub lineup_time: String,
     pub lineup_next: GuideLineupNext,
@@ -96,6 +98,7 @@ impl Model {
     /// neighbour's change must not retire a press on the focused programme.
     pub(crate) fn paint_lineup(self, frame: &mut GuideHeaderFrame) {
         if frame.visible {
+            frame.lineup_keys = self.keys_shown.get() && self.store.focus_pane() == Pane::Guide;
             self.lineup.with(|lineup| {
                 frame.lineup_time.clone_from(&lineup.time);
                 frame.lineup_next.clone_from(&lineup.next);

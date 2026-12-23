@@ -570,6 +570,41 @@ fn poster(
         )
 }
 
+fn posters(
+    store: VodStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    copy: BrowseCopy,
+) -> AnyElement {
+    let native = move || grid(store, kit, touch, size);
+    #[cfg(feature = "mixed-screens")]
+    if copy.has_renderer() {
+        return when(
+            move || copy.shelf_visible(),
+            move || {
+                view()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .test_id("vod-poster-shelf")
+                    .on_layout(move |bounds: &Bounds<Points>| {
+                        store.set_columns(if bounds.size.width.0 < size.of(450.0) {
+                            2
+                        } else {
+                            3
+                        });
+                    })
+                    .child(copy.control(Part::Shelf, native))
+            },
+        )
+        .otherwise(native)
+        .into_element();
+    }
+    #[cfg(not(feature = "mixed-screens"))]
+    let _ = copy;
+    native().into_element()
+}
+
 fn grid(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
     let rows = element_ref();
     let width = signal(size.of(150.0));
@@ -765,7 +800,7 @@ pub(super) fn screen(
                     },
                 ))
                 .child(super::empty::screen(store, kit, touch, size, copy))
-                .child(grid(store, kit, touch, size))
+                .child(posters(store, kit, touch, size, copy))
                 .child(when(
                     move || store.catalog().has_more,
                     move || {

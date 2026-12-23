@@ -1,3 +1,4 @@
+import { action, palette, screen } from "./ScreenSlot";
 import { recordingSlot } from "./SurfaceSlot";
 import { Image, nativeModule, Text, View } from "nsh";
 
@@ -200,5 +201,25 @@ export function Recordings(panel: RecordingsFrame) {
 
 // Rust places this chrome with the frame of the current window and mount.
 export function recordingsChrome(panel: RecordingsFrame) {
-  return <View testID="tsx-recordings">{Recordings(panel)}</View>;
+  const list = panel.open && !panel.confirm && panel.items?.length
+    ? screen("recordings", draw => {
+        const send = (code: number) => RecordingsPilot.send({
+          surface: panel.surface, mount: panel.mount, version: panel.version, action: code,
+        });
+        return draw(Object.freeze({
+          kind: "recordings",
+          theme: palette,
+          offset: panel.itemsOffset,
+          total: panel.total,
+          active: panel.active,
+          previousPage: action(send, panel.prevPage),
+          nextPage: action(send, panel.nextPage),
+          items: Object.freeze(panel.items.map(({title,channelName,statusKind,statusLabel,dateLabel,timeSpan,
+              durationSecs,capturedMib,reason,focused,busy,playing,action:code,optionsAction}) =>
+            Object.freeze({title,channelName,statusKind,statusLabel,dateLabel,timeSpan,durationSecs,
+              capturedMib,reason,focused,busy,playing,select:action(send,code),options:action(send,optionsAction)}))),
+        }));
+      })
+    : null;
+  return <View testID="tsx-recordings" style={list ? {flex:1,minHeight:0} : {}}>{Recordings(panel)}{list}</View>;
 }

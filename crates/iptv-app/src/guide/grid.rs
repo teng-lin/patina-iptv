@@ -137,6 +137,8 @@ fn guide_inner(
             binding.update(pan.band().base, pan.away());
         });
     }
+    #[cfg(feature = "mixed-screens")]
+    let lineup = ruler_binding.and_then(|binding| binding.lineup_slot());
     let drag = DragList::new(kit, touch, size, rows, (store.hooks().drag_callbacks)())
         .guide(channel_width);
     let now = computed(move || store.focus_now());
@@ -404,6 +406,12 @@ fn guide_inner(
     );
     #[cfg(not(feature = "mixed-screens"))]
     let missing_banner = native_missing_banner();
+    let timeline = wheel::trackball(pan, list_body).flex_1();
+    #[cfg(feature = "mixed-screens")]
+    let timeline = match lineup {
+        Some(slot) => under_lineup(slot, touch, timeline),
+        None => timeline.into_element(),
+    };
     view()
         .flex_1()
         .bg(move || (store.hooks().surface_bg)(kit.with_theme(|t| t.background.window)))
@@ -417,9 +425,53 @@ fn guide_inner(
             width,
             #[cfg(feature = "mixed-screens")]
             tsx_ruler_label,
+            #[cfg(feature = "mixed-screens")]
+            computed(move || lineup.is_some_and(|slot| slot.shown.get())),
         ))
         .child(missing_banner)
-        .child(wheel::trackball(pan, list_body).flex_1())
+        .child(timeline)
+}
+
+/// The native rows with the lineup over them. They stay mounted and laid out
+/// while it shows: keys scroll by the rows they report. The lineup has no
+/// presses of its own, so one on it goes back to the native rows, as moving a
+/// mouse does.
+#[cfg(feature = "mixed-screens")]
+fn under_lineup(
+    slot: crate::guide::header::model::LineupSlot,
+    touch: TouchHook,
+    timeline: impl IntoElement + 'static,
+) -> AnyElement {
+    let shown = slot.shown;
+    view()
+        .flex_1()
+        .child(
+            view()
+                .flex_1()
+                .opacity(move || if shown.get() { 0.0_f32 } else { 1.0 })
+                .accessibility_elements_hidden(move || shown.get())
+                .pointer_events(move || {
+                    if shown.get() {
+                        PointerEvents::None
+                    } else {
+                        PointerEvents::Auto
+                    }
+                })
+                .child(timeline),
+        )
+        .child(when(
+            move || shown.get(),
+            move || {
+                view()
+                    .test_id("guide-lineup-layer")
+                    .absolute()
+                    .inset_0()
+                    .overflow_hidden()
+                    .on_press(move || touch.notify())
+                    .child(slot.view())
+            },
+        ))
+        .into_element()
 }
 
 /// Over an empty list: what it would hold and how to fill it.

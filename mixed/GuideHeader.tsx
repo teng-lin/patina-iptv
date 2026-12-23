@@ -1,3 +1,4 @@
+import { palette, screen } from "./ScreenSlot";
 import { guideSlot } from "./SurfaceSlot";
 import { cleanup, computed, Text, View, type Accessor } from "nsh";
 
@@ -345,6 +346,27 @@ export function guideHeaderRenderers(
           style={{ flex: 1, minHeight: 0, overflow: "hidden" }}
         >
           {() => mounted() ? GuideHeaderDetails(read, lease, send) : null}
+        </View>
+      );
+    },
+    lineup: (lease: GuideSurface) => {
+      const read = frames[lease.surface];
+      if (!read) return null;
+      return (
+        <View testID="tsx-guide-lineup" style={{flex:1,minHeight:0,pointerEvents:"none"}}>
+          {() => {
+            const f = read();
+            if (!ownsFrame(f,lease) || !f.lineup?.length) return null;
+            return screen("guide", draw => draw(Object.freeze({
+              kind: "guide", keys:f.lineupKeys,
+              theme:Object.freeze({...palette,accent:f.accentColor || palette.accent}),
+              time:f.lineupTime,
+              rows:Object.freeze(f.lineup.map(({channel,title,timeSpan,state,live,focused,next}) =>
+                Object.freeze({channel,title,timeSpan,state,live,focused,
+                  next:Object.freeze({title:next.title,timeSpan:next.timeSpan})}))),
+              next:Object.freeze({title:f.lineupNext.title,timeSpan:f.lineupNext.timeSpan}),
+            })));
+          }}
         </View>
       );
     },

@@ -58,6 +58,8 @@ fn project_item(
     focused: bool,
     busy: bool,
     playing: bool,
+    action: u32,
+    options_action: u32,
 ) -> RecordingsItem {
     RecordingsItem {
         title: job.request.title.clone(),
@@ -76,6 +78,8 @@ fn project_item(
         focused,
         busy,
         playing,
+        action,
+        options_action,
     }
 }
 
@@ -106,6 +110,8 @@ pub struct RecordingsItem {
     pub focused: bool,
     pub busy: bool,
     pub playing: bool,
+    pub action: u32,
+    pub options_action: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
@@ -182,6 +188,8 @@ pub struct RecordingsFrame {
     pub focused_busy: bool,
     pub items_offset: u32,
     pub items: Vec<RecordingsItem>,
+    pub prev_page: u32,
+    pub next_page: u32,
     pub actions: Vec<RecordingsActionItem>,
     pub confirm: Option<RecordingsDeleteConfirm>,
     pub now_playing: Option<RecordingsNowPlaying>,
@@ -312,12 +320,39 @@ impl Model {
             format!("{total} {}", tr("Recordings"))
         };
 
-        let items = visible_slice
+        let items: Vec<RecordingsItem> = visible_slice
             .iter()
             .map(|(job, is_focused, busy)| {
-                project_item(store, job, *is_focused, *busy, playing_id == Some(job.id))
+                let (action, options_action) = if *busy {
+                    (0, 0)
+                } else {
+                    (
+                        register(Action::Activate(job.id)),
+                        register(Action::Select(job.id)),
+                    )
+                };
+                project_item(
+                    store,
+                    job,
+                    *is_focused,
+                    *busy,
+                    playing_id == Some(job.id),
+                    action,
+                    options_action,
+                )
             })
             .collect();
+
+        let prev_page = if !actions_open && items_offset > 0 {
+            register(Action::PageFocus(-(MAX_VISIBLE_ITEMS as isize)))
+        } else {
+            0
+        };
+        let next_page = if !actions_open && (items_offset as usize + items.len()) < total as usize {
+            register(Action::PageFocus(MAX_VISIBLE_ITEMS as isize))
+        } else {
+            0
+        };
 
         let mut frame = RecordingsFrame {
             open: true,
@@ -329,6 +364,8 @@ impl Model {
             error,
             items_offset,
             items,
+            prev_page,
+            next_page,
             ..RecordingsFrame::default()
         };
 

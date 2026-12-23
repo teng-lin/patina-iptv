@@ -768,6 +768,155 @@ mod tests {
         assert!(confirming.confirm.is_some());
         assert!(confirming.items.is_empty());
         assert_eq!(confirming.items_offset, 0);
+        assert_eq!(confirming.prev_page, 0);
+        assert_eq!(confirming.next_page, 0);
+
+        harness.dispose();
+    }
+
+    #[test]
+    fn item_actions_activate_select_and_reject_stale_or_covered_commands() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let harness = RecordingsHarness::open(vec![
+            sample_job(1, "First Show", Status::Completed),
+            sample_job(2, "Second Show", Status::Completed),
+            sample_job(3, "Future Show", Status::Scheduled),
+        ]);
+        let (touch, touches) = RecordingsHarness::touch_hook();
+        harness.owner.run(|| bind(0, harness.model, touch));
+
+        let initial = current_frame(0);
+        assert_eq!(initial.items.len(), 3);
+        for item in &initial.items {
+            assert!(item.action > 0);
+            assert!(item.options_action > 0);
+            assert_ne!(item.action, item.options_action);
+        }
+
+        // Activating a scheduled recording opens non-destructive actions, never deletes or plays.
+        dispatch(RecordingsCommand {
+            surface: initial.surface,
+            mount: initial.mount,
+            version: initial.version,
+            action: initial.items[2].action,
+        });
+        let after_sched = current_frame(0);
+        assert_eq!(after_sched.focused_title, "Future Show");
+        assert!(!after_sched.actions.is_empty());
+        assert_eq!(harness.played_count(), 0);
+        assert!(!harness.has_delete_confirmation());
+
+        // Stale per-item options_action from before opening actions must be refused.
+        let touches_before_stale = touches.get();
+        dispatch(RecordingsCommand {
+            surface: initial.surface,
+            mount: initial.mount,
+            version: initial.version,
+            action: initial.items[1].options_action,
+        });
+        assert_eq!(current_frame(0).focused_title, "Future Show");
+        assert_eq!(touches.get(), touches_before_stale);
+
+        // Close actions and activate completed "Second Show": plays it via native activate_job.
+        harness.store().key(iptv_nav::Action::Back);
+        let fresh = current_frame(0);
+        assert!(fresh.actions.is_empty());
+        dispatch(RecordingsCommand {
+            surface: fresh.surface,
+            mount: fresh.mount,
+            version: fresh.version,
+            action: fresh.items[1].action,
+        });
+        assert_eq!(harness.played_count(), 1);
+        assert!(!harness.is_open());
+        assert!(!harness.has_delete_confirmation());
+
+        // Reopen recordings library; a covered screen (e.g. parental prompt) rejects per-item commands.
+        harness.store().open();
+        let before_cover = current_frame(0);
+        assert!(before_cover.open);
+        assert_eq!(before_cover.items.len(), 3);
+        harness.set_covered(true);
+        dispatch(RecordingsCommand {
+            surface: before_cover.surface,
+            mount: before_cover.mount,
+            version: before_cover.version,
+            action: before_cover.items[0].action,
+        });
+        dispatch(RecordingsCommand {
+            surface: before_cover.surface,
+            mount: before_cover.mount,
+            version: before_cover.version,
+            action: before_cover.items[0].options_action,
+        });
+        assert_eq!(harness.played_count(), 1);
+        assert!(!current_frame(0).open);
+
+        harness.dispose();
+    }
+
+    #[test]
+    fn paging_actions_shift_bounded_window_and_retire_when_stale_or_actions_open() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let jobs: Vec<_> = (0..30)
+            .map(|i| sample_job(i + 1, &format!("Episode {i}"), Status::Completed))
+            .collect();
+        let harness = RecordingsHarness::open(jobs);
+        let (touch, touches) = RecordingsHarness::touch_hook();
+        harness.owner.run(|| bind(0, harness.model, touch));
+
+        let initial = current_frame(0);
+        assert_eq!(initial.items_offset, 0);
+        assert_eq!(initial.prev_page, 0);
+        assert!(initial.next_page > 0);
+
+        // Next page shifts host focus and advances the bounded window to the end.
+        dispatch(RecordingsCommand {
+            surface: initial.surface,
+            mount: initial.mount,
+            version: initial.version,
+            action: initial.next_page,
+        });
+        let paged = current_frame(0);
+        assert_eq!(paged.items_offset, 6);
+        assert!(paged.prev_page > 0);
+        assert_eq!(paged.next_page, 0);
+        assert_eq!(paged.items.iter().filter(|item| item.focused).count(), 1);
+
+        // Stale next_page command from initial version is refused.
+        let touches_before_stale = touches.get();
+        dispatch(RecordingsCommand {
+            surface: initial.surface,
+            mount: initial.mount,
+            version: initial.version,
+            action: initial.next_page,
+        });
+        assert_eq!(touches.get(), touches_before_stale);
+
+        // Opening actions retires paging controls while the drawer owns input.
+        harness.open_actions();
+        let with_actions = current_frame(0);
+        assert_eq!(with_actions.prev_page, 0);
+        assert_eq!(with_actions.next_page, 0);
+
+        // Closing actions restores prev_page and steps back to offset 0.
+        harness.store().key(iptv_nav::Action::Back);
+        let back_to_list = current_frame(0);
+        assert!(back_to_list.prev_page > 0);
+        dispatch(RecordingsCommand {
+            surface: back_to_list.surface,
+            mount: back_to_list.mount,
+            version: back_to_list.version,
+            action: back_to_list.prev_page,
+        });
+        let top = current_frame(0);
+        assert_eq!(top.items_offset, 0);
+        assert_eq!(top.prev_page, 0);
+        assert!(top.next_page > 0);
 
         harness.dispose();
     }

@@ -1,3 +1,4 @@
+import {installScreens} from "./ScreenSlot";
 import { installSurface } from "./SurfaceSlot";
 import { View } from "nsh";
 import { Spotlight } from "./Spotlight";
@@ -13,6 +14,7 @@ let plugin: Extension | undefined;
 import("./Plugin")
   .then((module) => {
     installSurface(module);
+    installScreens(module);
     const candidate = module as unknown as Extension;
     if (
       (candidate.api === 1 || candidate.api === 2) &&

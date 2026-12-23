@@ -16,6 +16,9 @@ pub(crate) mod pilot;
 pub(crate) enum Action {
     Close,
     ReturnToPlayer(JobId),
+    Activate(JobId),
+    Select(JobId),
+    PageFocus(isize),
     Row(JobId, RecordingAction),
     CancelDelete(DeleteChoice),
     ConfirmDelete(DeleteChoice),
@@ -56,6 +59,34 @@ impl Model {
                     && self.store.read_screen(|s| s.delete_choice().is_none())
                 {
                     self.store.return_to_player();
+                }
+            }
+            Action::Activate(id) => {
+                if self.store.read_screen(|s| s.delete_choice().is_none()) {
+                    self.store.activate_job(id);
+                }
+            }
+            Action::Select(id) => {
+                if self
+                    .store
+                    .read_screen(|s| s.delete_choice().is_none() && !s.row_busy(id))
+                {
+                    self.store.select_job(id);
+                }
+            }
+            Action::PageFocus(delta) => {
+                if self
+                    .store
+                    .read_screen(|s| !s.actions && s.delete_choice().is_none())
+                {
+                    let key = if delta < 0 {
+                        iptv_nav::Action::MoveUp
+                    } else {
+                        iptv_nav::Action::MoveDown
+                    };
+                    for _ in 0..delta.unsigned_abs() {
+                        self.store.key(key);
+                    }
                 }
             }
             Action::Row(id, action) => self.store.perform(id, action),
@@ -183,6 +214,10 @@ mod test_support {
 
         pub(crate) fn calls(&self) -> Vec<String> {
             self.state.calls.borrow().clone()
+        }
+
+        pub(crate) fn played_count(&self) -> usize {
+            self.state.played.get()
         }
 
         pub(crate) fn clear_calls(&self) {

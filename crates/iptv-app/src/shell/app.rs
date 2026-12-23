@@ -1558,6 +1558,7 @@ fn ui_layers(
             {
                 vod_view::mixed_layer(
                     vod_view::VodRenderers {
+                        custom_surface: crate::mixed::custom_surface,
                         detail: crate::mixed::vod_detail_renderer(),
                         browse: crate::mixed::vod_browse_renderer(),
                     },
@@ -1579,6 +1580,7 @@ fn ui_layers(
             #[cfg(feature = "mixed-screens")]
             {
                 recordings_view::mixed_layer(
+                    || crate::mixed::custom_surface("recordings"),
                     crate::mixed::recordings_renderer(),
                     move |model| crate::mixed::bind_recordings(surface, model, touch),
                     covered,

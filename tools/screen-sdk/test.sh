@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Run the actual Beacon layout with generated data and the desktop JS bundle.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+# shellcheck source=mixed/env.sh
+source mixed/env.sh
+sdk=tools/screen-sdk
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+export NSH_CLI="$cli"
+pin=$("$sdk/build.sh" "$sdk/Plugin.tsx" local.beacon "$stage/beacon")
+if [[ $# == 0 ]]; then
+    ./mixed/run.sh --split-desktop
+    cargo test --locked -p iptv-app --features mixed-pilot --test app --no-run \
+        --message-format=json > "$stage/tests.jsonl"
+    test_app=$(app_binary "$stage/tests.jsonl")
+    bundle="$PWD/target/mixed/split-desktop/bundle.js"
+elif [[ $# == 2 ]]; then
+    test_app=$1
+    bundle=$2
+else
+    echo 'Usage: test.sh [MIXED_PILOT_TEST_EXECUTABLE SPLIT_BUNDLE]' >&2
+    exit 2
+fi
+guide=desktop_workflows::mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions
+media=vod_library::mixed_collection_pages_and_opens_movie_and_series_details
+recordings=desktop_workflows::mixed_collection_recording_opens_and_returns_to_the_same_list
+stock_media=vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot
+stock_recordings=desktop_workflows::mixed_recording_return_banner_preserves_native_list_and_player
+check_workflows "$test_app" "$guide" "$media" "$recordings" "$stock_media" "$stock_recordings"
+export PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$bundle"
+unset PATINA_TEST_COLLECTION PATINA_TEST_SURFACE
+PATINA_TEST_COLLECTION=beacon PATINA_TEST_SURFACE=beacon \
+    python3 "$sdk/launch_view.py" --headless --package "$stage/beacon" \
+    --expect-sha256 "$pin" --trust-local -- "$test_app" --test-threads=1 --exact \
+    "$media" "$recordings" "$guide"
+python3 "$sdk/launch_view.py" --headless --builtin -- "$test_app" --test-threads=1 --exact \
+    "$stock_media" "$stock_recordings" "$guide"

@@ -39,6 +39,8 @@ MOBILE_SCREENS_TSX = (
     "SportsBoards.tsx",
     "SportsSlot.tsx",
     "SurfaceSlot.tsx",
+    "ScreenSlot.tsx",
+    "ScreenSDK.ts",
     "SurfaceSDK.ts",
     "SlotSDK.ts",
     "Plugin.tsx",

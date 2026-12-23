@@ -529,7 +529,7 @@ pub(crate) fn mixed_header(
     let keys_shown = computed(move || kit.keys_shown());
     let accent_light = computed(move || kit.with_theme(|t| t.accent.light));
     let ruler_date_color = computed(move || kit.with_theme(|t| t.guide().ruler_date));
-    let frame = bind(model::Model::mount(
+    let model = model::Model::mount(
         store,
         program,
         settled,
@@ -539,7 +539,8 @@ pub(crate) fn mixed_header(
         accent_light,
         ruler_date_color,
         ruler,
-    ));
+    );
+    let frame = bind(model);
     let lease = computed(move || {
         frame.with(|frame| {
             (frame.visible && frame.mount != 0).then_some(model::pilot::GuideSurface {
@@ -548,6 +549,7 @@ pub(crate) fn mixed_header(
             })
         })
     });
+    model.place_lineup(lease);
     let header = header_shell(store, kit, touch, size, move || {
         when(
             move || render.get().is_some(),
@@ -1034,6 +1036,146 @@ mod description_regressions {
         app.press("id:swap-v1").unwrap();
         app.wait_for("id:tsx-guide-header-v1 >> text:v1:surface:1")
             .unwrap();
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn the_lineup_covers_mounted_native_rows_and_a_press_or_failure_brings_them_back() {
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts, TouchHook};
+        use crate::stores::guide::{GuideHooks, GuideStore};
+        use crate::test_support::headless::Headless;
+        use iptv_presentation::lists::ChannelList;
+        use nsh_core::prelude::*;
+
+        #[component]
+        fn LineupFixture() -> impl IntoElement {
+            let schedule = Rc::new(EpgSchedule::new(
+                vec![(
+                    "News".into(),
+                    vec![GuideChannel {
+                        key: ChannelKey::new("ch-1"),
+                        name: "Synthetic Channel One".into(),
+                        number: 1,
+                        catchup_days: 0,
+                    }],
+                )],
+                iptv_epg::GuideStore::new(),
+                1_800_000_000,
+            ));
+            let list = Rc::new(ChannelList::new(0, vec![0]));
+            let schedule_for_view = Rc::clone(&schedule);
+            let list_for_view = Rc::clone(&list);
+            let allowed = signal(true);
+            let store = GuideStore::new(
+                list,
+                GuideHooks {
+                    catalog: Rc::new(move || Rc::clone(&schedule) as Rc<dyn Schedule>),
+                    list_view: Rc::new(move || {
+                        iptv_presentation::lists::ListView::new(
+                            Rc::clone(&schedule_for_view) as Rc<dyn Schedule>,
+                            Rc::clone(&list_for_view),
+                        )
+                    }),
+                    parental_allows: Rc::new(move |_| allowed.get()),
+                    ..GuideHooks::default()
+                },
+            );
+            let input = signal(crate::Input::Keys);
+            let kit = Kit::new(
+                ThemeFacts::new(signal(crate::theme::Theme::default())),
+                InputFacts::new(input),
+            );
+            // As in the app: a press puts it in pointer input.
+            let touch = TouchHook::new(move || input.set(crate::Input::Pointer));
+            let wanted = signal(false);
+            let binding = super::model::RulerBinding::new();
+            let (header, _lease) = super::mixed_header(
+                Prop::bind(|| None),
+                move |model| {
+                    model.host_lineup(
+                        Prop::bind(|| {
+                            Some(Renderer::new(|_: &super::model::pilot::GuideSurface| {
+                                view().test_id("tsx-guide-lineup").child(text("lineup"))
+                            }))
+                        }),
+                        computed(move || wanted.get()),
+                    );
+                    crate::mixed::bind_guide_header(1, model, touch)
+                },
+                binding,
+                || false,
+                || false,
+                store,
+                kit,
+                touch,
+            );
+            let switch = |name: &'static str, on: Signal<bool>| {
+                text(name)
+                    .test_id(name)
+                    .on_press(move || on.set(!on.get_untracked()))
+            };
+            view()
+                .w(px(1280.0))
+                .h(px(720.0))
+                .child(
+                    view()
+                        .flex_row()
+                        .child(switch("toggle-wanted", wanted))
+                        .child(switch("toggle-allowed", allowed))
+                        .child(
+                            text("use-keys")
+                                .test_id("use-keys")
+                                .on_press(move || input.set(crate::Input::Keys)),
+                        ),
+                )
+                .child(header)
+                .child(crate::guide::grid::mixed_guide(
+                    computed(|| false),
+                    computed(|| false),
+                    Some(binding),
+                    None,
+                    store,
+                    kit,
+                    touch,
+                    element_ref(),
+                ))
+        }
+
+        let config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<LineupFixture>());
+        let mut app = Headless::start_controlled(config).unwrap();
+        let rows = "id:guide-timeline";
+        let layer = "id:guide-lineup-layer";
+        let gone = std::time::Duration::from_secs(5);
+
+        app.wait_for(rows).unwrap();
+        assert!(!app.screen().matches(layer).unwrap());
+        let mounted = app.screen().id(rows).unwrap();
+
+        app.press("id:toggle-wanted").unwrap();
+        app.wait_for("id:guide-lineup-layer >> id:tsx-guide-lineup")
+            .unwrap();
+
+        // JavaScript failed or was switched off.
+        app.press("id:toggle-wanted").unwrap();
+        app.wait_for_gone(layer, gone).unwrap();
+        app.press("id:toggle-wanted").unwrap();
+        app.wait_for(layer).unwrap();
+
+        // The focused channel is locked: no focus to draw, so native rows.
+        app.press("id:toggle-allowed").unwrap();
+        app.wait_for_gone(layer, gone).unwrap();
+        app.press("id:toggle-allowed").unwrap();
+        app.wait_for(layer).unwrap();
+
+        // A press on it gives the pointer the native rows, until the next key.
+        app.press(layer).unwrap();
+        app.wait_for_gone(layer, gone).unwrap();
+        app.press("id:use-keys").unwrap();
+        app.wait_for(layer).unwrap();
+
+        app.press("id:toggle-wanted").unwrap();
+        app.wait_for_gone(layer, gone).unwrap();
+        assert_eq!(app.screen().id(rows).unwrap(), mounted);
     }
 
     #[test]

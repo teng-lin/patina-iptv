@@ -28,9 +28,10 @@ pub struct GuideLineupRow {
     /// Airing now, which can differ from the cursor's minute.
     pub live: bool,
     pub focused: bool,
+    pub next: GuideLineupNext,
 }
 
-/// The programme after the focused one. Empty when it is not known.
+/// The programme after a row's own. Empty when it is not known.
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct GuideLineupNext {
     pub title: String,
@@ -122,7 +123,6 @@ pub(super) fn read(
     label: impl Fn(String) -> String,
 ) -> Lineup {
     let catalog = &**view.catalog();
-    let mut next = GuideLineupNext::default();
     let rows: Vec<_> = shown(place.row, visible)
         .filter_map(|row| {
             let channel = view.channel(row)?;
@@ -136,8 +136,8 @@ pub(super) fn read(
             if !includes(channel, program) {
                 return None;
             }
-            let focused = row == place.row;
-            if focused && place.readable(catalog, channel, program.end) {
+            let mut next = GuideLineupNext::default();
+            if place.readable(catalog, channel, program.end) {
                 let after = catalog.program_at(channel, program.end);
                 if after.start >= program.end && includes(channel, after) {
                     let (state, title) = words(catalog.listing(channel, after));
@@ -159,7 +159,8 @@ pub(super) fn read(
                 time_span: span(program),
                 state: state.to_owned(),
                 live: program.airing(place.now) == Airing::Live,
-                focused,
+                focused: row == place.row,
+                next,
             })
         })
         .collect();
@@ -168,7 +169,11 @@ pub(super) fn read(
     }
     Lineup {
         time: clock(place.cursor),
-        next,
+        next: rows
+            .iter()
+            .find(|row| row.focused)
+            .map(|row| row.next.clone())
+            .unwrap_or_default(),
         rows,
     }
 }
@@ -288,6 +293,8 @@ mod tests {
             let now = lineup(&view, place(0, 0), Some((0, 1)));
             assert_eq!(now.time, clock(0));
             assert_eq!(now.next.title, "Birch");
+            assert_eq!(now.rows[0].next, now.next);
+            assert_eq!(now.rows[1].next.title, "Dune");
             assert_eq!(
                 now.next.time_span,
                 span(Program {
@@ -381,6 +388,7 @@ mod tests {
             );
             assert_eq!(channels(&game), ["Channel 1"]);
             assert_eq!(game.next, GuideLineupNext::default());
+            assert_eq!(game.rows[0].next, GuideLineupNext::default());
         });
     }
 

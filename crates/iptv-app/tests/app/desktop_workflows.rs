@@ -3730,30 +3730,7 @@ fn mixed_recording_return_banner_preserves_native_list_and_player() {
         return;
     }
     let Some(home) = isolated!() else { return };
-    use iptv_core::recording::{JobId, Status};
-    let media = iptv_runtime::recordings::media_directory(&home.data_dir());
-    let mut fixture = start_with_store(
-        home,
-        |_| {},
-        3,
-        2,
-        Os::Linux,
-        |store| {
-            let id = JobId(890);
-            assert!(
-                store
-                    .transition_recording(id, Status::Scheduled, Status::Completed, 18800, "")
-                    .unwrap()
-            );
-            std::fs::create_dir_all(&media).unwrap();
-            std::fs::write(media.join("890.ts"), vec![0x47; 18800]).unwrap();
-            assert!(
-                store
-                    .transition_recording(JobId(891), Status::Scheduled, Status::Canceled, 0, "")
-                    .unwrap()
-            );
-        },
-    );
+    let mut fixture = recording_pair(home);
     let app = &mut fixture.app;
     let main = "id:app-ui";
     let library = "id:app-ui >> id:recordings-screen";
@@ -5837,4 +5814,60 @@ fn mixed_peer_remote_editor_and_custom_groups_isolate_and_reopen() {
         "id:auxiliary-player-2 >> id:tsx-custom-groups",
         Duration::from_secs(5),
     ));
+}
+
+#[cfg(feature = "mixed-pilot")]
+fn recording_pair(home: crate::isolated::Home) -> Fixture {
+    use iptv_core::recording::{JobId, Status};
+    let media = iptv_runtime::recordings::media_directory(&home.data_dir());
+    start_with_store(
+        home,
+        |_| {},
+        3,
+        2,
+        Os::Linux,
+        |store| {
+            let id = JobId(890);
+            assert!(
+                store
+                    .transition_recording(id, Status::Scheduled, Status::Completed, 18800, "")
+                    .unwrap()
+            );
+            std::fs::create_dir_all(&media).unwrap();
+            std::fs::write(media.join("890.ts"), vec![0x47; 18800]).unwrap();
+            assert!(
+                store
+                    .transition_recording(JobId(891), Status::Scheduled, Status::Canceled, 0, "")
+                    .unwrap()
+            );
+        },
+    )
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_collection_recording_opens_and_returns_to_the_same_list() {
+    let Ok(design) = std::env::var("PATINA_TEST_COLLECTION") else {
+        return;
+    };
+    let Some(home) = isolated!() else { return };
+    let mut fixture = recording_pair(home);
+    let app = &mut fixture.app;
+    let main = "id:app-ui";
+    open_window_rail_item(app, main, "Recordings");
+    let item = format!("id:{design}-recordings >> label:/^Generated recording 01/");
+    step(app.wait_for(&item));
+    assert_eq!(app.screen().count("id:recording-job").unwrap(), 0);
+    step(app.press(&item));
+    step(app.wait_for_gone("id:recordings-screen", Duration::from_secs(10)));
+    fixture.seen.wait(
+        app,
+        "recorded source published",
+        Duration::from_secs(10),
+        |state| state.has_published_source(0) && state.prop(0, "source")["live"] == false,
+    );
+    step(app.press(&format!("{main} >> label:Video")));
+    step(app.press(&format!("{main} >> id:play-bar-back")));
+    step(app.wait_for("id:recording-return-to-player >> text:Generated recording 01"));
+    step(app.wait_for(&item));
 }

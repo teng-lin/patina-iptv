@@ -2,8 +2,9 @@
 //!
 //! Projects non-virtualized browse controls (navigation rail, category heading,
 //! source switcher, search/sort tools) and localized empty/heading copy into one
-//! typed `Renderer<VodBrowseFrame>`, while keeping virtualized category/poster
-//! lists, search input, VOD detail, and all business policy native in Rust.
+//! typed `Renderer<VodBrowseFrame>`, optionally replacing the native grid with
+//! a focus-aligned shelf. Rust retains the fallback grid, virtualized category
+//! lists, search input, VOD detail, and business policy.
 
 use std::cell::Cell;
 
@@ -170,6 +171,12 @@ pub struct VodBrowseFrame {
     pub tabs: Vec<VodBrowseTab>,
     pub tools: Vec<VodBrowseTool>,
     pub catalog: Vec<VodBrowseCard>,
+    pub catalog_offset: u32,
+    pub catalog_total: u32,
+    pub has_more: bool,
+    pub columns: u32,
+    pub previous_page: u32,
+    pub next_page: u32,
 }
 
 impl Default for VodBrowseFrame {
@@ -202,6 +209,12 @@ impl Default for VodBrowseFrame {
             tabs: Vec::new(),
             tools: Vec::new(),
             catalog: Vec::new(),
+            catalog_offset: 0,
+            catalog_total: 0,
+            has_more: false,
+            columns: 0,
+            previous_page: 0,
+            next_page: 0,
         }
     }
 }
@@ -210,6 +223,18 @@ impl Default for VodBrowseFrame {
 const PAGE_SIZE: usize = 6;
 #[cfg(feature = "mixed-screens")]
 const ACTION_CARD_BASE: u32 = 100;
+#[cfg(feature = "mixed-screens")]
+const ACTION_PREVIOUS_PAGE: u32 = 20;
+#[cfg(feature = "mixed-screens")]
+const ACTION_NEXT_PAGE: u32 = 21;
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ShelfPage {
+    columns: usize,
+    previous: bool,
+    next: bool,
+}
 
 #[cfg(feature = "mixed-screens")]
 fn card_action(index: usize) -> u32 {
@@ -233,6 +258,7 @@ struct CatalogEntry {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct BrowseProjection {
     catalog: Vec<CatalogEntry>,
+    shelf: Option<ShelfPage>,
     generation: u64,
     authorization_intent: u64,
     kind: Kind,
@@ -260,6 +286,7 @@ pub(crate) struct BrowseProjection {
 pub(crate) struct BrowseModel {
     store: VodStore,
     catalog: Memo<VodCatalogView>,
+    shelf: Option<Memo<bool>>,
     kit: Kit,
     size: Scale,
     covered: Memo<bool>,
@@ -273,10 +300,18 @@ impl BrowseModel {
             store,
             // Share the native focus lookup between projection and paint.
             catalog: computed(move || store.catalog()),
+            shelf: None,
             kit,
             size,
             covered,
             touch: None,
+        }
+    }
+
+    pub(crate) fn with_shelf(self, shelf: Memo<bool>) -> Self {
+        Self {
+            shelf: Some(shelf),
+            ..self
         }
     }
 
@@ -295,7 +330,7 @@ impl BrowseModel {
         let chrome = self.store.chrome();
         let catalog = self.catalog.get();
         let start = catalog.focused_index.unwrap_or_default() / PAGE_SIZE * PAGE_SIZE;
-        let page = (start..catalog.cards_len)
+        let page: Vec<_> = (start..catalog.cards_len)
             .take(PAGE_SIZE)
             .filter_map(|index| {
                 let card = self.store.card_at(index)?;
@@ -323,7 +358,21 @@ impl BrowseModel {
                 })
             })
             .collect();
+        // Only a complete native page can replace the grid. During layout
+        // changes wait for the shelf's column count before offering movement.
+        let ready = !chrome.busy && matches!(catalog.columns, 2 | 3);
+        let shelf = (self.shelf.is_some_and(|enabled| enabled.get())
+            && catalog.focused_index.is_some()
+            && !page.is_empty()
+            && page.len() == (catalog.cards_len - start).min(PAGE_SIZE)
+            && page.iter().all(|entry| entry.key.kind == chrome.kind))
+        .then_some(ShelfPage {
+            columns: if catalog.columns == 2 { 2 } else { 3 },
+            previous: ready && start > 0,
+            next: ready && start + PAGE_SIZE < catalog.cards_len,
+        });
         BrowseProjection {
+            shelf,
             catalog: page,
             generation: catalog.generation,
             authorization_intent: self.store.authorization_intent(),
@@ -426,6 +475,20 @@ impl BrowseModel {
             tabs,
             tools,
             catalog: p.catalog.iter().map(|entry| entry.card.clone()).collect(),
+            catalog_offset: p.catalog.first().map_or(0, |entry| entry.index as u32),
+            catalog_total: 0,
+            has_more: false,
+            columns: p.shelf.map_or(0, |page| page.columns as u32),
+            previous_page: if p.shelf.is_some_and(|page| page.previous) {
+                ACTION_PREVIOUS_PAGE
+            } else {
+                0
+            },
+            next_page: if p.shelf.is_some_and(|page| page.next) {
+                ACTION_NEXT_PAGE
+            } else {
+                0
+            },
         }
     }
 
@@ -436,9 +499,12 @@ impl BrowseModel {
         frame.nav_width = self.size.of(if expanded { 275.0 } else { 70.0 });
         frame.panel_bg = format!("#{:06X}", self.kit.with_theme(|t| t.background.panel));
         frame.source_focused = chrome.control == Control::Source;
-        let focused = self
-            .catalog
-            .with(|catalog| catalog.focused_index.map(card_action));
+        // Appending off-page results need not retire unrelated commands.
+        let focused = self.catalog.with(|catalog| {
+            frame.catalog_total = catalog.cards_len as u32;
+            frame.has_more = catalog.has_more;
+            catalog.focused_index.map(card_action)
+        });
         for card in &mut frame.catalog {
             card.focused = chrome.control == Control::Catalog && Some(card.action) == focused;
         }
@@ -463,6 +529,25 @@ impl BrowseModel {
             }
         };
         match action {
+            BrowseAction::Page(direction) => {
+                let columns = self.catalog.with_untracked(|catalog| catalog.columns);
+                if self.store.chrome().busy
+                    || !matches!(columns, 2 | 3)
+                    || !self.shelf.is_some_and(|enabled| enabled.get_untracked())
+                {
+                    return false;
+                }
+                // Use native navigation for partial rows and edge prefetch,
+                // while exposing only the final focus to preview effects.
+                batch(|| {
+                    notify();
+                    self.store.set_control(Control::Catalog);
+                    for _ in 0..PAGE_SIZE / columns {
+                        self.store.key(direction);
+                    }
+                });
+                true
+            }
             BrowseAction::Select { index, key } => {
                 if self.store.card_at(index).is_none_or(|card| card.key != key) {
                     return false;
@@ -517,6 +602,7 @@ impl BrowseModel {
 
 #[cfg(feature = "mixed-screens")]
 enum BrowseAction {
+    Page(iptv_nav::Action),
     Select { index: usize, key: Key },
     Close,
     Destination(Destination),
@@ -535,6 +621,10 @@ impl BrowseProjection {
             ACTION_CYCLE_SOURCE if self.shows_categories => BrowseAction::CycleSource,
             ACTION_SEARCH => BrowseAction::Search,
             ACTION_SORT => BrowseAction::Sort,
+            ACTION_PREVIOUS_PAGE if self.shelf?.previous => {
+                BrowseAction::Page(iptv_nav::Action::MoveUp)
+            }
+            ACTION_NEXT_PAGE if self.shelf?.next => BrowseAction::Page(iptv_nav::Action::MoveDown),
             code if code >= ACTION_CARD_BASE => {
                 let entry = self
                     .catalog
@@ -563,15 +653,34 @@ pub(super) enum Part {
     Navigation,
     Source,
     Tools,
+    #[cfg(feature = "mixed-screens")]
+    Shelf,
 }
 
 impl Part {
+    fn frame(self, mut frame: VodBrowseFrame) -> VodBrowseFrame {
+        frame.part = self.tag().to_owned();
+        #[cfg(feature = "mixed-screens")]
+        if matches!(self, Self::Shelf) {
+            return frame;
+        }
+        frame.previous_page = 0;
+        frame.next_page = 0;
+        // API3 renders the cards in Tools. Give them to just one mount.
+        if !matches!(self, Self::Tools) || frame.columns != 0 {
+            frame.catalog.clear();
+        }
+        frame
+    }
+
     fn tag(self) -> &'static str {
         match self {
             Self::Heading => "heading",
             Self::Navigation => "navigation",
             Self::Source => "source",
             Self::Tools => "tools",
+            #[cfg(feature = "mixed-screens")]
+            Self::Shelf => "shelf",
         }
     }
 }
@@ -609,6 +718,20 @@ impl BrowseCopy {
         }
     }
 
+    #[cfg(feature = "mixed-screens")]
+    pub(super) fn has_renderer(self) -> bool {
+        self.renderer.is_some() && self.controls.is_some()
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    pub(super) fn shelf_visible(self) -> bool {
+        self.renderer
+            .is_some_and(|renderer| renderer.get().is_some())
+            && self
+                .controls
+                .is_some_and(|controls| controls.with(|frame| frame.columns != 0))
+    }
+
     pub(super) fn control<F, E>(self, part: Part, native: F) -> AnyElement
     where
         F: Fn() -> E + Copy + 'static,
@@ -622,14 +745,7 @@ impl BrowseCopy {
             move || {
                 let tag = part.tag();
                 let key: SharedString = format!("{}:{tag}", self.mount).into();
-                let frame = computed(move || {
-                    let mut frame = controls.get();
-                    frame.part = tag.to_owned();
-                    if !matches!(part, Part::Tools) {
-                        frame.catalog.clear();
-                    }
-                    frame
-                });
+                let frame = computed(move || part.frame(controls.get()));
                 dynamic(move || Some(renderer.get()?.render(key.clone(), frame.get())))
             },
         )
@@ -663,5 +779,37 @@ impl BrowseCopy {
         )
         .otherwise(native)
         .into_element()
+    }
+}
+
+#[cfg(all(test, feature = "mixed-screens"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browse_catalog_belongs_to_one_renderer_part() {
+        let mut frame = VodBrowseFrame {
+            catalog: vec![VodBrowseCard {
+                title: "Generated film".into(),
+                is_series: false,
+                focused: true,
+                position_secs: None,
+                duration_secs: None,
+                completed: false,
+                action: card_action(0),
+            }],
+            ..VodBrowseFrame::default()
+        };
+        assert_eq!(Part::Tools.frame(frame.clone()).catalog.len(), 1);
+        assert!(Part::Heading.frame(frame.clone()).catalog.is_empty());
+        frame.columns = 3;
+        frame.next_page = ACTION_NEXT_PAGE;
+        let tools = Part::Tools.frame(frame.clone());
+        assert!(tools.catalog.is_empty());
+        assert_eq!(tools.next_page, 0);
+        let shelf = Part::Shelf.frame(frame);
+        assert_eq!(shelf.part, "shelf");
+        assert_eq!(shelf.catalog.len(), 1);
+        assert_eq!(shelf.next_page, ACTION_NEXT_PAGE);
     }
 }
