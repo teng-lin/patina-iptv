@@ -35,22 +35,21 @@ impl BackGuard {
     /// The platform's Back: `true` when it is the release of a Long Back
     /// that acted (swallow it). Either way the guard is spent.
     pub fn take(&mut self, now: u64) -> bool {
-        let swallow = self
-            .armed_at
-            .is_some_and(|at| now.saturating_sub(at) <= Self::TIMEOUT_MS);
-        self.armed_at = None;
-        swallow
+        self.armed_at
+            .take()
+            .is_some_and(|at| !Self::expired(at, now))
     }
 
-    /// The timeout passed without a release: disarms; whether it did.
+    // The timer and release can arrive in either order at the deadline.
+    fn expired(at: u64, now: u64) -> bool {
+        now.saturating_sub(at) >= Self::TIMEOUT_MS
+    }
+
+    /// Disarm an expired guard and report whether it was armed.
     pub fn expire(&mut self, now: u64) -> bool {
-        match self.armed_at {
-            Some(at) if now.saturating_sub(at) >= Self::TIMEOUT_MS => {
-                self.armed_at = None;
-                true
-            }
-            _ => false,
-        }
+        self.armed_at
+            .take_if(|at| Self::expired(*at, now))
+            .is_some()
     }
 }
 
@@ -84,5 +83,33 @@ mod tests {
             !g.take(BackGuard::TIMEOUT_MS + 1),
             "too late to be its release"
         );
+    }
+
+    #[test]
+    fn exact_timeout_boundary_is_order_independent() {
+        let mut g = BackGuard::default();
+        g.long_back(1_000);
+        assert!(!g.expire(1_000 + BackGuard::TIMEOUT_MS - 1));
+        assert!(g.take(1_000 + BackGuard::TIMEOUT_MS - 1));
+
+        // Order 1: take before expire at exact TIMEOUT_MS.
+        let mut g1 = BackGuard::default();
+        g1.long_back(1_000);
+        assert!(
+            !g1.take(1_000 + BackGuard::TIMEOUT_MS),
+            "expired at exact timeout"
+        );
+        assert!(!g1.expire(1_000 + BackGuard::TIMEOUT_MS));
+        assert!(!g1.armed());
+
+        // Order 2: expire before take at exact TIMEOUT_MS.
+        let mut g2 = BackGuard::default();
+        g2.long_back(1_000);
+        assert!(
+            g2.expire(1_000 + BackGuard::TIMEOUT_MS),
+            "scheduler timeout disarms at exact TIMEOUT_MS"
+        );
+        assert!(!g2.take(1_000 + BackGuard::TIMEOUT_MS));
+        assert!(!g2.armed());
     }
 }

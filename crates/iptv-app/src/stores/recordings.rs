@@ -531,6 +531,22 @@ impl RecordingsStore {
         self.record_airing(airing, Rc::new(|| true));
     }
 
+    /// Report an existing recording both at selection and after authorization.
+    fn already_recording(&self, request: &Request, now: i64) -> bool {
+        let found = self.port().recording_snapshot().iter().any(|job| {
+            job.source_current
+                && job.status.active()
+                && job.request.source == request.source
+                && job.request.channel == request.channel
+                && job.request.start <= now
+                && job.request.end > now
+        });
+        if found {
+            self.notices().notify(StoreNotice::RecordingStarted);
+        }
+        found
+    }
+
     fn start_request(&self, selection: CaptureSelection, current: Rc<dyn Fn() -> bool>) {
         let mut request = selection.original().clone();
         let port = self.port();
@@ -538,15 +554,7 @@ impl RecordingsStore {
             return;
         }
         let now = port.wall_unix();
-        if port.recording_snapshot().iter().any(|job| {
-            job.source_current
-                && job.status.active()
-                && job.request.source == request.source
-                && job.request.channel == request.channel
-                && job.request.start <= now
-                && job.request.end > now
-        }) {
-            self.notices().notify(StoreNotice::RecordingStarted);
+        if self.already_recording(&request, now) {
             return;
         }
         record_now_window(&mut request, now);
@@ -620,6 +628,11 @@ impl RecordingsStore {
         }
         let port = self.port();
         let now = port.wall_unix();
+        // The PIN prompt can stay open while another window or a scheduled
+        // job starts this channel. Keep the end chosen at selection.
+        if self.already_recording(&request, now) {
+            return;
+        }
         request.start = request.start.max(now);
         if let Err(refusal) = request.validate(now) {
             let message = request_refusal_message(refusal);
@@ -1180,6 +1193,7 @@ mod tests {
         activated: Cell<usize>,
         playback_blocked: Cell<bool>,
         scheduled: RefCell<Vec<(Request, CaptureSelection)>>,
+        elapsed: Cell<i64>,
         parental_prompts: Cell<usize>,
         parental_reply: RefCell<Option<oneshot::Receiver<()>>>,
         delete_replies: RefCell<HashMap<JobId, oneshot::Receiver<()>>>,
@@ -1308,7 +1322,7 @@ mod tests {
             None
         }
         fn wall_unix(&self) -> i64 {
-            1_800_000_000
+            1_800_000_000 + self.0.elapsed.get()
         }
         fn local_offset_minutes(&self, _unix: i64) -> i32 {
             0
@@ -1599,6 +1613,81 @@ mod tests {
             });
             root.dispose();
         }
+    }
+
+    /// Presses Record on a locked channel, changes something while the PIN
+    /// prompt is open, then approves it.
+    fn approve_after(program_secs: i64, during: impl FnOnce(&FakeState)) -> Rc<FakeState> {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let state = Rc::new(FakeState::default());
+        let (root, ()) = create_root(|| {
+            let store = fake_store(&state);
+            let (release, reply) = oneshot::channel();
+            *state.parental_reply.borrow_mut() = Some(reply);
+            let mut original = sample_recording(1).request;
+            original.end = original.start + program_secs;
+            store.record_airing(
+                AiringTarget {
+                    listing: iptv_core::recording::AiringListing::Title(original.title.clone()),
+                    original,
+                    incarnation: "generated-incarnation".into(),
+                },
+                Rc::new(|| true),
+            );
+            let mut pending = state.tasks.borrow_mut().pop().unwrap();
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(pending.as_mut().poll(&mut cx).is_pending());
+            during(&state);
+            release.send(()).unwrap();
+            assert!(pending.as_mut().poll(&mut cx).is_ready());
+            assert_eq!(state.parental_prompts.get(), 1, "the PIN was approved");
+            state.drain();
+        });
+        root.dispose();
+        state
+    }
+
+    #[test]
+    fn a_recording_that_starts_during_the_pin_prompt_is_not_duplicated() {
+        for (channel, status, writes) in [
+            ("generated-channel", Status::Recording, 0),
+            ("generated-channel", Status::Scheduled, 0),
+            ("generated-channel", Status::Completed, 1),
+            ("another-channel", Status::Recording, 1),
+        ] {
+            let state = approve_after(3_600, |state| {
+                state.elapsed.set(20);
+                let mut job = sample_recording(2);
+                job.status = status;
+                job.request.channel = channel.into();
+                job.request.start += 10;
+                state.jobs.borrow_mut().push(job);
+            });
+            assert_eq!(
+                state.scheduled.borrow().len(),
+                writes,
+                "{channel} {status:?}"
+            );
+            let told = state
+                .notices
+                .borrow()
+                .contains(&StoreNotice::RecordingStarted);
+            assert_eq!(told, writes == 0, "{channel} {status:?}");
+        }
+    }
+
+    #[test]
+    fn a_late_pin_does_not_extend_the_selected_recording() {
+        let start = 1_800_000_000;
+        for (elapsed, end) in [(10, start + 90), (85, start + 90)] {
+            let state = approve_after(90, |state| state.elapsed.set(elapsed));
+            let writes = state.scheduled.borrow();
+            let window: Vec<_> = writes.iter().map(|w| (w.0.start, w.0.end)).collect();
+            assert_eq!(window, [(start + elapsed, end)]);
+        }
+        let state = approve_after(90, |state| state.elapsed.set(91));
+        assert!(state.scheduled.borrow().is_empty(), "the program is over");
     }
 
     /// Today's two answers differ for a job still recording past its end:
