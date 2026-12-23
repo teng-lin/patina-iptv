@@ -1,7 +1,7 @@
 import { Image, nativeModule, Scroll, Text, View } from "nsh";
 
 import { stadium } from "./SpotlightArt";
-import { Spotlight } from "./Spotlight";
+import { sportsSlot } from "./SportsSlot";
 import { ConfirmationBody } from "./Confirmation";
 import type { SportsFrame, SportsItem, SportsRailItem } from "./native";
 
@@ -21,7 +21,7 @@ export function sportsChrome(panel: SportsFrame) {
   if (panel.spotlight) {
     return (
       <View style={{ flex: 1 }}>
-        {Spotlight(
+        {sportsSlot(
           panel,
           (action) => sendSports(panel, action),
           () => sportsPreviewChrome(panel),

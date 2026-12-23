@@ -1008,7 +1008,11 @@ pub(crate) fn mount_mixed_bundle(config: &mut nsh_engine::EngineConfig) -> bool 
     let Some(path) = std::env::var_os("PATINA_MIXED_BUNDLE") else {
         return false;
     };
-    config.app = nsh_engine::Bundle::source(std::fs::read_to_string(path).unwrap()).into();
+    let chunks = std::env::var_os("PATINA_TEST_SPORTS_PLUGIN")
+        .map(|p| nsh_engine::Chunk::source("Plugin.js", std::fs::read_to_string(p).unwrap()));
+    config.app = nsh_engine::Bundle::source(std::fs::read_to_string(path).unwrap())
+        .with_chunks(chunks)
+        .into();
     let registry = if std::env::var_os("PATINA_SCREENS_GATE_TEST").is_some() {
         iptv_app::mixed::screens_registry()
     } else {

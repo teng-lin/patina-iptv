@@ -68,7 +68,7 @@ impl SportsStore {
 
     /// One entry per fixture, in the same order for the carousel and remote.
     /// Retain the first visible team row so commands still target a real row.
-    pub(crate) fn spotlight_games<'r, 'e>(
+    pub(crate) fn unique_games<'r, 'e>(
         rows: &'r [sports::Row<'e>],
     ) -> Vec<(&'r sports::Row<'e>, &'e Event)> {
         let mut seen = std::collections::BTreeSet::new();

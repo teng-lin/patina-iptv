@@ -3,6 +3,18 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 test "$(cat nsh.rev)" = "$(git -C ../nsh-patina rev-parse HEAD)"
 source mixed/env.sh
+# Build only. import() chunks stay outside the bundle, so a debug app can mount
+# a local Sports layout (PATINA_LOCAL_VIEW). Tests and packages never split.
+if [ "${1:-}" = --split-desktop ]; then
+    split=$PWD/target/mixed/split-desktop
+    "$cli" build --split mixed/Lab.tsx -o "$split"
+    if ! grep -Fq 'import("Plugin.js"' "$split/bundle.js"; then
+        echo "The bundle does not load Plugin.js, so it cannot mount a local layout" >&2
+        exit 1
+    fi
+    echo "PATINA_COMPILED_UI=$split/bundle.js"
+    exit
+fi
 unset PATINA_LAB_SLOTS PATINA_NATIVE_PLAYER_INFO PATINA_PLAYER_PANELS_PROBE PATINA_NATIVE_CHANNEL_PREVIEW PATINA_NATIVE_SETTINGS
 python3 mixed/retirement.py
 python3 mixed/retirement_test.py

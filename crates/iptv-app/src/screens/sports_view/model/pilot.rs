@@ -10,7 +10,7 @@ use nsh_core::{element::ImageSrc, prelude::*};
 use super::{Action, Model};
 use crate::kit::fonts::{HEADER_TIMES, HEADER_TITLE, LIST_ITEM, SANS};
 use crate::kit::i18n::tr;
-use crate::kit::layout::PREVIEW_MARGIN;
+use crate::kit::layout::{PREVIEW_MARGIN, SportsGeometry};
 use crate::kit::list_rows::Mark;
 use crate::kit::navigation_rail as nav_rail;
 use crate::kit::play_signal::ReturnTarget;
@@ -178,11 +178,12 @@ impl SportsSpotlight {
     /// Capture geometry in the rendering surface's owner, outside shared session projection.
     pub(crate) fn for_window(kit: crate::kit::facts::Kit, size: crate::kit::scale::Scale) -> Self {
         let viewport = crate::kit::viewport::size();
+        let geometry = crate::kit::layout::sports_geometry();
         kit.with_theme(|theme| Self {
             columns: crate::kit::layout::sports_columns() as u32,
-            matchday: crate::kit::layout::sports_matchday(),
-            timeline: crate::kit::layout::sports_timeline(),
-            board: crate::kit::layout::sports_board().to_owned(),
+            matchday: crate::kit::layout::sports_drawer(),
+            timeline: geometry == Some(SportsGeometry::Lanes),
+            board: geometry.map_or("", SportsGeometry::board).to_owned(),
             inset: PREVIEW_MARGIN,
             width: viewport.width.0,
             height: viewport.height.0 - safe_area().top.0 - safe_area().bottom.0,
@@ -355,7 +356,7 @@ impl Model {
                 }
                 let id = group_id(&group);
                 let title = super::super::group_label(&group);
-                let details_action = if agenda || crate::kit::layout::sports_spotlight() {
+                let details_action = if agenda || crate::kit::layout::sports_custom() {
                     register(Action::OpenGroupOptions(group.clone()))
                 } else {
                     0
@@ -445,15 +446,16 @@ impl Model {
         }
 
         let now = store.now();
-        let board = crate::kit::layout::sports_board();
-        let followed = (!board.is_empty()).then(|| {
+        let geometry = crate::kit::layout::sports_geometry();
+        let board = geometry.is_some_and(|geometry| !geometry.board().is_empty());
+        let followed = board.then(|| {
             store
                 .group_events(&GroupKey::Following)
                 .into_iter()
                 .map(|event| event.key)
                 .collect::<std::collections::BTreeSet<_>>()
         });
-        if board == "centre" {
+        if geometry == Some(SportsGeometry::List) {
             frame.hour_labels = (0..=4)
                 .map(|hour| crate::kit::clock::time_only(now.saturating_add(hour * 3600)))
                 .collect();
@@ -463,9 +465,8 @@ impl Model {
         let mut replay_shielded = false;
         let mut events = Vec::new();
         let rows = store.rows(&group_events, &absences);
-        let spotlight = crate::kit::layout::sports_spotlight();
-        let games = if spotlight {
-            SportsStore::spotlight_games(&rows)
+        let games = if geometry.is_some() {
+            SportsStore::unique_games(&rows)
                 .into_iter()
                 .enumerate()
                 .map(|(i, (row, event))| (0, i, row, event))
@@ -481,8 +482,8 @@ impl Model {
                 })
                 .collect()
         };
-        let slots = crate::kit::layout::sports_timeline().then(|| {
-            crate::kit::layout::sports_slots(
+        let cells = geometry.map(|geometry| {
+            geometry.cells(
                 games.iter().map(|(_, _, _, e)| *e),
                 now,
                 crate::kit::layout::sports_columns(),
@@ -494,7 +495,9 @@ impl Model {
                 replay_shielded = true;
             }
             let active = focus.event.as_ref() == Some(&event.key)
-                && (spotlight || focus.row.is_none() || focus.row.as_ref() == Some(&row.key));
+                && (geometry.is_some()
+                    || focus.row.is_none()
+                    || focus.row.as_ref() == Some(&row.key));
             let title = event_title(event);
             let subtitle = super::super::hub_event_time(event, scores, now);
             let score = masked_score(event, scores);
@@ -518,12 +521,10 @@ impl Model {
                 details_action,
                 ..Default::default()
             };
-            if spotlight {
-                if let Some(slots) = &slots {
-                    let (r, c) = slots[event_index];
-                    item.slot_row = r as u32;
-                    item.slot_col = c as u32;
-                }
+            if let Some(cells) = &cells {
+                let (row_cell, column_cell) = cells[event_index];
+                item.slot_row = row_cell as u32;
+                item.slot_col = column_cell as u32;
                 item.focus_action = register(Action::FocusEvent {
                     row: row.key.clone(),
                     key: event.key.clone(),
@@ -574,7 +575,7 @@ impl Model {
         if group_events.is_empty() && absences.is_empty() && header.next_schedule.is_none() {
             frame.empty_message = super::super::empty_state_text(store);
         }
-        if spotlight && events.is_empty() && current != SpotlightTime::Today {
+        if geometry.is_some() && events.is_empty() && current != SpotlightTime::Today {
             frame.empty_message = tr("No games scheduled in this window").into();
         }
         frame.events = events;
@@ -584,7 +585,7 @@ impl Model {
         frame.watch_state = super::super::header_watch_state_text(&header);
         frame.tabs_focused = pane == Pane::Groups;
         frame.cards_focused = pane == Pane::Grid;
-        frame.ok_hint = if spotlight {
+        frame.ok_hint = if geometry.is_some() {
             match header.hint {
                 Some(HubHint::Preview) => tr("Watch live").to_owned(),
                 Some(HubHint::FullScreen) => tr("Full screen").to_owned(),
@@ -626,7 +627,7 @@ impl Model {
                     };
                     let caption = if !playing {
                         String::new()
-                    } else if crate::kit::layout::sports_matchday() {
+                    } else if crate::kit::layout::sports_drawer() {
                         live_label
                     } else if !chrome.has_fixture && header.hint == Some(HubHint::FullScreen) {
                         tr(if ui_kit::touch_surface() {
@@ -641,9 +642,9 @@ impl Model {
                         live_label
                     };
                     let rail_expanded = matches!(pane, Pane::Rail(_));
-                    let matchday = crate::kit::layout::sports_matchday();
+                    let drawer = crate::kit::layout::sports_drawer();
                     let back_shown = (store.exploring() || !rail_expanded)
-                        && (!matchday || chrome.kit.back_controls());
+                        && (!drawer || chrome.kit.back_controls());
                     let inset = safe_area();
                     let back_action = if back_shown {
                         register(Action::Back)
@@ -666,7 +667,7 @@ impl Model {
                         caption_pad_x: chrome.size.of(10.0),
                         caption_pad_y: chrome.size.of(4.0),
                         back_shown,
-                        back_label: if !matchday || navigation.back_leaves_layer {
+                        back_label: if !drawer || navigation.back_leaves_layer {
                             tr("Back")
                         } else if pane == Pane::Groups {
                             tr("Menu")

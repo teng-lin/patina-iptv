@@ -160,7 +160,7 @@ impl Model {
                 true
             }
             Action::SelectTime(time) => {
-                if !crate::kit::layout::sports_spotlight() {
+                if !crate::kit::layout::sports_custom() {
                     return false;
                 }
                 self.store

@@ -64,7 +64,8 @@ export function sportsBoards({
     window: ink,
     fontFamily: font,
   } = t;
-  const centre = t.board === "centre",
+  const centre = t.board === "list",
+    mosaic = t.board === "rows",
     compact = w < 700;
   const u = (n: number) => Math.round(n * scale);
   const pad = Math.max(12, Math.min(u(38), Math.floor(w * 0.028)));
@@ -82,7 +83,16 @@ export function sportsBoards({
   const hot = events.filter((e) => e.live).length;
   const overlap = centre ? conflicts(events) : new Set<string>();
   const columns = t.columns;
-  const cell = Math.floor((width - gap * (columns - 1)) / columns);
+  // The remote walks the host's cells, so a pattern keeps every column at any
+  // width. Where they would get too narrow to read, the page scrolls sideways.
+  const cell = Math.max(
+    mosaic ? Math.min(width, Math.max(200, u(230))) : 0,
+    Math.floor((width - gap * (columns - 1)) / columns),
+  );
+  const pageWidth = columns * (cell + gap) - gap;
+  const selectedRow = mosaic
+    ? (game?.slotRow ?? 0)
+    : Math.floor(selected / columns);
   const row = centre
     ? Math.max(88, u(compact ? 123 : 102))
     : Math.max(204, u(224));
@@ -399,9 +409,54 @@ export function sportsBoards({
       </View>
     );
   };
+  // Each game in the host's cell, with its empty cells left empty.
+  const mosaicRows = () => {
+    const lines: (number | undefined)[][] = [];
+    events.forEach((e, i) => {
+      (lines[e.slotRow] ??= Array(columns).fill(undefined))[e.slotCol] = i;
+    });
+    const page = (
+      <View style={{ width: pageWidth, gap }}>
+        {lines.map((line) => (
+          <View style={{ height: row, flexDirection: "row", gap }}>
+            {line.map((i) =>
+              i === undefined ? (
+                <View style={{ width: cell }} />
+              ) : (
+                deskCard(events[i], i)
+              ),
+            )}
+          </View>
+        ))}
+      </View>
+    );
+    if (pageWidth <= width) return page;
+    return (
+      <Scroll
+        testID="sports-mosaic-columns"
+        horizontal
+        scrollbar
+        style={{ width }}
+        ref={(node: ScrollRef | null) => {
+          if (node && panel.cardsFocused)
+            node.scrollTo({
+              x: Math.max(
+                0,
+                ((game?.slotCol ?? 0) + 1) * (cell + gap) - gap - width,
+              ),
+              animated: false,
+            });
+        }}
+      >
+        {page}
+      </Scroll>
+    );
+  };
   return (
     <View
-      testID={centre ? "sports-centre" : "sports-desk"}
+      testID={
+        centre ? "sports-centre" : mosaic ? "sports-mosaic" : "sports-desk"
+      }
       style={{
         width: w,
         height: h,
@@ -456,7 +511,7 @@ export function sportsBoards({
             numberOfLines: 1,
           }}
         >
-          {centre ? "SPORT CENTRE" : "MATCHDAY DESK"}
+          {centre ? "SPORT CENTRE" : mosaic ? "SPORTS MOSAIC" : "MATCHDAY DESK"}
         </Text>
         {!compact && hot ? text(hot + " live", 16, accent, true) : null}
         {tools}
@@ -549,15 +604,14 @@ export function sportsBoards({
         ref={(node: ScrollRef | null) => {
           if (node && panel.cardsFocused)
             node.scrollTo({
-              y: Math.max(
-                0,
-                (Math.floor(selected / columns) - rows + 1) * (row + gap),
-              ),
+              y: Math.max(0, (selectedRow - rows + 1) * (row + gap)),
               animated: false,
             });
         }}
       >
-        {events.length ? (
+        {events.length && mosaic ? (
+          mosaicRows()
+        ) : events.length ? (
           <View style={{ width, flexDirection: "row", flexWrap: "wrap", gap }}>
             {events.map(centre ? planRow : deskCard)}
           </View>

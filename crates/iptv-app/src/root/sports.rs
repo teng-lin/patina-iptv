@@ -105,8 +105,8 @@ pub(crate) fn fixture_explore_offered(ui: Owner) -> bool {
 /// settings explorer, where Back returns (the same cases as
 /// `SportsStore::back`, which the Back prediction must agree with).
 pub(crate) fn in_panel(ui: Owner) -> bool {
-    // Matchday opens a dismissible drawer over the selected event.
-    if crate::kit::layout::sports_matchday() {
+    // A custom screen opens a dismissible drawer over the selected event.
+    if crate::kit::layout::sports_drawer() {
         return false;
     }
     let searching = ui
@@ -588,7 +588,7 @@ pub(crate) fn install(
             let origin = owner.with(|store| store.map(SportsStore::focus));
             let rejected = move || {
                 if let Some(Some(store)) = owner.try_with(|value| *value) {
-                    if crate::kit::layout::sports_spotlight() {
+                    if crate::kit::layout::sports_custom() {
                         if store.is_open() && store.focus().event.as_ref() == Some(&rejected_key) {
                             crate::kit::toast::notify(tr("Channel unavailable"));
                         }
@@ -603,7 +603,7 @@ pub(crate) fn install(
             };
             let choice = find_choice(index, &option);
             if watch_enabled
-                && crate::kit::layout::sports_spotlight()
+                && crate::kit::layout::sports_custom()
                 && action == PlaybackIntent::Live
                 && option.status == iptv_core::sports::WatchStatus::Possible
             {

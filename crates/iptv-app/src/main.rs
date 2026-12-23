@@ -21,7 +21,35 @@ fn embedded_bundle() -> platform::Bundle {
         nsh_base::registry(),
         iptv_app::mixed::screens_registry(),
     ]);
-    platform::Bundle::source(include_str!(concat!(env!("OUT_DIR"), "/patina-ui.js")).to_owned())
+    let bundle = platform::Bundle::source(
+        include_str!(concat!(env!("OUT_DIR"), "/patina-ui.js")).to_owned(),
+    );
+    #[cfg(all(debug_assertions, feature = "mixed-screens"))]
+    if std::env::var("PATINA_TRUST_LOCAL_VIEW").as_deref() == Ok("1")
+        && let Some(path) = std::env::var_os("PATINA_LOCAL_VIEW")
+        && let Some(js) = local_sports_view(path)
+    {
+        return bundle.with_chunks([nsh_engine::Chunk::source("Plugin.js", js)]);
+    }
+    bundle
+}
+
+#[cfg(all(debug_assertions, feature = "mixed-screens"))]
+fn local_sports_view(path: std::ffi::OsString) -> Option<String> {
+    use std::io::Read;
+
+    const LIMIT: u64 = 5 * 1024 * 1024;
+    let path = std::path::PathBuf::from(path);
+    if !path.is_file() {
+        return None;
+    }
+    let mut js = String::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(LIMIT + 1)
+        .read_to_string(&mut js)
+        .ok()?;
+    (js.len() <= LIMIT as usize).then_some(js)
 }
 
 #[cfg(all(

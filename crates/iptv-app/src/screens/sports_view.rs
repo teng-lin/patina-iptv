@@ -298,7 +298,7 @@ fn wide_content(
     #[cfg(feature = "mixed-screens")]
     if let Some(slots) = mounted
         && preview.fixture.is_none()
-        && crate::kit::layout::sports_spotlight()
+        && crate::kit::layout::sports_custom()
     {
         // Keep the whole hub in one renderer even as video starts, an empty group
         // loads, or an overlay temporarily retires a frame.
