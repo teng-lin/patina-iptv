@@ -446,6 +446,46 @@ mod tests {
     }
 
     #[test]
+    fn late_cleanup_on_a_reused_surface_keeps_the_replacement_registered() {
+        use std::task::{Context, Poll, Waker};
+
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let registry = SearchRegistry::new();
+        let port = FakeSearchPort::default();
+        let window = || {
+            create_root(|| {
+                SearchStore::new(
+                    1,
+                    registry.clone(),
+                    port.clone(),
+                    Quiet,
+                    Quiet,
+                    Quiet,
+                    crate::stores::surfaces::SurfacesStore::new(),
+                    hooks(),
+                )
+            })
+        };
+        let (old, _) = window();
+        let (new, store) = window();
+        store.open();
+        let history = || store.read_screen(|screen| screen.state.history().to_list());
+        assert_eq!(history(), Some(Vec::new()));
+
+        old.dispose();
+        // A history load reaches only registered windows.
+        port.history.replace(Some(vec!["generated".into()]));
+        let mut load = store.refresh_saved_history();
+        assert_eq!(
+            load.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+            Poll::Ready(())
+        );
+        assert_eq!(history(), Some(vec!["generated".into()]));
+        new.dispose();
+    }
+
+    #[test]
     fn search_follows_its_place_in_the_open_surfaces() {
         use crate::stores::surfaces::{Surface, SurfacesStore};
         use iptv_core::sports::EventKey;

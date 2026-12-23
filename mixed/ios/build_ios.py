@@ -40,6 +40,7 @@ MOBILE_SCREENS_TSX = (
     "SportsSlot.tsx",
     "SurfaceSlot.tsx",
     "ScreenSlot.tsx",
+    "slotCommands.ts",
     "FullViews.tsx",
     "ScreenSDK.ts",
     "ViewSDK.ts",

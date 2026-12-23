@@ -74,8 +74,11 @@ impl SearchRegistry {
         windows.push((surface, store));
     }
 
-    fn unregister(&self, surface: usize) {
-        self.0.borrow_mut().retain(|(s, _)| *s != surface);
+    /// A window's late cleanup keeps the store that took over its surface.
+    fn unregister(&self, surface: usize, owner: Owner) {
+        self.0
+            .borrow_mut()
+            .retain(|(s, store)| *s != surface || store.owner != owner);
     }
 
     // A merge can supersede a pending startup load. Whichever response
@@ -257,7 +260,7 @@ impl SearchStore {
         let cleanup_port = store.port();
         let cleanup_registry = registry;
         cleanup(move || {
-            cleanup_registry.unregister(surface);
+            cleanup_registry.unregister(surface, store.owner);
             if surface != 0 && cleanup_registry.open_stores().is_empty() {
                 cleanup_port.release_program_index();
             }

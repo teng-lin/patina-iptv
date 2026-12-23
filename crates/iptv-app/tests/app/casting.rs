@@ -6,6 +6,7 @@ use iptv_core::{
     cast::{Command, Controls, Error, NetworkProtocol, Receiver, RemoteState},
     playback::PlaySource,
 };
+use iptv_import::work_ledger;
 use iptv_runtime::cast::{
     Admitted, Authorization, DiscoveryProgress, Port, Prepared, Remote, Retirement, Task,
 };
@@ -22,6 +23,8 @@ use std::{
 
 const WAIT: Duration = Duration::from_secs(10);
 const THIS_DEVICE: &str = "id:chooser-items >> text:This device";
+
+type ParkedLoad = (work_ledger::Parking, tokio::sync::oneshot::Receiver<()>);
 
 #[derive(Clone, Default)]
 struct FakeCast {
@@ -49,7 +52,32 @@ struct FakeCast {
     pending_forget: Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
     held_prepare: Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
     held_discovery: Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
-    held_load: Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
+    held_load: Arc<Mutex<Option<ParkedLoad>>>,
+}
+
+/// Releases a parked `FakeCast::hold_load` gate in ledger order (`Parking::release_then`
+/// before waking the oneshot) so the harness ledger wait treats the held load as parked
+/// during intermediate presses (`Next`, `Play`) and unparks it before work resumes.
+struct LoadHold {
+    parking: work_ledger::Parking,
+    send: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl LoadHold {
+    fn send(mut self, value: ()) -> Result<(), ()> {
+        let send = self.send.take().expect("LoadHold consumed once");
+        let mut result = Ok(());
+        self.parking.release_then(|| {
+            result = send.send(value);
+        });
+        result
+    }
+}
+
+impl Drop for LoadHold {
+    fn drop(&mut self) {
+        self.parking.release();
+    }
 }
 
 impl FakeCast {
@@ -73,8 +101,14 @@ impl FakeCast {
         Self::hold(&self.held_prepare)
     }
 
-    fn hold_load(&self) -> tokio::sync::oneshot::Sender<()> {
-        Self::hold(&self.held_load)
+    fn hold_load(&self) -> LoadHold {
+        let parking = work_ledger::Parking::new();
+        let (send, receive) = tokio::sync::oneshot::channel();
+        *self.held_load.lock().unwrap() = Some((parking.clone(), receive));
+        LoadHold {
+            parking,
+            send: Some(send),
+        }
     }
 
     fn hold_forget(&self) -> tokio::sync::oneshot::Sender<()> {
@@ -110,7 +144,8 @@ impl FakeCast {
         Box::pin(async move {
             self.events.lock().unwrap().push("load");
             let held = self.held_load.lock().unwrap().take();
-            if let Some(held) = held {
+            if let Some((parking, held)) = held {
+                let _parked = parking.park_guard();
                 let _ = held.await;
             }
             iptv_runtime::boundary_delay::wait("cast", phase, None).await;
@@ -953,6 +988,71 @@ fn a_cast_return_keeps_the_saved_group_after_its_pin() {
     assert_eq!(stored(), Some(saved));
 }
 
+/// Local A, protected and paused on the TV, with the next channel's start set
+/// to be refused after A's media has been retired.
+fn pause_protected_cast_before_a_refusal(app: &mut Headless, fake: &FakeCast) {
+    step(app.press_key("enter"));
+    crate::resume_favorites::unlock(app);
+    crate::parental::wait_for_unlock(app);
+    wait_local_playback(app, "the protected channel plays");
+    step(app.press_key("enter"));
+    cast_generated_tv(app, false);
+    wait_cast_admitted(app, fake, "handoff to TV");
+    ready_controls(app);
+    step(app.press("id:play-bar-play-pause"));
+    step(app.wait_outside("the TV is paused", WAIT, || {
+        fake.paused.load(Ordering::SeqCst) && !iptv_app::cast_busy()
+    }));
+    ready_bar_button(
+        app,
+        "id:play-bar-next-channel",
+        "Next channel accepts input",
+    );
+    assert_play_pause_checked(app, nsh_core::Checked::False, "paused before the switch");
+    *fake.next_allow_error.lock().unwrap() = Some(Error::Refused);
+    take_handoff_writes();
+}
+
+/// A paused, protected channel returns here when the TV refuses the next one.
+/// The return waits for the PIN, and the pause must survive that wait.
+#[test]
+fn a_refused_cast_switch_keeps_the_pause_through_the_return_pin() {
+    let Some(home) = isolated!() else { return };
+    let fake = FakeCast::default();
+    let (mut fixture, _, _) = start_parental_cast(home, &fake, 0);
+    let app = &mut fixture.app;
+    pause_protected_cast_before_a_refusal(app, &fake);
+    step(app.press("id:play-bar-next-channel"));
+    step(
+        app.wait_outside("the TV refused the next channel", WAIT, || {
+            fake.event_count("allow") == 2 && !iptv_app::cast_busy()
+        }),
+    );
+    let writes = take_handoff_writes();
+    assert!(
+        writes.contains(&CastHandoffWrite::RestorePauseAfterFailure(true))
+            && writes
+                .iter()
+                .any(|write| matches!(write, CastHandoffWrite::ReturnAfterFailure(_))),
+        "the failed switch returns a paused channel: {writes:?}"
+    );
+    step(app.wait_for("id:parental-layer >> text:Enter parental PIN"));
+    assert!(
+        !iptv_app::player_has_source(0),
+        "the return waits for the PIN"
+    );
+
+    crate::resume_favorites::unlock(app);
+    crate::parental::wait_for_unlock(app);
+    wait_local_playback(app, "the protected channel returns");
+    show_controls_afresh(app);
+    assert_play_pause_checked(
+        app,
+        nsh_core::Checked::False,
+        "the channel returns paused after its PIN",
+    );
+}
+
 /// A PIN-protected channel chosen while the TV casts, whose cast switch then
 /// fails: the PIN's per-use unlock goes with the failed start, so choosing
 /// the channel again asks for the PIN again.
@@ -993,6 +1093,40 @@ fn a_failed_cast_switch_after_the_pin_asks_for_the_pin_again() {
     step(app.wait_outside("the retry is handed to the TV", WAIT, || {
         fake.event_count("allow") == 2 && !iptv_app::cast_busy()
     }));
+}
+
+/// Play pressed while the TV is still switching is newer than the pause the
+/// switch began with, also when the return waits for a PIN.
+#[test]
+fn play_pressed_during_a_refused_cast_switch_wins_after_the_return_pin() {
+    let Some(home) = isolated!() else { return };
+    let fake = FakeCast::default();
+    let (mut fixture, _, _) = start_parental_cast(home, &fake, 0);
+    let app = &mut fixture.app;
+    pause_protected_cast_before_a_refusal(app, &fake);
+    let release = fake.hold_load();
+    step(app.press_now("id:play-bar-next-channel"));
+    step(app.wait_outside("the next channel is loading", WAIT, || {
+        fake.event_count("load") == 2
+    }));
+    step(app.press_remote(nsh_tv::RemoteKey::Play));
+    assert!(iptv_app::cast_busy(), "the press landed during the switch");
+    release.send(()).unwrap();
+    step(
+        app.wait_outside("the TV refused the next channel", WAIT, || {
+            fake.event_count("allow") == 2 && !iptv_app::cast_busy()
+        }),
+    );
+    step(app.wait_for("id:parental-layer >> text:Enter parental PIN"));
+    crate::resume_favorites::unlock(app);
+    crate::parental::wait_for_unlock(app);
+    wait_local_playback(app, "the protected channel returns");
+    show_controls_afresh(app);
+    assert_play_pause_checked(
+        app,
+        nsh_core::Checked::True,
+        "the later Play wins over the saved pause",
+    );
 }
 
 #[test]

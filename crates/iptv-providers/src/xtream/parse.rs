@@ -364,6 +364,8 @@ pub fn parse_series_info(
         }
         _ => {}
     }
+    // Next episode and focus find an episode by its id, so each id is kept once.
+    let mut seen = std::collections::HashSet::new();
     for (i, (season_key, value)) in raw.into_iter().enumerate() {
         let Some(e) = Obj::of(value) else {
             out.skip(WarningLocation::Index(i), "episode is not an object");
@@ -373,6 +375,10 @@ pub fn parse_series_info(
             out.skip(WarningLocation::Index(i), "episode without a positive id");
             continue;
         };
+        if !seen.insert(id) {
+            out.skip(WarningLocation::Index(i), "duplicate episode id");
+            continue;
+        }
         let einfo = e.obj("info").unwrap_or(Obj(&empty));
         let season = e.u32("season").or(season_key).unwrap_or(1);
         let number = e.u32("episode_num").unwrap_or(0);

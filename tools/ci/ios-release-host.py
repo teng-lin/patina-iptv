@@ -62,13 +62,13 @@ FORBIDDEN_IOS_BINARY_MARKERS = (
     SCREENS_MARKER,
     SETTINGS_MARKER,
     b"tsx-pip-controls",
-    b"tsx-sports-preview",
-    b"tsx-sports-rail",
     b"tsx-peer-sports",
     b"tsx-root",
 )
 FORBIDDEN_IOS_BYTECODE_ATOMS = (
     b"renderPipControls",
+    b"renderSportsPreview",
+    b"renderSportsRail",
     b"supportsPipSoundBadge",
     b"tsx-pip-controls",
     b"nsh/desktop",

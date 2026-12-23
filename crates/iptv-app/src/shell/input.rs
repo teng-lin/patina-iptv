@@ -822,6 +822,14 @@ fn key_event(
                 return;
             }
         } else if current.is_some() {
+            // The page keeps this press until its release. If the page closes
+            // first, the rest of the hold must not act on the guide.
+            let nav = nav.borrow();
+            if phase == Phase::Up {
+                nav.unconsume(key);
+            } else {
+                nav.consume(key);
+            }
             return;
         }
     }

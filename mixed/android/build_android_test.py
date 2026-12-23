@@ -426,6 +426,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'ChooserPilot.frame(1, false)',
             'ChooserPilot.frame(0, true)',
             'MenuPilot.descriptionFrame(0)',
+            'renderSportsRail={null}', '<View testID="tsx-sports-rail" />',
             'menu={<View />}',
             'playlistMenu={<View />}',
             'description={<View />}',
@@ -500,6 +501,19 @@ class AndroidMixedChecksTest(unittest.TestCase):
                     screens.write_text(source.replace(token, ""), encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, "missing"):
                         mod.check_app_entry(screens, manifest, shipping)
+
+    def test_bundle_allows_shared_sports_layouts_but_not_desktop_sports_renderers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, _, _, stage, _, _, _ = write_valid_screens_fixture(Path(tmp))
+            bundle = stage / "bundle.js"
+            shared = bundle.read_text(encoding="utf-8") + '"tsx-sports-preview"; "tsx-sports-rail";'
+            bundle.write_text(shared, encoding="utf-8")
+            mod.check_bundle_stage(stage)
+            for prop in ("renderSportsPreview", "renderSportsRail"):
+                with self.subTest(prop=prop):
+                    bundle.write_text(f"{shared} ({{{prop}:renderer}});", encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, prop):
+                        mod.check_bundle_stage(stage)
 
     def test_negative_screens_bundle_rejects_missing_screen_or_desktop_leak(self):
         with tempfile.TemporaryDirectory() as tmp:

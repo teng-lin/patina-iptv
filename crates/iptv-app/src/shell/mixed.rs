@@ -318,7 +318,7 @@ struct Guide;
 struct CastPinInput;
 #[derive(Clone)]
 struct ParentalBody;
-type Native<T> = (T, Rc<dyn Fn() -> AnyElement>);
+type Native<T> = (T, Rc<dyn Fn() -> Option<AnyElement>>);
 
 fn install<T: Clone + 'static>(kind: T, render: impl Fn() -> AnyElement + 'static) {
     let host = global::<Option<Native<T>>>();
@@ -326,12 +326,15 @@ fn install<T: Clone + 'static>(kind: T, render: impl Fn() -> AnyElement + 'stati
     let binding: Native<T> = (
         kind,
         Rc::new(move || {
+            if !placement.is_live() {
+                return None;
+            }
             // JS can retain the component after the window drops its stores.
             // Retire its subscriptions with this placement, even if JS releases
             // the node later. Disposing an already released owner is a no-op.
             let component = Owner::current();
             placement.run(|| cleanup(move || component.dispose()));
-            render()
+            Some(render())
         }),
     );
     host.set(Some(binding.clone()));
@@ -345,41 +348,57 @@ fn install<T: Clone + 'static>(kind: T, render: impl Fn() -> AnyElement + 'stati
     });
 }
 
+// A retained JS node may mount after the placement has been removed,
+// or while its owner is unwinding the remaining cleanup callbacks.
+fn native_child<T: Clone + 'static>() -> Option<AnyElement> {
+    let (_, render) = global::<Option<Native<T>>>().get_untracked()?;
+    render()
+}
+
 #[component]
 pub fn NativeChannelList() -> impl IntoElement {
-    let (_, render) = global::<Option<Native<Channels>>>()
-        .get_untracked()
-        .expect("channel slot placed under app");
+    let Some(child) = native_child::<Channels>() else {
+        return view().into_element();
+    };
     view()
         .absolute()
         .inset_0()
         .test_id("native-channel-host")
         .pointer_events(PointerEvents::BoxNone)
-        .child(render())
+        .child(child)
+        .into_element()
 }
 #[component]
 pub fn NativeGuideGrid() -> impl IntoElement {
-    let (_, render) = global::<Option<Native<Guide>>>()
-        .get_untracked()
-        .expect("guide slot placed under app");
-    view().flex_1().test_id("native-guide-host").child(render())
+    let Some(child) = native_child::<Guide>() else {
+        return view().into_element();
+    };
+    view()
+        .flex_1()
+        .test_id("native-guide-host")
+        .child(child)
+        .into_element()
 }
 #[component]
 pub fn NativeCastPinInput() -> impl IntoElement {
-    let (_, render) = global::<Option<Native<CastPinInput>>>()
-        .get_untracked()
-        .expect("cast pairing PIN input slot placed under app");
-    view().test_id("native-cast-pin-host").child(render())
+    let Some(child) = native_child::<CastPinInput>() else {
+        return view().into_element();
+    };
+    view()
+        .test_id("native-cast-pin-host")
+        .child(child)
+        .into_element()
 }
 #[component]
 pub fn NativeParentalBody() -> impl IntoElement {
-    let (_, render) = global::<Option<Native<ParentalBody>>>()
-        .get_untracked()
-        .expect("parental body slot placed under app");
+    let Some(child) = native_child::<ParentalBody>() else {
+        return view().into_element();
+    };
     view()
         .flex_1()
         .test_id("native-parental-body-host")
-        .child(render())
+        .child(child)
+        .into_element()
 }
 
 pub(crate) fn channels(primary: bool, render: impl Fn() -> AnyElement + 'static) -> AnyElement {
@@ -1212,6 +1231,28 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_or_retiring_native_placement_does_not_render() {
+        use nsh_core::element::{Runtime, create_root};
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (component, ()) = create_root(|| ());
+        let (window, ()) = create_root(|| {
+            install(Channels, || panic!("rendered during placement teardown"));
+            // A retained JS component can mount while cleanup is unwinding.
+            cleanup(move || component.run(|| assert!(native_child::<Channels>().is_none())));
+        });
+        window.dispose();
+        component.run(|| {
+            assert!(native_child::<Channels>().is_none());
+            assert!(native_child::<Guide>().is_none());
+            assert!(native_child::<CastPinInput>().is_none());
+            assert!(native_child::<ParentalBody>().is_none());
+        });
+        component.dispose();
+    }
+
+    #[test]
     fn native_slot_stops_observing_environment_when_its_window_goes_first() {
         use nsh_core::element::{Runtime, create_root};
 
@@ -1237,7 +1278,7 @@ mod tests {
             let (_, render) = global::<Option<Native<Channels>>>()
                 .get_untracked()
                 .unwrap();
-            render();
+            assert!(render().is_some());
         });
         environment.set(1);
         assert_eq!(observed.get(), 1);

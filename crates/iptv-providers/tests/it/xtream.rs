@@ -593,6 +593,36 @@ fn series_info_array_shape() {
 }
 
 #[test]
+fn series_info_keeps_a_repeated_episode_id_once() {
+    let ids = |second: u32| {
+        let body = format!(
+            r#"{{"episodes":{{"1":[
+                {{"id":4000,"episode_num":1,"title":"First"}},
+                {{"id":{second},"episode_num":2,"title":"Second"}},
+                {{"id":4002,"episode_num":3,"title":"Third"}}
+            ]}}}}"#
+        );
+        let d = parse_series_info(&HttpResponse::ok(body), 301).unwrap();
+        let ids: Vec<_> = d
+            .episodes
+            .items
+            .iter()
+            .map(|e| (e.id.as_str().to_owned(), e.title.clone()))
+            .collect();
+        (ids, d.episodes.skipped)
+    };
+    let row = |id: u32, title: &str| (format!("xt:episode:{id}"), title.to_owned());
+    assert_eq!(ids(4000), (vec![row(4000, "First"), row(4002, "Third")], 1));
+    assert_eq!(
+        ids(4001),
+        (
+            vec![row(4000, "First"), row(4001, "Second"), row(4002, "Third")],
+            0
+        )
+    );
+}
+
+#[test]
 fn vod_info_full_and_sparse() {
     let d = parse_vod_info(&ok("vod_info.json"), 201).unwrap();
     assert!(d.playable);
