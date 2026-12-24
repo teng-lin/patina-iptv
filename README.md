@@ -63,8 +63,8 @@ On Android TV and Fire TV, install it with the Downloader code **8871993**
 
 - **In Settings**, choose the colors and text size, change how much time
   the guide shows and put frequently used actions on the play bar.
-- **For sports**, turn on **Settings → Sports → Sports Hub**, follow your
-  teams and choose preferred channels. [See how Matchday works](docs/interaction.md#sports-hub).
+- **For sports**, open **Sports hub** from the side menu, follow your teams
+  and choose preferred channels. [See how Matchday works](docs/interaction.md#sports-hub).
 - **With a coding agent**, try asking “Make in-progress movies easy to spot
   from across the room. Keep my remote controls working.” Start with the
   [Movies shelf tutorial](docs/plugin-development.md) or explore the
@@ -99,13 +99,13 @@ custom groups and history.
   per-channel guide choice, customizable current-time line, option to open on
   Favorites or All channels, and catch-up playback where the provider offers it.
 - **Sports (alpha):** Matchday brings live and upcoming games together
-  for NFL, NBA, college football and Premier League. Sports is off by
-  default. With Sports enabled, Patina uses ESPN schedules and team logos
-  and matches games against your guide. Check the channel in **Details**
-  or use **Find channels** when the guide cannot identify a feed. Follow
-  teams, hide leagues and keep scores hidden. The play bar includes a
-  **Live games** strip. Kickoff reminders work while the app is in the
-  foreground on desktop and Android.
+  for NFL, NBA, college football and Premier League. Sports is on by
+  default; turn it off in **Settings → Sports → Sports Hub**. Patina uses
+  ESPN schedules and team logos and matches games against your guide.
+  Check the channel in **Details** or use **Find channels** when the guide
+  cannot identify a feed. Follow teams, hide leagues and keep scores hidden.
+  The play bar includes a **Live games** strip. Kickoff reminders work while
+  the app is in the foreground on desktop and Android.
 - **Watching:** guide over live video, channel list beside the video,
   multiview (up to four tiles on desktop, two on Android TV, Android tablets,
   Android phones in landscape and iPad), picture in picture on the desktops,

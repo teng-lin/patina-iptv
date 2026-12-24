@@ -1477,25 +1477,16 @@ fn a_games_panel_over_a_search_closes_and_reopens_by_escape_and_by_its_back_butt
 }
 
 #[test]
-fn sports_master_setting_defaults_off_and_updates_the_live_rail() {
+fn sports_master_setting_defaults_on_and_updates_the_live_rail() {
     fn here() {}
     let Some(home) = crate::isolated::run_with_env(
         std::any::type_name_of_val(&here),
-        &[
-            ("PATINA_SPORTS_HUB", "0"),
-            ("PATINA_TEST_SPORTS_FIXTURES", "1"),
-        ],
+        &[("PATINA_TEST_SPORTS_FIXTURES", "1")],
     ) else {
         return;
     };
     let path = home.data_dir().join("settings.json");
     let mut settings = Settings::new();
-    // Environment 0 leaves a Sports-enabled build's default on.
-    if cfg!(feature = "sports-hub") {
-        settings
-            .set(SPORTS_ENABLED.as_str(), Value::Bool(false))
-            .unwrap();
-    }
     for key in ["general.resume_last_channel", "guide.autoplay"] {
         settings.set(key, Value::Bool(false)).unwrap();
     }
@@ -1545,14 +1536,19 @@ fn sports_master_setting_defaults_off_and_updates_the_live_rail() {
         step(app.wait_for(SETTINGS));
     };
 
+    // A profile with no saved choice offers Sports in the rail.
     open_rail(app);
-    assert!(!app.screen().matches(TAB).unwrap());
+    assert!(app.screen().matches(TAB).unwrap());
     open_setting(app);
     assert_eq!(
         app.screen().accessibility_state(SWITCH).unwrap().checked,
-        Some(Checked::False)
+        Some(Checked::True)
     );
 
+    toggle(app, SWITCH, SPORTS_ENABLED.as_str(), false);
+    open_rail(app);
+    step(app.wait_for_gone(TAB, WAIT));
+    open_setting(app);
     toggle(app, SWITCH, SPORTS_ENABLED.as_str(), true);
     open_rail(app);
     step(app.press(TAB));

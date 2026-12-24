@@ -24,8 +24,6 @@ mixed-pilot = ["mixed-screens", "dep:nsh-package", "nsh-core/declarations", "nsh
 vpn = []
 # Opt-in desktop lab. Every provider request requires the Patina gateway.
 provider-lab = ["mixed-screens", "vpn", "nsh-platform-linux/net", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:url"]
-# Enables the local Sports preview on landscape desktops and Android TV.
-sports-hub = []
 # Synthetic fixture transport and key injection; never enabled in packages.
 test-support = ["iptv-runtime/test-support", "iptv-cast/test-support", "iptv-player-mpv/test-support", "work-ledger"]
 # Test builds only: `host::background` threads are counted in iptv-import's

@@ -81,10 +81,13 @@ The app tracks the last input used, not the device type.
 ## Destinations
 
 The navigation rail holds a stable set of destinations
-(`iptv_presentation::browse::rail_items`): Search, Live TV, Movies, Shows,
-Continue watching, Recently added, Recordings and Settings. Playlists are managed
-under Settings.
+(`iptv_presentation::browse::rail_items`): Search, Live TV, Sports hub, Movies,
+Shows, Continue watching, Recently added, Recordings and Settings. Playlists are
+managed under Settings.
 
+- **Now:** Sports hub is on by default where the device supports Sports.
+  **Settings → Sports → Sports Hub** takes it out of the rail; a choice made
+  there is kept over the default.
 - **Now:** Live TV is the start screen. With **Play the last channel on start**
   (`general.resume_last_channel`, on by default) the last channel starts full
   screen over it. Back returns to the named guide group the channel was tuned
