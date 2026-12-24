@@ -2,7 +2,8 @@ import { available, Gallery } from "./GuideGallery";
 import { windowSize, cleanup, effect, signal, Scroll, Text, View, type JSX, type ScrollRef, type ViewRef } from "nsh";
 
 import type { Frame, Item } from "./native";
-import { PATINA_THEME, SETTINGS_LAYOUT, valueColor } from "./settingsTheme";
+import { PATINA_THEME, SETTINGS_LAYOUT } from "./settingsTheme";
+import { renderDefaultSettingsRow, renderDefaultSettingsRows } from "./DefaultUI";
 
 export type SendAction = (action: number, id?: string) => void;
 
@@ -112,194 +113,24 @@ function pageTab(read: () => Frame, item: () => Item, sender: Sender) {
 }
 
 function rowItem(panel: Frame, item: Item, send: SendAction) {
-  const label = item.label || item.title;
-  if (item.heading) {
-    return (
-      <View
-        testID={item.id}
-        accessible
-        role="header"
-        accessibilityLabel={label}
-        style={{ paddingTop: 10, paddingBottom: 4, paddingHorizontal: 12 }}
-      >
-        <Text style={{ fontSize: 13 * panel.textFactor, color: PATINA_THEME.secondaryText }}>
-          {item.title}
-        </Text>
-      </View>
-    );
-  }
-
-  const focused = Boolean(item.focused);
-  const moreFocused = Boolean(item.focusedMore);
-  const deleteFocused = Boolean(item.focusedDelete);
-  const rowFocused = focused || moreFocused || deleteFocused;
-  const titleColor = focused
-    ? item.disabled
-      ? PATINA_THEME.focusedDisabled
-      : PATINA_THEME.focusedText
-    : item.disabled
-      ? PATINA_THEME.disabledText
-      : PATINA_THEME.listText;
-  const noteColor = focused ? PATINA_THEME.focusedSecondary : PATINA_THEME.secondaryText;
-  const value = item.value ?? "";
-  const note = item.note ?? "";
-  const swatch = item.swatch ?? "";
-  const role = item.toggle ? "switch" : item.playlist ? "checkbox" : "button";
-  const a11yState =
-    item.toggle || item.playlist
-      ? { checked: item.active, disabled: item.disabled }
-      : { selected: focused, disabled: item.disabled };
-
-  const reveal = revealAfterLayout(rowFocused ? "center" : undefined);
-  const hold = item.hold ? () => send(item.hold, item.id) : undefined;
-  const mainRow = (
-    <View
-      ref={item.playlist ? () => {} : reveal.ref}
-      onLayout={item.playlist ? () => {} : reveal.onLayout}
-      testID={item.id}
-      accessible
-      role={role}
-      accessibilityState={a11yState}
-      accessibilityLabel={label}
-      disabled={item.disabled}
-      onPress={() => send(item.action, item.id)}
-      onLongPress={hold}
-      onContextMenu={hold}
-      style={{
-        flex: 1,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        minHeight: note ? 60 : 48,
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        borderRadius: SETTINGS_LAYOUT.rowRadius,
-        backgroundColor: focused ? PATINA_THEME.focusedCell : PATINA_THEME.restingBg,
-      }}
-    >
-      {item.playlist ? (
-        <View
-          style={{
-            width: 20,
-            height: 20,
-            borderRadius: 4,
-            borderWidth: 1,
-            borderColor: titleColor,
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: item.active ? panel.accentMain : "transparent",
-          }}
-        >
-          <Text style={{ fontSize: 13 * panel.textFactor, color: PATINA_THEME.brightText }}>
-            {item.active ? "✓" : ""}
-          </Text>
-        </View>
-      ) : null}
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text
-          testID={(item.active ? "active-" : "plain-") + item.id}
-          style={{ fontSize: 16 * panel.textFactor, color: titleColor }}
-        >
-          {item.title}
-        </Text>
-        {note ? (
-          <Text style={{ fontSize: 13 * panel.textFactor, color: noteColor }}>{note}</Text>
-        ) : null}
-      </View>
-      {swatch ? (
-        <View
-          style={{
-            width: SETTINGS_LAYOUT.swatchSize,
-            height: SETTINGS_LAYOUT.swatchSize,
-            borderRadius: 3,
-            borderWidth: 1,
-            borderColor: titleColor,
-            backgroundColor: swatch,
-          }}
-        />
-      ) : null}
-      {value ? (
-        <Text style={{ fontSize: 15 * panel.textFactor, color: valueColor(value, focused, item.disabled, panel.accentLight) }}>
-          {value}
-        </Text>
-      ) : null}
-    </View>
-  );
-
-  if (!item.playlist) {
-    return mainRow;
-  }
-
-  const roundBtn = (
-    id: string,
-    glyph: string,
-    btnLabel: string,
-    btnFocused: boolean,
-    btnAction: number,
-  ) => (
-    <View
-      testID={id}
-      accessible
-      role="button"
-      accessibilityState={{ selected: btnFocused, disabled: item.disabled }}
-      accessibilityLabel={btnLabel}
-      disabled={item.disabled}
-      onPress={() => send(btnAction, id)}
-      style={{
-        width: SETTINGS_LAYOUT.roundButtonSize,
-        height: SETTINGS_LAYOUT.roundButtonSize,
-        borderRadius: SETTINGS_LAYOUT.roundButtonSize / 2,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: btnFocused ? PATINA_THEME.focusedCell : panel.altBg,
-      }}
-    >
-      <Text
-        style={{
-          fontSize: 16 * panel.textFactor,
-          color: btnFocused ? PATINA_THEME.focusedText : PATINA_THEME.brightText,
-        }}
-      >
-        {glyph}
-      </Text>
-    </View>
-  );
-
-  return (
-    <View
-      ref={reveal.ref}
-      onLayout={reveal.onLayout}
-      style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
-    >
-      {mainRow}
-      {roundBtn("more-" + item.id, "…", item.moreLabel || item.title, moreFocused, item.more)}
-      {roundBtn(
-        "delete-" + item.id,
-        "✕",
-        item.deleteLabel || item.title,
-        deleteFocused,
-        item.delete,
-      )}
-    </View>
-  );
+  const focused = item.focused || item.focusedMore || item.focusedDelete;
+  return renderDefaultSettingsRow(panel, item, {
+    press: () => send(item.action, item.id),
+    hold: item.hold ? () => send(item.hold, item.id) : undefined,
+    more: item.playlist ? () => send(item.more, "more-" + item.id) : undefined,
+    remove: item.playlist ? () => send(item.delete, "delete-" + item.id) : undefined,
+  }, revealAfterLayout(focused ? "center" : undefined));
 }
 
 function rowsFor(panel: Frame, sender: Sender) {
   const send = sender(panel);
   const mapping = panel.rows.some((r) => r.id.startsWith("mapping-"));
   const scrollState = scrollStateFor(panel);
-  return (
-    <Scroll
-      ref={restoreScroll(() => scrollState.rowsY)}
-      onScroll={(e) => {
-        scrollState.rowsY = e.offset.y;
-      }}
-      testID={mapping ? "mapping-list" : "row-list"}
-      style={{ flex: 1 }}
-      contentStyle={{ gap: 4 }}
-    >
-      {panel.rows.map((r) => rowItem(panel, r, send))}
-    </Scroll>
+  return renderDefaultSettingsRows(
+    mapping ? "mapping-list" : "row-list",
+    restoreScroll(() => scrollState.rowsY),
+    (e) => { scrollState.rowsY = e.offset.y; },
+    () => panel.rows.map((r) => rowItem(panel, r, send)),
   );
 }
 

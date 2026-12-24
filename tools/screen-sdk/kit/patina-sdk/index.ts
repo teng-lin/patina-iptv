@@ -28,3 +28,4 @@ export type { ChannelPagesOptions, PageServices } from "./pages";
 export type { Destination, DestinationFrame } from "./DestinationSDK";
 export type * from "./ServiceSDK";
 export * from "./home";
+export * from "./DefaultUI";

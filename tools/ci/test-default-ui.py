@@ -1,0 +1,63 @@
+"""The offline kit and independently staged platform views must never diverge."""
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "screen-sdk"))
+import default_ui
+
+
+class Parity(unittest.TestCase):
+    def test_real_sources(self):
+        default_ui.check()
+
+    def test_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            host = Path(tmp) / "mixed"
+            root = Path(tmp) / "tools/screen-sdk"
+            sdk = root / "kit/patina-sdk"
+            host.mkdir()
+            sdk.mkdir(parents=True)
+            for name in default_ui.FILES | {"index.ts"}:
+                shutil.copyfile(default_ui.ROOT / "kit/patina-sdk" / name, sdk / name)
+            for name in default_ui.FILES:
+                shutil.copyfile(sdk / name, host / name)
+            css = root / "DefaultSettings.css"
+            shutil.copyfile(default_ui.ROOT / css.name, css)
+            for path in (default_ui.THEME, default_ui.SETTINGS):
+                dest = Path(tmp) / path
+                dest.parent.mkdir(exist_ok=True, parents=True)
+                shutil.copyfile(default_ui.ROOT.parent.parent / path, dest)
+            theme = Path(tmp) / default_ui.THEME
+            theme.write_text(theme.read_text().replace("0xC8DDEB", "0x123456"))
+            with self.assertRaisesRegex(ValueError, "Native theme"):
+                default_ui.check(root)
+            default_ui.check(root, sync=True)
+            self.assertIn('focusedCell: "#123456"', (host / "DefaultTheme.ts").read_text())
+            (host / "DefaultRail.tsx").write_text("stale")
+            with self.assertRaisesRegex(ValueError, "DefaultRail"):
+                default_ui.check(root)
+            sports = sdk / "DefaultSports.tsx"
+            self.assertIn('/* token:focusedCell */ "#123456"', sports.read_text())
+            original = sports.read_text()
+            sports.write_text(original.replace('"#123456"', '"invalid"'))
+            with self.assertRaisesRegex(ValueError, "Malformed theme color"):
+                default_ui.check(root, sync=True)
+            sports.write_text(original)
+            css.write_text(css.read_text().replace("gap: 6px", "gap: 7px"))
+            with self.assertRaisesRegex(ValueError, "DefaultSettings.css"):
+                default_ui.check(root)
+            default_ui.check(root, sync=True)
+            default_ui.check(root)
+            (sdk / "DefaultUI.ts").write_text("")
+            with self.assertRaisesRegex(ValueError, "exports"):
+                default_ui.check(root)
+            (host / "DefaultTheme.ts").unlink()
+            with self.assertRaisesRegex(ValueError, "inventory"):
+                default_ui.check(root)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -477,11 +477,11 @@ class DesktopArtifact(unittest.TestCase):
             ("renderPlayerStatus", "playerStatusChrome", "PlayerStatus.tsx"),
             ("renderPlayerInfo", "playerInfoChrome", "PlayerInfo.tsx"),
             ("renderStartupRecovery", "startupRecoveryChrome", "Recovery.tsx"),
-            ("renderVodBrowse", "vodBrowseText", "VodBrowse.tsx"),
+            ("renderVodBrowse", "vodBrowseText", "DefaultMedia.tsx"),
             ("renderVodDetail", "renderVodDetail", "Vod.tsx"),
-            ("renderRecordings", "recordingsChrome", "Recordings.tsx"),
-            ("renderSportsPreview", "sportsPreviewChrome", "Sports.tsx"),
-            ("renderSportsRail", "sportsRailChrome", "Sports.tsx"),
+            ("renderRecordings", "recordingsChrome", "DefaultRecordings.tsx"),
+            ("renderSportsPreview", "sportsPreviewChrome", "DefaultSports.tsx"),
+            ("renderSportsRail", "sportsRailChrome", "DefaultSports.tsx"),
             ("renderPipControls", "pipControlsChrome", "PipControls.tsx"),
         ):
             with self.subTest(prop=prop):

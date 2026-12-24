@@ -1,5 +1,7 @@
 # Verify and package an API 5 guide
 
+See [native CSS and Default components](STYLING.md) for styling and reuse.
+
 Read the [viewer walkthrough for coding agents](starter/AGENTS.md) before designing a guide. The scaffold copies it into each new project.
 
 Try the [Patina design system](DESIGN.md). Run `python3 -B design.py components` here for the offline reference. After setting up the preview tools, run `python3 -B design.py preview --interactive` to try the [component gallery](gallery/README.md).
@@ -55,9 +57,9 @@ python3 -B "$KIT/design.py" build my-study --choose details --id local.my-guide 
 ```
 
 The command checks the review files against the current template, copies the
-chosen source into `project/Plugin.tsx`, type checks, runs project tests, packs
+chosen TSX and stylesheet into `project/`, type checks, runs project tests, packs
 and checks the API 5 manifest. Keep `view/` and its digest in `pin` together.
-`selection.json` records the chosen design and both hashes. A failure leaves
+`selection.json` records the chosen design and the source, stylesheet and package hashes. A failure leaves
 the session for another attempt. Use a new session if the design changes.
 
 For a custom layout beyond these two designs, edit the resulting project and
@@ -74,7 +76,7 @@ python3 -B "$KIT/scaffold.py" my-guide
 python3 -B "$KIT/verify.py" my-guide local.my-guide my-view
 ```
 
-Edit `my-guide/Plugin.tsx` and repeat the second command with a fresh output path. The verifier stages only `Plugin.tsx`, `App.tsx`, `App.test.tsx` and the project's pinned `patina-sdk` copy with the kit's standard preview configuration. Generated files stay in temporary storage. Keep helper components in `Plugin.tsx`. The API 5 module must export literal `api = 5` and a `views` object. Preserve the snapshot entry point when adding a mounted renderer.
+Edit `my-guide/Plugin.tsx` and repeat the second command with a fresh output path. The verifier stages `Plugin.tsx` with its optional compiled `styles.css`, `App.tsx`, `App.test.tsx` and the project's pinned `patina-sdk` copy with the kit's standard preview configuration. Generated files stay in temporary storage. Keep helper components in `Plugin.tsx`. The API 5 module must export literal `api = 5` and a `views` object. Preserve the snapshot entry point when adding a mounted renderer.
 
 Success prints one SHA-256 digest to stdout. Keep that digest separately for the host. Diagnostics go to stderr. The output folder contains `Plugin.js` and `manifest.json`. The sibling `my-view.nsh.sources.json` records module inputs. The verifier refuses existing outputs. A matching digest identifies the bytes and does not certify the code.
 

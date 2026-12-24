@@ -26,7 +26,7 @@ stage=$(cd "$stage" && pwd)
 trap 'rm -rf -- "$stage"' EXIT
 mkdir "$stage/home" "$stage/tmp"
 export NSH_HOME=$stage/home/.nsh HOME=$stage/home TMPDIR=$stage/tmp XDG_CACHE_HOME=$stage/home/.cache PATH=/usr/bin:/bin
-cp -- "$1" "$stage/Plugin.tsx"
+"$python" -B "$here/native_css.py" "$1" "$stage/Plugin.tsx"
 cp -R -P -- "$2" "$stage/patina-sdk"
 (
     cd "$stage"

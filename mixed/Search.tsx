@@ -1,107 +1,47 @@
-import { Text, View } from "nsh";
+import { View } from "nsh";
+import {
+  DefaultSearchControls, DefaultSearchHint, DefaultSearchHistoryHeading,
+  DefaultSearchResultsChrome, DefaultSearchTitle,
+} from "./DefaultUI";
+import type { DefaultSearchChoice } from "./DefaultUI";
 import type { SearchChoice, SearchCommand, SearchHeaderFrame } from "./native";
-import { PATINA_THEME } from "./settingsTheme";
 
 type Send = (command: SearchCommand) => void;
-const FONT = "Roboto, sans-serif";
-const SECONDARY = "#FFFFFFC4";
 
-function press(frame: SearchHeaderFrame, choice: SearchChoice, send: Send) {
+function bindChoice(frame: SearchHeaderFrame, choice: SearchChoice, send: Send): DefaultSearchChoice {
   const { surface, mount, revision } = frame;
-  return () => send({ surface, mount, revision, action: choice.action });
+  const { label, selected, focused, action } = choice;
+  return { label, selected, focused, onPress: () => send({ surface, mount, revision, action }) };
 }
 
 export function SearchTitle(frame: SearchHeaderFrame) {
-  return <Text style={{
-    color: PATINA_THEME.listText, fontFamily: FONT, fontSize: frame.titleTextSize, numberOfLines: 1,
-  }}>{frame.title}</Text>;
+  return DefaultSearchTitle({ text: frame.title, fontSize: frame.titleTextSize });
 }
 
 export function SearchHint(frame: SearchHeaderFrame) {
-  return <Text style={{
-    color: SECONDARY, fontFamily: FONT, fontSize: frame.captionTextSize,
-  }}>{frame.hint}</Text>;
+  return DefaultSearchHint({ text: frame.hint, fontSize: frame.captionTextSize });
 }
 
 export function SearchHistoryHeading(frame: SearchHeaderFrame) {
-  return <Text style={{
-    color: SECONDARY, fontFamily: FONT, fontSize: frame.sectionTextSize,
-  }}>{frame.history}</Text>;
+  return DefaultSearchHistoryHeading({ text: frame.history, fontSize: frame.sectionTextSize });
 }
 
 export function SearchControls(frame: SearchHeaderFrame, send: Send) {
-  const { scale, buttonTextSize } = frame;
-  const button = (id: string, choice: SearchChoice) => (
-    <View testID={id} accessible role="button" accessibilityLabel={choice.label}
-      onPress={press(frame, choice, send)}
-      style={{
-        minHeight: Math.round(48 * scale), maxWidth: "100%",
-        paddingHorizontal: 20 * scale, alignItems: "center",
-        justifyContent: "center", borderRadius: 6, backgroundColor: "#FFFFFF2C",
-      }}>
-      <Text style={{
-        color: PATINA_THEME.listText, fontFamily: FONT,
-        fontSize: buttonTextSize, fontWeight: "500", maxWidth: "100%", textAlign: "center",
-      }}>{choice.label}</Text>
-    </View>
-  );
   if (!frame.mount || !frame.clear) return null;
-  return (
-    <View style={{ flexDirection: "row", gap: 8 * scale }}>
-      {button("tsx-search-clear", frame.clear)}
-      {frame.close ? button("tsx-search-close", frame.close) : null}
-    </View>
-  );
-}
-
-function choiceButton(frame: SearchHeaderFrame, choice: SearchChoice, send: Send, filter = false) {
-  return (
-    <View testID={filter ? "search-filter-past" : undefined}
-      accessible role={filter ? "switch" : "tab"} accessibilityLabel={choice.label}
-      accessibilityState={filter ? { checked: choice.selected } : { selected: choice.selected }}
-      onPress={press(frame, choice, send)}
-      style={{
-        minHeight: Math.round(48 * frame.scale), paddingHorizontal: 18 * frame.scale,
-        maxWidth: "100%", justifyContent: "center", borderRadius: 6,
-        backgroundColor: choice.focused ? PATINA_THEME.focusedCell
-          : choice.selected ? PATINA_THEME.restingBg : "transparent",
-      }}>
-      <Text style={{
-        fontFamily: FONT, fontSize: frame.buttonTextSize, fontWeight: "500", numberOfLines: 1,
-        color: choice.focused ? PATINA_THEME.focusedText : choice.selected ? frame.accent : SECONDARY,
-      }}>{choice.label}</Text>
-    </View>
-  );
+  return DefaultSearchControls({
+    scale: frame.scale, buttonTextSize: frame.buttonTextSize,
+    clear: bindChoice(frame, frame.clear, send),
+    close: frame.close ? bindChoice(frame, frame.close, send) : undefined,
+  });
 }
 
 export function SearchResultsChrome(frame: SearchHeaderFrame, send: Send) {
-  const gap = 8 * frame.scale;
-  return (
-    <View testID="tsx-search-results" style={{ gap }}>
-      <View style={{
-        flexDirection: frame.compact ? "column" : "row",
-        alignItems: frame.compact ? "flex-start" : "center",
-        gap,
-      }}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", minWidth: 0, gap }}>
-          {frame.tabs.map((choice) => choiceButton(frame, choice, send))}
-        </View>
-        {frame.status ? (
-          <View testID="tsx-search-status" style={{ flex: frame.compact ? undefined : 1, minWidth: 0 }}>
-            <Text style={{
-              color: SECONDARY, fontFamily: FONT,
-              fontSize: frame.captionTextSize, numberOfLines: frame.compact ? 2 : 1,
-            }}>{frame.status}</Text>
-          </View>
-        ) : null}
-      </View>
-      {frame.filter ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-          {choiceButton(frame, frame.filter, send, true)}
-        </View>
-      ) : null}
-    </View>
-  );
+  const { scale, buttonTextSize, captionTextSize, compact, accent, status } = frame;
+  return DefaultSearchResultsChrome({
+    scale, buttonTextSize, captionTextSize, compact, accent, status,
+    tabs: frame.tabs.map((choice) => bindChoice(frame, choice, send)),
+    filter: frame.filter ? bindChoice(frame, frame.filter, send) : undefined,
+  });
 }
 
 export function searchChromeRenderers(send: Send) {

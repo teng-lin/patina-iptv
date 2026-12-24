@@ -52,12 +52,12 @@ fi
 grep -Fq "PiP sound badge must be pointer-transparent" "$dir/pip-intercepts.log"
 
 # 1. Layout tweak bundle (positive control: pagesWidth 230 -> 248, columnsGap 14 -> 12).
-sed 's/pagesWidth: 230/pagesWidth: 248/;s/columnsGap: 14/columnsGap: 12/' mixed/settingsTheme.ts >"$dir/settingsTheme.ts"
-grep -q 'pagesWidth: 248' "$dir/settingsTheme.ts"
+sed 's/pagesWidth: 230/pagesWidth: 248/;s/columnsGap: 14/columnsGap: 12/' mixed/DefaultTheme.ts >"$dir/DefaultTheme.ts"
+grep -q 'pagesWidth: 248' "$dir/DefaultTheme.ts"
 cp mixed/Lab.tsx "$dir/layout.tsx"
 "$cli" build "$dir/layout.tsx" -o "$dir/layout"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/layout/bundle.js" "$bin" --exact "$settings" "$channels" --test-threads=1
-cp mixed/settingsTheme.ts "$dir/settingsTheme.ts"
+cp mixed/DefaultTheme.ts "$dir/DefaultTheme.ts"
 
 # 2. Disconnected switch bundle (negative control: main window ignores resume_last_channel).
 sed 's/SettingsBridge.send({/if (panel.surface === 0 \&\& _id === "row-general.resume_last_channel") return; SettingsBridge.send({/' mixed/Settings.tsx >"$dir/Settings.tsx"
@@ -218,7 +218,9 @@ fi
 grep -F "assertion \`left == right\` failed" "$dir/unstable-tabs.log"
 
 # A long press and the More button cannot substitute for desktop right-click.
-sed '/onContextMenu={hold}/d' mixed/SettingsPageView.tsx >"$dir/SettingsPageView.tsx"
+cp mixed/SettingsPageView.tsx "$dir/"
+grep -Fq 'onContextMenu={hold}' mixed/DefaultSettings.tsx
+sed '/onContextMenu={hold}/d' mixed/DefaultSettings.tsx >"$dir/DefaultSettings.tsx"
 "$cli" build "$dir/Lab.tsx" -o "$dir/no-context"
 playlist=desktop_workflows::settings_secondary_click_opens_playlist_actions_without_toggling_visibility
 if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/no-context/bundle.js" "$bin" --exact "$playlist" --nocapture >"$dir/no-context.log" 2>&1; then
@@ -228,7 +230,7 @@ fi
 grep -Fq 'playlist-menu-panel' "$dir/no-context.log"
 
 # The two hardware confirmation paths must reach the mounted TSX draft.
-cp mixed/SettingsPageView.tsx "$dir/"
+cp mixed/DefaultSettings.tsx "$dir/"
 sed 's/^      onCommit(true);/      \/\/ Dropped hardware request./' mixed/TextEditor.tsx >"$dir/TextEditor.tsx"
 grep -q 'Dropped hardware request' "$dir/TextEditor.tsx"
 "$cli" build "$dir/Lab.tsx" -o "$dir/no-submit"

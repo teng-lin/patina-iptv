@@ -380,6 +380,9 @@ class WindowsPreflightTests(unittest.TestCase):
                 "LibraryPanel.tsx",
                 "PickerChrome.tsx",
                 "GuideHeader.tsx",
+                "DefaultGuide.tsx",
+                "DefaultTheme.ts",
+                "DefaultUI.ts",
                 "PlayBar.tsx",
                 "Vod.tsx",
                 "MissingFavorites.tsx",
@@ -517,7 +520,7 @@ class WindowsPreflightTests(unittest.TestCase):
                 )
 
     def test_negative_control_stale_tsx_source_mtime_fails_closed(self) -> None:
-        for stale_name in ("Settings.tsx", "editorIdentity.ts"):
+        for stale_name in ("Settings.tsx", "editorIdentity.ts", "DefaultSettings.tsx", "DefaultTheme.ts"):
             with self.subTest(stale_name=stale_name), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 fx = self._build_screens_stage(root)

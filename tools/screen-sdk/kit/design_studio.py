@@ -32,7 +32,7 @@ def options(answers, layout):
 
 def render(answers):
     template = (KIT / "studio/Plugin.tsx.in").read_text(encoding="utf-8")
-    files = {}
+    files = {"styles.css": (KIT / "studio/styles.css").read_text(encoding="utf-8")}
     for layout in LAYOUTS:
         config = json.dumps(options(answers, layout), sort_keys=True)
         files[layout + ".tsx"] = template.replace("__DESIGN__", config)
@@ -111,12 +111,12 @@ def reviewed(folder, layout):
         if path.is_symlink() or not path.is_file() or path.read_bytes() != body.encode():
             raise ValueError("Preview changed. Regenerate it and confirm the design again.")
     # Never execute files from the supplied session.
-    return answers, files[layout + ".tsx"], files["review.html"]
+    return answers, files[layout + ".tsx"], files["review.html"], files["styles.css"]
 
 
 def build(args):
     package_view.check_id(args.id)
-    answers, source, page = reviewed(args.session, args.choose)
+    answers, source, page, styles = reviewed(args.session, args.choose)
 
     def assemble(folder):
         project = folder / "project"
@@ -128,6 +128,7 @@ def build(args):
         readme = project / "README.md"
         readme.write_text(readme.read_text().replace("local.guide.starter", args.id))
         (project / "Plugin.tsx").write_bytes(source.encode())
+        (project / "styles.css").write_bytes(styles.encode())
         (project / "guide-review.html").write_bytes(page.encode())
         with (project / "App.test.tsx").open("a", encoding="utf-8") as tests:
             tests.write((KIT / "studio/check.tsx.in").read_text().replace(
@@ -141,6 +142,7 @@ def build(args):
             raise ValueError("The verified package has an unexpected ID.")
         (folder / "pin").write_text(digest + "\n")
         selection = {"id": args.id, "layout": args.choose, "answers": answers,
+                     "stylesSha256": hashlib.sha256(styles.encode()).hexdigest(),
                      "sourceSha256": hashlib.sha256(source.encode()).hexdigest(), "sha256": digest}
         (folder / "selection.json").write_text(json.dumps(selection, indent=2) + "\n")
 

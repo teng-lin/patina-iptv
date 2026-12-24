@@ -1,4 +1,5 @@
-import { computed, Image, nativeModule, Text, View } from "nsh";
+import { computed, nativeModule, View } from "nsh";
+import { DefaultRailItem } from "./DefaultUI";
 import { destinationRows, openDestination } from "./Destinations";
 import type { CatalogSources } from "./GuideServices";
 import type { GuideHeaderFrame, RailFrame, RailRow } from "./native";
@@ -36,51 +37,25 @@ export function Rail(
     background,
     height,
     sideMargin,
-  }: RailRow) => (
-    <View
-      accessible
-      role="tab"
-      accessibilityLabel={label}
-      accessibilityState={{ selected }}
-      onPress={() => RailPilot.press({ surface, mount, version, action })}
-      style={{
-        height,
-        marginHorizontal: sideMargin,
-        marginVertical: margin,
-        paddingHorizontal: padding,
-        flexDirection: "row",
-        alignItems: "center",
-        gap,
-        borderRadius: radius,
-        backgroundColor: background,
-        overflow: "hidden",
-      }}
-    >
-      <Image
-        src={icon}
-        style={{
-          width: iconSize,
-          height: iconSize,
-          flexShrink: 0,
-          tintColor: color,
-        }}
-      />
-      <Text
-        accessibilityElementsHidden={!expanded}
-        style={{
-          color,
-          fontSize: textSize,
-          fontFamily,
-          numberOfLines: 1,
-          textOverflow: "ellipsis",
-          flex: 1,
-          opacity: expanded ? 1 : 0,
-        }}
-      >
-        {label}
-      </Text>
-    </View>
-  );
+  }: RailRow) =>
+    DefaultRailItem({
+      label,
+      icon,
+      selected,
+      color,
+      background,
+      height,
+      sideMargin,
+      expanded,
+      gap,
+      margin,
+      padding,
+      radius,
+      iconSize,
+      textSize,
+      fontFamily,
+      onPress: () => RailPilot.press({ surface, mount, version, action }),
+    });
   return (
     <View testID="tsx-navigation-rail" style={{ flex: 1 }}>
       <View>{frame.rows.filter((item) => !item.bottom).map(row)}</View>

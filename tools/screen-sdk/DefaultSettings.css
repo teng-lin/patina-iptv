@@ -1,0 +1,12 @@
+.heading {
+  padding-top: 10px;
+  padding-bottom: 4px;
+  padding-left: 12px;
+  padding-right: 12px;
+}
+
+.actions {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
