@@ -265,12 +265,13 @@ export function Gallery() {
   }
   async function press(entry: Entry, action: Action) {
     const before = focus();
+    const previousGuide = active();
     if (await change(entry, action) === false) return;
     // A successful operation can disable or unmount the focused button.
     // Prefer a non-destructive action on this row, or Built-in after Apply.
     if (!live || (focus() && focus() !== before)) return;
     const target = action === "check" ? key(entry,action) : entry.id !== active() ? entry.id :
-      entry === builtin ? entries()[0]?.id : builtin.id;
+      entry === builtin ? (entries().find(e => e.id === previousGuide) ?? entries()[0])?.id : builtin.id;
     if (target) nodes.get(target)?.focus();
   }
   const installedVersion = (entry: Entry) =>

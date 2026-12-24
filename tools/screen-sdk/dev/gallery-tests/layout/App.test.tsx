@@ -89,15 +89,23 @@ for (const [width,height,factor] of [[360,640,1.5],[1200,800,1],[800,400,1.5]] a
   });
 }
 
-test("Down and Enter apply UHF",async()=>{
-  const app=await enter(1200,800,1);
-  await app.keyboard.press("down");
-  await app.keyboard.press("enter");
-  await approve(app);
-  expect(app.storage()[key]).toBe("uhf");
-  await app.keyboard.press("enter");
-  expect(app.storage()[key]).toBe("builtin");
-});
+for (const id of ["cinema","uhf"]) {
+  test("Enter returns to "+id+" after switching back to Built-in",async()=>{
+    const app=await enter(1200,800,1);
+    const row="id:gallery-"+id;
+    if(id==="uhf") await app.keyboard.press("down");
+    await app.keyboard.press("enter");
+    await approve(app);
+    expect(app.storage()[key]).toBe(id);
+    await app.keyboard.press("enter");
+    expect(app.storage()[key]).toBe("builtin");
+    expect(app.count(row+" >> text:Apply")).toBe(1);
+    await app.keyboard.press("enter");
+    expect(app.count("id:gallery-confirm")).toBe(0);
+    expect(app.storage()[key]).toBe(id);
+    expect(app.count(row+" >> text:Active")).toBe(1);
+  });
+}
 
 test("both enabled entries apply and restore on compact portrait",async()=>{
  const app=await enter(390,740,1);

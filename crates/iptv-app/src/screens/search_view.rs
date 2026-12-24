@@ -418,7 +418,7 @@ fn screen(
                     move || idle.get(),
                     move || history(store, kit, touch, size, chrome),
                 )
-                .otherwise(move || results(store, kit, touch, size, chrome)),
+                .otherwise(move || results(store, kit, touch, size, chrome, covered)),
             ),
         )
 }
@@ -976,12 +976,61 @@ fn native_results_chrome(
         ))
 }
 
+#[derive(Clone, PartialEq)]
+enum ResultTarget {
+    Result(ResultId),
+    Vod(iptv_core::vod::Key),
+}
+
+#[derive(Clone, PartialEq)]
+struct ResultOffer {
+    target: ResultTarget,
+    stamp: Option<(u32, u32, u32)>,
+}
+
+// A mismatch observed before the next render also retires the old press.
+fn validate_result(
+    saved: &mut Option<ResultOffer>,
+    current: Option<ResultOffer>,
+) -> Option<ResultTarget> {
+    if *saved != current {
+        *saved = None;
+        return None;
+    }
+    current.map(|offer| offer.target)
+}
+
+fn result_offer(store: SearchStore, _chrome: Chrome, index: usize) -> Option<ResultOffer> {
+    if !store.is_open() {
+        return None;
+    }
+    #[cfg(feature = "mixed-screens")]
+    let stamp = _chrome
+        .frame
+        .map(|frame| frame.with(|f| (f.surface, f.mount, f.revision)));
+    #[cfg(not(feature = "mixed-screens"))]
+    let stamp = None;
+    if matches!(stamp, Some((_, 0, _) | (_, _, 0))) {
+        return None;
+    }
+    let target = if store.read_screen(|s| s.vod.active)? {
+        if !store.vod_view().offered {
+            return None;
+        }
+        ResultTarget::Vod(store.read_screen(|s| s.vod.hits.get(index).map(|h| h.key.clone()))??)
+    } else {
+        ResultTarget::Result(store.result_at(index)?.0)
+    };
+    Some(ResultOffer { target, stamp })
+}
+
 fn results(
     store: SearchStore,
     kit: Kit,
     touch: TouchHook,
     size: Scale,
     chrome: Chrome,
+    covered: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
     let list = element_ref();
     let list_height = signal(0.0_f32);
@@ -1022,7 +1071,33 @@ fn results(
         }))
         .child(
             nsh_core::element::list(count, move |at| {
-                result_row(store, kit, touch, at, focused_index, size, chrome)
+                // Recycle the cell, but replace its press owner when its offer changes.
+                let current = computed(move || {
+                    if covered() {
+                        None
+                    } else {
+                        result_offer(store, chrome, at.index())
+                    }
+                });
+                dynamic(move || {
+                    let saved = stored(current.get());
+                    let press = move || {
+                        let Some(target) = saved
+                            .try_with(|old| validate_result(old, current.get_untracked()))
+                            .flatten()
+                        else {
+                            return;
+                        };
+                        touch.notify();
+                        match target {
+                            ResultTarget::Vod(key) => store.pick_vod_result(key),
+                            ResultTarget::Result(id) => {
+                                store.apply(SearchAction::Pick(Focus::Result(id)))
+                            }
+                        }
+                    };
+                    result_row(store, kit, press, at, focused_index, size, chrome)
+                })
             })
             .estimated_item_size(list_rows::pitch(size, ROW_TWO))
             .element_ref(&list)
@@ -1035,7 +1110,7 @@ fn results(
 fn result_row(
     store: SearchStore,
     kit: Kit,
-    touch: TouchHook,
+    press: impl Fn() + Copy + 'static,
     at: Position,
     focused_index: Memo<Option<usize>>,
     size: Scale,
@@ -1138,7 +1213,14 @@ fn result_row(
                     }
                 })
                 .unwrap_or_default(),
-            Some((ResultId::Channel(id), _)) => store.channel_row_detail(&id, tr("Playing")),
+            Some((ResultId::Channel(id), _)) => {
+                let detail = store.channel_row_detail(&id, tr("Playing"));
+                if detail.trim().is_empty() {
+                    tr("Channel").to_owned()
+                } else {
+                    detail
+                }
+            }
             Some((_, Some(h))) => store.program_row_line2(h.channel, h.start, h.end),
             _ => String::new(),
         }
@@ -1172,14 +1254,7 @@ fn result_row(
                 selected: focused(),
                 ..Default::default()
             })
-            .on_press(move || {
-                touch.notify();
-                if let Some(hit) = vod() {
-                    store.pick_vod_result(hit.key);
-                } else if let Some((id, _)) = item() {
-                    store.apply(SearchAction::Pick(Focus::Result(id)));
-                }
-            })
+            .on_press(press)
     };
     let native = move || {
         interactive(
@@ -1294,4 +1369,52 @@ fn sports_watch_label(watch: SportsWatch) -> Option<&'static str> {
 
 fn sports_keyboard_inset(sports: bool, keyboard: f32) -> f32 {
     if sports { keyboard.max(0.0) } else { 0.0 }
+}
+
+#[cfg(test)]
+mod result_tests {
+    use super::*;
+
+    #[test]
+    fn saved_result_press_expires_on_replacement_cover_or_new_grant() {
+        let channel = |incarnation| ResultOffer {
+            target: ResultTarget::Result(ResultId::Channel(iptv_search::ChannelId::in_source(
+                1,
+                incarnation,
+                "shared",
+            ))),
+            stamp: Some((0, 1, 1)),
+        };
+        let movie = |source| ResultOffer {
+            target: ResultTarget::Vod(iptv_core::vod::Key {
+                source,
+                kind: iptv_core::vod::Kind::Movie,
+                id: "shared".into(),
+            }),
+            stamp: Some((0, 1, 1)),
+        };
+        let original = channel("a");
+        let renewed = ResultOffer {
+            stamp: Some((0, 1, 2)),
+            ..original.clone()
+        };
+        for (first, next) in [
+            (original.clone(), Some(movie(1))),
+            (movie(1), Some(original.clone())),
+            (movie(1), Some(movie(2))),
+            (original.clone(), Some(channel("b"))),
+            (original.clone(), None),
+            (original, Some(renewed)),
+        ] {
+            let mut saved = Some(first.clone());
+            assert!(validate_result(&mut saved, next.clone()).is_none());
+            assert!(validate_result(&mut saved, Some(first)).is_none());
+            if let Some(fresh) = next {
+                assert!(
+                    validate_result(&mut Some(fresh.clone()), Some(fresh.clone()))
+                        == Some(fresh.target)
+                );
+            }
+        }
+    }
 }

@@ -229,15 +229,14 @@ pub(super) fn card_label(card: &Card, kind: bool) -> String {
         },
         card.year.map(|y| format!(" · {y}")).unwrap_or_default(),
         card.source_name,
-        if card.progress.completed {
-            format!(" · {}", tr("Watched"))
-        } else if card.progress.resume_ms() > 0 {
-            trf(
+        match card.progress.resume_ms() {
+            0 if card.progress.completed => format!(" · {}", tr("Watched")),
+            0 => String::new(),
+            1..60_000 => format!(" · {}", tr("Resume")),
+            ms => trf(
                 " · Resume at {minutes} min",
-                &[("minutes", (card.progress.position_ms / 60_000).into())],
-            )
-        } else {
-            String::new()
+                &[("minutes", (ms / 60_000).into())],
+            ),
         }
     )
 }
@@ -1012,6 +1011,27 @@ mod tests {
             categories: Vec::new(),
             progress: Progress::default(),
         }
+    }
+
+    #[test]
+    fn card_labels_avoid_zero_minutes_for_short_resume_points() {
+        crate::kit::i18n::in_language("en", || {
+            let mut card = test_card("film", "Voyage", "");
+            for (ms, ended, suffix) in [
+                (4_999, false, ""),
+                (5_000, false, " · Resume"),
+                (59_999, false, " · Resume"),
+                (60_000, false, " · Resume at 1 min"),
+                (59_999, true, " · Watched"),
+            ] {
+                card.progress = Progress::observed(ms, None, ended);
+                assert_eq!(
+                    super::card_label(&card, true),
+                    format!("Voyage · Film · 2025 · Synthetic{suffix}"),
+                    "position {ms} ms, ended {ended}"
+                );
+            }
+        });
     }
 
     fn make_store(cards: Vec<Card>) -> VodStore {

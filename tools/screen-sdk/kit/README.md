@@ -32,6 +32,15 @@ Edit `my-guide/Plugin.tsx` and repeat the second command with a fresh output pat
 
 Success prints one SHA-256 digest to stdout. Keep that digest separately for the host. Diagnostics go to stderr. The output folder contains `Plugin.js` and `manifest.json`. The sibling `my-view.nsh.sources.json` records module inputs. The verifier refuses existing outputs. A matching digest identifies the bytes and does not certify the code.
 
+The default `--template starter` creates a station list. Choose `--template timeline` for a compact one-hour schedule with a time ruler. Each station tile owns selection. The programme cells display the host’s current and next listings when timing offsets are available. The synthetic starter frame supplies an untimed title so you can also check the fallback.
+
+```sh
+python3 -B "$KIT/scaffold.py" my-schedule --template timeline --verify
+python3 -B "$KIT/verify.py" my-schedule local.my-schedule my-schedule-view
+```
+
+The first command type checks and tests the new project with the configured offline tools. The second verifies and packages it.
+
 ## Resolve common failures
 
 - For TS2322 about `TextProps`, write `<Text style={{ numberOfLines: 1 }}>Title</Text>`. Merge the setting into any existing style.

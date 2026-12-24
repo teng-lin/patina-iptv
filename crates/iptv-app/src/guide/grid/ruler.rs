@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 
 use super::Pan;
 use crate::kit::facts::Kit;
-use crate::kit::fonts::{RULER, SANS};
+use crate::kit::fonts::{RULER, SANS, text_width};
 use crate::kit::guide_appearance::{
     self as appearance, DOT, NowLine, RULER_H, SEPARATOR_H, TICK_INSET,
 };
@@ -74,12 +74,16 @@ pub(super) fn ruler(
         let step = tick_step();
         pan.band().base.div_euclid(step) * step + step
     };
+    let tick_width = move || (tick_step() as f32 * pan.scale() - size.of(TICK_INSET)).max(0.0);
     let tick = move |i: i32| {
         // The epoch comes with the data; now decides which day is "today".
         appearance::ruler_tick(size, move || {
             (store.hooks().guide_data)();
             store.focus_now();
-            clock(first() + i * tick_step())
+            let label = clock(first() + i * tick_step());
+            tick_label(label, tick_width(), |line| {
+                text_width(size, RULER, SANS, 400)(line)
+            })
         })
         .absolute()
         .left(move || {
@@ -91,7 +95,7 @@ pub(super) fn ruler(
         // which the slide does not move, and a time near the edge came out
         // as "2" or "…" (CoreText, Pango) though it showed on screen. The
         // strip's clip cuts what passes its edge, as the cells' titles.
-        .w(move || px((tick_step() as f32 * pan.scale() - size.of(TICK_INSET)).max(0.0)))
+        .w(move || px(tick_width()))
     };
     let separator =
         move || crate::guide::panels::grid_fill(store, kit.with_theme(|t| t.guide().separator));
@@ -203,4 +207,37 @@ fn date_time(store: GuideStore, kit: Kit, size: Scale, pan: Pan) -> Text {
     .font_family(SANS)
     .text_size(move || size.text_px(RULER))
     .text_color(move || rgb(kit.with_theme(|t| t.guide().ruler_date)))
+}
+
+// The presentation clock joins the date and localized time with " · ".
+// Keep the time readable when the date would push it out of the slot.
+fn tick_label(label: String, width: f32, measure: impl FnOnce(&str) -> f32) -> String {
+    if let Some((_, time)) = label.rsplit_once(" · ")
+        && measure(&label) > width
+    {
+        return time.to_owned();
+    }
+    label
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tick_label;
+
+    #[test]
+    fn narrow_ticks_keep_the_complete_local_time() {
+        for time in ["12:00 AM", "00:30", "午前1:00"] {
+            let dated = format!("Thu 24 · {time}");
+            assert_eq!(tick_label(dated.clone(), 117.0, |_| 124.0), time);
+            assert_eq!(tick_label(dated.clone(), 124.0, |_| 124.0), dated);
+        }
+    }
+
+    #[test]
+    fn plain_times_need_no_measurement() {
+        assert_eq!(
+            tick_label("11:30 PM".into(), 50.0, |_| unreachable!()),
+            "11:30 PM"
+        );
+    }
 }

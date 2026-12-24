@@ -292,11 +292,13 @@ pub(super) fn cell(
                     return String::new();
                 };
                 let star = is_favorite.get() && !star_button.get();
-                let mut name = format!("{}{}", if star { "★ " } else { "" }, channel_label(ch));
+                let name = channel_label(ch);
                 let playlist = (store.hooks().draft_playlist)(ch);
-                if let Some(playlist) = &playlist {
-                    name = format!("{name} · {playlist}");
-                }
+                let name = match &playlist {
+                    Some(list) => format!("{}{name} · {list}", if star { "★ " } else { "" }),
+                    None if star => format!("★ {name}"),
+                    None => name,
+                };
                 let scale = size.get();
                 let width = name_width(
                     body_width(),
@@ -316,9 +318,9 @@ pub(super) fn cell(
                 if playlist.is_some() {
                     return fit(&name, width);
                 }
-                fit_keeping_ending(&name, width, fit, |ending| {
-                    measure_text(&fonts::roboto_font(font_size), ending).0
-                })
+                // Share one font string across suffixes, only if we measure one.
+                let font = std::cell::LazyCell::new(|| fonts::roboto_font(font_size));
+                fit_keeping_ending(&name, width, fit, |ending| measure_text(&font, ending).0)
             })
             .test_id("guide-channel-name")
             .flex_shrink(1.0)

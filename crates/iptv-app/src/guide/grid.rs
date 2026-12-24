@@ -573,7 +573,6 @@ fn groups_cue(store: GuideStore, kit: Kit) -> impl IntoElement {
             let hooks = store.hooks();
             focus.pane == Pane::Guide
                 && !focus.hint
-                && focus.channel == 0
                 && focus.cursor == focus.now
                 && store.list_len() > 0
                 && store.facts().game_guide.is_none()
@@ -919,9 +918,13 @@ mod tap_tests {
     #[component]
     fn GroupsCueFixture() -> impl IntoElement {
         use crate::kit::facts::{InputFacts, ThemeFacts};
-        use crate::stores::guide::GuideHooks;
+        use crate::stores::guide::{FocusStep, GuideHooks};
+        use iptv_presentation::browse::{Columns, RailItem};
+        use iptv_presentation::guide::Move;
+        use iptv_presentation::lists::{ALL, VisibleEntries};
+
         let available = signal(true);
-        let list = Rc::new(ChannelList::new(0, vec![0]));
+        let list = Rc::new(ChannelList::new(ALL, vec![0, 1]));
         let store = GuideStore::new(
             list.clone(),
             GuideHooks {
@@ -934,18 +937,35 @@ mod tap_tests {
             ThemeFacts::new(signal(crate::theme::Theme::default())),
             InputFacts::new(signal(crate::Input::Keys)),
         );
+        let step = move |action| {
+            let cols = Columns {
+                entries: VisibleEntries::all(ALL + 1),
+                rail: &[RailItem::Tv],
+                back_to_now: true,
+            };
+            let list = (store.hooks().list_view)();
+            store.step_focus(&cols, &list, action);
+        };
         view()
             .w(px(960.0))
             .h(px(540.0))
             .child(text("Remap").on_press(move || available.set(false)))
             .child(text("Reset").on_press(move || available.set(true)))
-            .child(text("Open").on_press(move || store.command(GuideCommand::OpenGroups)))
+            .child(text("Down").on_press(move || step(FocusStep::Navigate(Move::Down))))
+            .child(text("Right").on_press(move || step(FocusStep::Navigate(Move::Right))))
+            .child(text("Back").on_press(move || step(FocusStep::Back)))
             .child(text("Return").on_press(move || {
                 store.command(GuideCommand::CloseColumns { clear_hint: false });
             }))
             .child(text(move || {
                 let focus = store.focus();
-                format!("{:?} hint={}", focus.pane, focus.hint)
+                format!(
+                    "{:?} row={} now={} hint={}",
+                    focus.pane,
+                    focus.channel,
+                    focus.cursor == focus.now,
+                    focus.hint
+                )
             }))
             .child(guide(store, kit, TouchHook::new(|| {}), element_ref()))
     }
@@ -956,17 +976,30 @@ mod tap_tests {
             nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<GroupsCueFixture>());
         let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
         let cue = "id:guide-groups-cue";
+        let second_live = "text:Guide row=1 now=true hint=false";
         app.wait_for(cue).unwrap();
-        app.wait_for("text:Guide hint=false").unwrap();
+        app.wait_for("text:Guide row=0 now=true hint=false")
+            .unwrap();
         app.press("text:Remap").unwrap();
         app.wait_for_gone(cue, std::time::Duration::from_secs(2))
             .unwrap();
         app.press("text:Reset").unwrap();
         app.wait_for(cue).unwrap();
-        app.press("text:Open").unwrap();
-        app.wait_for("text:Groups hint=false").unwrap();
+        app.press("text:Down").unwrap();
+        app.wait_for(second_live).unwrap();
+        app.press("text:Right").unwrap();
+        app.wait_for("text:Guide row=1 now=false hint=false")
+            .unwrap();
+        app.wait_for_gone(cue, std::time::Duration::from_secs(2))
+            .unwrap();
+        app.press("text:Back").unwrap();
+        app.wait_for(second_live).unwrap();
+        app.wait_for(cue).unwrap();
+        app.press("text:Back").unwrap();
+        app.wait_for("text:Groups row=1 now=true hint=false")
+            .unwrap();
         app.press("text:Return").unwrap();
-        app.wait_for("text:Guide hint=false").unwrap();
+        app.wait_for(second_live).unwrap();
         app.wait_for_gone(cue, std::time::Duration::from_secs(2))
             .unwrap();
     }

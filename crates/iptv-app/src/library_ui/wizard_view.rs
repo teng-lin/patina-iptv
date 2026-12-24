@@ -57,7 +57,7 @@ pub(crate) fn layer(
                             processing(store, kit, touch).into_element()
                         }
                         Some(WizardScreen::Succeeded) => {
-                            succeeded(store, kit, touch).into_element()
+                            succeeded(store, kit, touch, covered).into_element()
                         }
                         Some(WizardScreen::Failed) | None => {
                             failed(store, kit, touch).into_element()
@@ -147,7 +147,7 @@ pub(crate) fn mixed_layer(
                                     processing(store, kit, touch).into_element()
                                 }
                                 Some(WizardScreen::Succeeded) => {
-                                    succeeded(store, kit, touch).into_element()
+                                    succeeded(store, kit, touch, covered).into_element()
                                 }
                                 Some(WizardScreen::Failed) | None => {
                                     failed(store, kit, touch).into_element()
@@ -166,7 +166,13 @@ pub(crate) fn mixed_layer(
 }
 
 fn focused(store: WizardStore, kit: Kit, target: Target) -> bool {
-    kit.keys_shown() && store.focus() == Some(target)
+    show_focus(kit, target == Target::Done) && store.focus() == Some(target)
+}
+
+// A tap during setup can leave a TV in touch mode. Keep its sole completion
+// action visible to the remote without changing input mode or taking key focus.
+fn show_focus(kit: Kit, succeeded: bool) -> bool {
+    kit.keys_shown() || (succeeded && crate::kit::scale::tv())
 }
 
 /// A button for `target`, revealed when the keys focus it.
@@ -871,11 +877,17 @@ fn success_counts(store: WizardStore) -> String {
         .unwrap_or_default()
 }
 
-fn succeeded(store: WizardStore, kit: Kit, touch: TouchHook) -> View {
+fn succeeded(
+    store: WizardStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> View {
     let counts = move || success_counts(store);
     let size = Scale::new();
     let scrolling = ui_kit::FocusScroll::new();
     let done = Target::Done;
+    let selected = move || !covered() && focused(store, kit, done);
     setup_view::frame_kit(
         kit,
         size,
@@ -898,11 +910,24 @@ fn succeeded(store: WizardStore, kit: Kit, touch: TouchHook) -> View {
                             touch,
                             size,
                             move || success_copy(store).2,
-                            move || focused(store, kit, done),
+                            selected,
                             move || store.send(WizardEvent::Tap(done)),
                         )
+                        // The shared primary fill follows key mode only.
+                        .border(move || {
+                            size.px(if selected() && !kit.keys_shown() {
+                                2.0
+                            } else {
+                                0.0
+                            })
+                        })
+                        .border_color(Mark::Focused.bg())
+                        .accessibility_state(move || AccessibilityState {
+                            selected: selected(),
+                            ..AccessibilityState::default()
+                        })
                         .self_start(),
-                        move || focused(store, kit, done),
+                        selected,
                     ),
                 ),
         ),

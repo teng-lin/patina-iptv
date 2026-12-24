@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use crate::headless::Headless;
 use nsh_core::picker::PickedFile;
+use nsh_core::platform::Idiom;
 use nsh_core::{ImageData, Size, element::Root, prelude::*};
 use nsh_engine::EngineConfig;
 use nsh_testing::Screen;
@@ -168,7 +169,9 @@ fn the_wizard_and_the_choosers() {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
-    let mut app = Headless::start_controlled(crate::headless::settings_config(config)).unwrap();
+    let config = crate::headless::settings_config(config);
+    let original_idiom = config.environment.idiom;
+    let mut app = Headless::start_controlled(config).unwrap();
     app.answer_picks_myself();
 
     // Back on welcome is handed to the host. OK opens the default form,
@@ -362,13 +365,20 @@ fn the_wizard_and_the_choosers() {
         ImageData::new(PLAYLIST.as_bytes().to_vec()),
     )]));
     step(app.wait_for("text:synthetic.m3u"));
+    step(app.set_environment("TV setup", |e| e.idiom = Idiom::Tv));
     step(app.press("text:Add playlist"));
     step(app.wait_for_import("text:Playlist added"));
     step(app.wait_for("text:2 channels in 1 group"));
+    // After a tap, Watch must already be visibly selected before the first OK.
+    let watch = "id:wizard-layer >> role:button[Watch]";
+    step(app.wait_for(watch));
+    assert!(app.screen().accessibility_state(watch).unwrap().selected);
     step(app.press_key("enter"));
+    step(app.wait_for_gone("id:wizard-layer", GONE));
     step(app.wait_for_within("text:Test Channel Two", IMPORT));
     assert!(!app.shows("Playlist added"));
 
+    step(app.set_environment("restore layout", |e| e.idiom = original_idiom));
     choosers(&mut app);
 }
 

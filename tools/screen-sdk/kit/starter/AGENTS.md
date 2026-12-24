@@ -101,6 +101,7 @@ Use the project's real ID. If the development host is unavailable, omit --intera
 | Swipe, wait for a refresh, use a key | Offset survives the refresh. The focused row becomes fully visible on navigation. |
 | Try 640×360, 390×600 and a TV-sized layout | No clipped focus, hidden close button, unreadable next title or unreachable last row. |
 | Remove data, duplicate names, deny an action | Empty state has a way out. No invented schedule, hidden title or stale action. |
+| Restore listings on a short screen with the second station focused | Check the focused station by identity and confirm the recovery action disappears. The first row may be outside the viewport. |
 
 ## 7. Decide whether to keep the change
 

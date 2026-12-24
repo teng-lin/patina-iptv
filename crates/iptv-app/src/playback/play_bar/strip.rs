@@ -39,6 +39,7 @@ const TILE_WIDTH: f32 = 112.0;
 const CLEAR_WIDTH: f32 = 64.0;
 const LOGO_HEIGHT: f32 = 48.0;
 const ICON_SIZE: f32 = 28.0;
+const TILE_BORDER: f32 = 2.0;
 const TILE_PADDING: f32 = 6.0;
 const TILE_GAP: f32 = 8.0;
 const NAME_GAP: f32 = 2.0;
@@ -259,7 +260,7 @@ fn tile(
         .p(px(TILE_PADDING))
         .gap(px(NAME_GAP))
         .rounded(px(RADIUS))
-        .border(px(2.0))
+        .border(px(TILE_BORDER))
         .border_color(move || {
             kit.with_theme(|t| {
                 tint(
@@ -331,6 +332,20 @@ fn name(
     })
 }
 
+// Keep the tile pitch fixed for remote scrolling. Only shorten the visible
+// caption if the localized alternative can show the entire destination.
+fn guide_caption(measure: impl Fn(&str) -> f32) -> String {
+    let room = TILE_WIDTH - 2.0 * (TILE_PADDING + TILE_BORDER);
+    let full = tr("TV guide");
+    if measure(full) > room {
+        let short = tr("Guide");
+        if measure(short) <= room {
+            return short.to_owned();
+        }
+    }
+    full.to_owned()
+}
+
 fn guide(
     store: PlayBarStore,
     transport: Transport,
@@ -350,7 +365,10 @@ fn guide(
         )
         .child(name(
             transport,
-            move || tr("TV guide").to_owned(),
+            move || {
+                let font = roboto_font(OSD_COMPACT_DETAIL * font_scale());
+                guide_caption(|label| measure_text(&font, label).0.ceil())
+            },
             EllipsizeMode::Tail,
         ))
 }
@@ -680,6 +698,32 @@ fn clear(
 mod tests {
     use super::*;
     use crate::kit::i18n::in_language;
+
+    #[test]
+    fn guide_caption_keeps_the_destination_visible_at_large_text_sizes() {
+        in_language("en", || {
+            // The 112-point tile has 96 points left after padding and border.
+            let caption = |full, short| {
+                guide_caption(|label| match label {
+                    "TV guide" => full,
+                    "Guide" => short,
+                    _ => panic!("unexpected guide caption {label}"),
+                })
+            };
+            assert_eq!(caption(96.0, 64.0), "TV guide");
+            assert_eq!(caption(103.0, 67.0), "Guide");
+            assert_eq!(caption(150.0, 96.0), "Guide");
+            assert_eq!(caption(151.0, 97.0), "TV guide");
+        });
+        in_language("de", || {
+            let caption = guide_caption(|label| match label {
+                "TV-Programm" => 107.0,
+                "Programm" => 81.0,
+                _ => panic!("unexpected guide caption {label}"),
+            });
+            assert_eq!(caption, "Programm");
+        });
+    }
 
     #[test]
     fn strip_counts_use_the_shared_noun_in_both_widths_and_locales() {
