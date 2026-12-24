@@ -476,6 +476,10 @@ pub(crate) struct SettingsStore {
     vpn_banner_focus: Signal<u8>,
     vpn_summary: Signal<VpnSummary>,
     last_page: Signal<&'static str>,
+    /// Whether this window's renderer shows a UI update control.
+    updates_shown: Signal<bool>,
+    /// Counts presses of that control. The renderer owns what a press does.
+    updates_presses: Signal<u32>,
     revision: Signal<u64>,
     port: Stored<Rc<dyn SettingsPort>>,
     tasks: Stored<Rc<dyn TaskPort>>,
@@ -507,6 +511,8 @@ impl SettingsStore {
             vpn_banner_focus: signal(0),
             vpn_summary: signal(VpnSummary::default()),
             last_page: signal("general"),
+            updates_shown: signal(false),
+            updates_presses: signal(0),
             revision: signal(0),
             port: stored(Rc::new(port) as Rc<dyn SettingsPort>),
             tasks: stored(Rc::new(tasks) as Rc<dyn TaskPort>),
@@ -675,6 +681,7 @@ impl SettingsStore {
                 );
             }
             Effect::Run(key) => self.run(key),
+            Effect::PressUpdates => self.updates_presses.update(|n| *n = n.wrapping_add(1)),
             Effect::Close => self.close(),
         }
     }
@@ -941,10 +948,35 @@ impl SettingsStore {
             };
             let mut screen = Screen::opened(PAGES, self.last_page.get_untracked(), &ctx);
             screen.set_playlists(self.playlist_rows());
+            screen.set_updates(self.updates_shown.get_untracked());
             self.screen.set(Some(screen));
             self.refresh_vpn_summary();
             log::info!("iptv settings: open");
         }
+    }
+
+    /// The renderer shows its UI update control, or no longer does.
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn show_updates(&self, shown: bool) {
+        if self.updates_shown.get_untracked() == shown {
+            return;
+        }
+        self.updates_shown.set(shown);
+        self.update_screen(|s| {
+            if let Some(s) = s {
+                s.set_updates(shown);
+            }
+        });
+    }
+
+    /// Whether the keys are on the UI update control, and its press count.
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn updates_control(&self) -> (bool, u32) {
+        let focused = self.screen.with(|s| {
+            s.as_ref()
+                .is_some_and(|s| s.pane() == Pane::Updates && s.editor().is_none())
+        });
+        (focused, self.updates_presses.get())
     }
 
     pub(crate) fn close(&self) {
@@ -1775,7 +1807,7 @@ impl SettingsStore {
             (Pane::Rows, None) if self.focused_playlist().is_some() => {
                 tr("▲▼ move   ◀▶ playlist controls   OK select   Back pages")
             }
-            (Pane::Rows, None) => tr("▲▼ move   OK change   ◀ Back pages"),
+            (Pane::Rows | Pane::Updates, None) => tr("▲▼ move   OK change   ◀ Back pages"),
         }
     }
 

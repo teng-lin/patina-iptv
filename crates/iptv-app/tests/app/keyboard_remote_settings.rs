@@ -645,3 +645,197 @@ fn tv_remote_dpad_repeat_focus_choice_and_back_in_settings() {
     step(app.back());
     step(app.wait_for_gone("id:settings-content", WAIT));
 }
+
+const UPDATES_REST: &str = "id:tsx-settings >> id:plain-ui-updates-check";
+const UPDATES_FOCUSED: &str = "id:tsx-settings >> id:focused-ui-updates-check";
+
+/// Counts update requests and answers each with 404. Opens no socket.
+#[cfg(feature = "mixed-pilot")]
+#[derive(Clone, Default)]
+struct MissingFeed(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+#[cfg(feature = "mixed-pilot")]
+impl MissingFeed {
+    fn requests(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[cfg(feature = "mixed-pilot")]
+impl nsh_engine::Network for MissingFeed {
+    fn fetch(
+        &self,
+        request: nsh_engine::HttpRequest,
+        mut events: nsh_engine::FetchEvents,
+    ) -> Box<dyn nsh_engine::FetchTask> {
+        struct Answered;
+        impl nsh_engine::FetchTask for Answered {
+            fn send(&mut self, _: Vec<u8>) {}
+            fn finish(&mut self) {}
+            fn pause(&mut self, _: bool) {}
+            fn cancel(self: Box<Self>) {}
+        }
+        assert_eq!(request.url, "https://example.invalid/latest.json");
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        // A definite answer. NSH would retry a lost connection.
+        let head = nsh_core::platform::HttpHead {
+            status: 404,
+            status_text: "Not Found".to_owned(),
+            headers: Vec::new(),
+            url: request.url,
+            redirected: false,
+        };
+        events(nsh_engine::FetchEvent::Head(head));
+        Box::new(Answered)
+    }
+}
+
+/// The shipped bundle in a host that takes signed UI packages from `feed`.
+#[cfg(feature = "mixed-pilot")]
+fn offer_ui_updates(
+    config: &mut nsh_engine::EngineConfig,
+    feed: &MissingFeed,
+    data: std::path::PathBuf,
+) {
+    // Without a data directory NSH reports no update and asks nobody.
+    config.data_dir = Some(data);
+    config.network = Some(std::sync::Arc::new(feed.clone()));
+    const KEY: &str = "SJl1kuuXiy0WqZM03S0Q16OIGNX7e+RTI8H5Flk8JLo=";
+    let nsh_engine::App::Js(bundle) = &mut config.app else {
+        panic!("UI updates need the TSX bundle");
+    };
+    let shipped = format!(
+        r#"{{"id":"test.patina.ui","version":"1.0.0","build":1,"url":"https://example.invalid/latest.json","publicKey":"{KEY}","packages":{{"roots":["{KEY}"]}}}}"#
+    );
+    bundle.updater_config = Some(shipped.into_bytes().into());
+}
+
+/// Walks to the update control from the pages and from the rows, runs a
+/// check with OK, then leaves with Back.
+#[cfg(feature = "mixed-pilot")]
+fn reach_ui_updates(
+    app: &mut Headless,
+    feed: &MissingFeed,
+    mut tap: impl FnMut(&mut Headless, &str),
+) {
+    step(app.wait_for_within("id:tsx-settings >> id:ui-updates-check", WAIT));
+    let pages = app
+        .screen()
+        .layout_nodes()
+        .iter()
+        .filter(|n| {
+            n.test_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("page-"))
+        })
+        .count();
+    assert!(pages > 1, "expected the Settings pages, found {pages}");
+    // Settings opens on the first page: this ends on the last one.
+    for _ in 1..pages {
+        tap(app, "down");
+    }
+    assert!(!shows(app, UPDATES_FOCUSED), "the last page comes first");
+    tap(app, "down");
+    step(app.wait_for_within(UPDATES_FOCUSED, WAIT));
+    tap(app, "up");
+    step(app.wait_for_within(UPDATES_REST, WAIT));
+
+    // The last page has rows. Down stops on its last one, then the control.
+    tap(app, "right");
+    for _ in 0..200 {
+        if shows(app, UPDATES_FOCUSED) {
+            break;
+        }
+        tap(app, "down");
+        app.settle();
+    }
+    step(app.wait_for_within(UPDATES_FOCUSED, WAIT));
+    assert!(shows(app, "text:Not checked yet."));
+    assert_eq!(feed.requests(), 0, "focus alone must not check");
+    tap(app, "ok");
+    step(app.wait_for_within("text:Could not check for UI updates. Try again.", WAIT));
+    assert_eq!(feed.requests(), 1);
+    // The replacement button keeps the focus for another try.
+    step(app.wait_for_within(UPDATES_FOCUSED, WAIT));
+    step(app.back());
+    step(app.wait_for_within(UPDATES_REST, WAIT));
+    assert!(shows(app, "id:settings-content"));
+    step(app.back());
+    step(app.wait_for_gone("id:settings-content", WAIT));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn tv_remote_reaches_and_runs_the_ui_update_check() {
+    use nsh_core::platform::{Idiom, Os};
+    use nsh_tv::RemoteKey;
+    fn here() {}
+    if !crate::headless::mixed_settings_active() {
+        return;
+    }
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_DEVICE_SIGNALS", "1")],
+    ) else {
+        return;
+    };
+    iptv_app::use_remote_key_phases();
+    let feed = MissingFeed::default();
+    let data = home.data_dir().join("ui");
+    let mut settings = Settings::new();
+    settings.set("guide.autoplay", Value::Bool(false)).unwrap();
+    let mut fixture = personalization::launch(
+        home,
+        settings,
+        |config| {
+            config.environment.idiom = Idiom::Tv;
+            config.environment.os = Os::Android;
+            config.viewport = Size::new(px(960.0), px(540.0));
+            offer_ui_updates(config, &feed, data);
+        },
+        |_| {},
+    );
+    let app = &mut fixture.app;
+    device_signals::report(app, "tv", false, true);
+    open_settings(app);
+    reach_ui_updates(app, &feed, |app, key| {
+        let key = match key {
+            "up" => RemoteKey::Up,
+            "down" => RemoteKey::Down,
+            "right" => RemoteKey::Right,
+            // Held, as remotes report a slow press. It must check only once.
+            "ok" => return repeat_remote(app, RemoteKey::Ok, 3),
+            other => panic!("unexpected key {other}"),
+        };
+        step(app.remote_tap(key));
+    });
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn desktop_keys_reach_and_run_the_ui_update_check() {
+    fn here() {}
+    if !crate::headless::mixed_settings_active() {
+        return;
+    }
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_DEVICE_SIGNALS", "1")],
+    ) else {
+        return;
+    };
+    let feed = MissingFeed::default();
+    let data = home.data_dir().join("ui");
+    let mut fixture = personalization::focus_guide(personalization::launch(
+        home,
+        Settings::new(),
+        |config| offer_ui_updates(config, &feed, data),
+        |_| {},
+    ));
+    let app = &mut fixture.app;
+    device_signals::report(app, "desktop", true, false);
+    open_settings(app);
+    reach_ui_updates(app, &feed, |app, key| {
+        step(app.press_key(if key == "ok" { "enter" } else { key }));
+    });
+}
