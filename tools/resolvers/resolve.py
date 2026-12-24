@@ -93,7 +93,7 @@ def main(argv=None):
                 rules.remove(path)
                 print("Removed. Restart Patina to clear the loaded rules.")
                 return 0
-            document = check(rules.load(path))
+            document = check(rules.load(path, installed=True))
         active = rules.active(document, int(time.time()))
         print(f"{len(active)} of {len(document['rules'])} rules unexpired")
         return 0

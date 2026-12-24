@@ -92,7 +92,7 @@ def _unique(pairs: list) -> dict:
 
 
 @contextmanager
-def _parent(path: Path):
+def _parent(path: Path, *, private=False):
     # Pin each component before resolving the next, including during publication.
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     fd = os.open(path.anchor or ".", flags)
@@ -101,6 +101,10 @@ def _parent(path: Path):
             child = os.open(part, flags, dir_fd=fd)
             os.close(fd)
             fd = child
+        if private:
+            info = os.fstat(fd)
+            if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                raise ValueError("expected a private profile directory owned by this user")
         yield fd
     finally:
         os.close(fd)
@@ -112,9 +116,9 @@ def _regular(parent: int, name: str):
         raise ValueError("expected a regular file with a single link")
 
 
-def load(path: Path) -> dict:
+def load(path: Path, *, installed=False) -> dict:
     """Read bounded UTF-8 JSON from a source or installed file."""
-    with _parent(path) as parent:
+    with _parent(path, private=installed) as parent:
         _regular(parent, path.name)
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
         with os.fdopen(os.open(path.name, flags, dir_fd=parent), "rb") as source:
@@ -135,7 +139,7 @@ def install(path: Path, data: dict) -> None:
     if path.name != "resolvers.json":
         raise ValueError("expected resolvers.json")
     raw = _encode(validate(data))
-    with _parent(path) as parent:
+    with _parent(path, private=True) as parent:
         temp = ".resolvers-" + secrets.token_hex(16)
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
         fd = os.open(temp, flags, 0o600, dir_fd=parent)
@@ -154,6 +158,6 @@ def remove(path: Path) -> None:
     """Disable the installed hints without following links."""
     if path.name != "resolvers.json":
         raise ValueError("expected resolvers.json")
-    with _parent(path) as parent:
+    with _parent(path, private=True) as parent:
         _regular(parent, path.name)
         os.unlink(path.name, dir_fd=parent)

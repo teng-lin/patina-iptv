@@ -40,7 +40,7 @@ python3 "$cli" remove --profile "$profile"
 ```
 
 Close Patina before installing or removing. Restart it afterward. Installation
-requires an existing private directory, rejects symlink path components and
+requires an existing directory owned by the current user with no group or other access (normally mode 0700), rejects symlink path components and
 refuses to replace an existing file. Keep your source file for reinstallation.
 Inspect reports the on-disk rule count. The app loads a fixed snapshot for
 each profile owner and ignores an absent or invalid package.

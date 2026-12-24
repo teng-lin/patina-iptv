@@ -78,6 +78,22 @@ class StorageTests(unittest.TestCase):
         self.path = self.root / "resolvers.json"
         self.data = document(sport())
 
+    def test_shared_profile_rejected_before_publication_or_removal(self):
+        for mode in (0o777, 0o750, 0o705):
+            with self.subTest(mode=mode):
+                self.root.chmod(mode)
+                with self.assertRaises(ValueError):
+                    rules.install(self.path, self.data)
+                self.assertEqual(list(self.root.iterdir()), [])
+        self.root.chmod(0o700)
+        rules.install(self.path, self.data)
+        self.root.chmod(0o777)
+        with self.assertRaises(ValueError):
+            rules.load(self.path, installed=True)
+        with self.assertRaises(ValueError):
+            rules.remove(self.path)
+        self.assertTrue(self.path.exists())
+
     def test_lifecycle(self):
         rules.install(self.path, self.data)
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
@@ -106,13 +122,13 @@ class StorageTests(unittest.TestCase):
         self.path.symlink_to(source)
         alias = self.root / "alias"
         folder = self.root / "folder"
-        folder.mkdir()
+        folder.mkdir(mode=0o700)
         alias.symlink_to(folder)
         rules.install(folder / self.path.name, self.data)
         fifo = folder / "fifo"
         os.mkfifo(fifo)
         linked = self.root / "linked"
-        linked.mkdir()
+        linked.mkdir(mode=0o700)
         os.link(source, linked / self.path.name)
         for path in (self.path, alias / self.path.name, fifo, linked / self.path.name):
             with self.assertRaises((OSError, ValueError)):
