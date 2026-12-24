@@ -2373,6 +2373,26 @@ function homeFacts(f) {
 		listRef: gReveal(!!f.listFocus)
 	};
 }
+const panned = {
+	x: 0,
+	y: 0,
+	moved: false
+};
+const panWatch = {
+	onTouchStartCapture: (e) => {
+		if (e.touches.length === 1) Object.assign(panned, {
+			x: e.pageX,
+			y: e.pageY,
+			moved: false
+		});
+	},
+	onTouchMoveCapture: (e) => {
+		if (Math.hypot(e.pageX - panned.x, e.pageY - panned.y) > 10) panned.moved = true;
+	}
+};
+const unlessPanned = (run) => run && ((e) => {
+	if (!panned.moved || !e.clickCount) run();
+});
 const shelfGap = 16;
 function mountedHome(read) {
 	const first = untracked(read);
@@ -2404,6 +2424,7 @@ function mountedHome(read) {
 		const __nsh_hv118 = element("view");
 		prop(__nsh_hv118, "testID", "uhf-shelf");
 		spread(__nsh_hv118, glide.pan);
+		spread(__nsh_hv118, panWatch);
 		prop(__nsh_hv118, "panActivation", {
 			activeOffsetX: 10,
 			failOffsetY: 10
@@ -2669,9 +2690,9 @@ function mountedHome(read) {
 					item.title,
 					item.timeSpan
 				]) || "Unavailable");
-				bindProp(__nsh_hv154, "onPress", () => row.select);
+				bindProp(__nsh_hv154, "onPress", () => unlessPanned(row.select));
 				bindProp(__nsh_hv154, "onContextMenu", () => row.menu);
-				bindProp(__nsh_hv154, "onLongPress", () => row.menu);
+				bindProp(__nsh_hv154, "onLongPress", () => unlessPanned(row.menu));
 				prop(__nsh_hv154, "hoverStyle", { borderColor: "#FFFFFFBB" });
 				((__nsh_ho, __nsh_hk) => ref(__nsh_ho[__nsh_hk], __nsh_hv154) || (__nsh_ho[__nsh_hk] = __nsh_hv154))(focus, "ref");
 				bindProp(__nsh_hv154, "onLayout", () => focus.onLayout);
@@ -2936,9 +2957,9 @@ function rowTarget(row, height) {
 		bindProp(__nsh_hv159, "role", () => row.select ? "button" : void 0);
 		prop(__nsh_hv159, "accessibilityLabel", label || "Unavailable");
 		bindProp(__nsh_hv159, "accessibilityState", () => ({ disabled: !row.select }));
-		bindProp(__nsh_hv159, "onPress", () => row.select);
+		bindProp(__nsh_hv159, "onPress", () => unlessPanned(row.select));
 		bindProp(__nsh_hv159, "onContextMenu", () => row.menu);
-		bindProp(__nsh_hv159, "onLongPress", () => row.menu);
+		bindProp(__nsh_hv159, "onLongPress", () => unlessPanned(row.menu));
 		bindProp(__nsh_hv159, "hoverStyle", () => row.select ? { backgroundColor: "#FFFFFF16" } : void 0);
 		prop(__nsh_hv159, "style", {
 			position: "absolute",
@@ -3788,6 +3809,7 @@ function renderSchedule(f, live) {
 			const __nsh_hv198 = element("view");
 			prop(__nsh_hv198, "testID", "uhf-rows");
 			spread(__nsh_hv198, glide.pan);
+			spread(__nsh_hv198, panWatch);
 			prop(__nsh_hv198, "panActivation", {});
 			prop(__nsh_hv198, "onLayout", (e) => glide.measure(e.bounds.size.height));
 			prop(__nsh_hv198, "style", {
