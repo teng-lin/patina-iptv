@@ -32,6 +32,11 @@ The simulator uses the compiled bytecode as an app resource. Device packaging
 embeds it in the release runner. Package checks alone cannot establish touch
 behavior, persistence or device compatibility.
 
+Set `PATINA_IOS_RENDERER=previous-tsx` to package the pinned rollback bundle
+with the same runner and identity. The builder restores the archived pair
+without compiling it and rejects a package that differs from the pin.
+`nsh/patina-renderer.json` in the app records the renderer and both digests.
+
 Use `--bundle-only` to compile and verify TSX without MPVKit, Xcode or a
 native build. Run `python3 mixed/ios/preflight.py` for the offline simulator
 feature check, or add `--target aarch64-apple-ios` for the device graph.
