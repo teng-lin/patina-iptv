@@ -38,13 +38,13 @@ export function sportsChrome(frame: SportsFrame) {
       panel,
       send,
       () => sportsPreviewChrome(panel),
-      () => sportsRailChrome(panel),
+      () => sectionRailChrome(panel),
     );
     const { expanded, visible, width } = panel.rail;
     return presentation().DefaultSpotlight({
       sports,
       expandedRail: !panel.spotlight.matchday && expanded && visible
-        ? { width, navigation: sportsRailChrome(panel) }
+        ? { width, navigation: sectionRailChrome(panel) }
         : undefined,
     });
   }
@@ -145,10 +145,14 @@ function drawnRail(panel: SportsFrame) {
   }));
 }
 
+function sectionRailChrome(panel: SportsFrame) {
+  const drawn = drawnRail(panel);
+  return drawn ? <View testID="sports-section-rail" style={{ width: SECTION_RAIL, flex: 1, flexShrink: 0, flexDirection: "row" }}>{drawn}</View> : sportsRailChrome(panel);
+}
+
+// Also the Classic layout's own slot, whose width is native: always Patina's rail.
 export function sportsRailChrome(panel: SportsFrame) {
   const { visible, agenda, rail } = panel;
-  const drawn = drawnRail(panel);
-  if (drawn) return <View testID="sports-section-rail" style={{ width: SECTION_RAIL, flex: 1, flexShrink: 0, flexDirection: "row" }}>{drawn}</View>;
   const { expanded, width, background, gap, margin, padding, radius,
     iconSize, textSize, fontFamily } = rail;
   const select = bindRows<DefaultSportsRailItem>(sportsSender(panel));

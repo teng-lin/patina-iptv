@@ -6708,8 +6708,22 @@ fn mixed_section_rail_takes_the_place_of_the_native_panel() {
         return;
     }
     let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
-    let Some(home) = isolated!() else { return };
-    let mut fixture = start_without_recordings(home);
+    // The Sports layout of the shipped desktop build.
+    fn here() {}
+    let name = std::any::type_name_of_val(&here);
+    let layout = [("PATINA_SPORTS_MATCHDAY", "1")];
+    let Some(home) = crate::isolated::run_with_env(name, &layout) else {
+        return;
+    };
+    let mut fixture = start_with(
+        home,
+        |settings| {
+            let sports = iptv_settings::keys::SPORTS_ENABLED.as_str();
+            settings.set(sports, Setting::Bool(true)).unwrap();
+        },
+        3,
+        0,
+    );
     let app = &mut fixture.app;
     let tunes = iptv_app::tune_requests(0);
     let focus = format!("id:{prefix}-rail-focus");
