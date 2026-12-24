@@ -7,3 +7,6 @@
 # batch files stay CRLF.
 fuzz/seeds/** -text
 *.bat -text
+
+# Digest-pinned guide payloads. See crates/iptv-app/guides/README.md.
+crates/iptv-app/guides/*.js -text -diff linguist-generated

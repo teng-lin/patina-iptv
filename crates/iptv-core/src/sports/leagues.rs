@@ -165,6 +165,69 @@ impl TeamEntry {
     }
 }
 
+/// Where local stations carry a team's regional games.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalMarket {
+    /// Team key in the roster.
+    pub team: &'static str,
+    /// Folded city names that stations print.
+    pub cities: &'static [&'static str],
+    /// State codes that stations print beside those cities.
+    pub states: &'static [&'static str],
+}
+
+const fn local_market(
+    team: &'static str,
+    cities: &'static [&'static str],
+    states: &'static [&'static str],
+) -> LocalMarket {
+    LocalMarket {
+        team,
+        cities,
+        states,
+    }
+}
+
+/// Home broadcast markets for the NFL roster.
+const NFL_LOCAL_MARKETS: &[LocalMarket] = &[
+    local_market("ari", &["phoenix"], &["AZ"]),
+    local_market("atl", &["atlanta"], &["GA"]),
+    local_market("bal", &["baltimore"], &["MD"]),
+    local_market("buf", &["buffalo"], &["NY"]),
+    local_market("car", &["charlotte"], &["NC"]),
+    local_market("chi", &["chicago"], &["IL"]),
+    local_market("cin", &["cincinnati"], &["OH"]),
+    local_market("cle", &["cleveland"], &["OH"]),
+    local_market("dal", &["dallas", "fort worth"], &["TX"]),
+    local_market("den", &["denver"], &["CO"]),
+    local_market("det", &["detroit"], &["MI"]),
+    local_market("gb", &["green bay", "milwaukee"], &["WI"]),
+    local_market("hou", &["houston"], &["TX"]),
+    local_market("ind", &["indianapolis"], &["IN"]),
+    local_market("jax", &["jacksonville"], &["FL"]),
+    local_market("kc", &["kansas city"], &["MO", "KS"]),
+    local_market("lv", &["las vegas"], &["NV"]),
+    local_market("lac", &["los angeles"], &["CA"]),
+    local_market("lar", &["los angeles"], &["CA"]),
+    local_market("mia", &["miami", "fort lauderdale"], &["FL"]),
+    local_market("min", &["minneapolis", "st paul", "saint paul"], &["MN"]),
+    local_market("ne", &["boston", "providence"], &["MA", "RI"]),
+    local_market("no", &["new orleans"], &["LA"]),
+    local_market("nyg", &["new york"], &["NY", "NJ"]),
+    local_market("nyj", &["new york"], &["NY", "NJ"]),
+    local_market("phi", &["philadelphia"], &["PA"]),
+    local_market("pit", &["pittsburgh"], &["PA"]),
+    local_market("sea", &["seattle", "tacoma"], &["WA"]),
+    local_market("sf", &["san francisco", "oakland", "san jose"], &["CA"]),
+    local_market("tb", &["tampa", "st petersburg"], &["FL"]),
+    local_market("ten", &["nashville"], &["TN"]),
+    local_market(
+        "was",
+        &["washington dc", "dc washington", "washington d c"],
+        &["DC"],
+    ),
+];
+
 /// A shipped team directory and the expected size of its active roster.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TeamRoster {
@@ -180,6 +243,8 @@ pub struct TeamRoster {
     pub ambiguous_names: &'static [&'static str],
     /// Retain per-listing dismissals saved before this roster shipped.
     pub legacy_guide_dismissals: bool,
+    /// Home broadcast markets. When empty, use the places in team names.
+    pub local_markets: &'static [LocalMarket],
 }
 
 impl TeamRoster {
@@ -510,6 +575,7 @@ pub const LEAGUES: &[League] = &[
             expected_teams: 30,
             ambiguous_names: &[],
             legacy_guide_dismissals: false,
+            local_markets: &[],
         }),
         espn: Some(EspnLeague {
             cached_scoreboard_days: 20,
@@ -544,6 +610,7 @@ pub const LEAGUES: &[League] = &[
             expected_teams: 32,
             ambiguous_names: &[],
             legacy_guide_dismissals: false,
+            local_markets: NFL_LOCAL_MARKETS,
         }),
         espn: Some(EspnLeague {
             cached_scoreboard_days: 20,
@@ -581,6 +648,7 @@ pub const LEAGUES: &[League] = &[
             expected_teams: 30,
             ambiguous_names: &[],
             legacy_guide_dismissals: false,
+            local_markets: &[],
         }),
         espn: Some(espn("baseball", "mlb", true)),
         hub: HubScope::Disabled,
@@ -607,6 +675,7 @@ pub const LEAGUES: &[League] = &[
             expected_teams: 138,
             ambiguous_names: &[],
             legacy_guide_dismissals: true,
+            local_markets: &[],
         }),
         espn: Some(EspnLeague {
             scoreboard_group: Some(80),
@@ -650,6 +719,7 @@ pub const LEAGUES: &[League] = &[
             expected_teams: 32,
             ambiguous_names: &[],
             legacy_guide_dismissals: false,
+            local_markets: &[],
         }),
         espn: Some(espn("hockey", "nhl", true)),
         hub: HubScope::Disabled,
@@ -693,6 +763,7 @@ pub const LEAGUES: &[League] = &[
                 "wanderers",
             ],
             legacy_guide_dismissals: true,
+            local_markets: &[],
         }),
         espn: Some(espn("soccer", "eng.1", true)),
         hub: HubScope::OnDemand,
@@ -1553,6 +1624,7 @@ mod tests {
             expected_teams: 2,
             ambiguous_names: &[],
             legacy_guide_dismissals: false,
+            local_markets: &[],
         };
         assert_eq!(
             roster
@@ -1633,5 +1705,35 @@ mod tests {
             );
             assert_ne!(entry.shape, EventShape::TeamMatch);
         }
+    }
+
+    #[test]
+    fn local_markets_cover_their_roster_once() {
+        for league in LEAGUES {
+            let Some(roster) = league.roster.filter(|r| !r.local_markets.is_empty()) else {
+                continue;
+            };
+            let mut teams: Vec<_> = roster.active_entries().map(|entry| entry.key).collect();
+            let mut markets: Vec<_> = roster.local_markets.iter().map(|m| m.team).collect();
+            teams.sort_unstable();
+            markets.sort_unstable();
+            assert_eq!(markets, teams, "{}", league.key);
+            assert!(
+                roster
+                    .local_markets
+                    .iter()
+                    .all(|m| !m.cities.is_empty() && !m.states.is_empty()),
+                "{}",
+                league.key
+            );
+        }
+        assert!(
+            !league("nfl")
+                .unwrap()
+                .roster
+                .unwrap()
+                .local_markets
+                .is_empty()
+        );
     }
 }

@@ -78,8 +78,23 @@ fn embedded_bundle() -> platform::Bundle {
     }
     #[cfg(all(target_os = "linux", feature = "provider-lab"))]
     return restrict_plugin(bundle);
+    // Reviewed guides, checked against their pins by build.rs. Each runs only
+    // when the viewer chooses it. Nothing here reads a file or the network.
     #[cfg(not(all(target_os = "linux", feature = "provider-lab")))]
-    bundle
+    bundle.with_chunks([
+        nsh_engine::Chunk::source(
+            "Guides.js",
+            include_str!(concat!(env!("OUT_DIR"), "/Guides.js")).to_owned(),
+        ),
+        nsh_engine::Chunk::source(
+            "Guide-cinema.js",
+            include_str!(concat!(env!("OUT_DIR"), "/Guide-cinema.js")).to_owned(),
+        ),
+        nsh_engine::Chunk::source(
+            "Guide-uhf.js",
+            include_str!(concat!(env!("OUT_DIR"), "/Guide-uhf.js")).to_owned(),
+        ),
+    ])
 }
 
 #[cfg(all(

@@ -15,7 +15,9 @@ type Extension =
       geometry: "cards" | "list" | "rows";
       render: (screen: Screen) => ReturnType<typeof View>;
     };
-// NSH's chunk import. Only a debug host started for reload answers these names.
+type BundledGuide = Readonly<{ id: string; title: string; version: string }>;
+// NSH's chunk import. A desktop host answers only for the guides it embeds. A
+// debug host started for reload or the gallery also answers those names.
 declare const __nsh_import: (id: string, needs: string[]) => Promise<unknown>;
 let plugin: Extension | undefined;
 // A fresh identity also fences reinstalling the same package.
@@ -46,6 +48,17 @@ export function installPlugin(module: unknown, reload?: Hooks) {
   redraw.set(++revision);
 }
 
+/** Offers the reviewed guides inside this executable. A host without them
+ * refuses the first name, and the built-in views stay. */
+async function bundledGuides() {
+  const host = await __nsh_import("Guides.js", []).catch(() => undefined) as
+    { guides: readonly BundledGuide[] } | undefined;
+  if (!host) return;
+  const entries = host.guides.map((g) => ({ ...g, installed: true, bundled: true }));
+  await startGallery(async (id) => id === "index" ? { entries } : __nsh_import(`Guide-${id}.js`, []), installPlugin)
+    .catch(() => { console.warn("Bundled guides unavailable"); });
+}
+
 import("./Plugin")
   .then((module) => {
     const startup = module as { api: number; presentation?: unknown };
@@ -64,16 +77,16 @@ import("./Plugin")
         .catch(() => { console.warn("Guide gallery unavailable"); });
       return;
     }
-    if ((module as { api: number }).api !== 5) return;
+    if (startup.api === 0) return bundledGuides();
+    if (startup.api !== 5) return;
     void pluginReloader({
       load: (build) => __nsh_import(`PluginReload-${build}.js`, []),
       install: installPlugin,
       report: (build, outcome) => console.info(`plugin reload ${build}: ${outcome}`),
     }, module)();
   })
-  .catch(() => {
-    /* Host view remains available. */
-  });
+  // A split bundle has no Plugin chunk unless a debug host adds one.
+  .catch(bundledGuides);
 export function sportsSlot(...args: Parameters<typeof Spotlight>) {
   const [panel, send, ...chrome] = args;
   const t = panel.spotlight;

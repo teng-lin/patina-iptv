@@ -168,6 +168,8 @@ cc = "1"
 embed-resource = "3.0"
 # The bundle id for the iOS simulator's entitlements (build.rs).
 serde_json.workspace = true
+# Checks the bundled guides against their pins (build.rs).
+sha2 = "0.10"
 
 [[example]]
 name = "guide_window_preview"

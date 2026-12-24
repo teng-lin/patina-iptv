@@ -1851,6 +1851,7 @@ mod tests {
             expected_teams: 2,
             ambiguous_names: &[],
             legacy_guide_dismissals: false,
+            local_markets: &[],
         };
         let owners = directory::alias_owners("ncaaf", roster.active_entries(), |name| {
             name_variants(name, "ncaaf")

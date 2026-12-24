@@ -21,7 +21,7 @@ function Fixture() {
     if (id === "check" && mode === "offline") throw Error("offline");
     if (id === "index" || id === "check") return {
       release: ["published","offline"].includes(mode) ? "2.0" : undefined, entries: [
-      { id: "cinema", title: "Cinema", installed: true, bundled: mode === "bundled",
+      { id: "cinema", title: "Cinema", installed: true, bundled: mode === "bundled" || mode.startsWith("started"),
         installedVersion: updated ? "2.0" : "1.0", version: "2.0", previousVersion: "1.0",
         updateAvailable: !updated, rollbackAvailable: updated },
       { id: "uhf", title: "UHF", version:"3.0", installed: mode === "throws" },
@@ -61,16 +61,18 @@ function Fixture() {
   }
   async function start(name: string) {
     mode = name;
-    withhold = mode === "deferred" || mode === "startup";
-    const id = ["startup","restore","wrong","throws","paused","bundled","refused","denied","invalid","syntax","unrecoverable"].includes(mode)
+    withhold = ["deferred","startup"].includes(mode) || mode.startsWith("started");
+    const id = ["startup","restore","wrong","throws","paused","bundled","started-once","started-twice","started-old","refused","denied","invalid","syntax","unrecoverable"].includes(mode)
       ? "cinema" : mode === "absent" ? "uhf" : "builtin";
     await Storage.setItem(key, id);
+    const starts = ({"started-once":"2.0:1","started-twice":"2.0:2","started-old":"1.0:2"} as Record<string,string>)[mode];
+    if (starts) await Storage.setItem("patina.guide-starts.v1", "cinema:" + starts);
     await startGallery(load, install);
     ready.set("ready");
   }
   const actions: Record<string, () => void> = {
     ...Object.fromEntries(["fresh","restore","absent","deferred","wrong","throws","broken",
-      "startup","paused","bundled","hold","refused","published","offline","denied","invalid","syntax","unrecoverable"].map(name => [name, () => void start(name)])),
+      "startup","paused","bundled","started-once","started-twice","started-old","hold","refused","published","offline","denied","invalid","syntax","unrecoverable"].map(name => [name, () => void start(name)])),
     desktop: () => void restoreNews().then(() => ready.set("desktop ready")),
     missing: () => void startGallery(async id => {
       log(id);
@@ -86,6 +88,7 @@ function Fixture() {
     reject: () => finish(false),
     stale: () => { hooks[0]!.failed(); log("stale"); },
     fail: () => hooks[hooks.length - 1]!.failed(),
+    starts: () => void Storage.getItem("patina.guide-starts.v1").then(n => saved.set("starts-" + (n ?? "none"))),
     read: () => void Storage.getItem(key).then(id => saved.set("saved-" + id)),
   };
   return <View style={{ flex: 1 }}>
