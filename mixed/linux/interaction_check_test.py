@@ -143,6 +143,72 @@ class InteractionCheckTests(unittest.TestCase):
         rollback = interaction_check.sandbox_command(Path("/private/work"), rollback=True)
         self.assertEqual(rollback, [*ordinary, "--rollback"])
 
+    def test_rollback_recovers_to_the_current_package_from_each_saved_value(self):
+        with mock.patch.dict(sys.modules, {"gi": mock.Mock(), "gi.repository": mock.Mock()}):
+            import interaction_driver as driver
+
+        self.assertEqual([package for package, _ in driver.phases(False)], ["extract"] * 3)
+        plan = driver.phases(True)
+        self.assertEqual([package for package, _ in plan], ["extract"] * 3 + ["previous"] * 2 + ["extract"] * 2)
+        # Every launch must find the value the launch before it stored.
+        value = interaction_check.SETTINGS["global"]["appearance.ui_transparency"]
+        for package, phase in plan[1:]:
+            self.assertEqual(driver.INITIAL[phase], value)
+            value = driver.EDITED.get(phase, value)
+        # Both packages change the value, and a restart follows each change.
+        self.assertEqual({package for package, phase in plan if phase in driver.EDITED}, {"extract", "previous"})
+        for (package, phase), (following, check) in zip(plan, plan[1:]):
+            if phase in driver.EDITED:
+                self.assertEqual((following, check in driver.EDITED), (package, False))
+
+    def test_buttons_match_under_both_accessibility_role_names(self):
+        with mock.patch.dict(sys.modules, {"gi": mock.Mock(), "gi.repository": mock.Mock()}):
+            import interaction_driver as driver
+
+        for role, found in (("button", True), ("push button", True), ("label", False)):
+            node = mock.MagicMock()
+            node.get_name.return_value, node.get_role_name.return_value = "Keep", role
+            node.get_child_count.return_value = 0
+            bounds = node.get_component_iface.return_value.get_extents.return_value
+            bounds.width = bounds.height = 10
+            with self.subTest(role=role):
+                self.assertEqual(driver.matching(node, "Keep", "button") is node, found)
+
+    def test_store_check_rejects_lost_channels_and_changed_migrations(self):
+        with mock.patch.dict(sys.modules, {"gi": mock.Mock(), "gi.repository": mock.Mock()}):
+            import interaction_driver as driver
+
+        state = {"schema": 35, "migrations": 35, "sources": 1, "channels": "Synthetic Channel"}
+        self.assertEqual(driver.check_store(state, None), state)
+        self.assertEqual(driver.check_store(state, dict(state)), state)
+        for change in ({"sources": 0}, {"channels": ""}, {"schema": 34}, {"migrations": 36}):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                driver.check_store(dict(state, **change), state)
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = Path(tmp) / "iptv.sqlite"
+            plain.write_bytes(b"SQLite format 3\0 synthetic")
+            with self.assertRaisesRegex(RuntimeError, "not encrypted"):
+                driver.read_store(plain, "00")
+
+    def test_packages_install_only_in_an_offline_container(self):
+        with mock.patch.dict(sys.modules, {"gi": mock.Mock(), "gi.repository": mock.Mock()}):
+            import interaction_driver as driver
+
+        command = interaction_check.container_command(Path("/private/work"), "local-image")
+        self.assertEqual(command[:3], ["docker", "run", "--rm"])
+        self.assertEqual(command[command.index("--network") + 1], "none")
+        self.assertEqual(command[command.index("--pull") + 1], "never")
+        self.assertEqual([command[i + 1] for i, arg in enumerate(command) if arg == "--volume"], ["/private/work:/scratch"])
+        self.assertNotIn("--privileged", command)
+        self.assertEqual(command[-1], "--installed-rollback")
+        with (
+            mock.patch.object(driver.Path, "exists", return_value=False),
+            mock.patch.object(driver.subprocess, "run") as run,
+            self.assertRaisesRegex(RuntimeError, "outside a container"),
+        ):
+            driver.install(Path("/scratch/previous.deb"), Path("/opt/patina/Patina"), "0" * 64)
+        run.assert_not_called()
+
     def test_rejects_extracted_binary_different_from_verified_builder(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -418,6 +484,8 @@ class InteractionCheckTests(unittest.TestCase):
             interaction_check.parse_args([])
         with self.assertRaises(SystemExit):
             interaction_check.parse_args(["--screens", "--binary", "a", "--archive", "b"])
+        with self.assertRaises(SystemExit):
+            interaction_check.parse_args(["--binary", "a", "--archive", "b", "--install-image", "image"])
         with self.assertRaises(SystemExit):
             interaction_check.parse_args(["--rollback"])
         with self.assertRaises(SystemExit):
