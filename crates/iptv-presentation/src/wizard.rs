@@ -961,14 +961,22 @@ impl Wizard {
             .chain([Target::Submit, Target::Back])
     }
 
+    /// Up or Down between the form's rows. Paste shares the link field's
+    /// row: Left and Right reach it, and Up and Down leave it as they leave
+    /// the field.
     fn move_form_focus(&mut self, step: isize) {
-        let Some(at) = self
-            .form_targets()
-            .position(|target| target == self.form_focus)
-        else {
+        let rows = || {
+            self.form_targets()
+                .filter(|target| *target != Target::PastePlaylistLink)
+        };
+        let from = match self.form_focus {
+            Target::PastePlaylistLink => Target::Field(Field::PlaylistUrl),
+            target => target,
+        };
+        let Some(at) = rows().position(|target| target == from) else {
             return;
         };
-        if let Some(target) = self.form_targets().nth(at.saturating_add_signed(step)) {
+        if let Some(target) = rows().nth(at.saturating_add_signed(step)) {
             self.form_focus = target;
         }
     }
@@ -1819,6 +1827,28 @@ mod tests {
     }
 
     #[test]
+    fn up_and_down_skip_the_paste_button_beside_the_link() {
+        let mut w = Wizard::add_playlist();
+        w.handle(E::Down);
+        assert_eq!(w.focus(), Some(Target::Field(PlaylistUrl)));
+        w.handle(E::Down);
+        assert_eq!(w.focus(), Some(Target::OptionalDetails));
+        w.handle(E::Up);
+        assert_eq!(w.focus(), Some(Target::Field(PlaylistUrl)));
+        // Paste leaves its row as the link beside it does.
+        for (step, next) in [
+            (E::Down, Target::OptionalDetails),
+            (E::Up, Target::SourceType),
+        ] {
+            w.handle(E::Tap(Target::Field(PlaylistUrl)));
+            w.handle(E::Right);
+            assert_eq!(w.focus(), Some(Target::PastePlaylistLink));
+            w.handle(step);
+            assert_eq!(w.focus(), Some(next));
+        }
+    }
+
+    #[test]
     fn an_empty_clipboard_leaves_the_value_and_shows_a_notice_once() {
         let mut w = Wizard::add_playlist();
         set(&mut w, PlaylistUrl, "http://kept.example.test");
@@ -1837,7 +1867,7 @@ mod tests {
     #[test]
     fn paste_on_submit_does_nothing() {
         let mut w = Wizard::add_playlist();
-        for _ in 0..4 {
+        for _ in 0..3 {
             w.handle(E::Down);
         }
         assert_eq!(w.focus(), Some(Target::Submit));
