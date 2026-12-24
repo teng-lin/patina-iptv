@@ -14,6 +14,7 @@ const light: Theme = {
 function Example() {
   const mode = signal("old"), palette = signal(dark), focused = signal(false), active = signal(false);
   const theme = createTheme(palette, () => ({ mode:"extend", tokens:palette() }));
+  const playing = signal(true);
   const log = signal("_");
   const emit = (message: string) => () => log.set(log() + message);
   function offers(id: string) {
@@ -35,6 +36,7 @@ function Example() {
         <View focusable={false} testID="light" onPress={()=>palette.set(light)}><Text>Light</Text></View>
         <View focusable={false} testID="focus" onPress={()=>focused.set(!focused())}><Text>Focus</Text></View>
         <View focusable={false} testID="selected" onPress={()=>active.set(!active())}><Text>Selected</Text></View>
+        <View focusable={false} testID="playing" onPress={()=>playing.set(!playing())}><Text>Play</Text></View>
       </View>
       <View testID="slot" style={{width:230,height:64}}>
         {mounted() ? <Button theme={theme} testID="button" command={button} label={label}
@@ -46,7 +48,10 @@ function Example() {
         </Card>
       </View>
       <View style={{height:64}}>
-        <ChannelTile theme={theme} testID="station" label={()=>"Station"} command={station} focused={focused}/>
+        <ChannelTile theme={theme} testID="station" label={()=>playing() ? "En cours · Station" : "Station"}
+          command={station} focused={focused} playing={playing} selected={active}>
+          <Text testID="station-name">Station</Text>
+        </ChannelTile>
       </View>
       <View style={{height:200}}>
         <Drawer theme={theme} testID="drawer" title={()=>"Channels"} close={dismissDrawer}>

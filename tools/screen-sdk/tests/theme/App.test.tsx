@@ -15,7 +15,7 @@ test("live palette and mode changes stay in one mount",async()=>{
 import type { Theme } from "./patina-sdk/theme";
 const start = (reducedMotion=false)=>open("./App.tsx",{width:800,height:1000,reducedMotion,clock:{time:0}});
 type App = Awaited<ReturnType<typeof start>>;
-function read(app:App): Theme {
+function read(app:App): Required<Theme> {
   return JSON.parse(app.texts().find(t=>t.startsWith("{"))!);
 }
 async function choose(app:App, id:string) {
@@ -25,8 +25,11 @@ async function choose(app:App, id:string) {
 }
 test("complete replacement is atomic across invalid tokens",async()=>{
   const app=await start();
+  const dark=read(app);
+  expect(ratio("#606060",dark.background)>=3).toBe(true);
+  expect(ratio("#606060",dark.pressed)<3).toBe(true);
   const base=await choose(app,"light");
-  for(const id of ["partial","unreadable","alpha","nan","tiny"]) {
+  for(const id of ["partial","unreadable","alpha","nan","tiny","dim","faint","transparent"]) {
     expect((await choose(app,"replace")).gap).toBe(12);
     expect(await choose(app,id)).toEqual(base);
   }
@@ -69,8 +72,36 @@ test("legible type, warning and focus across states and damaged palettes",async(
     expect(ratio(t.accent,t.onAccent)>=4.5).toBe(true);
     for(const fill of [t.background,t.surface,t.hover,t.pressed]){
       for(const ink of [t.text,t.muted,t.danger]) expect(ratio(ink,fill)>=4.5).toBe(true);
-      for(const mark of [t.border,t.accent]) expect(ratio(mark,fill)>=3).toBe(true);
+      for(const mark of [t.border,t.accent,t.focusRing,t.playing,t.selected,t.live,t.nowIndicator]){
+        expect(ratio(mark,fill)>=3).toBe(true);
+      }
     }
     if(id==="clone"||id==="light") expect(new Set([t.background,t.surface,t.hover,t.pressed]).size).toBe(4);
   }
+});
+test("state marks follow the palette and accept legacy replacements",async()=>{
+  const app=await start();
+  const dark=read(app);
+  const light=await choose(app,"light");
+  for(const t of [dark,light]){
+    expect(t.focusRing).toBe(t.accent);
+    expect(t.playing).toBe(t.accent);
+    expect(t.selected).toBe(t.text);
+    expect(t.live).toBe(t.danger);
+    expect(t.nowIndicator).toBe(t.accent);
+  }
+  expect(await choose(app,"legacy")).toEqual({...dark,gap:15});
+  expect(await choose(app,"remove")).toEqual(light);
+});
+test("state overrides survive replacement and revalidate on palette changes",async()=>{
+  const app=await start();
+  const base=await choose(app,"light");
+  const dark=await choose(app,"clone");
+  const custom={...dark,focusRing:"#fff",playing:"#0ff",selected:"#ff0",live:"#f88",nowIndicator:"#afa"};
+  expect(await choose(app,"marks")).toEqual(custom);
+  const light=await choose(app,"light");
+  expect(light).toEqual(base);
+  expect(await choose(app,"clone")).toEqual(custom);
+  await choose(app,"light");
+  expect(await choose(app,"custom")).toEqual(custom);
 });

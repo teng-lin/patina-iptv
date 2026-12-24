@@ -4,6 +4,8 @@ Start with Patina’s Built-in guide. Find one task the viewer wants to do bette
 
 For a new design, use the interview below. For a specific request, skip questions the viewer has already answered and reproduce the problem first.
 
+If the kit is available, use its local design reference. Run `python3 -B "$KIT/design.py" components` and look up the relevant control with `component ChannelTile` or another listed name. Read `patterns` for the input and exit checks. Show the [comparison](guide-review.html) before coding. With the pinned preview tools, run `python3 -B "$KIT/design.py" preview --interactive` for the native gallery. Use `preview Plugin.tsx --interactive` from the project directory for your own guide. Only run trusted code.
+
 ## 1. Interview one decision at a time
 
 Read the brief and existing answers first. Start with the first unanswered question below. Ask **one question per turn**, explain the tradeoff in plain language, and offer a recommendation. Adapt the next question to the answer. Usually three answers are enough.
@@ -96,5 +98,7 @@ Use this handoff for each iteration. Write “untested” wherever evidence is m
 | Button presses or gestures, including corrections | | |
 | Focus after Back and any unexpected playback change | | |
 | Screenshot or clip and viewer’s own words | | |
+
+For a machine-readable handoff, run `python3 -B "$KIT/design.py" audit --example` and save the output as a new review.json. Record the actual evidence, then run `python3 -B "$KIT/design.py" audit review.json`. Mark manual and untested checks honestly. A baseline failure is worth reporting even if the audit stays open. Read the files and ask the viewer for their verdict. The command checks report structure and evidence paths only.
 
 Keep the change when the viewer’s task improves and the familiar routes still work. A faster route that unexpectedly tunes, loses focus or traps the viewer fails. If results are mixed, show the tradeoff and let the viewer choose. If the viewer prefers the original, restore it and keep the regression test. Record the decision, the remaining uncertainty and the package digest separately.

@@ -99,3 +99,31 @@ test("tablet drag, stale close and fresh selection stay distinct", async () => {
   await app.press("id:station");
   expect(app.texts()).toContain("_B-station");
 });
+
+test("playing stays visible as focus and independent selection move", async () => {
+  const app = await preview();
+  const tile = app.layout("id:station");
+  const name = app.layout("id:station-name")!;
+  expect(app.count("id:station-playing")).toBe(1);
+  expect(app.accessibility("id:station")?.label).toBe("En cours · Station");
+  expect(app.accessibility("id:station")?.selected).toBe(false);
+  expect(app.count("id:station-selected")).toBe(0);
+  await app.press("id:focus");
+  await app.press("id:selected");
+  expect(app.accessibility("id:station")?.selected).toBe(true);
+  expect(app.count("id:station-focus")).toBe(1);
+  const playing = app.layout("id:station-playing")!;
+  const tick = app.layout("id:station-selected")!;
+  expect(playing.x + playing.width <= tick.x && tick.x + tick.width <= name.x).toBe(true);
+  expect(app.texts()).toContain("✓");
+  expect(app.texts()).toContain("▶");
+  await app.press("id:focus");
+  expect(app.count("id:station-playing")).toBe(1);
+  expect(app.count("id:station-focus")).toBe(0);
+  await app.press("id:playing");
+  expect(app.count("id:station-playing")).toBe(0);
+  expect(app.count("id:station-selected")).toBe(1);
+  expect(app.accessibility("id:station")?.label).toBe("Station");
+  expect(app.layout("id:station")).toEqual(tile);
+  expect(app.layout("id:station-name")).toEqual(name);
+});

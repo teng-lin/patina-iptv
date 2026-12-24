@@ -43,6 +43,10 @@ a new layout, open the local [schedule and details comparison](../tools/screen-s
 in a browser to explore density. The sample uses generated channels. Verify
 the real actions against [Patina’s interaction rules](interaction.md).
 
+For a guide, try the [native design gallery](../tools/screen-sdk/kit/gallery/README.md).
+The [design reference](../tools/screen-sdk/kit/DESIGN.md) covers component behavior,
+palette inheritance, discoverability and a repeatable before/after review.
+
 ## First project — a Movies shelf
 
 **1.** [Build the split desktop host once](../tools/screen-sdk/README.md#build-the-host-once).

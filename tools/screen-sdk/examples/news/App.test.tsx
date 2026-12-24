@@ -5,7 +5,11 @@ const preview = (width = 1280, height = 720) =>
 test("duplicate channel names have independent selection and menus", async () => {
   const app = await preview();
   await app.waitFor("id:trial-select-1");
-  expect(app.accessibility("id:trial-select-1")?.selected).toBe(true);
+  expect(app.accessibility("id:trial-select-1")?.selected).toBe(false);
+  expect(app.count("id:trial-select-1-selected")).toBe(0);
+  expect(app.accessibility("id:trial-select-1")?.label).toBe("Twin · PLAYING · Journal 1");
+  expect(app.count("id:trial-select-1-playing")).toBe(1);
+  expect(app.count("id:trial-select-0-playing")).toBe(0);
   expect(app.accessibility("id:trial-select-3")?.disabled).toBe(true);
   await app.press("id:trial-select-1");
   expect(app.texts()).toContain("normal selected 1");
@@ -50,6 +54,19 @@ test("snapshot gap keeps channel usable and drops placeholder time", async () =>
   expect(app.texts().includes("bogus")).toBe(false);
   await app.press("id:trial-select-2");
   expect(app.texts()).toContain("snapshot selected 2");
+});
+
+test("browsing past the playing station keeps its marker and column at phone width", async () => {
+  const app = await preview(390, 600);
+  await app.waitFor("id:trial-select-0-focus");
+  await app.keyboard.press("ArrowDown");
+  await app.waitFor("id:trial-select-1-focus");
+  await app.keyboard.press("ArrowDown");
+  await app.waitFor("id:trial-select-2-focus");
+  expect(app.count("id:trial-select-1-focus")).toBe(0);
+  expect(app.shows("id:trial-select-1-playing")).toBe(true);
+  expect(app.count("id:trial-select-2-playing")).toBe(0);
+  expect(app.layout("id:airtime-1-current")!.x).toBe(app.layout("id:airtime-0-current")!.x);
 });
 
 test("host focus follows Down then Up", async () => {
