@@ -559,7 +559,8 @@ fn a_channels_clearkey_property_reaches_its_live_and_archive_sources() {
         "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
     );
     let text = format!(
-        "#EXTM3U\n#EXTINF:-1 catchup=\"shift\" catchup-days=\"3\",Locked\n#KODIPROP:inputstream.adaptive.drm_legacy=org.w3.clearkey|{id}:{key}\nhttp://live.example.com/locked.mpd\n#EXTINF:-1,Clear\nhttp://live.example.com/clear.mpd\n"
+        "#EXTM3U\n#EXTINF:-1 catchup=\"shift\" catchup-days=\"3\",Locked\n#KODIPROP:inputstream.adaptive.drm_legacy=org.w3.clearkey|{id}:{key}\n\
+         http://live.example.com/locked.mpd\n#EXTINF:-1,Clear\nhttp://live.example.com/clear.mpd\n"
     );
     let channels = iptv_providers::m3u::parse_m3u(&text).channels.items;
     let now = 1_800_000_000;

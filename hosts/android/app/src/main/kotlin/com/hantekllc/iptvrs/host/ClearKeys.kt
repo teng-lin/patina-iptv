@@ -45,8 +45,7 @@ internal class ClearKeys(
      * so the stream's own cannot be relied on. `schemeType` stays the
      * stream's.
      */
-    fun initData(schemeType: String?) =
-        DrmInitData(schemeType, DrmInitData.SchemeData(C.CLEARKEY_UUID, MimeTypes.VIDEO_MP4, pssh()))
+    fun initData(schemeType: String?) = DrmInitData(schemeType, DrmInitData.SchemeData(C.CLEARKEY_UUID, MimeTypes.VIDEO_MP4, pssh()))
 
     /** The box alone. */
     fun pssh(): ByteArray = PsshAtomUtil.buildPsshAtom(C.COMMON_PSSH_UUID, keys.keys.map(::uuid).toTypedArray(), null)

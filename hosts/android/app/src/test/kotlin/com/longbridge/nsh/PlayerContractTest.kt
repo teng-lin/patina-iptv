@@ -112,8 +112,7 @@ class PlayerContractTest {
     @Test fun aSourceOpensAgainForAnyChangeToTheStreamButNotForItsHeaders() {
         val source = PlayerSource.from(props()["source"])!!
 
-        fun opens(next: PlayerSource?) =
-            with(source) { opensAgain(next, url, token, publicOnly, allowHttpsDowngrade, clearKeys) }
+        fun opens(next: PlayerSource?) = with(source) { opensAgain(next, url, token, publicOnly, allowHttpsDowngrade, clearKeys) }
         assertFalse(opens(source))
         assertFalse(opens(source.copy(headers = emptyMap(), live = false, reconnect = false)))
         assertTrue(opens(source.copy(clearKeys = emptyMap())))
