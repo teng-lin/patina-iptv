@@ -987,14 +987,15 @@ impl SettingsStore {
         });
     }
 
-    /// The Guides control, if shown: whether the keys are on it, and whether
-    /// its list is open.
+    /// The Guides control, if shown: whether the keys are on it, whether its
+    /// list is open, and the keys that list got.
     #[cfg(feature = "mixed-screens")]
-    pub(crate) fn guides_control(&self) -> Option<(bool, bool)> {
+    pub(crate) fn guides_control(&self) -> Option<(bool, bool, String)> {
         self.guides_shown.get().then(|| {
             self.screen.with(|s| {
-                s.as_ref().map_or((false, false), |s| {
-                    (s.pane() == Pane::Guides, s.guides_open())
+                s.as_ref().map_or_else(Default::default, |s| {
+                    let keys = s.guides_keys().to_owned();
+                    (s.pane() == Pane::Guides, s.guides_open(), keys)
                 })
             })
         })

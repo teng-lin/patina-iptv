@@ -871,9 +871,10 @@ fn switch_bundled_guides(app: &mut Headless, mut tap: impl FnMut(&mut Headless, 
     );
     step(app.wait_for_within(FOCUSED, WAIT));
 
-    // Reopened, the list still knows the choice. Built-in is first.
+    // Reopened, the list still knows the choice. Built-in is above Cinema.
     tap(app, "ok");
     step(app.wait_for_within("id:gallery-uhf >> text:Active", WAIT));
+    tap(app, "up");
     tap(app, "ok");
     step(app.wait_for_within("id:gallery-builtin >> text:Active", WAIT));
     step(app.back());

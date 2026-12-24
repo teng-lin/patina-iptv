@@ -34,8 +34,9 @@
 //! where the focus came from, Left or Back goes to the pages, OK presses it.
 //!
 //! Guides ([`Screen::set_guides`]): a renderer may show one control above both
-//! panes. Up past the first page or row reaches it and OK opens its list, which
-//! handles its own keys. Back closes the list first.
+//! panes. Up past the first page or row reaches it and OK opens its list. The
+//! renderer moves the list's focus by [`Screen::guides_keys`]. Back closes the
+//! list first.
 
 pub use iptv_settings::validate::grid;
 
@@ -487,6 +488,8 @@ pub struct Screen {
     guides: bool,
     /// Whether that control's list is open while it has the focus.
     guides_open: bool,
+    /// The keys pressed since the list opened.
+    guides_keys: String,
     /// The pane Down returns to from [`Pane::Guides`].
     below_guides: Pane,
 }
@@ -513,6 +516,7 @@ impl Screen {
             above_updates: Pane::Pages,
             guides: false,
             guides_open: false,
+            guides_keys: String::new(),
             below_guides: Pane::Pages,
         }
     }
@@ -666,6 +670,12 @@ impl Screen {
         self.guides_open && self.pane == Pane::Guides
     }
 
+    /// The keys the open list got, oldest first: `u`, `d`, `l`, `r` and `o`
+    /// for OK. A renderer that misses a frame still sees every one.
+    pub fn guides_keys(&self) -> &str {
+        &self.guides_keys
+    }
+
     /// OK or a tap on the Guides control opens its list, or closes it.
     pub fn press_guides(&mut self) {
         if self.guides && self.editor.is_none() {
@@ -674,6 +684,7 @@ impl Screen {
                 self.enter_guides();
             }
             self.guides_open = open;
+            self.guides_keys.clear();
         }
     }
 
@@ -740,8 +751,14 @@ impl Screen {
     fn guides_key(&mut self, key: Key, ctx: &Ctx) -> Effect {
         match key {
             Key::Back if self.guides_open => self.guides_open = false,
-            // The open list moves its own focus.
-            _ if self.guides_open => {}
+            _ if self.guides_open => self.guides_keys.extend(match key {
+                Key::Up | Key::PageUp => Some('u'),
+                Key::Down | Key::PageDown => Some('d'),
+                Key::Left => Some('l'),
+                Key::Right => Some('r'),
+                Key::Ok => Some('o'),
+                Key::Menu | Key::Back => None,
+            }),
             Key::Ok => self.press_guides(),
             Key::Down | Key::PageDown => {
                 self.pane = Pane::Pages;

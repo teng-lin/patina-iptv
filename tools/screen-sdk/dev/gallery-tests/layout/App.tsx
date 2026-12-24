@@ -22,7 +22,7 @@ function Fixture() {
   // Stands in for the host, which owns whether the list is open.
   const GUIDES = 7;
   const open = signal(false);
-  const read = () => ({guides:GUIDES, guidesFocused:false, guidesOpen:open(), surface:0, mount:1, form:"pages", pages:[], rows:[], title:"Settings",
+  const read = () => ({guides:GUIDES, guidesFocused:false, guidesOpen:open(), guidesKeys:"", surface:0, mount:1, form:"pages", pages:[], rows:[], title:"Settings",
     textFactor:factor(), close:42, hint:"", panelBg:"#222222"}) as unknown as Frame;
   function start(installed: boolean, bundled = false) {
     if (!bundled) void restoreNews();

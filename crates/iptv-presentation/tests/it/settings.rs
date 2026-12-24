@@ -1168,9 +1168,13 @@ fn the_guides_control_is_above_both_panes_and_owns_the_keys_while_open() {
         assert_eq!(press(&mut screen, &s, &[key]), Effect::None);
         assert!(screen.guides_open() && screen.pane() == Pane::Guides);
     }
+    assert_eq!(screen.guides_keys(), "dulro");
     assert_eq!(press(&mut screen, &s, &[Key::Back]), Effect::None);
     assert!(!screen.guides_open());
     assert_eq!(screen.pane(), Pane::Guides);
+    press(&mut screen, &s, &[Key::Ok]);
+    assert_eq!(screen.guides_keys(), "", "a new list starts afresh");
+    press(&mut screen, &s, &[Key::Back]);
 
     // From the first row, Down returns to that row.
     screen.tap_page(2);

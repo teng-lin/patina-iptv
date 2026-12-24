@@ -237,7 +237,7 @@ export function SettingsPagesLayout(props: {
           </View>
         </View>
 
-        {() => gallery() ? <Gallery /> :
+        {() => gallery() ? <Gallery keys={() => read().guidesKeys} /> :
         <View style={{ flex: 1, flexDirection: "row", gap: SETTINGS_LAYOUT.columnsGap }}>
           <Scroll
             ref={restoreScroll(() => scrollStateFor(read()).pagesY)}
