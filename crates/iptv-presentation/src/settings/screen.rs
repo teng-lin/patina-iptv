@@ -28,6 +28,10 @@
 //! check box that shows or hides it ([`Screen::set_playlists`]). Left and
 //! Right move between the checkbox, More options and Delete. OK selects
 //! the focused control, and Menu opens the playlist's options directly.
+//!
+//! UI updates ([`Screen::set_updates`]): a renderer may show one control
+//! below both panes. Down past the last page or row reaches it, Up goes back
+//! where the focus came from, Left or Back goes to the pages, OK presses it.
 
 pub use iptv_settings::validate::grid;
 
@@ -369,6 +373,8 @@ fn has_rows(page: &Page, ctx: &Ctx) -> bool {
 pub enum Pane {
     Pages,
     Rows,
+    /// The renderer's UI update control, below the pages and rows.
+    Updates,
 }
 
 /// An open editor or dialog.
@@ -450,6 +456,8 @@ pub enum Effect {
     PlaylistActions(i64),
     /// Ask before deleting playlist `id`.
     ConfirmPlaylistDeletion(i64),
+    /// Press the renderer's UI update control.
+    PressUpdates,
     Close,
 }
 
@@ -465,6 +473,10 @@ pub struct Screen {
     playlist_control: PlaylistControl,
     editor: Option<Editor>,
     playlists: Vec<PlaylistRow>,
+    /// Whether the renderer shows a UI update control.
+    updates: bool,
+    /// The pane Up returns to from [`Pane::Updates`].
+    above_updates: Pane,
 }
 
 fn moved(at: usize, by: isize, len: usize) -> usize {
@@ -485,6 +497,8 @@ impl Screen {
             playlist_control: PlaylistControl::default(),
             editor: None,
             playlists: Vec::new(),
+            updates: false,
+            above_updates: Pane::Pages,
         }
     }
 
@@ -613,6 +627,15 @@ impl Screen {
         self.playlists = playlists;
     }
 
+    /// Whether the renderer shows its UI update control. Without it the focus
+    /// cannot go there, and leaves if it was there.
+    pub fn set_updates(&mut self, shown: bool) {
+        self.updates = shown;
+        if !shown && self.pane == Pane::Updates {
+            self.pane = Pane::Pages;
+        }
+    }
+
     pub fn editor(&self) -> Option<&Editor> {
         self.editor.as_ref()
     }
@@ -635,10 +658,37 @@ impl Screen {
         match self.pane {
             Pane::Pages => self.pages_key(key, ctx),
             Pane::Rows => self.rows_key(key, ctx),
+            Pane::Updates => self.updates_key(key, ctx),
         }
     }
 
+    fn enter_updates(&mut self) {
+        self.above_updates = self.pane;
+        self.pane = Pane::Updates;
+        self.playlist_control = PlaylistControl::Visibility;
+    }
+
+    fn updates_key(&mut self, key: Key, ctx: &Ctx) -> Effect {
+        match key {
+            Key::Ok => return Effect::PressUpdates,
+            Key::Up | Key::PageUp => {
+                let above = self.above_updates;
+                self.pane = Pane::Pages;
+                if above == Pane::Rows {
+                    self.enter_rows(ctx);
+                }
+            }
+            Key::Left | Key::Back => self.pane = Pane::Pages,
+            Key::Down | Key::PageDown | Key::Right | Key::Menu => {}
+        }
+        Effect::None
+    }
+
     fn pages_key(&mut self, key: Key, ctx: &Ctx) -> Effect {
+        if key == Key::Down && self.updates && self.page + 1 >= self.pages.len() {
+            self.enter_updates();
+            return Effect::None;
+        }
         let to = match key {
             Key::Up => moved(self.page, -1, self.pages.len()),
             Key::Down => moved(self.page, 1, self.pages.len()),
@@ -702,6 +752,7 @@ impl Screen {
         use PlaylistControl::{Delete, More, Visibility};
         match (key, self.focused_playlist_control()) {
             (Key::Up, _) => self.set_focus(step(-1)),
+            (Key::Down, _) if self.updates && at + 1 >= keys.len() => self.enter_updates(),
             (Key::Down, _) => self.set_focus(step(1)),
             (Key::PageUp, _) => self.set_focus(step(-(PAGE as isize))),
             (Key::PageDown, _) => self.set_focus(step(PAGE as isize)),

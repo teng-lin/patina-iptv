@@ -277,6 +277,43 @@ impl FoldedNames {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NameForm {
+    /// The full name or a nickname.
+    Name,
+    /// A city or region that other teams can share.
+    Place,
+    /// Too short to recognize outside a printed matchup.
+    Initials,
+}
+
+/// Every folded spelling of one team. Different teams can share a spelling.
+pub(super) fn name_forms(entry: TeamEntry) -> Vec<(String, NameForm)> {
+    let names = FoldedNames::new(entry);
+    let mut forms: Vec<_> = names
+        .exact()
+        .map(|name| {
+            let form = if name.len() <= 3 {
+                NameForm::Initials
+            } else {
+                NameForm::Name
+            };
+            (name.to_owned(), form)
+        })
+        .collect();
+    for part in names.fragments() {
+        let form = if names.full.ends_with(part) {
+            NameForm::Name
+        } else {
+            NameForm::Place
+        };
+        if !forms.iter().any(|(name, _)| name == part) {
+            forms.push((part.to_owned(), form));
+        }
+    }
+    forms
+}
+
 fn exact_entry(scope: &League, name: &str) -> Option<TeamEntry> {
     if ambiguous_names(scope).contains(&name) {
         return None;

@@ -251,6 +251,8 @@ pub struct SearchHeaderFrame {
 
 /// Display-only content of one mounted list cell. The list owns its position,
 /// accessibility and activation. No query, channel key or command crosses here.
+/// The host resolves the colors and corner radius against the window that owns
+/// the cell. Colors are `#RRGGBBAA`, sizes are logical points.
 #[derive(Clone, Debug, PartialEq, JsObject)]
 pub struct SearchRowFrame {
     pub kind: String,
@@ -265,20 +267,31 @@ pub struct SearchRowFrame {
     pub title_size: f32,
     pub detail_size: f32,
     pub badge_size: f32,
+    pub background: String,
+    pub radius: f32,
+    pub title_color: String,
+    pub detail_color: String,
+    /// Already accounts for `live` and `focused`.
+    pub badge_color: String,
 }
 
 use crate::kit::{
     fonts::{CAPTION, LIST_ITEM, LIST_SECONDARY},
     list_rows::{self, Mark, ROW, ROW_TWO},
+    presentation::Finish,
     scale::Scale,
 };
+
+fn hex(color: Rgba) -> String {
+    format!("#{:08X}", u32::from(color))
+}
 
 pub(super) fn row_height(size: Scale, pitch: f32) -> f32 {
     list_rows::pitch(size, pitch)().0 - 2.0 * size.whole(list_rows::GAP)
 }
 
 impl SearchRowFrame {
-    pub(super) fn new(size: Scale, kind: &str, title: String, mark: Mark) -> Self {
+    pub(super) fn new(size: Scale, surface: Finish, kind: &str, title: String, mark: Mark) -> Self {
         Self {
             kind: kind.to_owned(),
             title,
@@ -292,7 +305,19 @@ impl SearchRowFrame {
             title_size: size.text_px(LIST_ITEM).0,
             detail_size: size.text_px(LIST_SECONDARY).0,
             badge_size: size.text_px(CAPTION).0,
+            background: hex(list_rows::row_background(mark, surface)),
+            radius: surface.radius(crate::theme::RADIUS),
+            title_color: hex(mark.text()),
+            detail_color: hex(mark.secondary()),
+            badge_color: hex(super::badge_color(mark, false, 0)),
         }
+    }
+
+    pub(super) fn with_badge(mut self, text: String, live: bool, mark: Mark, accent: u32) -> Self {
+        self.badge = text;
+        self.live = live;
+        self.badge_color = hex(super::badge_color(mark, live, accent));
+        self
     }
 }
 

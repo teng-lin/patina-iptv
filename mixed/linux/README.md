@@ -108,7 +108,7 @@ python3 mixed/linux/interaction_check.py \
 This local check requires bubblewrap with user/network/PID namespace support,
 Xvfb, X11 and XTest libraries, system Python with PyGObject and AT-SPI 2, D-Bus,
 gnome-keyring and Mesa's software EGL implementation. The AT-SPI launcher is
-expected at `/usr/lib/at-spi-bus-launcher`. Unsupported or missing prerequisites
+expected in `/usr/lib` or `/usr/libexec`. Unsupported or missing prerequisites
 fail the check. It runs inside a private offline sandbox with a fresh profile,
 private display and buses, and no access to the host's home or desktop sockets.
 Only use locally built, trusted archives.
@@ -144,8 +144,31 @@ It uses the original launchers with a shared synthetic home on a private
 Xvfb display. No package is installed on the host.
 
 Check that the previous bundle reads the value the current bundle saved,
-then retains its own change after restart. Installer behavior, physical
-input and signed update discovery need separate checks.
+then retains its own change after restart. The current bundle must then read
+that change and save another. Physical input and signed update discovery
+need separate checks.
+
+#### Install both packages in a container
+
+The command above runs extracted files. To let `dpkg` switch the packages,
+build the runtime image once and add `--install-image`. This needs Docker
+and works on hosts without the isolated desktop tools.
+
+```sh
+docker build -t patina-rollback-check - < mixed/linux/Dockerfile.rollback
+python3 mixed/linux/interaction_check.py --install-image patina-rollback-check \
+  --mixed-deb "$SCREENS_DEB" --mixed-deb-sha256 "$SCREENS_SHA256" \
+  --previous-deb "$PREVIOUS_DEB" --previous-deb-sha256 "$PREVIOUS_SHA256"
+```
+
+If your user ID is not 1000, pass `--build-arg UID=$(id -u)` to the build.
+The container has no network and is removed on exit. The image holds the
+dependencies the package declares, so a missing declaration fails the
+installation. Each switch runs `dpkg --install`, `dpkg --verify` and a check
+of the installed executable. After each launch the driver decrypts the closed
+catalog and requires the same migrations, playlist and channel as before.
+The `INSTALLED` and `STORE` lines record these checks. This is a headless
+run of unsigned packages. It is not `mixed/rollout.py` rollback evidence.
 
 ### Edit and restart with the previous bundle
 
@@ -162,10 +185,13 @@ python3 mixed/linux/interaction_check.py --rollback \
 
 The current build cancels a draft, saves 70% transparency and reads it
 again after restart. The previous bundle must open the same editor at 70%,
-save 75% and show 75% again in a fresh process. Each Settings launch must
-retain the amber accent. Check `PREVIOUS_BUNDLE_SHA256`,
-`PREVIOUS_EDIT_VALUE=75`, `PREVIOUS_RESTART_EDITOR_VALUE=75` and five
-successful `CLEAN_EXIT` lines in order.
+save 75% and show 75% again in a fresh process. The current build then
+recovers: it opens at 75%, saves 80% and shows 80% after another restart.
+Each Settings launch must retain the amber accent. Check
+`PREVIOUS_BUNDLE_SHA256`, `PREVIOUS_EDIT_VALUE=75`,
+`PREVIOUS_RESTART_EDITOR_VALUE=75`, `RECOVERED_EDIT_VALUE=80`,
+`RECOVERED_RESTART_EDITOR_VALUE=80` and seven successful `CLEAN_EXIT` lines
+in order.
 
 The driver checks the window owner and running executable against the
 verified binary via `/proc/<pid>/exe`. It requests a normal window close

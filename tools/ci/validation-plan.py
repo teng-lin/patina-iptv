@@ -30,7 +30,8 @@ CI = (".github/workflows/**", ".github/actions/**", "tools/ci/validation-plan.py
       "tools/ci/locked-cargo.py", "tools/check.sh",
       "tools/ci/build-inventory.py", "tools/ci/build-provenance.py", "tools/ci/release-plan.py", "tools/ci/signing-config.py",
       "tools/ci/signing-policy.json", "tools/ci/publish-release.py", "tools/ci/native-candidates.json", "tools/ci/native_candidates.py", "tools/ci/run-xvfb.py",
-      "tools/ci/mixed-settings-smoke.py")
+      "tools/ci/mixed-settings-smoke.py", "tools/ci/check-ui-ota.py", "tools/ci/ui_updater.py",
+      "tools/ci/ui_contract.py")
 # Called leaf workflows have their own coverage. Other called/shared workflows
 # exercise every PR lane; workflows outside the call graph receive helper checks.
 LANE_WORKFLOWS = {
@@ -160,6 +161,9 @@ SCOPED_CI = {
     "tools/ci/validation-plan.py": (),
     "tools/ci/check-plan.py": ("host", "windows"),
     "tools/ci/mixed-settings-smoke.py": ("host",),
+    "tools/ci/check-ui-ota.py": ("host",),
+    "tools/ci/ui_updater.py": ("host",),
+    "tools/ci/ui_contract.py": ("host",),
     "tools/ci/run-xvfb.py": ("host",),
 }
 # Every file a workspace version bump rewrites (docs/release.md).

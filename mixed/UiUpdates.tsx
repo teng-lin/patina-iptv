@@ -1,4 +1,4 @@
-import { cleanup, signal, Text, View } from "nsh";
+import { cleanup, effect, signal, Text, untracked, View } from "nsh";
 import { checkForPackage, downloadPackage, runningPackage, shellInfo } from "nsh/updater";
 import { PATINA_THEME as colors, SETTINGS_LAYOUT } from "./settingsTheme";
 
@@ -36,8 +36,18 @@ async function run(offer: State) {
   }
 }
 
-export function UiUpdates() {
+// The host owns arrow keys and OK in Settings, so it says when its focus is
+// here and counts presses. Native focus still serves Tab and screen readers.
+export function UiUpdates(host: { focused: () => boolean; request: () => number }) {
   if (!uiUpdatesAvailable()) return null;
+  let seen = untracked(host.request);
+  effect(() => {
+    const request = host.request();
+    if (request === seen) return;
+    seen = request;
+    untracked(() => { void run(state()); });
+  });
+  const resting = () => state().action === "busy" || state().action === "done";
   const pkg = runningPackage();
   const running = pkg ? `Running UI ${pkg.version} (build ${pkg.build})` : "Running built-in UI";
 
@@ -45,14 +55,16 @@ export function UiUpdates() {
     if (offer.action === "done" || offer.action === "busy") return null;
     const label = offer.action === "check" ? "Check for UI updates" : "Download UI update";
     const focused = signal(false);
+    const lit = () => focused() || host.focused();
     let live = true;
     cleanup(() => { live = false; });
     return <View testID={"ui-updates-" + offer.action} accessible role="button" focusable
       accessibilityLabel={label} onFocus={() => focused.set(true)} onBlur={() => focused.set(false)}
       onPress={() => { if (live) void run(offer); }}
       style={{minHeight:48,justifyContent:"center",paddingHorizontal:12,borderRadius:SETTINGS_LAYOUT.rowRadius,
-        backgroundColor:focused() ? colors.focusedCell : colors.restingBg}}>
-      <Text style={{fontSize:16,color:focused() ? colors.focusedText : colors.brightText}}>{label}</Text>
+        backgroundColor:lit() ? colors.focusedCell : colors.restingBg}}>
+      <Text testID={(lit() ? "focused-" : "plain-") + "ui-updates-" + offer.action}
+        style={{fontSize:16,color:lit() ? colors.focusedText : colors.brightText}}>{label}</Text>
     </View>;
   }
 
@@ -61,7 +73,9 @@ export function UiUpdates() {
       style={{fontSize:16,color:colors.brightText}}>{running}</Text>
     <Text testID="ui-updates-status" accessible accessibilityLiveRegion="polite" accessibilityLabel={state().message}
       accessibilityState={{busy:state().action === "busy"}}
-      style={{fontSize:15,color:colors.secondaryText}}>{state().message}</Text>
+      style={{fontSize:15,borderRadius:SETTINGS_LAYOUT.rowRadius,
+        backgroundColor:resting() && host.focused() ? colors.focusedCell : "transparent",
+        color:resting() && host.focused() ? colors.focusedText : colors.secondaryText}}>{state().message}</Text>
     {() => button(state())}
   </View>;
 }

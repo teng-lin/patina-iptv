@@ -103,6 +103,16 @@ fn mark(kit: Kit, focused: bool) -> Mark {
     Mark::of(focused && kit.keys_shown(), false)
 }
 
+/// The color of a result's badge. A live program takes the window's accent
+/// until the row has the focus pill, whose text must stay dark.
+fn badge_color(mark: Mark, live: bool, accent: u32) -> Rgba {
+    if live && mark != Mark::Focused {
+        rgb(accent)
+    } else {
+        mark.secondary()
+    }
+}
+
 /// The query takes its own row in a compact window (`crate::kit::layout`).
 fn compact_header(size: Scale) -> bool {
     use crate::kit::layout::Class;
@@ -741,11 +751,13 @@ fn history(
         };
         #[cfg(feature = "mixed-screens")]
         {
+            let surface = crate::kit::presentation::finish();
             chrome.paint_row(
                 at,
                 move || {
                     Some(model::SearchRowFrame::new(
                         size,
+                        surface,
                         "history",
                         entry(at.index())?,
                         mark(),
@@ -1293,25 +1305,24 @@ fn result_row(
             move || {
                 list_rows::small(size, marker, CAPTION)
                     .accessibility_elements_hidden(true)
-                    .text_color(move || match item() {
-                        Some((_, Some(h)))
-                            if h.airing == Airing::Live && mark() != Mark::Focused =>
-                        {
-                            rgb(kit.with_theme(|t| t.accent.light))
-                        }
-                        _ => mark().secondary(),
+                    .text_color(move || {
+                        let live = matches!(item(), Some((_, Some(h))) if h.airing == Airing::Live);
+                        badge_color(mark(), live, kit.with_theme(|t| t.accent.light))
                     })
             },
         ))
     };
     #[cfg(feature = "mixed-screens")]
     {
+        // The window's finish is fixed at mount. Its theme is read per frame.
+        let surface = crate::kit::presentation::finish();
         _chrome.paint_row(
             at,
             move || {
                 if let Some(hit) = vod() {
                     let mut frame = model::SearchRowFrame::new(
                         size,
+                        surface,
                         vod_row_kind(&hit),
                         hit.name.clone(),
                         mark(),
@@ -1327,14 +1338,19 @@ fn result_row(
                     ResultId::Channel(_) => "channel",
                     ResultId::Program { .. } => "program",
                 };
-                let mut frame = model::SearchRowFrame::new(size, kind, visible_title.get(), mark());
+                let mut frame =
+                    model::SearchRowFrame::new(size, surface, kind, visible_title.get(), mark());
                 frame.title_size = title_size().0;
                 frame.detail = line2();
-                if let Some(hit) = hit {
-                    frame.badge = badge(&hit);
-                    frame.live = hit.airing == Airing::Live;
-                }
-                Some(frame)
+                Some(match hit {
+                    Some(hit) => frame.with_badge(
+                        badge(&hit),
+                        hit.airing == Airing::Live,
+                        mark(),
+                        kit.with_theme(|t| t.accent.light),
+                    ),
+                    None => frame,
+                })
             },
             move |body| {
                 interactive(

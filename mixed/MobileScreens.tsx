@@ -1,6 +1,7 @@
 // Shared opt-in mobile multi-screen TSX entry (Android and iOS/iPadOS).
 // Mounts primary surface 0 only, with no desktop Window, no peer surfaces, and
 // no desktop-only guide or channel host slots.
+import { uiUpdatesAvailable } from "./UiUpdates";
 import { mount, nativeModule, View } from "nsh";
 import { Confirmation } from "./Confirmation";
 import { startupRecoveryChrome } from "./Recovery";
@@ -183,6 +184,7 @@ export async function mountMobileScreens({
         supportsRecordingSections={true}
         renderRecordings={recordingsChrome}
         primarySettingsOnly={true}
+        supportsUiUpdates={uiUpdatesAvailable()}
         recoveryDialog={<View>{() => Confirmation(recoveryDialog(), DialogPilot.sendRecovery)}</View>}
         renderStartupRecovery={startupRecoveryChrome}
         renderSettings={({ surface }) =>

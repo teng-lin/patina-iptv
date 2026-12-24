@@ -15,6 +15,92 @@ from gi.repository import Atspi, GLib
 
 ROOT = Path('/scratch')
 SETTINGS_PATH = ROOT / 'home/.local/share/iptv-rs/settings.json'
+STORE_PATH = SETTINGS_PATH.with_name('iptv.sqlite')
+# Transparency each phase must find in the profile left by the phase before it.
+INITIAL = {
+    'edit-mixed': 65, 'verify-mixed': 70, 'edit-previous': 70, 'verify-previous': 75,
+    'recover-mixed': 75, 'verify-recovered': 80,
+}
+# Phases that change the setting, and the value they must leave behind.
+EDITED = {'edit-mixed': 70, 'edit-previous': 75, 'recover-mixed': 80}
+REPORT = {
+    'verify-mixed': 'RESTART_EDITOR_VALUE', 'edit-previous': 'PREVIOUS_EDIT_VALUE',
+    'verify-previous': 'PREVIOUS_RESTART_EDITOR_VALUE', 'recover-mixed': 'RECOVERED_EDIT_VALUE',
+    'verify-recovered': 'RECOVERED_RESTART_EDITOR_VALUE',
+}
+STORE_QUERY = (
+    "SELECT (SELECT max(version) FROM schema_migrations), (SELECT count(*) FROM schema_migrations),"
+    " (SELECT count(*) FROM sources), (SELECT group_concat(name, '|') FROM channels);"
+)
+
+
+def phases(rollback):
+    result = [('extract', 'import'), ('extract', 'edit-mixed'), ('extract', 'verify-mixed')]
+    if rollback:
+        result += [('previous', 'edit-previous'), ('previous', 'verify-previous'),
+                   ('extract', 'recover-mixed'), ('extract', 'verify-recovered')]
+    return result
+
+
+def accessibility_launcher():
+    # Arch keeps the launcher in /usr/lib, Debian and Ubuntu in /usr/libexec.
+    for path in ('/usr/lib/at-spi-bus-launcher', '/usr/libexec/at-spi-bus-launcher'):
+        if os.access(path, os.X_OK):
+            return path
+    raise RuntimeError('at-spi-bus-launcher is not installed')
+
+
+def install(deb, binary, expected):
+    """Install a real package over the current one. Only for a throwaway container."""
+    if not Path('/.dockerenv').exists():
+        raise RuntimeError('Refusing to install a package outside a container')
+    subprocess.run(['sudo', '-n', 'dpkg', '--install', str(deb)], check=True, timeout=60)
+    state = subprocess.check_output(['dpkg-query', '-W', '-f=${db:Status-Status} ${Version}', 'patina'], text=True)
+    if not state.startswith('installed '):
+        raise RuntimeError(f'Package is not installed: {state}')
+    if altered := subprocess.run(['dpkg', '--verify', 'patina'], capture_output=True, text=True, timeout=30).stdout:
+        raise RuntimeError(f'Installed files differ from the package: {altered}')
+    with binary.open('rb') as handle:
+        if hashlib.file_digest(handle, 'sha256').hexdigest() != expected:
+            raise RuntimeError(f'Installed executable does not come from {deb.name}')
+    print('INSTALLED', deb.name, state, flush=True)
+
+
+def store_key():
+    gi.require_version('Secret', '1')
+    from gi.repository import Secret
+    items = Secret.Service.get_sync(Secret.ServiceFlags.LOAD_COLLECTIONS, None).search_sync(
+        None, {'service': 'org.iptv-rs.database', 'username': 'catalog-v1', 'target': 'default'},
+        Secret.SearchFlags.ALL | Secret.SearchFlags.LOAD_SECRETS, None,
+    )
+    if len(items) != 1:
+        raise RuntimeError(f'Expected one catalog key, found {len(items)}')
+    return items[0].get_secret().get_text()
+
+
+def read_store(path, key):
+    """Decrypt the closed synthetic store and return its migration state and contents."""
+    with path.open('rb') as handle:
+        if handle.read(16) == b'SQLite format 3\0':
+            raise RuntimeError('The catalog is not encrypted')
+    # The key belongs to a disposable profile, but still goes through stdin.
+    result = subprocess.run(
+        ['sqlcipher', '-batch', '-noheader', '-readonly', str(path)],
+        input=f'.output /dev/null\nPRAGMA key = "x\'{key}\'";\n.output stdout\n{STORE_QUERY}\n',
+        capture_output=True, text=True, timeout=15,
+    )
+    if result.returncode or result.stderr.strip():
+        raise RuntimeError('Cannot decrypt the catalog: ' + result.stderr.strip())
+    version, applied, sources, channels = result.stdout.strip().split('|', 3)
+    return {'schema': int(version), 'migrations': int(applied), 'sources': int(sources), 'channels': channels}
+
+
+def check_store(state, baseline):
+    if state['sources'] != 1 or state['channels'] != 'Synthetic Channel':
+        raise RuntimeError(f'Unexpected catalog contents: {state}')
+    if baseline is not None and state != baseline:
+        raise RuntimeError(f'Catalog changed across a renderer switch: {baseline} -> {state}')
+    return state
 
 
 def wait(predicate, desc, timeout=12):
@@ -144,10 +230,15 @@ class XInput:
     def close(self):
         self.x.XCloseDisplay(self.d)
 
+def role_name(node):
+    # AT-SPI before 2.56 calls a button a push button.
+    role = node.get_role_name()
+    return 'button' if role == 'push button' else role
+
 def matching(desktop, name, role=None, prefix=False):
     for node in walk(desktop):
         label = node.get_name() or ''
-        if (label.startswith(name) if prefix else label == name) and (role is None or node.get_role_name() == role):
+        if (label.startswith(name) if prefix else label == name) and (role is None or role_name(node) == role):
             component = node.get_component_iface()
             if component is not None:
                 bounds = component.get_extents(Atspi.CoordType.WINDOW)
@@ -215,25 +306,23 @@ def exercise(desktop, app, phase):
         locate('Accent color · Amber', 'button')
         if json.loads(SETTINGS_PATH.read_text())['global']['appearance.accent'] != 'amber':
             raise RuntimeError('The synthetic profile lost its accent')
-        initial = {'verify-previous': 75, 'edit-mixed': 65}.get(phase, 70)
+        initial = INITIAL[phase]
         if read_setting() != initial:
             raise RuntimeError(f'Expected stored transparency {initial}')
         click(f'Video showing through screens · {initial} %')
         locate(f'◀  {initial} %  ▶', 'label')
-        if phase == 'edit-previous':
-            # The fallback must also be able to change the stored value.
+        if phase in ('edit-previous', 'recover-mixed'):
+            # Each package must also change a value the other one stored.
+            edited = EDITED[phase]
             click('+')
-            locate('◀  75 %  ▶', 'label')
+            locate(f'◀  {edited} %  ▶', 'label')
             click('Keep')
-            locate('Video showing through screens · 75 %', 'button')
-            wait(lambda: read_setting() == 75, 'previous persisted 75')
-            print('PREVIOUS_EDIT_VALUE=75', flush=True)
+            locate(f'Video showing through screens · {edited} %', 'button')
+            wait(lambda: read_setting() == edited, f'{phase} persisted {edited}')
+            print(f'{REPORT[phase]}={edited}', flush=True)
             return
-        if phase == 'verify-previous':
-            print('PREVIOUS_RESTART_EDITOR_VALUE=75', flush=True)
-            return
-        if phase == 'verify-mixed':
-            print('RESTART_EDITOR_VALUE=70', flush=True)
+        if phase not in EDITED:
+            print(f'{REPORT[phase]}={initial}', flush=True)
             return
         click('+')
         locate('◀  70 %  ▶', 'label')
@@ -281,7 +370,7 @@ def session():
         broker = subprocess.Popen(['gnome-keyring-daemon', '--foreground', '--unlock', '--components=secrets'], stdin=subprocess.PIPE, stdout=brokerlog, stderr=subprocess.STDOUT)
         broker.stdin.write(b'synthetic-isolated-profile\n')
         broker.stdin.close()
-        bus = subprocess.Popen(['/usr/lib/at-spi-bus-launcher', '--launch-immediately'], stdout=a11ylog, stderr=subprocess.STDOUT)
+        bus = subprocess.Popen([accessibility_launcher(), '--launch-immediately'], stdout=a11ylog, stderr=subprocess.STDOUT)
         app = None
         try:
             subprocess.run(['gdbus', 'wait', '--session', '--timeout', '10', 'org.freedesktop.secrets'], check=True, timeout=12)
@@ -289,12 +378,11 @@ def session():
             print('Private accessibility bus available', flush=True)
             assert Atspi.init() == 0, 'AT-SPI init failed'
             rollback = sys.argv[1:] == ['--rollback']
-            deb_rollback = sys.argv[1:] == ['--deb-rollback']
+            installed = sys.argv[1:] == ['--installed-rollback']
+            deb_rollback = installed or sys.argv[1:] == ['--deb-rollback']
             if sys.argv[1:] and not (rollback or deb_rollback):
                 raise ValueError('Unexpected interaction mode')
-            phases = [('extract', 'import'), ('extract', 'edit-mixed'), ('extract', 'verify-mixed')]
-            if rollback or deb_rollback:
-                phases.extend([('previous', 'edit-previous'), ('previous', 'verify-previous')])
+            plan = phases(rollback or deb_rollback)
             # Snapshot the verified payloads before either launcher can run.
             def digest(path):
                 with path.open('rb') as handle:
@@ -304,24 +392,30 @@ def session():
                 targets = json.loads((ROOT / 'deb-targets.json').read_text())
                 binaries = {
                     name: ROOT / name / 'opt/patina' / targets[name]['binary']
-                    for name, _ in phases
+                    for name, _ in plan
                 }
                 expected_hashes = {name: digest(path) for name, path in binaries.items()}
                 for name, expected in expected_hashes.items():
                     if expected.hex() != targets[name]['sha256']:
                         raise RuntimeError(f'Snapshot hash mismatch for {name}')
             else:
-                binaries = {name: ROOT / name / 'opt/patina/patina' for name, _ in phases}
+                binaries = {name: ROOT / name / 'opt/patina/patina' for name, _ in plan}
                 expected_hashes = {name: digest(path) for name, path in binaries.items()}
-            for package, phase in phases:
-                if deb_rollback:
+            current = baseline = None
+            for package, phase in plan:
+                if installed:
+                    binaries[package] = Path('/opt/patina') / targets[package]['binary']
+                    if package != current:
+                        install(ROOT / f'{package}.deb', binaries[package], targets[package]['sha256'])
+                        current = package
+                elif deb_rollback:
                     alias = ROOT / 'current'
                     alias.unlink(missing_ok=True)
                     alias.symlink_to(ROOT / package / 'opt')
                 print('PHASE', phase, flush=True)
                 app_log.seek(0)
                 app_log.truncate()
-                app = subprocess.Popen([str(ROOT / package / 'usr/bin/patina')], stdout=app_log, stderr=subprocess.STDOUT)
+                app = subprocess.Popen(['/usr/bin/patina' if installed else str(ROOT / package / 'usr/bin/patina')], stdout=app_log, stderr=subprocess.STDOUT)
 
                 def ready():
                     assert app.poll() is None, f'app exited {app.poll()}'
@@ -359,10 +453,13 @@ def session():
                         raise RuntimeError(f'Unexpected error during {package} launch: {marker}')
                 if phase != 'import':
                     saved = json.loads(SETTINGS_PATH.read_text())['global']
-                    expected = 75 if package == 'previous' else 70
+                    expected = EDITED.get(phase, INITIAL[phase])
                     if saved['appearance.ui_transparency'] != expected or saved['appearance.accent'] != 'amber':
                         raise RuntimeError(f'Unexpected settings after {phase} shutdown')
                 print('CLEAN_EXIT', package, flush=True)
+                if installed:
+                    baseline = check_store(read_store(STORE_PATH, store_key()), baseline)
+                    print('STORE', json.dumps(baseline), flush=True)
                 wait(lambda: desktop.get_child_count() == 0, 'app accessibility removal')
         except Exception:
             print((ROOT / 'launch.log').read_text(), flush=True)
