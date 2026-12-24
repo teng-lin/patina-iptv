@@ -8,7 +8,7 @@
   },
   "entry": "Screens.tsx",
   "rust": "bridge",
-  "version": "0.3.0-alpha.2",
+  "version": "0.3.0-beta.1",
   "schemes": [
     "patina"
   ]
