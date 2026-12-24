@@ -3,6 +3,8 @@
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -154,6 +156,38 @@ class StorageTests(unittest.TestCase):
         with patch("os.fsync", side_effect=OSError), self.assertRaises(OSError):
             rules.install(self.path, self.data)
         self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_killed_install_leaves_nothing_the_cli_cannot_manage(self):
+        # Die at each system call that could split publication into two steps.
+        script = (
+            "import json, os, pathlib, sys; sys.path.insert(0, sys.argv[1]); import rules\n"
+            "setattr(os, sys.argv[2], lambda *a, **k: os._exit(9))\n"
+            "rules.install(pathlib.Path(sys.argv[3]), json.loads(sys.argv[4]))\n"
+        )
+        for step in ("fsync", "link", "unlink"):
+            with self.subTest(step=step):
+                child = subprocess.run(
+                    [sys.executable, "-B", "-c", script, str(Path(rules.__file__).parent),
+                     step, str(self.path), json.dumps(self.data)], timeout=30)
+                # Every install syncs. It may no longer need the other calls.
+                self.assertIn(child.returncode, (9,) if step == "fsync" else (0, 9))
+                self.assertEqual([entry.name for entry in self.root.iterdir()], [self.path.name])
+                self.assertEqual(rules.load(self.path, installed=True), self.data)
+                rules.remove(self.path)
+                self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_interrupted_write_is_never_valid_and_can_be_removed(self):
+        rules.install(self.path, self.data)
+        raw = self.path.read_bytes()
+        rules.remove(self.path)
+        document_end = raw.rindex(b"}")
+        for size in range(document_end + 1):
+            self.path.write_bytes(raw[:size])
+            with self.assertRaises(ValueError):
+                rules.load(self.path, installed=True)
+            rules.remove(self.path)
+        rules.install(self.path, self.data)
+        self.assertEqual(rules.load(self.path, installed=True), self.data)
 
     def test_destination_name(self):
         other = self.root / "other.json"

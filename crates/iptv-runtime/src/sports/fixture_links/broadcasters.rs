@@ -29,6 +29,9 @@ pub(in crate::sports) struct Game {
     teams: Option<Pair>,
     team_names: Option<[String; 2]>,
     upcoming_or_live: bool,
+    /// May still occupy a numbered slot. The interval's end is only typical,
+    /// so a game reported live keeps its slot when it runs long.
+    unfinished: bool,
     live: bool,
     offers: Vec<BroadcastOffer>,
 }
@@ -54,13 +57,15 @@ impl Game {
             }
             _ => None,
         };
+        let upcoming_or_live = record.event.status != EventStatus::Final && interval.end() > now;
         Some(Self {
             identity: record.identity.clone(),
             key: record.event.key.clone(),
             interval,
             teams,
             team_names,
-            upcoming_or_live: record.event.status != EventStatus::Final && interval.end() > now,
+            upcoming_or_live,
+            unfinished: upcoming_or_live || record.event.status == EventStatus::Live,
             live: record.event.status == EventStatus::Live
                 || (record.event.status == EventStatus::Scheduled && interval.contains(now)),
             offers: record.broadcasts.clone(),
@@ -77,6 +82,7 @@ impl Game {
             teams,
             team_names,
             upcoming_or_live,
+            unfinished,
             live: _,
             offers,
         } = self;
@@ -86,6 +92,7 @@ impl Game {
             && *teams == current.teams
             && *team_names == current.team_names
             && *upcoming_or_live == current.upcoming_or_live
+            && *unfinished == current.unfinished
             && *offers == current.offers
     }
 }
@@ -360,7 +367,17 @@ fn numbered_slot(name: &str) -> bool {
         pair[1].bytes().all(|byte| byte.is_ascii_digit())
             && (matches!(
                 pair[0].as_str(),
-                "event" | "game" | "slot" | "feed" | "match" | "popup" | "ppv" | "pass" | "plus"
+                "event"
+                    | "game"
+                    | "slot"
+                    | "feed"
+                    | "feeds"
+                    | "match"
+                    | "popup"
+                    | "ppv"
+                    | "pass"
+                    | "lp"
+                    | "plus"
             ) || fixtures::espn_league(&pair[0]).is_some())
     })
 }
@@ -825,7 +842,7 @@ pub(in crate::sports) fn collect_for_viewer<'a>(
     let mut by_station = BTreeMap::<&str, Vec<(usize, &Label)>>::new();
     let mut fixtures_by_matchup = BTreeMap::<Matchup, Vec<usize>>::new();
     for (index, game) in games.iter().enumerate() {
-        if !game.upcoming_or_live {
+        if !game.unfinished {
             continue;
         }
         for matchup in [
@@ -1188,7 +1205,7 @@ pub(in crate::sports) fn current(
             set.options.retain(|option| {
                 option.named_slot.is_none()
                     || !current.values().any(|other| {
-                        other.upcoming_or_live
+                        other.unfinished
                             && other.identity != set.game.identity
                             && option.competes_with(other)
                     })

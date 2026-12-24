@@ -26,6 +26,7 @@ type Installed = {
   mountedViews?: MountedViews;
   catalogs?: readonly string[];
   backdrop?: boolean;
+  corner?: boolean;
   shelf?: boolean;
   directReturn?: boolean;
   theme?: Destination["theme"];
@@ -220,6 +221,11 @@ export function guideBackdrop() {
   return installed.backdrop && !!installed.views.guide;
 }
 
+/** Whether that guide leaves the picture in the preview rectangle. */
+export function guideCorner() {
+  return guideBackdrop() && installed.corner;
+}
+
 function enabled() {
   const { screens, views, extensions } = installed;
   const channelCatalog = (views.guide && installed.catalogs?.includes("channels"))
@@ -228,6 +234,7 @@ function enabled() {
     .filter((name) => screens[name] || views[name])
     .map((name) => (views[name] ? "full-" + name : name))
     .concat(guideBackdrop() ? ["guide-backdrop"] : [])
+    .concat(guideCorner() ? ["guide-preview"] : [])
     .concat(guideBackdrop() && installed.shelf ? ["guide-shelf"] : [])
     .concat(installed.directReturn && views.guide ? ["guide-return-direct"] : [])
     .concat(channelCatalog ? ["channel-catalog"] : [])
@@ -300,6 +307,7 @@ function readPackage(module: unknown): Installed {
     mountedViews?: MountedViews;
     catalogServices?: unknown;
     guideLayout?: string;
+    guidePreview?: string;
     guideNavigation?: string;
     guideReturn?: string;
     extensionTheme?: Destination["theme"];
@@ -329,6 +337,7 @@ function readPackage(module: unknown): Installed {
     next.directReturn = item.guideReturn === "direct";
     next.theme = item.extensionTheme;
     next.backdrop = item.guideLayout === "backdrop";
+    next.corner = next.backdrop && item.guidePreview === "corner";
   }
   if (item?.api === 6) {
     const guide = item.lineup;

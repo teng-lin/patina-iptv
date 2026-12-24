@@ -181,7 +181,7 @@ pub(super) fn start() -> Headless {
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     config.environment.window = size;
-    Headless::start_controlled(config).unwrap()
+    Headless::start_controlled(crate::headless::settings_config(config)).unwrap()
 }
 
 /// The groups, then the rail beside them, then one of its items. The
