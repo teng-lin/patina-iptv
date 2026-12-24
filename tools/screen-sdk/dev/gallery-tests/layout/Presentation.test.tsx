@@ -4,7 +4,7 @@ import { installPresentation, presentation } from "./Presentation";
 test("startup installs one complete snapshot and never invokes property getters", () => {
   const original = presentation();
   const entries = Object.entries(original).filter(([key]) => /^(Default|renderDefault)/.test(key));
-  expect(entries.length).toBe(44);
+  expect(entries.length).toBe(51);
   expect(Object.isFrozen(original)).toBe(true);
   expect(Object.getPrototypeOf(original) === null).toBe(true);
   const complete = Object.fromEntries(entries);

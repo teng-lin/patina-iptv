@@ -1,0 +1,31 @@
+import { expect, open, test } from "nsh/test";
+
+test("remote editor routes binding, cancel, restore and close separately", async () => {
+  const app = await open("./App.tsx", { width: 640, height: 360, clock: { time: 0 } });
+  const editor = "id:tsx-remote-editor";
+  const confirm = editor + "-confirm";
+  expect(app.count(editor)).toBe(1);
+  expect(app.count("role:button")).toBe(3);
+  expect(app.texts()).toContain("Keyboard");
+  expect(app.texts()).toContain("Choose a binding");
+  expect(app.accessibility(editor + "-close")?.name).toBe("Close");
+  expect(app.accessibility("id:play")?.name).toBe("Play");
+  await app.press("id:play");
+  expect(app.texts()).toContain("Listening");
+  expect(app.count(confirm)).toBe(0);
+  await app.press("id:reset");
+  expect(app.count(confirm)).toBe(1);
+  expect(app.count("role:button")).toBe(2);
+  expect(app.texts()).toContain("Reset bindings?");
+  expect(app.accessibility(confirm + "-cancel")?.name).toBe("Keep");
+  expect(app.accessibility(confirm + "-accept")?.name).toBe("Restore");
+  await app.press(confirm + "-cancel");
+  expect(app.texts()).toContain("Cancelled");
+  expect(app.count(confirm)).toBe(0);
+  await app.press("id:reset");
+  await app.press(confirm + "-accept");
+  expect(app.texts()).toContain("Restored");
+  expect(app.count(confirm)).toBe(0);
+  await app.press(editor + "-close");
+  expect(app.texts()).toContain("Closed");
+});

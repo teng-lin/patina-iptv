@@ -2146,7 +2146,12 @@ pub(super) fn observe_refreshes() -> impl Fn() -> usize {
             // This logger owns the entire isolated process. Preserve the SDK's
             // draw receipt without printing arbitrary plugin or fixture data.
             if record.target() == "js" {
-                if record.args().to_string() == "DEFAULT_RENDER/DefaultGameCheck" {
+                if matches!(
+                    record.args().to_string().as_str(),
+                    "DEFAULT_RENDER/DefaultGameCheck"
+                        | "DEFAULT_RENDER/DefaultActionToast"
+                        | "DEFAULT_RENDER/DefaultSpotlight"
+                ) {
                     eprintln!("[INFO js] {}", record.args());
                 }
                 return;

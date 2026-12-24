@@ -72,8 +72,9 @@ menus, Settings rows, Sports and navigation tabs.
 They also include [player panels](../tests/default-player-panels/App.tsx),
 [pickers](../tests/default-picker/App.tsx), confirmations, library panels,
 Guide inspection, playlist dialogs, multiview and picture-in-picture controls.
-The [standalone Default plugin](../examples/default/README.md) shows how
-to supply the entire presentation table.
+The [bundled Default plugin](../examples/default/README.md) supplies
+the full presentation table, including Guide sources, Favorites, choosers,
+remote editing, organization controls and actionable notifications.
 
 The host supplies data and binds actions. An API 5 guide still receives only
 its offered guide capabilities. Reusing a component does not grant access to

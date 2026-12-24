@@ -2,6 +2,7 @@ import { cleanup, computed, effect, List, Scroll, signal, Text, View, type ListR
 import { Input } from "nsh/base";
 import type { OrganizationCommand, OrganizationControl, OrganizationFrame, OrganizationPilotModule } from "./native";
 import { PATINA_THEME } from "./settingsTheme";
+import { presentation } from "./Presentation";
 import { EDITOR_FONT, EditorButton } from "./EditorButton";
 
 function command(frame: OrganizationFrame, action: number, input = "", edited = false): OrganizationCommand {
@@ -17,27 +18,43 @@ function button(
     presentation="organization" onPress={() => api.send(command(frame, item.action))} />;
 }
 
+function buttonSlot(frame: OrganizationFrame, item: OrganizationControl, api: OrganizationPilotModule, id: string) {
+  const { buttonSize, scale } = frame;
+  const stamp = command(frame, item.action);
+  const { label, focused, action } = item;
+  return () => <EditorButton testID={id} label={label} focused={focused}
+    disabled={action === 0} size={buttonSize} scale={scale} presentation="organization"
+    onPress={() => api.send({ ...stamp })} />;
+}
+
 function header(frame: OrganizationFrame, api: OrganizationPilotModule) {
   if (!frame.mount || frame.placement === "modal") return null;
-  const scale = frame.scale;
-  return <View testID="tsx-organization-header" accessibilityElementsHidden={!!frame.modal} style={{ gap: (frame.placement === "screen" ? 12 : 4) * scale }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 12 * scale }}>
-      <Text style={{ flex: 1, fontFamily: EDITOR_FONT, fontSize: frame.placement === "inline" ? frame.buttonSize : frame.titleSize, color: PATINA_THEME.listText }}>{frame.title}</Text>
-      {frame.close ? button(frame, frame.close, api, "organization-close") : null}
-    </View>
-    {frame.scope ? <Text style={{ fontFamily: EDITOR_FONT, fontSize: frame.buttonSize, color: PATINA_THEME.listText }}>{frame.scope}</Text> : null}
-    {frame.caption ? <Text style={{ fontFamily: EDITOR_FONT, fontSize: frame.captionSize, color: PATINA_THEME.secondaryText }}>{frame.caption}</Text> : null}
-    {frame.empty ? <Text style={{ fontFamily: EDITOR_FONT, fontSize: frame.buttonSize, color: PATINA_THEME.listText }}>{frame.empty}</Text> : null}
-    {frame.visibility ? <Text style={{ textAlign: "right", fontFamily: EDITOR_FONT, fontSize: frame.captionSize, color: PATINA_THEME.secondaryText }}>{frame.visibility}</Text> : null}
-  </View>;
+  return presentation().DefaultOrganizationHeader({
+    title: frame.title,
+    scope: frame.scope,
+    caption: frame.caption,
+    empty: frame.empty,
+    visibility: frame.visibility,
+    screen: frame.placement === "screen",
+    inline: frame.placement === "inline",
+    covered: !!frame.modal,
+    scale: frame.scale,
+    titleSize: frame.titleSize,
+    buttonSize: frame.buttonSize,
+    captionSize: frame.captionSize,
+    renderClose: frame.close ? buttonSlot(frame, frame.close, api, "organization-close") : undefined,
+  });
 }
 
 function controls(frame: OrganizationFrame, api: OrganizationPilotModule) {
   if (!frame.mount || !frame.controls.length) return null;
-  return <View testID="tsx-organization-controls" style={{ flexDirection: "row", gap: 6 * frame.scale,
-    justifyContent: frame.placement === "panel" ? "space-between" : frame.visibility ? "flex-start" : "flex-end" }}>
-    {frame.controls.map((item, i) => button(frame, item, api, `organization-control-${i}`))}
-  </View>;
+  const slots = frame.controls.map((item, i) => buttonSlot(frame, item, api, `organization-control-${i}`));
+  return presentation().DefaultOrganizationControls({
+    scale: frame.scale,
+    panel: frame.placement === "panel",
+    hasVisibility: !!frame.visibility,
+    renderButtons: () => slots.map(render => render()),
+  });
 }
 
 function ChoiceSheet(props: { read: () => OrganizationFrame; api: OrganizationPilotModule }) {

@@ -30,31 +30,21 @@ function sportsSender({ surface, mount, version, visible }: SportsFrame) {
 
 export function sportsChrome(panel: SportsFrame) {
   if (panel.spotlight) {
-    return (
-      <View style={{ flex: 1 }}>
-        {sportsSlot(
-          panel,
-          (action) => sendSports(panel, action),
-          () => sportsPreviewChrome(panel),
-          () => sportsRailChrome(panel),
-        )}
-        {!panel.spotlight.matchday &&
-        panel.rail.expanded &&
-        panel.rail.visible ? (
-          <View
-            style={{
-              position: "absolute",
-              top: 0,
-              bottom: 0,
-              left: 0,
-              width: panel.rail.width,
-            }}
-          >
-            {sportsRailChrome(panel)}
-          </View>
-        ) : null}
-      </View>
+    // Bind both slots here so a retained layout cannot renew their commands.
+    const send = sportsSender(panel);
+    const sports = sportsSlot(
+      panel,
+      send,
+      () => sportsPreviewChrome(panel),
+      () => sportsRailChrome(panel),
     );
+    const { expanded, visible, width } = panel.rail;
+    return presentation().DefaultSpotlight({
+      sports,
+      expandedRail: !panel.spotlight.matchday && expanded && visible
+        ? { width, navigation: sportsRailChrome(panel) }
+        : undefined,
+    });
   }
   if (panel.bodyStyle) {
     const { visible, emptyMessage, nextSchedule: next } = panel;

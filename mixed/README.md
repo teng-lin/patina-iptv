@@ -79,6 +79,13 @@ macOS, `./mixed/build-desktop.sh` wraps the desktop Python builder.
 
 ## UI scope and ownership
 
+Every Screens bundle links [Default](../tools/screen-sdk/examples/default/Plugin.tsx)
+through [Presentation.ts](Presentation.ts) before the first draw. The
+[SDK sync tool](../tools/screen-sdk/default_ui.py) generates the local
+module and checks its components against the public SDK. Keep the separate
+`Plugin.tsx` split point for trusted local packages. Gallery guides can
+replace individual surfaces and return to the same Default instance.
+
 Shared [`Settings.tsx`](Settings.tsx) renders the general Settings pages and
 editors inside the Screens hosts. Rust keeps validation, persistence, window
 and session lifetimes, and native device dialogs. TSX renders localized

@@ -18,7 +18,7 @@ Use the types from the same host revision you build.
 
 Replace the visible Live TV guide, Movies, Shows or Recordings pages in a local desktop debug build. Start with [Atlas](Atlas.tsx) for whole pages or [Beacon](Plugin.tsx) for API 4 collection areas. Omit any view to use its built-in renderer.
 
-**Only run code you trust.** The package runs inside Patina with access to the JavaScript engine. The digest pins the reviewed bytes. It does not grant isolation, restrict native module imports at runtime, or authenticate an author. Use generated data while developing. This experiment supports local desktop development. API 7 supports a private local install on Linux. Mobile distribution and release-mode loading are unavailable.
+**Only run code you trust.** The package runs inside Patina with access to the JavaScript engine. The digest pins the reviewed bytes. It does not grant isolation, restrict native module imports at runtime, or authenticate an author. Use generated data while developing. This experiment supports local desktop development. API 7 supports a private local install on Linux. The bundled [Default experience](examples/default/README.md) ships with the Screens UI on desktop and mobile. External API 7 loading remains a desktop development feature.
 
 ## Offline guide authoring
 
@@ -131,7 +131,7 @@ Run `python3 -B tools/screen-sdk/test_launch_view.py` for launcher checks. Run t
 tools/screen-sdk/test.sh
 ```
 
-To reuse an existing build, pass the mixed-pilot app test executable and the split desktop bundle as the two arguments. The script verifies the requested tests exist, supplies the opt-in environment and checks Atlas, withdrawal, Beacon, built-in controls and all 44 Default presentation roles. The [CI runner](ci.py) also verifies provider relay behavior. These examples do not certify third-party packages.
+To reuse an existing build, pass the mixed-pilot app test executable and the split desktop bundle as the two arguments. The script verifies the requested tests exist, supplies the opt-in environment and checks Atlas, withdrawal, Beacon, built-in controls and all 51 Default renderers on both the local and bundled paths. The [CI runner](ci.py) also verifies provider relay behavior. These examples do not certify third-party packages.
 
 ## API 6 destination experiment
 
