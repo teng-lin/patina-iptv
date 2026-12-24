@@ -3777,7 +3777,7 @@ fn tries_both_candidates_then_opens_the_same_games_guide(
     let opens = iptv_app::player_opens(0);
     step(app.press("id:sports-event-0-1"));
     wait_open(app, opens);
-    assert_eq!(app.screen().count("id:menu-panel").unwrap(), 0);
+    assert!(!app.screen().matches("id:menu-panel").unwrap());
     let no = "id:tsx-game-check >> id:game-check-no";
     let hint = "id:game-switch-hint";
     if board || matchday == "1" {
