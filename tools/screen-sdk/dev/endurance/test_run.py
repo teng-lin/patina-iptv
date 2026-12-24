@@ -86,7 +86,7 @@ class Staging(unittest.TestCase):
         with self.assertRaisesRegex(run.Unusable, "not the build pinned"):
             run.stage(self.temp / "project", self.temp, CYCLES, 12, self.temp / "samples.jsonl", None)
 
-    def test_staging_admits_fault_entries_and_changes_only_the_intended_restore(self):
+    def test_staging_keeps_gallery_allowlist_and_changes_only_the_intended_restore(self):
         code = b"export const api = 5;\n"
         approved = {guide: hashlib.sha256(code).hexdigest() for guide in run.GUIDES}
         for guide in run.GUIDES:
@@ -97,7 +97,10 @@ class Staging(unittest.TestCase):
                 run.stage(self.temp / (fault or "clean"), self.temp, CYCLES, 12, self.temp / "samples.jsonl", fault)
         clean = self.temp / "clean"
         gallery = (clean / "GuideGallery.tsx").read_text()
-        self.assertIn('e.id === "broken" || e.id === "refused" || e.id === "offline"', gallery)
+        self.assertEqual(gallery, (run.MIXED / "GuideGallery.tsx").read_text())
+        self.assertIn('e.id === "cinema" || e.id === "uhf"', gallery)
+        for fault in ("broken", "refused", "offline"):
+            self.assertNotIn(f'e.id === "{fault}"', gallery)
         for fault, source, text, removed in (
             ("no-rollback", "GuideGallery.tsx", gallery, "        apply(rollback, original);\n"),
             ("no-reload-rollback", "PluginReload.ts", (clean / "PluginReload.ts").read_text(),
