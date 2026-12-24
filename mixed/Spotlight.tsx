@@ -1155,7 +1155,7 @@ export function Spotlight(
     );
   const topHeight = narrow ? 52 : headerHeight;
   const navHeight = topHeight + (narrow ? Math.max(46, u(55)) : 0);
-  const heroWidth = tall ? w - railWidth - 2 * pad : Math.round(w * 0.46);
+  const heroWidth = tall ? w - 2 * pad : Math.round(w * 0.46);
   const artSpace = tall
     ? Math.max(0, Math.min(heroTop - navHeight, Math.floor(h * 0.22)))
     : 0;

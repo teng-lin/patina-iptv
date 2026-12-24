@@ -6602,7 +6602,11 @@ fn mixed_corner_preview_fits_the_picture_and_scrolls_without_tuning() {
     step(app.wait_for(&timeline));
     small(app);
     let picture = format!("id:{prefix}-picture");
-    assert_eq!(app.screen().count(&picture).unwrap(), 0, "a picture on Home");
+    assert_eq!(
+        app.screen().count(&picture).unwrap(),
+        0,
+        "a picture on Home"
+    );
     click(app, &timeline);
     step(app.wait_for(&format!("id:{prefix}-ruler")));
     framed(app);
@@ -6726,7 +6730,16 @@ fn mixed_section_rail_takes_the_place_of_the_native_panel() {
         assert!(bounds_width(app, "id:guide-groups") < 1.0);
     };
     to_rail(app);
-    let place = |app: &Headless| app.screen().layout(&focus).unwrap().unwrap().bounds.origin.y.0;
+    let place = |app: &Headless| {
+        app.screen()
+            .layout(&focus)
+            .unwrap()
+            .unwrap()
+            .bounds
+            .origin
+            .y
+            .0
+    };
     let first = place(app);
     step(app.press_key("down"));
     app.settle();
