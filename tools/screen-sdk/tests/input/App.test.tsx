@@ -15,6 +15,9 @@ test("focus-only refresh keeps distance and reads the current offer", async () =
 test("fractional lines, sign, units, Shift and dominant axis", async () => {
   await check("half fraction fraction half up up right shift left line", "D0U0R0L0D0");
 });
+test("Shift keeps the dominant distance and direction across diagonal drift", async () => {
+  await check("shift refresh drift reverse sideways", "R1L1R1");
+});
 test("cancel and modifier interrupt accumulation", async () => {
   await check("half cancel half ctrl half", "");
 });

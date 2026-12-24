@@ -299,13 +299,17 @@ export function liveView(
       // One renderer per lease. Resolve the current immutable row by reference.
       // Neither a rowKey nor a previous projection can authorize a logo.
       const { surface, mount: binding } = untracked(frame) ?? {};
+      // Check the binding once for the whole window. Individual logos still
+      // require the exact row object from this projection.
+      const bound = computed(() => {
+        const f = frame();
+        return !!f && f.surface === surface && f.mount === binding;
+      });
       const mountedLogo: Guide["mountedLogo"] = NativeGuideLogo ? row => {
         // Keep the row position separate from the version. A fresh projection
         // must refresh the native stamp even when the row stays in one slot.
         const index = computed(() => {
-          if (!mount.current()) return -1;
-          const f = frame();
-          if (!f || f.surface !== surface || f.mount !== binding) return -1;
+          if (!mount.current() || !bound()) return -1;
           const item = row();
           return item?.logo ? projection().rows.indexOf(item) : -1;
         });
@@ -447,6 +451,7 @@ function guideSnapshot(
           f.lineup.map(
             ({
               rowKey,
+              playing,
               startOffsetMinutes,
               endOffsetMinutes,
               channel,
@@ -461,7 +466,7 @@ function guideSnapshot(
             }, index) =>
               Object.freeze({
                 rowKey: state !== "unavailable" && rowKey && keys.get(rowKey) === 1 ? rowKey : undefined,
-                playing: f.lineup[index]?.playing,
+                playing,
                 logo: state === "unavailable" || !NativeGuideLogo ? undefined : () => (
                   <NativeGuideLogo surface={f.surface} mount={f.mount} version={f.version} index={index} />
                 ),

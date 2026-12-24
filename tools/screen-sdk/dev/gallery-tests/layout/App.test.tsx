@@ -36,6 +36,7 @@ for(const [width,height,factor] of [[1200,800,1],[390,740,1],[360,640,1.5],[800,
     expect(app.layout(builtin)!.y).toBe(fixed);
     await app.hover(last);
     await app.press(last);
+    await app.press("id:gallery-confirm");
     await app.waitFor("text:installed-uhf");
     expect(app.count(last+" >> text:Active")).toBe(1);
     expect(app.storage()[key]).toBe("uhf");
@@ -59,6 +60,8 @@ test("wide close callback",async()=>{
 for (const [width,height,factor] of [[360,640,1.5],[1200,800,1],[800,400,1.5]] as const) {
   test(width+" installed actions and keyboard",async()=>{
     const app=await enter(width,height,factor,true);
+    expect(visible(app,"id:news-rail",width,height)).toBe(true);
+    expect(visible(app,"id:gallery-check",width,height)).toBe(true);
     for(const e of entries) {
       for(const action of ["update","remove"]){
         const id="id:gallery-"+action+"-"+e.id;
@@ -69,6 +72,7 @@ for (const [width,height,factor] of [[360,640,1.5],[1200,800,1],[800,400,1.5]] a
     }
     await app.keyboard.press("right");
     await app.keyboard.press("enter");
+    await approve(app);
     expect(app.count("id:gallery-update-cinema")).toBe(0);
     expect(app.count("id:gallery-update-uhf")).toBe(1);
     expect(app.enabled(builtin)).toBe(false);
@@ -77,7 +81,9 @@ for (const [width,height,factor] of [[360,640,1.5],[1200,800,1],[800,400,1.5]] a
     const remove = "id:gallery-remove-cinema";
     expect(app.accessibility(remove)?.label).toContain("restore Built-in");
     await app.keyboard.press("down");
+    await app.keyboard.press("right");
     await app.keyboard.press("enter");
+    await approve(app);
     expect(app.storage()[key]).toBe("builtin");
     expect(app.count(remove)).toBe(0);
   });
@@ -87,6 +93,7 @@ test("Down and Enter apply UHF",async()=>{
   const app=await enter(1200,800,1);
   await app.keyboard.press("down");
   await app.keyboard.press("enter");
+  await approve(app);
   expect(app.storage()[key]).toBe("uhf");
   await app.keyboard.press("enter");
   expect(app.storage()[key]).toBe("builtin");
@@ -99,6 +106,7 @@ test("both enabled entries apply and restore on compact portrait",async()=>{
    expect(visible(app,row,390,740)).toBe(true);
    await app.hover(row);
    await app.press(row);
+   await app.press("id:gallery-confirm");
    await app.waitFor("text:installed-"+e.id);
    expect(app.storage()[key]).toBe(e.id);
    expect(app.count(row+" >> text:Active")).toBe(1);
@@ -126,7 +134,51 @@ test("Tab moves from Cinema to its Update action",async()=>{
   const app=await enter(390,740,1,true);
   await app.keyboard.press("tab");
   await app.keyboard.press("enter");
+  await approve(app);
   expect(app.count("id:gallery-update-cinema")).toBe(0);
   expect(app.count("id:gallery-remove-cinema")).toBe(1);
   expect(app.enabled(builtin)).toBe(false);
+});
+
+async function approve(app:App) {
+  expect(app.count("id:gallery-cancel")).toBe(1);
+  await app.keyboard.press("right");
+  await app.keyboard.press("enter");
+}
+
+test("confirmation defaults to Cancel, returns focus and is discarded on leaving Settings",async()=>{
+  const app=await enter(360,640,1.5,true);
+  await app.keyboard.press("right");
+  await app.keyboard.press("enter");
+  expect(visible(app,"id:gallery-confirm",360,640)).toBe(true);
+  expect(visible(app,"id:gallery-cancel",360,640)).toBe(true);
+  await app.keyboard.press("enter");
+  expect(app.count("id:gallery-update-cinema")).toBe(1);
+  await app.keyboard.press("enter");
+  expect(app.count("id:gallery-confirm")).toBe(1);
+  await app.press(toggle);
+  await app.press(toggle);
+  expect(app.count("id:gallery-confirm")).toBe(0);
+  expect(app.count("id:gallery-update-cinema")).toBe(1);
+});
+
+test("News in the rail is an independent opt-in setting with keyboard and pointer access",async()=>{
+  const app=await enter(360,640,1.5);
+  const toggleNews="id:news-rail";
+  expect(visible(app,toggleNews,360,640)).toBe(true);
+  expect(app.count("id:gallery-news")).toBe(0);
+  expect(app.count(toggleNews+" >> text:Off")).toBe(1);
+  await app.keyboard.press("down");
+  await app.keyboard.press("down");
+  await app.keyboard.press("enter");
+  expect(app.count(toggleNews+" >> text:On")).toBe(1);
+  expect(app.storage()["patina.news-rail.v1"]).toBe("on");
+  expect(app.enabled(builtin)).toBe(false);
+  await app.press(toggle);
+  await app.press(toggle);
+  expect(app.count(toggleNews+" >> text:On")).toBe(1);
+  await app.press(toggleNews);
+  expect(app.storage()["patina.news-rail.v1"]).toBe("off");
+  expect(app.count(toggleNews+" >> text:Off")).toBe(1);
+  expect(app.count(first+" >> text:Download & apply")).toBe(1);
 });

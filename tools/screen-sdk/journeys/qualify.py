@@ -244,6 +244,9 @@ def log_name(label, name, turn):
 
 def app_record(label, name, log, code, output, started, design, seconds):
     status, reason, drew = judge(code, output, started, design)
+    # A single passing summary and a surface draw can belong to a different scenario.
+    if status == PASS and not re.search(rf"^test {re.escape(name)} \.\.\.", output, re.M):
+        status, reason = UNPROVEN, "the log does not name the requested app test"
     return {"layer": "app", "design": label, "test": name, "status": status, "reason": reason, "drew": drew,
             "offers": offers(output), "seconds": seconds, "log": log, "started": started, "code": code}
 

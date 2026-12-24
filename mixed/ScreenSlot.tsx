@@ -28,6 +28,7 @@ type Installed = {
   backdrop?: boolean;
   shelf?: boolean;
   directReturn?: boolean;
+  theme?: Destination["theme"];
 };
 let installed: Installed = { screens: {}, views: {}, extensions: [] };
 // Set only while a reloaded package is on screen.
@@ -80,6 +81,12 @@ export const palette: Palette = Object.freeze({
 export function destinations() {
   extensionRedraw();
   return installed.extensions;
+}
+
+/** The colors a package publishes for host pages beside its guide. */
+export function guideTheme() {
+  extensionRedraw();
+  return installed.views.guide ? installed.theme : undefined;
 }
 
 // A destination-only package has no guide view to confirm its first draw.
@@ -295,6 +302,7 @@ function readPackage(module: unknown): Installed {
     guideLayout?: string;
     guideNavigation?: string;
     guideReturn?: string;
+    extensionTheme?: Destination["theme"];
     destinations?: Record<string, Destination>;
     channelDestinations?: Record<string, Destination>;
     lineup?: Views["guide"];
@@ -319,6 +327,7 @@ function readPackage(module: unknown): Installed {
       .filter(d => d.source === "channels");
     next.shelf = item.guideNavigation === "shelf";
     next.directReturn = item.guideReturn === "direct";
+    next.theme = item.extensionTheme;
     next.backdrop = item.guideLayout === "backdrop";
   }
   if (item?.api === 6) {

@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+const key = "patina.guide-gallery.v1";
 
 async function start(mode = "fresh") {
   const app = await open("./App.tsx", { width: 960, height: 800, clock: { time: 0 } });
@@ -10,7 +11,12 @@ async function start(mode = "fresh") {
   await press(mode);
   await app.waitFor("text:ready");
   expect(app.count("id:guide-gallery")).toBe(1);
-  return { app, press, row, trace };
+  async function confirm(id: string) {
+    await press(id);
+    expect(app.count("id:gallery-confirm")).toBe(1);
+    await press("gallery-confirm");
+  }
+  return { app, press, confirm, row, trace };
 }
 
 test("switch installed guide and return to built-in without another import", async () => {
@@ -30,10 +36,10 @@ test("switch installed guide and return to built-in without another import", asy
 });
 
 test("failed download preserves current selection and retry installs once", async () => {
-  const { app, press, row, trace } = await start("restore");
+  const { app, press, confirm, row, trace } = await start("restore");
   row("cinema", "Active");
   row("uhf", "Download & apply");
-  await press("gallery-uhf");
+  await confirm("gallery-uhf");
   row("uhf", "Working…");
   row("cinema", "Active");
   trace("/restore-cinema/apply-cinema/ready/uhf");
@@ -45,7 +51,7 @@ test("failed download preserves current selection and retry installs once", asyn
   trace("/restore-cinema/apply-cinema/ready/uhf");
   await press("read");
   await app.waitFor("text:saved-cinema");
-  await press("gallery-uhf");
+  await confirm("gallery-uhf");
   await press("accept");
   row("uhf", "Active");
   expect(app.texts()).toContain("UHF is active. Close Settings to view it.");
@@ -57,8 +63,8 @@ test("failed download preserves current selection and retry installs once", asyn
 });
 
 test("stale failure cannot roll back a newer guide but current failure restores previous", async () => {
-  const { app, press, row, trace } = await start("restore");
-  await press("gallery-uhf");
+  const { app, press, confirm, row, trace } = await start("restore");
+  await confirm("gallery-uhf");
   await press("accept");
   row("uhf", "Active");
   await press("stale");
@@ -84,8 +90,9 @@ test("a saved uninstalled guide never triggers a startup download", async () => 
 
 test("API mismatch refuses installation and a throwing installer leaves the previous guide active", async () => {
   for (const mode of ["wrong","throws"]) {
-    const {app, press, row, trace} = await start(mode);
-    await press("gallery-uhf");
+    const {app, press, confirm, row, trace} = await start(mode);
+    if (mode === "wrong") await confirm("gallery-uhf");
+    else await press("gallery-uhf");
     await app.waitFor("text:/Could not load the verified guide/");
     trace("/restore-cinema/apply-cinema/ready/uhf" + (mode === "throws" ? "/apply-uhf" : ""));
     row("cinema", "Active");
@@ -98,8 +105,8 @@ test("API mismatch refuses installation and a throwing installer leaves the prev
 });
 
 test("immediate display failure cannot mark the broken download active or installed", async () => {
-  const { app, press, row, trace } = await start("broken");
-  await press("gallery-uhf");
+  const { app, press, confirm, row, trace } = await start("broken");
+  await confirm("gallery-uhf");
   trace("/uhf/apply-uhf/apply-builtin");
   row("builtin", "Active");
   row("uhf", "Download & apply");
@@ -122,9 +129,9 @@ for (const [mode, done] of [["missing", "index rejected"], ["empty", "empty cata
 }
 
 test("two pending views fall back to the last drawn guide", async () => {
-  const {app, press, row} = await start("deferred");
+  const {app, press, confirm, row} = await start("deferred");
   await press("gallery-cinema");
-  await press("gallery-uhf");
+  await confirm("gallery-uhf");
   await press("accept");
   row("uhf", "Active");
   await press("fail");
@@ -134,39 +141,42 @@ test("two pending views fall back to the last drawn guide", async () => {
 });
 
 test("active update waits for draw and failed replacement rolls back", async () => {
-  const {app,press,row,trace} = await start("restore");
+  const {app, press, confirm, row, trace} = await start("restore");
   expect(app.count("id:gallery-update-cinema")).toBe(1);
   await press("defer");
-  await press("gallery-update-cinema");
+  await confirm("gallery-update-cinema");
   trace("/restore-cinema/apply-cinema/ready/update-cinema/apply-update-cinema");
   expect(app.count("id:gallery-update-cinema")).toBe(0);
   await press("fail");
-  trace("/restore-cinema/apply-cinema/ready/update-cinema/apply-update-cinema/apply-cinema");
+  trace("/restore-cinema/apply-cinema/ready/update-cinema/apply-update-cinema/apply-cinema/rollback-cinema/index");
+  expect(app.count("id:gallery-update-cinema")).toBe(1);
+  await press("drawn");
+  expect(app.storage()[key]).toBe("cinema");
   row("cinema","Active");
 });
 
 test("active removal resets, stale hooks cannot resurrect, reinstall and remove again", async () => {
-  const {app,press,row,trace} = await start("restore");
+  const {app, press, confirm, row, trace} = await start("restore");
   expect(app.count("id:gallery-remove-cinema")).toBe(1);
-  await press("gallery-remove-cinema");
+  await confirm("gallery-remove-cinema");
   await press("stale");
   row("builtin","Active");
   row("cinema","Download & apply");
   await press("read");
   await app.waitFor("text:saved-builtin");
-  await press("gallery-cinema");
-  await press("gallery-remove-cinema");
+  await confirm("gallery-cinema");
+  await confirm("gallery-remove-cinema");
   trace("/restore-cinema/apply-cinema/ready/remove-cinema/apply-builtin/stale/cinema/apply-cinema/remove-cinema/apply-builtin");
   row("builtin","Active");
 });
 
 test("removed fallback cannot return when pending guide fails", async () => {
-  const {app,press,row} = await start("restore");
+  const {app, press, confirm, row} = await start("restore");
   await press("defer");
-  await press("gallery-uhf");
+  await confirm("gallery-uhf");
   await press("accept");
   row("uhf","Active");
-  await press("gallery-remove-cinema");
+  await confirm("gallery-remove-cinema");
   row("uhf","Active");
   await press("fail");
   row("builtin","Active");
@@ -175,23 +185,23 @@ test("removed fallback cannot return when pending guide fails", async () => {
 });
 
 test("inactive update rejects concurrent changes, retries without activating", async () => {
-  const {app,press,row,trace} = await start("hold");
-  await press("gallery-update-cinema");
+  const {app, press, confirm, row, trace} = await start("hold");
+  await confirm("gallery-update-cinema");
   expect(app.enabled("id:gallery-remove-cinema")).toBe(false);
   await press("reject");
   await app.waitFor("text:/Could not update/");
   row("cinema","Apply");
-  await press("gallery-update-cinema");
+  await confirm("gallery-update-cinema");
   await press("accept");
   await app.waitFor("text:/Cinema updated/");
-  trace("/update-cinema/update-cinema");
+  trace("/update-cinema/index/update-cinema");
   row("builtin","Active");
   expect(app.count("id:gallery-update-cinema")).toBe(0);
 });
 
 test("negative removal acknowledgement preserves active guide", async () => {
-  const {app,press,row} = await start("refused");
-  await press("gallery-remove-cinema");
+  const {app, confirm, row} = await start("refused");
+  await confirm("gallery-remove-cinema");
   await app.waitFor("text:/Could not remove/");
   row("cinema","Active");
 });
@@ -209,6 +219,7 @@ test("paused restore preserves preference and permits explicit apply", async () 
 
 test("bundled guides are immutable, hidden entries never appear", async () => {
   const {app,press,row,trace} = await start("bundled");
+  expect(app.count("id:news-rail")).toBe(0);
   expect(app.count("id:gallery-hidden-news")).toBe(0);
   expect(app.count("id:gallery-remove-cinema")).toBe(0);
   expect(app.count("id:gallery-update-cinema")).toBe(0);
@@ -231,4 +242,124 @@ test("failed automatic startup never confirms, even on late draw", async () => {
   await press("drawn");
   trace("/restore-cinema/apply-cinema/apply-builtin");
   row("builtin","Active");
+});
+
+test("preview shows installed and target versions, cancellation never invokes the host", async () => {
+  const {app, press, trace, row} = await start("restore");
+  for (const [id, preview] of [
+    ["update-cinema", "Update Cinema from 1.0 to 2.0?"],
+    ["remove-cinema", "Remove Cinema 1.0 and restore Built-in?"],
+    ["uhf", "Download and apply UHF 3.0?"],
+  ] as const) {
+    await press("gallery-" + id);
+    expect(app.texts()).toContain(preview);
+    await press("gallery-cancel");
+    row("cinema", "Active");
+    trace("/restore-cinema/apply-cinema/ready");
+    expect(app.storage()[key]).toBe("cinema");
+  }
+});
+
+test("manual rollback restores the cached version and keeps an inactive guide inactive", async () => {
+  const {app, press, confirm, row, trace} = await start();
+  await confirm("gallery-update-cinema");
+  await press("gallery-rollback-cinema");
+  expect(app.texts()).toContain("Roll back Cinema from 2.0 to 1.0?");
+  await press("gallery-confirm");
+  row("builtin", "Active");
+  row("cinema","Apply");
+  trace("/update-cinema/rollback-cinema/index");
+  expect(app.count("id:gallery-update-cinema")).toBe(1);
+  expect(app.storage()[key]).toBe("builtin");
+});
+
+test("only a pinned catalog permits an explicit check, offline keeps installed guides usable", async () => {
+  for (const mode of ["bundled","fresh","published","offline"]) {
+    const {app,press,trace,row} = await start(mode);
+    if (mode === "bundled" || mode === "fresh") {
+      expect(app.count("id:gallery-check")).toBe(0);
+      continue;
+    }
+    trace("");
+    await press("gallery-check");
+    trace("/check");
+    expect(app.texts()).toContain(mode === "offline" ? "Could not check for updates. Try again." : "Updates available.");
+    expect(app.count("id:gallery-hidden-news")).toBe(0);
+    await press("gallery-cinema");
+    row("cinema","Active");
+  }
+});
+
+test("publication followed by import or installation failure repairs the saved version", async () => {
+  for (const mode of ["syntax","invalid"]) {
+    const {app,confirm,trace,row} = await start(mode);
+    await confirm("gallery-update-cinema");
+    trace("/restore-cinema/apply-cinema/ready/update-cinema/" +
+      (mode === "syntax" ? "index" : "apply-update-cinema") + "/rollback-cinema/index");
+    expect(app.texts()).toContain("Cinema update failed. Previous version restored.");
+    row("cinema","Installed · 1.0");
+    expect(app.storage()[key]).toBe("cinema");
+  }
+});
+
+test("failed disk rollback never saves the broken replacement or claims it was restored", async () => {
+  const {app,press,confirm,row} = await start("denied");
+  await confirm("gallery-update-cinema");
+  row("cinema","Installed · 2.0");
+  await press("fail");
+  row("cinema","Active");
+  expect(app.texts()).toContain("Cinema update failed. Could not restore the previous file.");
+  expect(app.storage()[key]).toBe("builtin");
+  await confirm("gallery-rollback-cinema");
+  expect(app.texts()).toContain("Could not roll back the guide. Try again.");
+  expect(app.storage()[key]).toBe("builtin");
+});
+
+test("rejected import and rejected disk repair leave a safe startup choice", async () => {
+  const {app,confirm,row} = await start("unrecoverable");
+  await confirm("gallery-update-cinema");
+  expect(app.texts()).toContain("Cinema update failed. Could not restore the previous file.");
+  row("cinema","Active");
+  expect(app.storage()[key]).toBe("builtin");
+});
+
+test("a late render error invalidates the open removal preview", async () => {
+  const {app,press,trace,row} = await start("restore");
+  await press("gallery-remove-cinema");
+  await press("fail");
+  await press("gallery-confirm");
+  trace("/restore-cinema/apply-cinema/ready/apply-builtin");
+  row("cinema","Apply");
+  expect(app.texts()).toContain("The guide changed. Review your choice again.");
+});
+
+test("manual rollback of an active update persists only on draw and ignores the old hook", async () => {
+  const {app, press, confirm, row, trace} = await start("restore");
+  await confirm("gallery-update-cinema");
+  await press("defer");
+  await confirm("gallery-rollback-cinema");
+  trace("/restore-cinema/apply-cinema/ready/update-cinema/apply-update-cinema/rollback-cinema/index/apply-rollback-cinema");
+  expect(app.storage()[key]).toBe("builtin");
+  await press("stale");
+  await press("drawn");
+  expect(app.storage()[key]).toBe("cinema");
+  row("cinema","Installed · 1.0");
+  row("cinema","Active");
+  expect(app.count("id:gallery-rollback-cinema")).toBe(0);
+});
+
+test("desktop News works without a gallery index or plugin commands", async () => {
+  for (const [mode, done] of [["missing","index rejected"],["empty","empty catalog"]] as const) {
+    const app = await open("./App.tsx", {width:800,height:400,clock:{time:0}});
+    await app.press("id:desktop");
+    await app.waitFor("text:desktop ready");
+    await app.press("id:" + mode);
+    await app.waitFor("text:" + done);
+    expect(app.count("id:news-rail")).toBe(1);
+    expect(app.count("id:gallery-builtin")).toBe(0);
+    expect(app.count("id:gallery-check")).toBe(0);
+    await app.press("id:news-rail");
+    expect(app.storage()["patina.news-rail.v1"]).toBe("on");
+    expect(app.texts()).toContain("start/index");
+  }
 });

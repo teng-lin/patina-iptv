@@ -20,7 +20,7 @@ MIXED = ROOT / "mixed"
 FIXTURE = Path("test-fixtures/plugin-pages")
 LOOKUP = 'nativeModule<typeof import("./native")>("patina/desktop")'
 STAND_IN = "(globalThis as any).patinaDesktop"
-CASES = 68
+CASES = 90
 KIT = ROOT / "tools/screen-sdk/kit/patina-sdk"
 
 
@@ -48,8 +48,11 @@ class PluginPageTests(unittest.TestCase):
             for name in ("Destinations.tsx", "Rail.tsx", "FullViews.tsx"):
                 self.replace(app / name, LOOKUP, STAND_IN)
             self.replace(app / "Destinations.tsx", "  Storage,\n", "")
-            with (app / "Destinations.tsx").open("a", encoding="utf-8") as page:
-                page.write(f"const {{ Storage }} = {STAND_IN};\n")
+            self.replace(app / "NewsSetting.ts", "signal, Storage", "signal")
+            for name in ("Destinations.tsx", "NewsSetting.ts"):
+                with (app / name).open("a", encoding="utf-8") as page:
+                    # Sports fixtures bundle these pages but install no stand-in.
+                    page.write(f"const {{ Storage }} = {STAND_IN} ?? {{}};\n")
             result = subprocess.run(
                 [str(cli), "test", str(FIXTURE)],
                 cwd=app,

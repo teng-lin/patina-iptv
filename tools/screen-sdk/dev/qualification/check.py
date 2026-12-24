@@ -69,7 +69,8 @@ def clean(revision, root=ROOT):
 
 
 def local():
-    for test in (Path(__file__).with_name("test_check.py"), DEV / "test_gallery.py", JOURNEYS / "test_qualify.py", JOURNEYS / "test_host.py"):
+    for test in (Path(__file__).with_name("test_check.py"), Path(__file__).with_name("test_summary.py"),
+                 DEV / "test_gallery.py", JOURNEYS / "test_qualify.py", JOURNEYS / "test_host.py"):
         output = run(sys.executable, "-B", test)
         require(re.search(r"Ran [1-9]\d* tests? in .*\s+OK$", output, re.M), f"incomplete tests in {test}")
     output = run("bash", DEV / "gallery-tests/check.sh")
@@ -86,6 +87,83 @@ def pins():
     hashes = {item["id"][4:]: item["sha256"] for item in selected}
     require(len(selected) == 2 and hashes.keys() == DESIGNS, "missing or duplicate gallery design")
     return hashes
+
+
+# Each receipt is a trusted validator's normalized result. Never infer one
+# platform or workload from another, even when they share the same build.
+WAVES = {
+    "w87": ("paired", "down up left right paired_timing wheel_down wheel_up cursor page tune_guard"),
+    "w88": ("input", "wheel_owner continuity"),
+    "w89": ("paging", "edge_paging focus cancellation"),
+    "w90": ("soak", "memory work clear_commands"),
+    "w91": ("tablet", "physical_device switching cursor latency tune_guard"),
+    "w92": ("tv", "physical_device first_key hold back cursor tune_guard"),
+    "w93": ("pointer", "drag reveal targeting cancellation"),
+    "w94": ("journeys", "matrix live03 playback movies search"),
+    "w95": ("distribution", "catalog packages provenance updates"),
+    "w96": ("transfer", "pairing consent pins"),
+    "w97": ("gallery", "preview confirmation rollback uninstall"),
+    "w98": ("pressroom", "opt_in escape host_actions"),
+    "w99": ("sports", "reentry expiry invalidation"),
+}
+
+
+def receipt(directory, wave, identity):
+    kind, checks = WAVES[wave]
+    path = directory / f"{wave}.json"
+    if not path.exists():
+        return {"kind": kind, "status": "missing"}
+    require(path.is_file(), "invalid receipt file")
+    raw = path.read_bytes()
+    data = parse_json(raw)
+    expected = dict(identity, schema="w100-v1", wave=wave, kind=kind)
+    require(isinstance(data, dict), "invalid receipt")
+    for key, value in expected.items():
+        require(same_json(data.get(key), value), f"wrong {key}")
+    extra = {"w87": {"wheel"}, "w90": {"cycles"}}.get(wave, set())
+    require(data.keys() == expected.keys() | {"checks", "log_sha256"} | extra, "wrong receipt fields")
+    log = directory / f"{wave}.log"
+    require(log.is_file() and log.stat().st_size > 0, "missing or empty log")
+    with log.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    require(digest == data["log_sha256"], "log digest mismatch")
+    require(isinstance(data["checks"], dict), "invalid checks")
+    failed = [key for key in checks.split() if data["checks"].get(key) is not True]
+    require(not failed, "missing or failed checks: " + ", ".join(failed))
+    require(data["checks"].keys() == set(checks.split()), "unexpected checks")
+    row = dict(kind=kind, status="pass", log_sha256=digest, receipt_sha256=hashlib.sha256(raw).hexdigest())
+    if wave == "w90":
+        require(type(data["cycles"]) is int and data["cycles"] >= 1000, "short soak")
+        row["cycles"] = data["cycles"]
+    if wave == "w87":
+        wheel = data["wheel"]
+        require(isinstance(wheel, dict) and wheel.keys() == DESIGNS | {"default"}
+                and all(mode in ("pixels", "cursor") for mode in wheel.values()), "unknown wheel motion")
+        row["wheel"] = wheel
+        if len(set(wheel.values())) > 1:
+            row.update(status="blocked", wheel_comparison="incomparable")
+        else:
+            row["wheel_comparison"] = "same motion type"
+    return row
+
+
+def summary(directory, revision, fixture_revision):
+    require(re.fullmatch("[0-9a-f]{40}", revision), "expected full app commit")
+    require(re.fullmatch("[0-9a-f]{40}", fixture_revision), "expected full fixture commit")
+    identity = dict(app_revision=revision, fixture_revision=fixture_revision, plugins=pins())
+    rows = {}
+    for wave, (kind, _) in WAVES.items():
+        try:
+            rows[wave] = receipt(directory, wave, identity)
+        except (OSError, ValueError, RecursionError) as error:
+            reason = str(error) if type(error) is ValueError else "unreadable evidence"
+            rows[wave] = dict(kind=kind, status="blocked", reason=reason)
+    uses = Counter(row["log_sha256"] for row in rows.values() if "log_sha256" in row)
+    for row in rows.values():
+        if uses[row.get("log_sha256")] > 1:
+            row.update(status="blocked", reason="log reused across waves")
+    return dict(identity, schema="w100-summary-v1", waves=rows,
+                complete=all(row["status"] == "pass" for row in rows.values()))
 
 
 def performance(data, build):
@@ -190,7 +268,7 @@ def qualify(args):
     require(same_json(recomputed, result), "performance summary differs from raw logs")
     performance(result, build)
     clean(args.revision)
-    print("Regression gates passed at", args.revision)
+    print("Regression gates passed at", args.revision, "Wheel equivalence unverified.")
 
 
 def main():
@@ -198,12 +276,18 @@ def main():
     parser.add_argument("--local-only", action="store_true")
     parser.add_argument("--architecture-only", action="store_true")
     parser.add_argument("--revision")
+    parser.add_argument("--summary", type=Path, metavar="DIR")
+    parser.add_argument("--fixture-revision")
     for flag in ("journeys", "performance", "validator", "harnesses"):
         parser.add_argument("--" + flag, type=lambda path: Path(path).absolute())
     args = parser.parse_args()
     if args.local_only and any(value for key, value in vars(args).items() if key != "local_only"):
         parser.error("--local-only cannot consume qualification evidence")
-    if args.architecture_only:
+    if args.summary or args.fixture_revision is not None:
+        if (not args.summary or not args.revision or not args.fixture_revision or args.architecture_only
+                or args.harnesses or args.journeys or args.performance or args.validator):
+            parser.error("--summary requires only DIR, --revision and --fixture-revision")
+    elif args.architecture_only:
         if not args.revision or not args.harnesses or args.journeys or args.performance or args.validator:
             parser.error("--architecture-only takes only revision and harnesses")
     elif not args.local_only and not all((args.revision, args.journeys, args.performance, args.validator, args.harnesses)):
@@ -214,6 +298,13 @@ def main():
         if args.local_only:
             local()
             print("Fixtures only. No revision qualified.")
+        elif args.summary:
+            clean(args.revision)
+            report = summary(args.summary, args.revision, args.fixture_revision)
+            clean(args.revision)
+            print(json.dumps(report, sort_keys=True, indent=2))
+            if not report["complete"]:
+                sys.exit(1)
         else:
             qualify(args)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, ArithmeticError, subprocess.SubprocessError) as error:

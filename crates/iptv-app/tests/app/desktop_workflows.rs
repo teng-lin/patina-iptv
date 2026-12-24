@@ -187,7 +187,24 @@ fn start_with_desk_guide(home: crate::isolated::Home, xml: String) -> Fixture {
 #[test]
 fn guide_lookahead_keeps_the_playing_stream() {
     let Some(home) = isolated!() else { return };
-    let now = crate::support::now();
+    check_guide_lookahead(home, None);
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_guide_lookahead_keeps_the_playing_stream() {
+    let Ok(design) = std::env::var("PATINA_TEST_VIEW") else {
+        return;
+    };
+    let Some(home) = isolated!() else { return };
+    check_guide_lookahead(home, Some(&design));
+}
+
+#[cfg(feature = "mixed-pilot")]
+fn check_guide_lookahead(home: crate::isolated::Home, design: Option<&str>) {
+    // A 30-minute step must land inside the second listing even when the
+    // guide rounds the cursor down to a whole minute.
+    let now = crate::support::now() - 15 * 60;
     let current = crate::support::guide(now, &[("desk", "Desk 01", "Generated bulletin")]);
     let xml = format!(
         "{}<programme channel=\"desk\" start=\"{}\" stop=\"{}\"><title>Later bulletin</title></programme></tv>",
@@ -198,9 +215,29 @@ fn guide_lookahead_keeps_the_playing_stream() {
     let mut fixture = start_with_desk_guide(home, xml);
     let app = &mut fixture.app;
     let seen = &fixture.seen;
-    play_then_guide(app, seen, 1);
-    // Both listings can already be in the grid. Only the header proves focus.
-    step(app.wait_for("id:guide-header >> text:Generated bulletin"));
+    // Both listings can already be visible. Match the primary programme in
+    // the station button, never a title in the trailing "Next" description.
+    let later = if let Some(prefix) = design {
+        if std::env::var_os("PATINA_TEST_HOME").is_some() {
+            step(app.press(&format!("id:{prefix}-home-guide")));
+        }
+        step(app.wait_for(&format!("id:{prefix}-guide-later")));
+        let current = "role:button[/^Desk 01[ ,·]+Generated bulletin/]";
+        step(app.press(current));
+        step(app.run_for(SWITCH_DELAY));
+        seen.wait(app, "selected channel plays", Duration::from_secs(5), |s| {
+            iptv_app::player_has_source(0) && main_stream(s).ends_with("/1.m3u8")
+        });
+        if video_full_screen(app) {
+            step(app.back());
+        }
+        step(app.wait_for(current));
+        "role:button[/^Desk 01[ ,·]+Later bulletin/]"
+    } else {
+        play_then_guide(app, seen, 1);
+        step(app.wait_for("id:guide-header >> text:Generated bulletin"));
+        "id:guide-header >> text:Later bulletin"
+    };
     let playing = seen.wait(app, "live preview", Duration::from_secs(5), |s| {
         iptv_app::player_has_source(0) && main_stream(s).ends_with("/1.m3u8")
     });
@@ -209,17 +246,22 @@ fn guide_lookahead_keeps_the_playing_stream() {
     let opens = iptv_app::player_opens(0);
     let tunes = iptv_app::tune_requests(0);
 
-    step(app.press_key("right"));
-    let later = "id:guide-header >> text:Later bulletin";
+    if let Some(prefix) = design {
+        step(app.press(&format!("id:{prefix}-guide-later")));
+    } else {
+        step(app.press_key("right"));
+    }
     step(app.wait_for(later));
     // Cross the pending switch deadline after the new focus is acknowledged.
     step(app.run_for(SWITCH_DELAY));
     assert!(app.screen().matches(later).unwrap());
-    assert!(
-        app.screen()
-            .matches("id:guide-header >> text:Desk 01")
-            .unwrap()
-    );
+    if design.is_none() {
+        assert!(
+            app.screen()
+                .matches("id:guide-header >> text:Desk 01")
+                .unwrap()
+        );
+    }
     assert!(!video_full_screen(app));
     assert!(iptv_app::player_has_source(0));
     assert_eq!(iptv_app::tune_requests(0), tunes);

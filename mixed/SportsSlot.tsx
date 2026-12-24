@@ -1,4 +1,5 @@
 import { startGallery } from "./GuideGallery";
+import { restoreNews } from "./NewsSetting";
 import {installScreens} from "./ScreenSlot";
 import { installSurface } from "./SurfaceSlot";
 import { liveSender } from "./slotCommands";
@@ -48,6 +49,7 @@ import("./Plugin")
   .then((module) => {
     installPlugin(module);
     if ((module as { gallery?: boolean }).gallery) {
+      void restoreNews();
       void startGallery((id, local) => __nsh_import(`Gallery-${local ? "cached-" : ""}${id}.js`, []), installPlugin)
         .catch(() => { console.warn("Guide gallery unavailable"); });
       return;

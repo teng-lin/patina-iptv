@@ -35,11 +35,11 @@ moves.
 | Motion | `createMotion` ([animation][motion]) | Write a signal on every frame |
 | Loading from an approved service | `resource` ([reactivity][resource]) and [ProviderSDK](../mixed/ProviderSDK.ts) | Show a reply after its screen has gone |
 
-**Turn off paging when you feed guide rows to `VirtualGuide`.** Its adapter,
-`virtualSourceFromGuide`, connects the list's edges to `rowsUp` and `rowsDown`,
-which move the viewer's selection. NSH reports the end of a list as soon as
-less than one more screen remains, and nine rows usually qualify when the page
-opens. Pass `onEdgeStart={() => {}}` and `onEdgeEnd={() => {}}`.
+**Never page the guide from a list's edges.** `rowsUp` and `rowsDown` move the
+viewer's selection, and NSH reports the end of a list as soon as less than one
+more screen remains. Nine rows usually qualify when the page opens. To walk a
+lineup longer than nine rows, use `createGuideWindow` with a `GuideMoveButton`
+for each move ([recipe](../tools/screen-sdk/kit/RECIPES.md#past-the-ninth-row)).
 
 ## Lifetimes
 
@@ -245,7 +245,8 @@ The launcher keeps catalog sharing and live reload in separate sessions.
   lists of 10,000 rows each created 16 cells. A jump to row 9,000 created
   no more.
 - `VirtualGuide` reads rows on demand, but it needs a source. The guide frame
-  has nine rows and the catalog 24 a page. Reaching a long lineup means paging.
+  has nine rows and the catalog 24 a page. `createGuideWindow` walks the guide
+  one explicit move at a time.
 - Compare `app.workCounts()` in a headless test, or run
   [`nsh test --trace`][trace]. Operation and mount counts are repeatable.
 - Headless time is not frame time. Use the

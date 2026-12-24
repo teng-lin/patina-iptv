@@ -525,6 +525,13 @@ impl SearchStore {
         if !self.owner.is_live() {
             return;
         }
+        let still_current = self.screen.with_untracked(|s| {
+            s.as_ref()
+                .is_some_and(|s| s.state.phase() != Phase::Idle && s.state.query() == query)
+        });
+        if !still_current {
+            return;
+        }
         let (channels, programs) = if untracked(|| self.sports_only()) {
             (Vec::new(), Vec::new())
         } else {
@@ -545,10 +552,15 @@ impl SearchStore {
         };
         let vod_offered = untracked(|| self.vod_offered());
         let vod_ticket = self.invalidate_vod_search();
+        let mut accepted = false;
         self.screen.update(|s| {
             if let Some(s) = s {
-                s.state
+                accepted = s
+                    .state
                     .set_results_with_sports(query, channels, programs, sports);
+                if !accepted {
+                    return;
+                }
                 if vod_offered {
                     s.vod.begin_search(true);
                 } else {
@@ -556,7 +568,7 @@ impl SearchStore {
                 }
             }
         });
-        if vod_offered && !query.trim().is_empty() {
+        if accepted && vod_offered && !query.trim().is_empty() {
             let query_owned = query.to_owned();
             let port = self.port();
             let search = port.search_vod_titles(&query_owned, LIMIT);
@@ -566,6 +578,14 @@ impl SearchStore {
                 if !store.owner.is_live()
                     || store.vod_generation.with(|current| *current != vod_ticket)
                 {
+                    return;
+                }
+                if !port.vod_search_offered() {
+                    store.screen.update(|s| {
+                        if let Some(s) = s {
+                            s.vod.clear();
+                        }
+                    });
                     return;
                 }
                 match result {
@@ -798,6 +818,9 @@ impl SearchStore {
     /// View projection for the Movies & Shows search tab and result list.
     pub(crate) fn vod_view(&self) -> VodView {
         let offered = self.vod_offered();
+        if !offered {
+            return VodView::default();
+        }
         let (active, count, focused_index) = self
             .read_screen(|s| {
                 (
@@ -844,19 +867,22 @@ impl SearchStore {
         self.screen.update(|s| {
             if let Some(s) = s
                 && s.state.phase() != Phase::Idle
-                && let Some(selected) = s.vod.pick(&key, |k| port.vod_title_visible(k))
             {
-                let query = s.state.query().to_owned();
-                if s.state.history_mut().push(&query) {
-                    let epoch = port.search_history_epoch();
-                    if s.history_epoch != epoch {
-                        s.edits.clear();
-                        s.history_epoch = epoch;
+                if let Some(selected) = s.vod.pick(&key, |k| port.vod_title_visible(k)) {
+                    let query = s.state.query().to_owned();
+                    if s.state.history_mut().push(&query) {
+                        let epoch = port.search_history_epoch();
+                        if s.history_epoch != epoch {
+                            s.edits.clear();
+                            s.history_epoch = epoch;
+                        }
+                        s.edits.push(query.trim());
                     }
-                    s.edits.push(query.trim());
+                    s.state.apply(SearchAction::KeyboardHidden);
+                    chosen = Some(selected);
+                } else {
+                    s.vod.reconcile_visibility(|k| port.vod_title_visible(k));
                 }
-                s.state.apply(SearchAction::KeyboardHidden);
-                chosen = Some(selected);
             }
         });
         if let Some(key) = chosen {
@@ -908,6 +934,7 @@ impl SearchStore {
         let mut effect = SearchEffect::None;
         let mut open_vod_key: Option<iptv_core::vod::Key> = None;
         let mut cancel_vod = false;
+        let mut cancel_debounce = false;
         self.screen.update(|s| {
             let Some(s) = s else {
                 return;
@@ -1008,7 +1035,10 @@ impl SearchStore {
                         } else if s.vod.tabs_focused || *s.state.focus() == Focus::Tabs {
                             s.vod.tabs_focused = false;
                             s.vod.focused = None;
-                            s.state.apply(SearchAction::Back);
+                            s.state.apply(SearchAction::KeyboardHidden);
+                            if *s.state.focus() != Focus::Input {
+                                s.state.apply(SearchAction::Back);
+                            }
                             true
                         } else {
                             false
@@ -1033,6 +1063,7 @@ impl SearchStore {
                             s.vod.enter_results();
                             true
                         } else if *s.state.focus() == Focus::Input
+                            && s.state.phase() != Phase::Typing
                             && s.vod.active
                             && s.vod.has_results()
                         {
@@ -1044,7 +1075,10 @@ impl SearchStore {
                             s.vod.enter_results();
                             true
                         } else {
-                            if *s.state.focus() == Focus::Input && s.vod.is_searching() {
+                            if *s.state.focus() == Focus::Input
+                                && s.state.phase() != Phase::Results
+                                && s.vod.is_searching()
+                            {
                                 s.vod.enter_on_results = true;
                             }
                             false
@@ -1053,6 +1087,10 @@ impl SearchStore {
                     SearchAction::Back if s.vod.focused.is_some() || s.vod.tabs_focused => {
                         s.vod.focused = None;
                         s.vod.tabs_focused = false;
+                        s.state.apply(SearchAction::KeyboardHidden);
+                        if *s.state.focus() != Focus::Input {
+                            s.state.apply(SearchAction::Back);
+                        }
                         true
                     }
                     _ => false,
@@ -1064,15 +1102,14 @@ impl SearchStore {
             if !handled {
                 let query_edit = matches!(action, SearchAction::Clear | SearchAction::Type(_));
                 if query_edit {
-                    s.vod.focused = None;
-                    s.vod.tabs_focused = false;
+                    s.vod.clear();
+                    cancel_vod = true;
                 }
                 effect = s.state.apply_with_history(action, |text| {
                     record_history(&mut s.edits, &mut s.history_epoch, text);
                 });
                 if query_edit && s.state.phase() == Phase::Idle {
-                    s.vod.clear();
-                    cancel_vod = true;
+                    cancel_debounce = true;
                 }
             }
             #[cfg(feature = "mixed-screens")]
@@ -1080,6 +1117,9 @@ impl SearchStore {
                 s.clear_revision = self.next_clear_revision();
             }
         });
+        if cancel_debounce {
+            self.invalidate_debounce();
+        }
         if cancel_vod {
             self.invalidate_vod_search();
         }

@@ -1,40 +1,53 @@
-# Transfer a reviewed guide
+# Suggest a guide from a phone
 
-Run the receiver in an interactive Linux terminal with Python 3.11 or later.
-From the repository root, run
+Use a trusted phone with a browser and OpenSSH, and a TV-side Linux terminal
+with Python 3.11+ and an existing authenticated SSH connection that permits
+Unix socket forwarding as the receiver user. This is a development companion.
+Android TV has no built-in listener or SSH service.
 
-```sh
-python3 -B tools/screen-sdk/dev/transfer/receiver.py
-```
+1. On the TV side, start a two-minute session from the repository root.
 
-1. Open the printed loopback URL in a local browser. For a separate phone or
-   desktop, first establish an authenticated SSH local forward on the sender
-   to the trusted receiver. Use the printed port at both ends. For example,
-   with port 43210, run `ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:43210:127.0.0.1:43210 user@receiver`.
-   Verify the server identity and successful forwarding before opening the URL
-   or scanning the optional terminal QR (requires local `qrencode`). The QR
-   contains only the URL. Close the tunnel when finished.
-2. Enter the 12-character code and send the individual reviewed `cinema.zip`
-   or `uhf.zip`. The sender needs the exact gallery ZIP. Repacking changes its hash.
-3. Check the filename, ID, API, length and hashes on the receiver. Type
-   `lab.cinema` or `lab.uhf` exactly as shown to approve. Enter alone refuses.
-   Finish within 120 seconds. Five wrong codes or one matched submission end
-   the session, including failed verification or refusal. Restart to retry.
-4. On Android TV select the corresponding bundled guide (`cinema` or `uhf`)
-   in **Settings → Plugins**. The receiver prints a suggestion only. It does
-   not install, activate or evaluate code on the TV.
+   ```sh
+   python3 -B tools/screen-sdk/dev/transfer/receiver.py --phone
+   ```
 
-The receiver binds only to IPv4 loopback. Plain HTTP assumes trusted local
-endpoints. Never expose it to the LAN. A local client can occupy the single
-request slot. A lost response may follow approval, so check the terminal.
-There is no built-in Android listener, SSH service or remote discovery.
+2. On the phone, use the exact `-L` argument printed for this session and your
+   trusted SSH destination. For example,
 
-By default the receiver writes no package. For desktop development only,
-`--cache-dir PATH` opts into an atomic write of verified `Plugin.js` bytes
-under their SHA-256 filename, compatible with `../gallery.py`. Use a private
-directory (0700) under a trusted existing parent. The receiver checks the
-pinned sibling gallery catalog and exact archive hash before parsing members.
-Review the catalog and both enabled packages before changing the source pin.
+   ```sh
+   ssh -N -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes \
+     -L 127.0.0.1:54321:/tmp/tmpExample/guide.sock user@receiver
+   ```
 
-Run the isolated synthetic tests with loopback enabled using
+   Verify the host key beforehand. If forwarding fails, stop and restart.
+   Never share the forward with the LAN. Only the phone opens a loopback port.
+   The receiver creates a temporary socket in a private directory.
+
+3. Once connected, open the printed URL on the phone or scan the optional
+   terminal QR (local `qrencode`). Enter the separate 12-character code and
+   tap **Suggest Cinema** or **Suggest UHF**. Close the tunnel after use.
+4. Review the pinned catalog ID, API and digest at the TV terminal. Type
+   `lab.cinema` or `lab.uhf` exactly as shown to approve, or Enter to decline.
+   In **Settings → Plugins**, select the suggested guide locally. Use **Apply**
+   for installed guides or review **Download & apply** and choose **Confirm**
+   if offered.
+
+Phone mode accepts only those two IDs. It cannot receive packages, write a
+cache, install or activate a guide. The URL contains no code. Five incorrect
+codes or one matching submission end pairing, even on refusal or failed ID
+verification. Restart to retry. A local client can occupy the request slot.
+If the response is lost, check the receiver terminal.
+
+## Desktop ZIP verification
+
+Run the same command without `--phone` and open the loopback URL locally.
+Send the exact reviewed `cinema.zip` or `uhf.zip` and confirm the identity in
+the terminal. The receiver checks the pinned sibling catalog and archive hash
+before parsing members. Review both enabled packages before changing the pin.
+
+Only `--cache-dir PATH` opts into an atomic write of verified `Plugin.js` bytes
+under their SHA-256 filename for `../gallery.py`. Use a private directory
+(0700) under a trusted existing parent. This option excludes phone mode.
+
+Run synthetic tests in an isolated environment with loopback enabled using
 `python3 -B tools/screen-sdk/dev/transfer/test_receiver.py`.

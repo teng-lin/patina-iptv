@@ -1,27 +1,53 @@
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeSet,
+    future::Future,
+    pin::Pin,
     rc::Rc,
+    task::{Context, Poll},
 };
 
+use iptv_core::vod::Key as VodKey;
 use iptv_epg::UnixTime;
 use iptv_search::{ChannelHit, ChannelId, ProgramHit, ProgramIndex};
 
 use crate::stores::{
     ports::BoxFuture,
-    search::{SearchHooks, SearchPort},
+    search::{SearchHooks, SearchPort, VodTitleHit},
 };
+
+type PendingVodSlot = Rc<RefCell<Option<Result<Vec<VodTitleHit>, ()>>>>;
+
+struct ManualVodFuture {
+    slot: PendingVodSlot,
+}
+
+impl Future for ManualVodFuture {
+    type Output = Result<Vec<VodTitleHit>, ()>;
+
+    fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
+        match self.slot.borrow_mut().take() {
+            Some(result) => Poll::Ready(result),
+            None => Poll::Pending,
+        }
+    }
+}
 
 /// The search repositories of multiple windows can share one history.
 #[derive(Clone, Default)]
 pub(crate) struct FakeSearchPort {
     /// What every channel result resolves to.
     pub(crate) channel: Option<(usize, u32, String)>,
+    channels: Rc<RefCell<Vec<ChannelHit>>>,
     program: Option<ProgramHit>,
     resolve_override: Rc<Cell<Option<Option<usize>>>>,
     timing: Rc<Cell<(UnixTime, u8)>>,
     history: Rc<RefCell<Option<Vec<String>>>>,
     clear: Rc<Cell<u64>>,
+    vod_offered: Rc<Cell<bool>>,
+    vod_blocked: Rc<RefCell<BTreeSet<VodKey>>>,
+    vod_pending: Rc<RefCell<Vec<(String, PendingVodSlot)>>>,
+    vod_opened: Rc<RefCell<Vec<VodKey>>>,
 }
 
 impl FakeSearchPort {
@@ -97,7 +123,7 @@ impl SearchPort for FakeSearchPort {
         _favorites: &BTreeSet<usize>,
         _limit: usize,
     ) -> Vec<ChannelHit> {
-        Vec::new()
+        self.channels.borrow().clone()
     }
 
     fn search_programs(
@@ -138,6 +164,30 @@ impl SearchPort for FakeSearchPort {
 
     fn format_clock_minute(&self, _minute: i32, _now_minute: i32) -> String {
         String::new()
+    }
+
+    fn vod_search_offered(&self) -> bool {
+        self.vod_offered.get()
+    }
+
+    fn vod_title_visible(&self, key: &VodKey) -> bool {
+        !self.vod_blocked.borrow().contains(key)
+    }
+
+    fn search_vod_titles(
+        &self,
+        query: &str,
+        _limit: usize,
+    ) -> BoxFuture<Result<Vec<VodTitleHit>, ()>> {
+        let slot: PendingVodSlot = Rc::new(RefCell::new(None));
+        self.vod_pending
+            .borrow_mut()
+            .push((query.to_owned(), Rc::clone(&slot)));
+        Box::pin(ManualVodFuture { slot })
+    }
+
+    fn open_vod_title(&self, key: VodKey) {
+        self.vod_opened.borrow_mut().push(key);
     }
 }
 
@@ -679,5 +729,482 @@ mod tests {
                 owner.dispose();
             }
         }
+    }
+
+    #[derive(Clone, Default)]
+    struct ManualTasks {
+        tasks: Rc<RefCell<Vec<BoxFuture<()>>>>,
+    }
+
+    impl ManualTasks {
+        fn poll_all(&self) {
+            use std::task::{Context, Poll, Waker};
+            let waker = Waker::noop();
+            let mut cx = Context::from_waker(waker);
+            let mut active = std::mem::take(&mut *self.tasks.borrow_mut());
+            active.retain_mut(|fut| matches!(fut.as_mut().poll(&mut cx), Poll::Pending));
+            self.tasks.borrow_mut().extend(active);
+        }
+    }
+
+    impl TaskPort for ManualTasks {
+        fn spawn(&self, task: BoxFuture<()>) {
+            self.tasks.borrow_mut().push(task);
+        }
+    }
+
+    fn vod_hit(source: i64, kind: iptv_core::vod::Kind, id: &str, name: &str) -> VodTitleHit {
+        VodTitleHit {
+            key: VodKey {
+                source,
+                kind,
+                id: id.into(),
+            },
+            name: name.into(),
+            source_name: format!("Synthetic Source {source}"),
+            year: Some(2025),
+            rating_x10: Some(85),
+            duration_secs: Some(5400),
+        }
+    }
+
+    #[test]
+    fn closed_and_cleared_title_search_drops_in_flight_results_and_prevents_stale_status() {
+        use crate::stores::search::{VodSearchStatus, VodView};
+        use iptv_core::vod::Kind;
+        use iptv_presentation::search::Phase;
+
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let port = FakeSearchPort::default();
+        port.vod_offered.set(true);
+        let tasks = ManualTasks::default();
+        let (owner, store) = create_root(|| {
+            SearchStore::new(
+                0,
+                SearchRegistry::new(),
+                port.clone(),
+                tasks.clone(),
+                Quiet,
+                Quiet,
+                crate::stores::surfaces::SurfacesStore::new(),
+                hooks(),
+            )
+        });
+
+        // 1. Close while async VOD title search is in flight.
+        store.open();
+        store.apply(SearchAction::Type("starlight".into()));
+        store.search_again();
+        assert_eq!(port.vod_pending.borrow().len(), 1);
+        let (query, slot) = port.vod_pending.borrow_mut().remove(0);
+        assert_eq!(query, "starlight");
+        store.close();
+        slot.borrow_mut().replace(Ok(vec![vod_hit(
+            1,
+            Kind::Movie,
+            "m-closed",
+            "Starlight Closed",
+        )]));
+        tasks.poll_all();
+        assert!(!store.is_open());
+        assert!(port.vod_opened.borrow().is_empty());
+
+        // Reopening must be completely clean.
+        store.open();
+        assert_eq!(
+            store.read_screen(|s| (s.state.phase(), s.vod.status, s.vod.hits.len())),
+            Some((Phase::Idle, VodSearchStatus::Idle, 0))
+        );
+
+        // 2. Clear while async VOD title search is in flight.
+        store.apply(SearchAction::Type("starlight".into()));
+        store.search_again();
+        let (_, slot) = port.vod_pending.borrow_mut().remove(0);
+        store.apply(SearchAction::Clear);
+        slot.borrow_mut().replace(Ok(vec![vod_hit(
+            1,
+            Kind::Movie,
+            "m-cleared",
+            "Starlight Cleared",
+        )]));
+        tasks.poll_all();
+        assert_eq!(
+            store.read_screen(|s| (
+                s.state.phase(),
+                s.vod.status,
+                s.vod.hits.len(),
+                s.vod.active,
+                s.vod.remembered.clone(),
+            )),
+            Some((Phase::Idle, VodSearchStatus::Idle, 0, false, None))
+        );
+        assert_eq!(
+            store.vod_view(),
+            VodView {
+                offered: true,
+                active: false,
+                count: 0,
+                focused_index: None,
+            }
+        );
+
+        // 3. Re-running search while idle must not start VOD search or leave Searching status.
+        store.search_again();
+        assert!(port.vod_pending.borrow().is_empty());
+        assert_eq!(
+            store.read_screen(|s| s.vod.status),
+            Some(VodSearchStatus::Idle)
+        );
+        owner.dispose();
+    }
+
+    #[test]
+    fn blocked_title_results_are_filtered_and_evicted_on_keyboard_and_pointer_toctou() {
+        use iptv_core::vod::Kind;
+
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let port = FakeSearchPort::default();
+        port.vod_offered.set(true);
+        let ok = vod_hit(1, Kind::Movie, "m-ok", "Aurora");
+        let preblocked = vod_hit(1, Kind::Movie, "m-preblocked", "Aurora Restricted");
+        let toctou = vod_hit(1, Kind::Series, "s-toctou", "Aurora Late Block");
+        port.vod_blocked.borrow_mut().insert(preblocked.key.clone());
+
+        let tasks = ManualTasks::default();
+        let (owner, store) = create_root(|| {
+            SearchStore::new(
+                0,
+                SearchRegistry::new(),
+                port.clone(),
+                tasks.clone(),
+                Quiet,
+                Quiet,
+                crate::stores::surfaces::SurfacesStore::new(),
+                hooks(),
+            )
+        });
+
+        store.open();
+        store.apply(SearchAction::Type("aurora".into()));
+        store.search_again();
+        let (_, slot) = port.vod_pending.borrow_mut().remove(0);
+        slot.borrow_mut()
+            .replace(Ok(vec![ok.clone(), preblocked.clone(), toctou.clone()]));
+        tasks.poll_all();
+
+        let listed_ids = || {
+            store
+                .read_screen(|s| {
+                    s.vod
+                        .hits
+                        .iter()
+                        .map(|h| h.key.id.clone())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        assert_eq!(listed_ids(), vec!["m-ok", "s-toctou"]);
+
+        // Pointer TOCTOU: block `toctou` after results arrived and tap it.
+        port.vod_blocked.borrow_mut().insert(toctou.key.clone());
+        store.pick_vod_result(toctou.key.clone());
+        assert!(port.vod_opened.borrow().is_empty());
+        assert_eq!(
+            listed_ids(),
+            vec!["m-ok"],
+            "pointer TOCTOU must evict newly blocked title from visible hits"
+        );
+        assert_ne!(
+            store.read_screen(|s| s.vod.remembered.clone()).flatten(),
+            Some(toctou.key.clone())
+        );
+
+        // Keyboard TOCTOU: focus `ok`, then block it and press Ok.
+        store.apply(SearchAction::Ok);
+        assert_eq!(
+            store.read_screen(|s| s.vod.focused.clone()).flatten(),
+            Some(ok.key.clone())
+        );
+        port.vod_blocked.borrow_mut().insert(ok.key.clone());
+        store.apply(SearchAction::Ok);
+        assert!(port.vod_opened.borrow().is_empty());
+        assert!(listed_ids().is_empty());
+        assert_eq!(
+            store.read_screen(|s| (
+                s.vod.active,
+                s.vod.focused.clone(),
+                s.vod.remembered.clone()
+            )),
+            Some((false, None, None))
+        );
+        owner.dispose();
+    }
+
+    #[test]
+    fn title_search_supersession_and_offer_withdrawal_leave_no_hidden_data() {
+        use crate::stores::search::VodView;
+        use iptv_core::vod::Kind;
+
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let port = FakeSearchPort::default();
+        port.vod_offered.set(true);
+        let tasks = ManualTasks::default();
+        let (owner, store) = create_root(|| {
+            SearchStore::new(
+                0,
+                SearchRegistry::new(),
+                port.clone(),
+                tasks.clone(),
+                Quiet,
+                Quiet,
+                crate::stores::surfaces::SurfacesStore::new(),
+                hooks(),
+            )
+        });
+
+        // 1. Populate results for "alpha", then supersede with "beta".
+        store.open();
+        store.apply(SearchAction::Type("alpha".into()));
+        store.search_again();
+        let (_, alpha_slot) = port.vod_pending.borrow_mut().remove(0);
+        alpha_slot
+            .borrow_mut()
+            .replace(Ok(vec![vod_hit(1, Kind::Movie, "m-alpha", "Alpha")]));
+        tasks.poll_all();
+        assert_eq!(store.vod_view().count, 1);
+        assert!(store.vod_view().active);
+
+        store.apply(SearchAction::Type("beta".into()));
+        assert_eq!(
+            store.read_screen(|s| (s.vod.hits.len(), s.vod.active, s.vod.remembered.clone())),
+            Some((0, false, None)),
+            "superseding query must immediately clear prior VOD hits, active tab and remembered key"
+        );
+
+        // 2. Start in-flight search #1 for "beta", supersede with "gamma", edit back to "beta".
+        store.search_again();
+        let (_, stale_beta_slot) = port.vod_pending.borrow_mut().remove(0);
+        store.apply(SearchAction::Type("gamma".into()));
+        store.apply(SearchAction::Type("beta".into()));
+        stale_beta_slot.borrow_mut().replace(Ok(vec![vod_hit(
+            1,
+            Kind::Movie,
+            "m-stale-beta",
+            "Beta Stale",
+        )]));
+        tasks.poll_all();
+        assert_eq!(
+            store.vod_view().count,
+            0,
+            "superseded in-flight VOD search must stay retired even if query text returns"
+        );
+
+        // 3. Withdraw vod_search_offered while a fresh search is in flight.
+        store.search_again();
+        let (_, withdrawn_slot) = port.vod_pending.borrow_mut().remove(0);
+        port.vod_offered.set(false);
+        withdrawn_slot.borrow_mut().replace(Ok(vec![vod_hit(
+            1,
+            Kind::Movie,
+            "m-hidden",
+            "Beta Hidden",
+        )]));
+        tasks.poll_all();
+        assert_eq!(store.vod_view(), VodView::default());
+        assert_eq!(
+            store.read_screen(|s| (s.vod.hits.len(), s.vod.active)),
+            Some((0, false))
+        );
+        owner.dispose();
+    }
+
+    #[test]
+    fn back_from_vod_tab_returns_focus_to_input_without_playing_hidden_channel() {
+        use iptv_core::vod::Kind;
+        use iptv_nav::Action;
+        use iptv_presentation::search::Focus;
+
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let port = FakeSearchPort::default();
+        port.vod_offered.set(true);
+        let ch_id = ChannelId::new(None, "ch-starlight");
+        port.channels.borrow_mut().push(ChannelHit {
+            identity: ch_id.clone(),
+            channel: 0,
+            score: iptv_search::MatchQuality::Exact,
+        });
+        port.resolve_override.set(Some(Some(0)));
+
+        let watched = Rc::new(RefCell::new(Vec::new()));
+        let watched_cb = Rc::clone(&watched);
+        let mut callbacks = hooks();
+        callbacks.watch = Rc::new(move |c, p| watched_cb.borrow_mut().push((c, p)));
+
+        let tasks = ManualTasks::default();
+        let (owner, store) = create_root(|| {
+            SearchStore::new(
+                0,
+                SearchRegistry::new(),
+                port.clone(),
+                tasks.clone(),
+                Quiet,
+                Quiet,
+                crate::stores::surfaces::SurfacesStore::new(),
+                callbacks,
+            )
+        });
+
+        store.open();
+        store.apply(SearchAction::Type("starlight".into()));
+        store.search_again();
+        let (_, slot) = port.vod_pending.borrow_mut().remove(0);
+        slot.borrow_mut()
+            .replace(Ok(vec![vod_hit(1, Kind::Movie, "m-star", "Starlight")]));
+        tasks.poll_all();
+
+        // Enter channel results, switch right to Movies & Shows, then press Back.
+        store.key(Action::Select);
+        assert_eq!(
+            store.read_screen(|s| s.state.focus().clone()),
+            Some(Focus::Result(iptv_presentation::search::ResultId::Channel(
+                ch_id
+            )))
+        );
+        store.key(Action::MoveRight);
+        assert!(store.vod_view().active);
+        assert_eq!(store.vod_view().focused_index, Some(0));
+
+        store.key(Action::Back);
+        assert_eq!(
+            store.read_screen(|s| (
+                s.state.focus().clone(),
+                s.vod.focused.clone(),
+                s.vod.tabs_focused
+            )),
+            Some((Focus::Input, None, false))
+        );
+
+        // Select must re-open keyboard on Input, never play the hidden channel.
+        store.key(Action::Select);
+        assert!(watched.borrow().is_empty());
+        assert_eq!(
+            store.read_screen(|s| s.state.keyboard_visible()),
+            Some(true)
+        );
+
+        // Back hides keyboard, second Back closes Search.
+        store.key(Action::Back);
+        assert!(store.is_open());
+        store.key(Action::Back);
+        assert!(!store.is_open());
+        owner.dispose();
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn mixed_title_search_chrome_retires_stale_vod_commands_across_supersession_and_blocks() {
+        use crate::kit::facts::TouchHook;
+        use crate::screens::search_view::model::{Affordances, Control, HeaderLayout, HeaderModel};
+        use iptv_core::vod::Kind;
+
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let port = FakeSearchPort::default();
+        port.vod_offered.set(true);
+        let ch_id = ChannelId::new(None, "ch-aurora");
+        port.channels.borrow_mut().push(ChannelHit {
+            identity: ch_id,
+            channel: 0,
+            score: iptv_search::MatchQuality::Exact,
+        });
+        let tasks = ManualTasks::default();
+        let touched = Rc::new(Cell::new(0));
+        let touches = Rc::clone(&touched);
+
+        let (owner, (store, model)) = create_root(|| {
+            let store = SearchStore::new(
+                0,
+                SearchRegistry::new(),
+                port.clone(),
+                tasks.clone(),
+                Quiet,
+                Quiet,
+                crate::stores::surfaces::SurfacesStore::new(),
+                hooks(),
+            );
+            let model = HeaderModel::new(
+                store,
+                TouchHook::new(move || touches.set(touches.get() + 1)),
+                computed(|| false),
+                Affordances {
+                    controls: computed(|| true),
+                    results: computed(|| true),
+                    back: computed(|| true),
+                },
+                computed(|| HeaderLayout {
+                    scale: 1.0,
+                    button_text_size: 16.0,
+                    caption_text_size: 15.0,
+                    title_text_size: 22.0,
+                    section_text_size: 18.0,
+                    compact: false,
+                    keys_shown: true,
+                    accent: 0,
+                }),
+            );
+            (store, model)
+        });
+
+        store.open();
+        store.apply(SearchAction::Type("aurora".into()));
+        store.search_again();
+        let allowed = vod_hit(1, Kind::Movie, "m-ok", "Aurora");
+        let blocked = vod_hit(1, Kind::Series, "s-block", "Aurora Blocked");
+        let (_, slot) = port.vod_pending.borrow_mut().remove(0);
+        slot.borrow_mut()
+            .replace(Ok(vec![allowed.clone(), blocked.clone()]));
+        tasks.poll_all();
+
+        let header = model.header().unwrap();
+        assert!(
+            header
+                .tabs
+                .iter()
+                .any(|c| c.control == Control::VodTab && c.label.contains("2")),
+            "mixed header must project Movies & Shows tab count"
+        );
+        let before_block = model.actions().unwrap();
+        assert!(before_block.offers(Control::VodTab));
+
+        // Block one title and trigger pointer TOCTOU eviction: ActionState must change
+        // and retire the pre-eviction command.
+        port.vod_blocked.borrow_mut().insert(blocked.key.clone());
+        store.pick_vod_result(blocked.key.clone());
+        let after_block = model.actions().unwrap();
+        assert_ne!(before_block, after_block);
+        model.dispatch(Control::VodTab, before_block);
+        assert_eq!(
+            touched.get(),
+            0,
+            "stale pre-eviction VodTab command rejected"
+        );
+        assert!(!store.vod_view().active);
+
+        // Fresh VodTab command succeeds.
+        model.dispatch(Control::VodTab, after_block);
+        assert_eq!(touched.get(), 1);
+        assert!(store.vod_view().active);
+
+        // Superseding query retires VodTab command captured for previous query.
+        let before_supersede = model.actions().unwrap();
+        store.apply(SearchAction::Type("aurora 2".into()));
+        model.dispatch(Control::VodTab, before_supersede);
+        assert_eq!(touched.get(), 1, "stale pre-supersession command rejected");
+        assert!(!store.vod_view().active);
+        owner.dispose();
     }
 }

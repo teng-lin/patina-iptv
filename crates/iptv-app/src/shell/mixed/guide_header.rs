@@ -158,6 +158,13 @@ pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) -> Memo<Frame
             renderers.lineup,
             computed(|| super::custom_surface("guide")),
             computed(|| super::custom_surface("full-guide")),
+            // News, over the main window's guide. It ends with its ticket, so
+            // a page that is gone keeps no rows.
+            computed(move || {
+                surface == 0
+                    && super::custom_surface("news-rows")
+                    && super::destination_open(surface).is_some()
+            }),
             // Read here and not in the model: it needs a window.
             computed(|| safe_area().top.0),
         );
@@ -867,6 +874,7 @@ mod tests {
                 }),
                 computed(move || wanted.get()),
                 computed(|| false),
+                computed(|| false),
                 computed(|| 0.0),
             );
             (settled, keys, wanted, rendered)
@@ -944,6 +952,7 @@ mod tests {
                     Prop::bind(|| Some(Renderer::new(|_: &super::GuideSurface| view()))),
                     computed(|| false),
                     computed(|| true),
+                    computed(|| false),
                     computed(|| 0.0),
                 );
                 guide
@@ -979,6 +988,13 @@ mod tests {
                 press(|f| f.full.wheel_rows[9 - 3]);
                 assert_eq!(guide.focus_untracked().channel, 1);
                 assert!(!tuning(), "batched {batched}: wheel up");
+
+                press(|f| f.full.row_down);
+                assert_eq!(guide.focus_untracked().channel, 2);
+                assert!(!tuning(), "batched {batched}: row down");
+                press(|f| f.full.row_up);
+                assert_eq!(guide.focus_untracked().channel, 1);
+                assert!(!tuning(), "batched {batched}: row up");
 
                 press(|f| f.full.rows_down);
                 assert_eq!(guide.focus_untracked().channel, 10);
@@ -1018,51 +1034,136 @@ mod tests {
         });
     }
 
+    struct ScrollGuide {
+        store: GuideStore,
+        covered: Signal<bool>,
+        hidden: Signal<bool>,
+        frame: Memo<super::Frame>,
+    }
+
+    fn scroll_guide(loaded: bool) -> (Owner, ScrollGuide) {
+        create_root(move || {
+            let covered = signal(false);
+            let hidden = signal(false);
+            let list = Rc::new(ChannelList::new(0, (0..30).collect()));
+            let hooks = GuideHooks {
+                parental_allows: Rc::new(|channel| channel != 10),
+                list_view: Rc::new({
+                    let list = Rc::clone(&list);
+                    move || {
+                        ListView::new(
+                            Rc::new(iptv_core::guide::SyntheticSchedule),
+                            Rc::clone(&list),
+                        )
+                    }
+                }),
+                ..GuideHooks::default()
+            };
+            // While programme data is pending, moving between interior rows
+            // changes the origin without changing any visible row text.
+            let store = GuideStore::new(list, hooks);
+            let model = Model::mount(
+                store,
+                computed(move || {
+                    loaded.then(|| {
+                        let row = store.focus_channel();
+                        let program = iptv_core::guide::SyntheticSchedule.program_at(row, 0);
+                        (0, 0, row, row, program)
+                    })
+                }),
+                signal(None),
+                computed(move || hidden.get()),
+                computed(move || covered.get()),
+                computed(|| true),
+                computed(|| 0x8EC0E4_u32),
+                computed(|| 0xC8DDEB_u32),
+                RulerBinding::new(),
+            );
+            bind(0, model, TouchHook::new(|| {}));
+            model.host_lineup(
+                Prop::bind(|| Some(Renderer::new(|_: &super::GuideSurface| view()))),
+                computed(|| false),
+                computed(|| true),
+                computed(|| false),
+                computed(|| 0.0),
+            );
+            ScrollGuide {
+                store,
+                covered,
+                hidden,
+                frame: super::page_frame(0),
+            }
+        })
+    }
+
+    fn move_rows(f: &super::Frame, action: u32) {
+        assert_ne!(action, 0);
+        dispatch(GuideHeaderCommand {
+            surface: f.surface,
+            mount: f.mount,
+            version: f.version,
+            action,
+        });
+    }
+
+    #[test]
+    fn directional_grants_follow_the_list_across_short_and_centered_windows() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let (owner, ScrollGuide { store, frame, .. }) = scroll_guide(true);
+        let step = |pick: fn(&super::Frame) -> u32, expected: usize| {
+            let before = frame.get();
+            move_rows(&before, pick(&before));
+            let after = frame.get();
+            assert_ne!(before.version, after.version);
+            assert_eq!(store.focus_channel(), expected);
+            let index = after.lineup.iter().position(|r| r.focused).unwrap();
+            if (15..=25).contains(&expected) {
+                assert_eq!(
+                    index, 4,
+                    "native focus moves while the window stays centered"
+                );
+            }
+            let focused = &after.lineup[index];
+            if expected == 10 {
+                assert_eq!(focused.state, "unavailable");
+                assert!(focused.channel.is_empty());
+            } else {
+                assert_eq!(focused.channel, format!("Channel {}", expected + 1));
+            }
+            if expected == 9 || expected == 11 {
+                assert_eq!(after.lineup.len(), 8, "restricted neighbour omitted");
+            }
+        };
+        let edge = |first| {
+            let f = frame.get().full;
+            assert_eq!((f.row_up == 0, f.rows_up == 0), (first, first));
+            assert_eq!((f.row_down != 0, f.rows_down != 0), (first, first));
+        };
+        edge(true);
+        for row in 1..30 {
+            step(|f| f.full.row_down, row);
+        }
+        edge(false);
+        for row in (0..29).rev() {
+            step(|f| f.full.row_up, row);
+        }
+        edge(true);
+        for row in [9, 18, 27, 29] {
+            step(|f| f.full.rows_down, row);
+        }
+        edge(false);
+        for row in [20, 11, 2, 0] {
+            step(|f| f.full.rows_up, row);
+        }
+        edge(true);
+        owner.dispose();
+    }
+
     #[test]
     fn page_switch_survives_row_motion_but_wheel_requires_the_current_origin() {
         let rt = Runtime::default();
         let _entered = rt.enter();
-        let mount = || {
-            create_root(|| {
-                let covered = signal(false);
-                let hidden = signal(false);
-                let list = Rc::new(ChannelList::new(0, (0..30).collect()));
-                let hooks = GuideHooks {
-                    list_view: Rc::new({
-                        let list = Rc::clone(&list);
-                        move || {
-                            ListView::new(
-                                Rc::new(iptv_core::guide::SyntheticSchedule),
-                                Rc::clone(&list),
-                            )
-                        }
-                    }),
-                    ..GuideHooks::default()
-                };
-                // While programme data is pending, moving between interior rows
-                // changes the origin without changing any visible row text.
-                let store = GuideStore::new(list, hooks);
-                let model = Model::mount(
-                    store,
-                    computed(|| None),
-                    signal(None),
-                    computed(move || hidden.get()),
-                    computed(move || covered.get()),
-                    computed(|| true),
-                    computed(|| 0x8EC0E4_u32),
-                    computed(|| 0xC8DDEB_u32),
-                    RulerBinding::new(),
-                );
-                bind(0, model, TouchHook::new(|| {}));
-                model.host_lineup(
-                    Prop::bind(|| Some(Renderer::new(|_: &super::GuideSurface| view()))),
-                    computed(|| false),
-                    computed(|| true),
-                    computed(|| 0.0),
-                );
-                (store, covered, hidden, super::page_frame(0))
-            })
-        };
         let page = |f: &super::Frame| {
             assert_ne!(f.full.page_version, 0);
             dispatch(GuideHeaderCommand {
@@ -1072,17 +1173,16 @@ mod tests {
                 action: super::PAGE_SWITCH,
             });
         };
-        let wheel = |f: &super::Frame| {
-            let action = f.full.wheel_rows[9 + 3];
-            assert_ne!(action, 0);
-            dispatch(GuideHeaderCommand {
-                surface: f.surface,
-                mount: f.mount,
-                version: f.version,
-                action,
-            });
-        };
-        let (owner, (store, covered, hidden, frame)) = mount();
+        let wheel = |f: &super::Frame| move_rows(f, f.full.wheel_rows[9 + 3]);
+        let (
+            owner,
+            ScrollGuide {
+                store,
+                covered,
+                hidden,
+                frame,
+            },
+        ) = scroll_guide(false);
         let home = frame.get();
         assert!(!home.full.timeline);
         wheel(&home);
@@ -1096,6 +1196,16 @@ mod tests {
             6,
             "a wheel grant is tied to its origin"
         );
+        let pending = frame.get();
+        move_rows(&pending, pending.full.row_down);
+        move_rows(&pending, pending.full.row_down);
+        let moved = frame.get();
+        assert_eq!(pending.lineup, moved.lineup);
+        assert_ne!(pending.version, moved.version);
+        assert_eq!(store.focus_channel(), 7, "replay cannot advance twice");
+        move_rows(&moved, moved.full.row_up);
+        move_rows(&pending, pending.full.rows_down);
+        assert_eq!(store.focus_channel(), 6, "returning cannot revive a grant");
         assert_eq!(frame.get().full.page_version, home.full.page_version);
         page(&home);
         let timeline = frame.get();
@@ -1106,12 +1216,16 @@ mod tests {
         covered.set(true);
         let under = frame.get();
         assert!(under.full.covered && under.full.wheel_rows.is_empty());
+        assert_eq!((under.full.row_up, under.full.row_down), (0, 0));
+        assert_eq!((under.full.rows_up, under.full.rows_down), (0, 0));
         assert_eq!(under.full.page_version, 0);
         page(&timeline);
         wheel(&timeline);
+        move_rows(&timeline, timeline.full.rows_down);
         covered.set(false);
         page(&timeline);
         wheel(&timeline);
+        move_rows(&timeline, timeline.full.rows_down);
         assert!(frame.get().full.timeline);
         assert_eq!(store.focus_channel(), 6);
         let restored = frame.get();
@@ -1121,7 +1235,14 @@ mod tests {
         page(&restored);
         assert!(frame.get().full.timeline);
         let outgoing = frame.get();
-        let (next, (replacement, _, _, current)) = mount();
+        let (
+            next,
+            ScrollGuide {
+                store: replacement,
+                frame: current,
+                ..
+            },
+        ) = scroll_guide(false);
         owner.dispose();
         let fresh = current.get();
         assert_ne!(fresh.mount, outgoing.mount);
@@ -1157,7 +1278,7 @@ mod tests {
         let allowed_for_hook = Rc::clone(&allowed);
         let schedule = sample_schedule("synthetic-ch-full");
 
-        let (owner, (full, covered, ordering, keys)) = create_root(move || {
+        let (owner, (full, rows, covered, ordering, keys)) = create_root(move || {
             let list = Rc::new(ChannelList::new(0, vec![0]));
             let list_for_view = Rc::clone(&list);
             let schedule_for_view = Rc::clone(&schedule);
@@ -1181,6 +1302,7 @@ mod tests {
             };
             let focused = Some((1_u64, 0_i32, 0_usize, 0_usize, program));
             let full = signal(false);
+            let rows = signal(false);
             let covered = signal(false);
             let keys = signal(true);
             let model = Model::mount(
@@ -1199,9 +1321,10 @@ mod tests {
                 Prop::bind(|| Some(Renderer::new(|_: &super::GuideSurface| view()))),
                 computed(|| false),
                 computed(move || full.get()),
+                computed(move || rows.get()),
                 computed(|| 24.0),
             );
-            (full, covered, ordering, keys)
+            (full, rows, covered, ordering, keys)
         });
         let send = |frame: &super::Frame, action: u32| {
             dispatch(GuideHeaderCommand {
@@ -1290,6 +1413,17 @@ mod tests {
         assert!(current_frame(0).full.active);
         full.set(false);
         assert!(!current_frame(0).full.active);
+
+        // A page over the built-in guide gets the rows for as long as it asks.
+        allowed.set(true);
+        rows.set(true);
+        let listed = current_frame(0);
+        assert!(listed.full.active && listed.lineup[0].select > 0);
+        send(&listed, listed.lineup[0].select);
+        assert_eq!(watched.get(), 3);
+        rows.set(false);
+        send(&listed, listed.lineup[0].select);
+        assert_eq!(watched.get(), 3, "a closed page must keep no row");
 
         owner.dispose();
     }

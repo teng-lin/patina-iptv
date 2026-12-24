@@ -1,5 +1,5 @@
 """Linux development gallery. Only pinned, reviewed code can reach the engine."""
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import io
@@ -11,6 +11,7 @@ import ssl
 import stat
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -18,12 +19,16 @@ import zipfile
 # Keep the full artifact pinned, but restrict discovery, restore and direct loads.
 ENABLED_GUIDES = frozenset({"lab.cinema", "lab.uhf"})
 
-# Enable in source only after the public prerelease assets have been verified.
-RELEASE_ENABLED = False
-RELEASE = "https://github.com/teng-lin/patina-plugins/releases/download/guides-v0.1.0-alpha.1/"
+# The published guides.json as (tag, bytes, sha256). Set it in source only after
+# verifying the public assets. None leaves the check and release downloads off.
+CATALOG = None
+RELEASES = "https://github.com/teng-lin/patina-plugins/releases/download/"
 URL = "https://nightly.link/teng-lin/patina-plugins/actions/runs/51495918708/guide-packages.zip"
 ARTIFACT = "b6506ba11040b4cea3c9738021f3d707d7f4bace3782b45ead2402d24f7794b2"
 MAX_BYTES = 2 * 1024 * 1024
+VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-z]+(?:\.[0-9a-z]+)*)?"
+MAX_CATALOG = 64 * 1024
+CATALOG_SECONDS = 15
 
 
 def checked(raw, digest):
@@ -32,12 +37,50 @@ def checked(raw, digest):
     return raw
 
 
+def release():
+    """The pinned release as (version, base URL), or None. Never contacts it."""
+    if CATALOG is None:
+        return None
+    tag, size, digest = CATALOG
+    match = re.fullmatch("guides-v(" + VERSION + ")", tag)
+    if not match or not 0 < size <= MAX_CATALOG or not re.fullmatch("[0-9a-f]{64}", digest):
+        raise ValueError("invalid catalog pin")
+    return match[1], RELEASES + tag + "/"
+
+
+def check_published(catalog):
+    """Confirm that the pinned release publishes exactly the embedded pins.
+
+    The reply can only agree or fail. It never supplies a guide, digest or URL.
+    """
+    if release() is None:
+        raise ValueError("no published catalog")
+    tag, size, digest = CATALOG
+    deadline = time.monotonic() + CATALOG_SECONDS
+    data = b""
+    with urllib.request.urlopen(release()[1] + "guides.json", timeout=6) as response:
+        # A socket timeout restarts with every packet, so also bound the total.
+        while len(data) <= size and (part := response.read1(size + 1 - len(data))):
+            data += part
+            if time.monotonic() >= deadline:
+                raise TimeoutError("gallery catalog took too long")
+    published = json.loads(checked(data, digest))
+
+    def enabled(source):
+        return [{k: v for k, v in item.items() if k not in ("previousSha256", "previousVersion")}
+                for item in source["plugins"] if item["id"] in ENABLED_GUIDES]
+
+    if (published["release"], published["schema"], published["sdk"], enabled(published)) != (
+            tag, catalog["schema"], catalog["sdk"], enabled(catalog)):
+        raise ValueError("published catalog does not match the embedded pins")
+
+
 def release_package(item):
     name = item["file"]
     size = item["bytes"]
     # Leave time for the pinned mirror within the host's 30-second deadline.
     try:
-        response = urllib.request.urlopen(RELEASE + name, timeout=6)
+        response = urllib.request.urlopen(release()[1] + name, timeout=6)
     except urllib.error.HTTPError as error:
         error.close()
         if error.code in (404, 408, 410, 429) or 500 <= error.code < 600:
@@ -78,7 +121,7 @@ def checked_code(stream, digest):
 def download(item):
     if not re.fullmatch(r"[a-z0-9-]+\.zip", item["file"]) or not 0 < item["bytes"] <= MAX_BYTES:
         raise ValueError("invalid gallery asset")
-    package = release_package(item) if RELEASE_ENABLED else None
+    package = release_package(item) if release() else None
     if package is None:
         package = merged_package(item)
     checked(package, item["archiveSha256"])
@@ -108,6 +151,8 @@ def pins(item):
         hashes.append(item["previousSha256"])
     if item["api"] != 5 or any(not re.fullmatch("[0-9a-f]{64}", h) for h in hashes):
         raise ValueError("invalid gallery pin")
+    if any(not re.fullmatch(VERSION, item[k]) for k in ("version", "previousVersion") if k in item):
+        raise ValueError("invalid gallery version")
     return hashes
 
 
@@ -119,6 +164,27 @@ def lookup(root, hashes):
         if code is not None:
             return code, digest != hashes[0]
     return None, False
+
+
+def index_row(root, key, item, hashes):
+    row = {"id": key, "title": item["name"].replace("-News", " + Pressroom"),
+           "installed": False, "updateAvailable": False, "rollbackAvailable": False}
+    # Versions are labels from the embedded catalog. Digests decide what is what.
+    if "version" in item:
+        row["version"] = item["version"]
+    if not root.exists():
+        return row
+    # Read both files under one lock so a change cannot land between them.
+    with locked(root):
+        code, previous = lookup(root, hashes)
+        rollback = code is not None and not previous and lookup(root, hashes[1:])[0] is not None
+    row.update(installed=code is not None, updateAvailable=previous, rollbackAvailable=rollback)
+    label = "previousVersion" if previous else "version"
+    if code is not None and label in item:
+        row["installedVersion"] = item[label]
+    if rollback and "previousVersion" in item:
+        row["previousVersion"] = item["previousVersion"]
+    return row
 
 
 def check_folder(folder):
@@ -152,7 +218,7 @@ def installed(root, hashes):
 
 
 def serve(request, catalog, root):
-    match = re.fullmatch(r"Gallery-(?:(cached|remove|update)-)?([a-z-]+)\.js", request)
+    match = re.fullmatch(r"Gallery-(?:(cached|remove|update|rollback)-)?([a-z-]+)\.js", request)
     if not match:
         raise ValueError("unknown request")
     action, key = match.groups()
@@ -164,13 +230,14 @@ def serve(request, catalog, root):
     hashes = [h for group in versions.values() for h in group]
     if len(set(hashes)) != len(hashes):
         raise ValueError("ambiguous gallery pin")
-    if key == "index" and action is None:
-        rows = []
-        for k, item in items.items():
-            code, update = installed(root, versions[k])
-            rows.append({"id": k, "title": item["name"].replace("-News", " + Pressroom"),
-                         "installed": code is not None, "updateAvailable": update})
-        return b"export const entries = " + json.dumps(rows).encode() + b";"
+    if key in ("index", "check") and action is None:
+        if key == "check":
+            check_published(catalog)
+        rows = [index_row(root, k, item, versions[k]) for k, item in items.items()]
+        source = "export const entries = " + json.dumps(rows) + ";"
+        if release():
+            source += "export const release = " + json.dumps(release()[0]) + ";"
+        return source.encode()
 
     item = items[key]
     hashes = versions[key]
@@ -181,6 +248,18 @@ def serve(request, catalog, root):
                 for digest in reversed(hashes):
                     (root / (digest + ".js")).unlink(missing_ok=True)
         return b"export const removed = true;"
+
+    if action == "rollback":
+        if not root.exists():
+            raise ValueError("no verified rollback available")
+        with locked(root):
+            code, previous = lookup(root, hashes)
+            earlier, _ = lookup(root, hashes[1:])
+            if code is None or previous or earlier is None:
+                raise ValueError("no verified rollback available")
+            # Lookup prefers the current file, so removing it is the commit point.
+            (root / (hashes[0] + ".js")).unlink()
+        return earlier
 
     code, update = installed(root, hashes)
     if action == "update":
@@ -203,12 +282,8 @@ def serve(request, catalog, root):
         with locked(root):
             if update and not lookup(root, hashes)[1]:
                 raise ValueError("installation changed during update")
+            # Keep the previous file for an offline rollback. Remove clears both.
             temp.replace(root / (hashes[0] + ".js"))
-            if update:
-                # Publication succeeded. A leftover previous pin is harmless
-                # and Remove cleans up both versions.
-                with suppress(OSError):
-                    (root / (hashes[1] + ".js")).unlink()
     return code
 
 

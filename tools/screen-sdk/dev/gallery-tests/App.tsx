@@ -1,3 +1,4 @@
+import { restoreNews } from "./NewsSetting";
 import { mount, signal, Storage, Text, View } from "nsh";
 import { available, Gallery, startGallery } from "./GuideGallery";
 import type { Hooks } from "./PluginReload";
@@ -12,13 +13,18 @@ function Fixture() {
   let withhold = false;
   let finish: (ok: boolean) => void = () => {};
   let mode = "";
+  let updated = false;
   const seen = new Set<string>();
   async function load(request: string, local?: boolean) {
     const id = request.replace(/-[0-9]+$/, "");
     log(id);
-    if (id === "index") return { entries: [
-      { id: "cinema", title: "Cinema", installed: true, updateAvailable: true, bundled: mode === "bundled" },
-      { id: "uhf", title: "UHF", installed: mode === "throws" },
+    if (id === "check" && mode === "offline") throw Error("offline");
+    if (id === "index" || id === "check") return {
+      release: ["published","offline"].includes(mode) ? "2.0" : undefined, entries: [
+      { id: "cinema", title: "Cinema", installed: true, bundled: mode === "bundled",
+        installedVersion: updated ? "2.0" : "1.0", version: "2.0", previousVersion: "1.0",
+        updateAvailable: !updated, rollbackAvailable: updated },
+      { id: "uhf", title: "UHF", version:"3.0", installed: mode === "throws" },
       { id: "hidden-news", title: "Hidden", installed: true },
     ] };
     if (id === "cinema" && mode === "paused" && !local) throw Error("not cached");
@@ -31,6 +37,10 @@ function Fixture() {
       const ok = await new Promise<boolean>(resolve => { finish = resolve; });
       if (!ok) throw Error("offline");
     }
+    if (id === "update-cinema") updated = true;
+    if (id === "update-cinema" && (mode === "syntax" || mode === "unrecoverable")) throw Error("bad module");
+    if (id === "rollback-cinema" && (mode === "denied" || mode === "unrecoverable")) throw Error("missing pin");
+    if (id === "rollback-cinema") updated = false;
     if (id.startsWith("remove-")) return {removed:mode !== "refused"};
     return { id:id.replace("restore-", ""), api: mode === "wrong" && id === "uhf" ? 4 : 5 };
   }
@@ -38,6 +48,7 @@ function Fixture() {
     const module = value as {api: number; id?: string};
     const id = module.api === 0 ? "builtin" : module.id;
     log("apply-" + id);
+    if (mode === "invalid" && id === "update-cinema") throw Error("invalid view");
     if (mode === "throws" && id === "uhf") throw Error("cannot install");
     if (mode === "broken" && id === "uhf") hook!.failed();
     else if (hook) { hooks.push(hook); if (!withhold) hook.drawn(); }
@@ -45,7 +56,7 @@ function Fixture() {
   async function start(name: string) {
     mode = name;
     withhold = mode === "deferred" || mode === "startup";
-    const id = ["startup","restore","wrong","throws","paused","bundled","refused"].includes(mode)
+    const id = ["startup","restore","wrong","throws","paused","bundled","refused","denied","invalid","syntax","unrecoverable"].includes(mode)
       ? "cinema" : mode === "absent" ? "uhf" : "builtin";
     await Storage.setItem(key, id);
     await startGallery(load, install);
@@ -53,14 +64,15 @@ function Fixture() {
   }
   const actions: Record<string, () => void> = {
     ...Object.fromEntries(["fresh","restore","absent","deferred","wrong","throws","broken",
-      "startup","paused","bundled","hold","refused"].map(name => [name, () => void start(name)])),
+      "startup","paused","bundled","hold","refused","published","offline","denied","invalid","syntax","unrecoverable"].map(name => [name, () => void start(name)])),
+    desktop: () => void restoreNews().then(() => ready.set("desktop ready")),
     missing: () => void startGallery(async id => {
       log(id);
       throw Error("no catalog");
     }, install).catch(() => ready.set("index rejected")),
     empty: () => void startGallery(async id => {
       log(id);
-      return { entries: [] };
+      return { entries: [], release:"2.0" };
     }, install).then(() => ready.set("empty catalog")),
     defer: () => { withhold = true; },
     drawn: () => hooks[hooks.length - 1]!.drawn(),

@@ -1100,6 +1100,7 @@ mod description_regressions {
                         }),
                         computed(move || wanted.get()),
                         computed(|| false),
+                        computed(|| false),
                         computed(|| 0.0),
                     );
                     crate::mixed::bind_guide_header(1, model, touch)

@@ -194,7 +194,7 @@ impl Model {
 
         let focused = self.program.get();
         let catalog = (hooks.catalog)();
-        let full = self.full.get();
+        let full = self.listed.get();
         let mut lineup = if full {
             self.lineup.get()
         } else {
