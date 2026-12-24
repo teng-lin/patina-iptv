@@ -10,8 +10,9 @@ use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
 pub(crate) use crate::kit::navigation_rail::RAIL_W;
-use crate::kit::navigation_rail::{ITEM_H, ItemState, RAIL_OPEN_W, item_button, item_height_for};
+use crate::kit::navigation_rail::{self, ITEM_H, ItemState, RAIL_OPEN_W, item_button};
 use crate::kit::scale::Scale;
+use crate::kit::ui_kit::FocusScroll;
 use crate::stores::guide::{GuideCommand, GuideStore};
 
 #[cfg(feature = "mixed-screens")]
@@ -32,7 +33,7 @@ fn item_height(store: GuideStore) -> f32 {
         - inset.top.0
         - inset.bottom.0
         - 16.0;
-    item_height_for(available.max(0.0), (hooks.rail_items)().len())
+    navigation_rail::item_height(available.max(0.0), &(hooks.rail_items)(), expanded(store))
 }
 
 /// The rail's width now (0 while the guide has the focus).
@@ -85,8 +86,9 @@ fn item_view(
     touch: TouchHook,
     size: Scale,
     item: RailItem,
-) -> impl IntoElement {
-    item_button(
+    list: Option<FocusScroll>,
+) -> View {
+    let row = item_button(
         kit,
         touch,
         size,
@@ -99,16 +101,33 @@ fn item_view(
             height: move || item_height(store),
         },
         move || activate(store, item),
-    )
+    );
+    match list {
+        Some(list) => list.control(row, move || {
+            focused(store, kit, item) && index(store, item).is_some()
+        }),
+        None => row,
+    }
 }
 
 /// The rail: top items, then Playlists and Settings at the bottom.
 pub(crate) fn column(store: GuideStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
     let size = Scale::new();
     column_frame(store, kit)
-        .child(native_part(store, kit, touch, size, false))
-        .child(view().flex_1())
-        .child(native_part(store, kit, touch, size, true))
+        .child(when(
+            || !navigation_rail::scrolls(),
+            move || native_part(store, kit, touch, size, false, None),
+        ))
+        .child(
+            when(navigation_rail::scrolls, move || {
+                let list = FocusScroll::new();
+                list.view()
+                    .flex_1()
+                    .child(native_part(store, kit, touch, size, false, Some(list)))
+            })
+            .otherwise(|| view().flex_1()),
+        )
+        .child(native_part(store, kit, touch, size, true, None))
 }
 
 #[cfg(feature = "mixed-screens")]
@@ -161,7 +180,14 @@ fn column_frame(store: GuideStore, kit: Kit) -> View {
         })
 }
 
-fn native_part(store: GuideStore, kit: Kit, touch: TouchHook, size: Scale, bottom: bool) -> View {
+fn native_part(
+    store: GuideStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    bottom: bool,
+    list: Option<FocusScroll>,
+) -> View {
     view().children(
         iptv_presentation::browse::rail_items_with_sports(
             iptv_presentation::browse::VodAvailability {
@@ -173,7 +199,7 @@ fn native_part(store: GuideStore, kit: Kit, touch: TouchHook, size: Scale, botto
         )
         .into_iter()
         .filter(move |i| i.at_bottom() == bottom)
-        .map(move |item| item_view(store, kit, touch, size, item)),
+        .map(move |item| item_view(store, kit, touch, size, item, list)),
     )
 }
 

@@ -27,6 +27,7 @@ pub struct RailFrame {
     pub destination: u32,
     pub can_navigate: bool,
     pub expanded: bool,
+    pub scrolls: bool,
     pub gap: f32,
     pub margin: f32,
     pub padding: f32,
@@ -130,6 +131,7 @@ impl Model {
             RailFrame {
                 can_navigate: actions.get().can_navigate,
                 expanded,
+                scrolls: navigation_rail::scrolls(),
                 gap: size.px(ITEM_GAP).0,
                 margin: ITEM_MARGIN,
                 padding: ITEM_PADDING,
