@@ -296,6 +296,15 @@ class Running(unittest.TestCase):
                 with self.assertRaises(qualify.Invalid):
                     qualify.test_executable(log)
 
+    def test_mounted_library_draws_are_observed_under_their_surface_name(self):
+        plugin = "const library = {movies: read => read()};\n" + PLUGIN.replace(
+            "export { api,", "export { library as mountedViews, api,"
+        )
+        changed = qualify.instrument(plugin)
+        self.assertEqual(qualify.launch_view.exports(changed)["mountedViews"], "__journeyLibrary")
+        self.assertIn("Object.entries(library)", changed)
+        self.assertIn("__journeyDraw(name, draw) : draw", changed)
+
     def test_instrumentation_keeps_every_other_export(self):
         changed = qualify.instrument(PLUGIN)
         self.assertTrue(changed.startswith(PLUGIN[:PLUGIN.index("export")]))

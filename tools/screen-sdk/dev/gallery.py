@@ -21,8 +21,8 @@ ENABLED_GUIDES = frozenset({"lab.cinema", "lab.uhf"})
 # Enable in source only after the public prerelease assets have been verified.
 RELEASE_ENABLED = False
 RELEASE = "https://github.com/teng-lin/patina-plugins/releases/download/guides-v0.1.0-alpha.1/"
-URL = "https://nightly.link/teng-lin/patina-plugins/actions/runs/51484231867/guide-packages.zip"
-ARTIFACT = "2402468aeb2836e742485f423abc2e22d6349a60917a4edf72877bc9ace4f317"
+URL = "https://nightly.link/teng-lin/patina-plugins/actions/runs/51495918708/guide-packages.zip"
+ARTIFACT = "b6506ba11040b4cea3c9738021f3d707d7f4bace3782b45ead2402d24f7794b2"
 MAX_BYTES = 2 * 1024 * 1024
 
 

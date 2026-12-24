@@ -95,8 +95,8 @@ its old JS digest when changing `sha256` and the package and artifact pins.
 Omit that field to revoke trust in the earlier build. The host ignores
 unlisted files and accepts no package URL from the UI.
 
-This development snapshot pins [the merged gallery build](https://github.com/teng-lin/patina-plugins/actions/runs/51484231867).
-The anonymous download mirror serves the complete 158 KB artifact. The host
+This development snapshot pins [the merged gallery build](https://github.com/teng-lin/patina-plugins/actions/runs/51495918708).
+The anonymous download mirror serves the complete 159 KB artifact. The host
 checks the exact artifact digest before reading the selected ZIP and verifying
 its manifest and JS. New downloads require a new pin once the artifact expires.
 Changing guides does not unload already evaluated JS from the engine.

@@ -119,7 +119,7 @@ def instrument(source):
     if not tail or "views" not in names:
         raise Invalid("Plugin.js must end with one export list that includes views")
     kept = [part.strip() for part in tail[1].split(",") if part.strip()
-            and (part.split(" as ")[-1]).strip() not in ("views", "mountedGuide")]
+            and (part.split(" as ")[-1]).strip() not in ("views", "mountedGuide", "mountedViews")]
     lines = [
         "const __journeyDraw = (name, draw) => (...args) => { const drawn = draw(...args);"
         f' if (drawn != null) console.log("{DREW}" + name); return drawn; }};',
@@ -128,6 +128,12 @@ def instrument(source):
         + ").map(([name, draw]) => [name, __journeyDraw(name, draw)])) };",
     ]
     kept.append("__journeyViews as views")
+    if "mountedViews" in names:
+        lines.append(
+            "const __journeyLibrary = Object.fromEntries(Object.entries(" + names["mountedViews"]
+            + ").map(([name, draw]) => [name, typeof draw === 'function' ? __journeyDraw(name, draw) : draw]));"
+        )
+        kept.append("__journeyLibrary as mountedViews")
     if "mountedGuide" in names:
         lines.append(f'const __journeyMounted = __journeyDraw("guide", {names["mountedGuide"]});')
         kept.append("__journeyMounted as mountedGuide")

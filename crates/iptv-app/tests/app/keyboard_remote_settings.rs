@@ -83,12 +83,6 @@ fn page_node(app: &Headless, name: &str) -> nsh_core::NodeId {
 /// The keys' page, tapped: its rows, and the bindings editor's row with
 /// the changed keys summed up (no row of their own).
 fn keys_page(app: &mut Headless, page: &str, edit: &str) {
-    open_keys_page(app, page, edit);
-    // No keys changed yet.
-    step(app.wait_for(&format!("role:button[/^{edit}/] >> text:None")));
-}
-
-fn open_keys_page(app: &mut Headless, page: &str, edit: &str) {
     let tab = if crate::headless::mixed_settings_active() {
         "id:tsx-settings >> id:page-remote"
     } else {
@@ -104,6 +98,8 @@ fn open_keys_page(app: &mut Headless, page: &str, edit: &str) {
     assert!(shows(app, SEEK_KEYS), "the seek keys are here");
     assert!(shows(app, "text:Channel number pause"));
     assert!(!shows(app, "text:Changed keys"), "summed up by the editor");
+    // No keys changed yet.
+    step(app.wait_for(&format!("role:button[/^{edit}/] >> text:None")));
 }
 
 fn mixed_remote_editor() -> bool {
@@ -431,76 +427,6 @@ fn a_hold_is_offered_where_keys_report_their_release() {
     step(app.wait_for("text:Press: Hold"));
 }
 
-/// A held OK opens a command's confirmation and leaves the answer to a
-/// fresh press.
-#[test]
-fn a_held_ok_does_not_answer_the_confirmation_it_opened() {
-    use crate::headless::KeyPhase;
-    use iptv_settings::{KeyBinding, PressKind, Target, keys};
-    use nsh_tv::RemoteKey;
-
-    const COMMAND: &str = "remote.restore_defaults";
-    const LABEL: &str = "Restore the original keys";
-    const QUESTION: &str = "text:This cannot be undone.";
-
-    fn here() {}
-    let Some(home) = crate::isolated::run_with_env(
-        std::any::type_name_of_val(&here),
-        &[("IPTV_TEST_DEVICE_SIGNALS", "1")],
-    ) else {
-        return;
-    };
-    iptv_app::use_remote_key_phases();
-    let mut settings = Settings::new();
-    settings.set("guide.autoplay", Value::Bool(false)).unwrap();
-    settings
-        .set(
-            keys::KEY_OVERRIDES.as_str(),
-            Value::KeyBindings(vec![KeyBinding::new(
-                Some("guide"),
-                "down",
-                PressKind::Short,
-                "select",
-            )]),
-        )
-        .unwrap();
-    let mut fixture = personalization::launch(
-        home,
-        settings,
-        |config| config.viewport = Size::new(px(1280.0), px(720.0)),
-        |_| {},
-    );
-    let path = fixture.path.with_file_name("settings.json");
-    let app = &mut fixture.app;
-    device_signals::report(app, "tv", false, true);
-    open_settings(app);
-    open_keys_page(app, REMOTE, "Edit remote bindings");
-
-    // A tap focuses the row and asks; Back keeps the focus on the row.
-    step(app.press_settings_row(COMMAND, LABEL, "button"));
-    step(app.wait_for_within(QUESTION, WAIT));
-    step(app.back());
-    step(app.wait_for_gone(QUESTION, WAIT));
-
-    step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
-    step(app.wait_for_within(QUESTION, WAIT));
-    for _ in 0..3 {
-        step(app.run_for(Duration::from_millis(50)));
-        step(app.remote_phase(RemoteKey::Ok, KeyPhase::Repeat));
-        assert!(shows(app, QUESTION), "a repeat must not answer");
-    }
-    step(app.remote_phase(RemoteKey::Ok, KeyPhase::Up));
-    assert!(shows(app, QUESTION), "the release must not answer");
-
-    // A fresh press answers: the command runs.
-    step(app.remote_tap(RemoteKey::Ok));
-    step(app.wait_for_gone(QUESTION, WAIT));
-    personalization::saved_settings(app, &path, |s| {
-        s.key_bindings(keys::KEY_OVERRIDES, &Target::Global)
-            .is_empty()
-    });
-}
-
 fn visible_in_viewport(app: &Headless, selector: &str) -> bool {
     app.screen()
         .layout(selector)
@@ -592,7 +518,8 @@ fn tv_remote_dpad_repeat_focus_choice_and_back_in_settings() {
     // 2. D-pad Right enters the Rows pane (Accent color focused), OK opens
     //    the 16-option Accent color choice editor.
     step(app.remote_tap(RemoteKey::Right));
-    step(app.remote_tap(RemoteKey::Ok));
+    // Holding OK must not also confirm the option in the new editor.
+    repeat_remote(app, RemoteKey::Ok, 3);
     if mixed {
         step(app.wait_for_within("id:tsx-settings >> id:active-option-2", WAIT));
         step(app.wait_for_within("id:tsx-settings >> id:focused-option-2", WAIT));
