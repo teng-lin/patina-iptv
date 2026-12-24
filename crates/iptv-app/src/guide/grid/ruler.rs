@@ -197,16 +197,7 @@ fn date_time(store: GuideStore, kit: Kit, size: Scale, pan: Pan) -> Text {
         (store.hooks().guide_data)();
         let now = store.focus_now();
         let shown = pan.band().base + MARGIN + PAST;
-        let unix = iptv_core::guide::unix_of(&*(store.hooks().catalog)(), shown);
-        format!(
-            "{}  {}",
-            iptv_presentation::clock::date(
-                unix,
-                crate::kit::clock::offset_minutes(unix),
-                crate::kit::i18n::clock_style()
-            ),
-            clock(now)
-        )
+        crate::guide::header::ruler_label(&*(store.hooks().catalog)(), shown, now)
     })
     .number_of_lines(1)
     .font_family(SANS)

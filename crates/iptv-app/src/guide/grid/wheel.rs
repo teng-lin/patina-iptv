@@ -40,7 +40,21 @@ pub(super) fn trackball(pan: Pan, grid: impl IntoElement + 'static) -> Scroll {
             handle.scroll_to_offset(px(PAD), false);
         }
     };
-    scroll()
+    // Linux glides discrete notches in Phase::Wheel without MomentumStart.
+    // Observe raw input on the scroll view so native axis routing stays intact.
+    let track = scroll();
+    let track = if crate::host::LINUX {
+        track.on_wheel(move |e: &nsh_core::WheelEvent| {
+            let delta = e.delta.points(px(1.0));
+            let shifted = !e.delta.precise() && e.modifiers.shift && delta.x.0 == 0.0;
+            if delta.x.0.abs() > delta.y.0.abs() || (shifted && delta.y.0 != 0.0) {
+                pan.observe_wheel();
+            }
+        })
+    } else {
+        track
+    };
+    track
         .horizontal()
         .scrollbar(false)
         .bounces(false)
@@ -57,10 +71,8 @@ pub(super) fn trackball(pan: Pan, grid: impl IntoElement + 'static) -> Scroll {
             // A jump (the offset first set, the scroll recentered) is no
             // wheel: only the steps are.
             if dx != 0.0 && dx.abs() < PAD / 4.0 {
-                if !coasting.with(|c| *c) {
-                    (pan.store().hooks().pointer_input)();
-                }
-                pan.wheeled(dx);
+                let momentum = coasting.with(|c| *c);
+                pan.wheeled(dx, momentum);
             }
         })
         .on_momentum_start(move |_: &Point<Points>| coasting.with(|c| *c = true))

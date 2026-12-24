@@ -1,11 +1,12 @@
 //! A row's channel: its place in the list (right-aligned), its logo in a
-//! box, and its name, cut with two dots where it is too long. The playing
-//! channel's number, name and ▶ marker take the accent.
+//! box, and its name. A name too long is cut with two dots before its last
+//! words, so feeds of one station stay apart ("Sports Netw.. East HD"). The
+//! playing channel's number, name and ▶ marker take the accent.
 
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
-use crate::kit::fonts::{CHANNEL, SANS};
+use crate::kit::fonts::{self, CHANNEL, SANS};
 use crate::kit::guide_appearance::{
     self as appearance, CELL_H, CELL_RADIUS, FAVORITE_TARGET, LOGO_PAD, LOGO_W,
 };
@@ -23,6 +24,10 @@ const COMPACT_COLUMN: f32 = 220.0;
 const NARROW_COLUMN: f32 = 320.0;
 /// The ▶ marker after the playing channel's name.
 const MARKER_W: f32 = 20.0;
+/// The last words a cut name keeps: at most this many characters, and this
+/// share of its room (the start still says which station it is).
+const ENDING_CHARS: usize = 10;
+const ENDING_SHARE: f32 = 0.5;
 
 /// Shown where a channel has no logo (an image needs a source).
 pub(crate) use crate::kit::content_image::no_logo;
@@ -31,6 +36,43 @@ pub(crate) use crate::kit::content_image::no_logo;
 fn name_width(column: f32, number: f32, logo: f32, gap: f32, playing: bool, scale: f32) -> f32 {
     let marker = if playing { gap + MARKER_W * scale } else { 0.0 };
     column - number - logo - 2.0 * gap - scale * 2.0 * PAD - marker
+}
+
+/// `name` in `width`: whole where it fits, else cut before its last words,
+/// as many as [`ENDING_CHARS`] and [`ENDING_SHARE`] allow, or at its end
+/// where they allow none. `fit` cuts the end of a text with two dots. Only
+/// a name that is cut costs a `measure`.
+fn fit_keeping_ending(
+    name: &str,
+    width: f32,
+    fit: impl Fn(&str, f32) -> String,
+    measure: impl Fn(&str) -> f32,
+) -> String {
+    let plain = fit(name, width);
+    if plain == name {
+        return plain;
+    }
+    // Each ending starts at a space. The last one found is the longest.
+    let mut kept = None;
+    for (space, _) in name.rmatch_indices(' ') {
+        let ending = &name[space..];
+        if ending.chars().count() > ENDING_CHARS + 1 {
+            break;
+        }
+        let taken = measure(ending);
+        if taken > width * ENDING_SHARE {
+            break;
+        }
+        kept = Some((name[..space].trim_end(), ending, taken));
+    }
+    let Some((head, ending, taken)) = kept else {
+        return plain;
+    };
+    match fit(head, width - taken).as_str() {
+        // No room for any of the start.
+        "" | ".." => plain,
+        start => format!("{start}{ending}"),
+    }
 }
 
 pub(super) fn cell(
@@ -251,26 +293,32 @@ pub(super) fn cell(
                 };
                 let star = is_favorite.get() && !star_button.get();
                 let mut name = format!("{}{}", if star { "★ " } else { "" }, channel_label(ch));
-                if let Some(playlist) = (store.hooks().draft_playlist)(ch) {
+                let playlist = (store.hooks().draft_playlist)(ch);
+                if let Some(playlist) = &playlist {
                     name = format!("{name} · {playlist}");
                 }
                 let scale = size.get();
-                crate::kit::fonts::fit(
-                    &name,
-                    name_width(
-                        body_width(),
-                        number_w.get(),
-                        logo_width(),
-                        gap(),
-                        playing(),
-                        scale,
-                    ) - if grips() {
-                        size.whole(crate::kit::reorder_drag::GRIP_COLUMN)
-                    } else {
-                        0.0
-                    },
-                    CHANNEL * scale * (store.hooks().font_factor)(),
-                )
+                let width = name_width(
+                    body_width(),
+                    number_w.get(),
+                    logo_width(),
+                    gap(),
+                    playing(),
+                    scale,
+                ) - if grips() {
+                    size.whole(crate::kit::reorder_drag::GRIP_COLUMN)
+                } else {
+                    0.0
+                };
+                let font_size = CHANNEL * scale * (store.hooks().font_factor)();
+                let fit = |text: &str, width| fonts::fit(text, width, font_size);
+                // A draft's name ends in its playlist, not in its own words.
+                if playlist.is_some() {
+                    return fit(&name, width);
+                }
+                fit_keeping_ending(&name, width, fit, |ending| {
+                    measure_text(&fonts::roboto_font(font_size), ending).0
+                })
             })
             .test_id("guide-channel-name")
             .flex_shrink(1.0)
@@ -401,5 +449,71 @@ mod tests {
             name_width(461.0, 42.0, 53.0, 14.0 * 0.875, false, 0.875),
             461.0 - 42.0 - 53.0 - 0.875 * (16.0 + 2.0 * 14.0)
         );
+    }
+
+    /// Ten units a character, cut by the guide's own `two_dots`.
+    fn cut(name: &str, width: f32) -> String {
+        let measure = |s: &str| s.chars().count() as f32 * 10.0;
+        let fitted = fit_keeping_ending(
+            name,
+            width,
+            |text, width| fonts::two_dots(text, width, measure),
+            measure,
+        );
+        assert!(fitted == name || measure(&fitted) <= width, "{fitted:?}");
+        fitted
+    }
+
+    #[test]
+    fn cut_names_of_one_station_keep_the_words_that_differ() {
+        assert_eq!(
+            cut("Test Sports Network East HD", 240.0),
+            "Test Sports Ne.. East HD"
+        );
+        assert_eq!(
+            cut("Test Sports Network West HD", 240.0),
+            "Test Sports Ne.. West HD"
+        );
+        assert_eq!(
+            cut("★ Test Sports Network +1", 200.0),
+            "★ Test Sports N.. +1"
+        );
+        assert_eq!(cut("Δοκιμαστικό κανάλι δύο", 180.0), "Δοκιμαστικό.. δύο");
+    }
+
+    #[test]
+    fn names_that_fit_or_have_no_short_ending_are_cut_as_before() {
+        assert_eq!(cut("Test News HD", 120.0), "Test News HD");
+        assert_eq!(cut("Unbrokenstationname", 100.0), "Unbroken..");
+        assert_eq!(cut("Test Internationally", 150.0), "Test Internat..");
+        assert_eq!(cut("Test Sports HD", 0.0), "Test Sports HD");
+        assert_eq!(cut("Test Sports HD", 20.0), "..");
+    }
+
+    #[test]
+    fn an_ending_too_wide_for_its_share_gives_way_to_a_shorter_one() {
+        // "Network +1" is short enough in characters but not in width.
+        assert_eq!(cut("Test Sports Network +1", 140.0), "Test Spor.. +1");
+        assert_eq!(cut("Test Sports Network 2 East", 140.0), "Test.. 2 East");
+        // Not even the last word: the start keeps the room.
+        assert_eq!(cut("Test Sports Eastern", 100.0), "Test Spo..");
+    }
+
+    #[test]
+    fn only_a_cut_name_costs_a_measure() {
+        let measures = std::cell::Cell::new(0);
+        for (width, expected) in [(500.0, 0), (200.0, 2)] {
+            measures.set(0);
+            fit_keeping_ending(
+                "Test Sports Network East HD",
+                width,
+                |text, width| fonts::two_dots(text, width, |s| s.chars().count() as f32 * 10.0),
+                |s| {
+                    measures.set(measures.get() + 1);
+                    s.chars().count() as f32 * 10.0
+                },
+            );
+            assert_eq!(measures.get(), expected, "{width}");
+        }
     }
 }

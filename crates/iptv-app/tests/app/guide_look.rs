@@ -3,7 +3,8 @@
 //! default family), every list falling back to the system's sans-serif;
 //! the sizes are the TiviMate-like ones in a full-screen window and
 //! smaller in a 1280 × 720 one (`scale.rs`), following a resize; a name
-//! too long for the channel column ends in two dots; rows are 50 dp apart
+//! too long for the channel column is cut with two dots before its last
+//! words; rows are 50 dp apart
 //! at full size. The lists (the groups column, the player's channel list)
 //! name groups and channels in the same type as the guide's channel
 //! column, and programs in its program type.
@@ -114,12 +115,12 @@ fn the_guide_uses_the_bundled_fonts_and_proportions() {
         "default family: {default:?}"
     );
 
-    // The long name is cut with two dots; the short one is whole.
+    // The long name is cut before its last words; the short one is whole.
     let cut = app
         .screen()
         .texts()
         .into_iter()
-        .find(|t| t.starts_with("Synthetic Channel") && t.ends_with(".."))
+        .find(|t| t.starts_with("Synthetic Channel") && t.ends_with(".. The Column"))
         .map(str::to_owned);
     assert!(cut.is_some(), "a cut name: {:?}", app.screen().texts());
     assert!(!cut.unwrap().ends_with("…"));
