@@ -1,6 +1,7 @@
 import { computed, Scroll, Text, View } from "nsh";
 import {
   createExperiences,
+  createHome,
   createTheme,
   defineExperience,
   OfferButton,
@@ -9,15 +10,12 @@ import {
   type Detail,
   type ExperienceContext,
   type Guide,
-  type Recordings,
-  type Theme,
-} from "patina-sdk";
-import {
-  createHome,
   type HomeDestinationFrame,
   type HomeSources,
   type HomeSportsFrame,
-} from "./patina-sdk/home";
+  type Recordings,
+  type Theme,
+} from "patina-sdk";
 
 export const api = 5;
 // Uses only existing authorized services when the host grants them. No new permissions.

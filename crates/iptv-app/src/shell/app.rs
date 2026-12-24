@@ -605,8 +605,7 @@ fn regular_window_stores(
             .and_then(|p| p.run(WindowSet::lookup).search())
             .map(|s| s.registry())
             .unwrap_or_default(),
-        crate::shell::ports::search::LiveSearchPort::new(
-            Rc::clone(&rt),
+        crate::shell::ports::search::LiveSearchPort::new(Rc::clone(&rt)).with_vod(
             Rc::new(move || vod.is_open() || parent_vod.is_some_and(|v| v.is_open())),
             Rc::new(move |key: iptv_core::vod::Key| {
                 if !matches!(

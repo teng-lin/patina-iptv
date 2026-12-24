@@ -28,17 +28,23 @@ pub(crate) struct LiveSearchPort {
 }
 
 impl LiveSearchPort {
-    pub(crate) fn new(
-        runtime: Rc<Runtime>,
+    pub(crate) fn new(runtime: Rc<Runtime>) -> Self {
+        Self {
+            runtime,
+            vod_open: Rc::new(|| false),
+            open_vod: Rc::new(|_| {}),
+            vod_search_generation: Rc::new(Cell::new(0)),
+        }
+    }
+
+    pub(crate) fn with_vod(
+        mut self,
         vod_open: Rc<dyn Fn() -> bool>,
         open_vod: Rc<dyn Fn(Key)>,
     ) -> Self {
-        Self {
-            runtime,
-            vod_open,
-            open_vod,
-            vod_search_generation: Rc::new(Cell::new(0)),
-        }
+        self.vod_open = vod_open;
+        self.open_vod = open_vod;
+        self
     }
 }
 

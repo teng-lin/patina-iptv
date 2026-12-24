@@ -158,6 +158,19 @@ type SectionProjection<T> = Readonly<{ token: object; section: HomeSection<T> }>
 const DEFAULT_LIMIT = 12;
 const MAX_LIMIT = 100;
 const EMPTY_LIST: readonly never[] = Object.freeze([]);
+const NON_PLAYABLE_RECORDING_STATUSES = new Set([
+  "scheduled",
+  "failed",
+  "canceled",
+  "cancelled",
+  "missed",
+  "error",
+]);
+function isPlayableRecordingStatus(status: string | undefined): boolean {
+  if (typeof status !== "string") return true;
+  const normalized = status.trim().toLowerCase();
+  return !NON_PLAYABLE_RECORDING_STATUSES.has(normalized);
+}
 
 function clampLimit(value: number | undefined): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_LIMIT;
@@ -221,12 +234,19 @@ export function createHome(sources: HomeSources, options?: HomeOptions): Home {
   let nextOfferKey = 0;
   cleanup(() => { live = false; });
 
-  const covered = computed(() => !live || !!(sources.covered?.() || sources.guide?.()?.covered));
-  const readServices = (): Services | undefined => sources.services?.() ?? sources.guide?.()?.services;
+  const coveredState = computed(
+    () => !live || !!(sources.covered?.() || sources.guide?.()?.covered),
+    { equals: false },
+  );
+  const coveredMemo = computed(() => coveredState());
+  const covered = () => !live || coveredMemo();
+  const readServices = (): Services | undefined =>
+    sources.services ? sources.services() : sources.guide?.()?.services;
 
   function makeGuard(
     token: object,
     readProjection: () => SectionProjection<unknown>,
+    stillCurrent: () => boolean,
   ): Guard {
     const handles = new Map<Command, Command>();
     return (command?: Command): Command | undefined => {
@@ -234,7 +254,12 @@ export function createHome(sources: HomeSources, options?: HomeOptions): Home {
       let handle = handles.get(command);
       if (!handle) {
         handle = () => {
-          if (live && !untracked(covered) && untracked(readProjection).token === token) {
+          if (
+            live &&
+            !untracked(covered) &&
+            untracked(stillCurrent) &&
+            untracked(readProjection).token === token
+          ) {
             command();
           }
         };
@@ -258,11 +283,10 @@ export function createHome(sources: HomeSources, options?: HomeOptions): Home {
   }
 
   const recentProjection: () => SectionProjection<RecentItem> = computed(() => {
-    if (covered()) return coveredSection<RecentItem>("recent", "Continue Watching");
+    if (coveredState()) return coveredSection<RecentItem>("recent", "Continue Watching");
 
     const token = {};
     const offerKey = ++nextOfferKey;
-    const guard = makeGuard(token, () => recentProjection());
 
     const guide = sources.guide?.();
     const movies = sources.movies?.();
@@ -270,13 +294,25 @@ export function createHome(sources: HomeSources, options?: HomeOptions): Home {
     const recordings = sources.recordings?.();
     const media: MediaPage | undefined = readServices()?.media();
 
+    const guard = makeGuard(
+      token,
+      () => recentProjection(),
+      () =>
+        Object.is(sources.guide?.(), guide) &&
+        Object.is(sources.movies?.(), movies) &&
+        Object.is(sources.shows?.(), shows) &&
+        Object.is(sources.recordings?.(), recordings) &&
+        Object.is(readServices()?.media(), media),
+    );
+
     const hasSource = !!(guide || movies || shows || recordings || media);
     const items: RecentItem[] = [];
     const seen = new Set<string>();
+    const excluded = new Set<string>();
 
-    const push = (item: RecentItem) => {
+    const push = (item: RecentItem, dedupKey?: string) => {
       if (items.length >= limit) return;
-      const key = normalizeKey(item.kind, item.title);
+      const key = dedupKey ?? normalizeKey(item.kind, item.title);
       if (seen.has(key)) return;
       seen.add(key);
       items.push(Object.freeze(item));
@@ -309,47 +345,60 @@ export function createHome(sources: HomeSources, options?: HomeOptions): Home {
           const ep = frame.episodes[i]!;
           if (ep.completed || positiveFinite(ep.positionSecs) === undefined) continue;
           const metrics = progressMetrics(ep.positionSecs, ep.durationSecs);
-          push({
-            id: `${prefix}:ep:${i}:${ep.label}`,
-            offerKey,
-            kind: "episode",
-            title: ep.label || frame.title,
-            subtitle: frame.title,
-            badge: "Continue",
-            focused: !!ep.focused,
-            playing: false,
-            ...metrics,
-            primary: guard(ep.run ?? ep.select),
-          });
+          push(
+            {
+              id: `${prefix}:ep:${i}:${ep.label}`,
+              offerKey,
+              kind: "episode",
+              title: ep.label || frame.title,
+              subtitle: frame.title,
+              badge: "Continue",
+              focused: !!ep.focused,
+              playing: false,
+              ...metrics,
+              primary: guard(ep.run ?? ep.select),
+            },
+            normalizeKey("episode", `${frame.title}\0${ep.label || frame.title}`),
+          );
           addedEpisode = true;
         }
-        if (!addedEpisode && !frame.completed && positiveFinite(frame.positionSecs) !== undefined) {
-          const metrics = progressMetrics(frame.positionSecs, frame.durationSecs);
-          const primaryAction = frame.actions.find(action => !action.destructive && !!action.run)?.run;
-          push({
-            id: `${prefix}:detail:${frame.title}`,
-            offerKey,
-            kind: frame.kind === "shows" ? "show" : "movie",
-            title: frame.title,
-            subtitle: frame.metadata,
-            badge: "Continue",
-            focused: false,
-            playing: false,
-            ...metrics,
-            primary: guard(primaryAction),
-          });
+        if (!addedEpisode) {
+          const detailKind = frame.kind === "shows" ? "show" : "movie";
+          if (!frame.completed && positiveFinite(frame.positionSecs) !== undefined) {
+            const metrics = progressMetrics(frame.positionSecs, frame.durationSecs);
+            // Detail actions have no stable command kind. A localized label
+            // cannot authorize a resume. Only expose progress from this frame.
+            push({
+              id: `${prefix}:detail:${frame.title}`,
+              offerKey,
+              kind: detailKind,
+              title: frame.title,
+              subtitle: frame.metadata,
+              badge: "Continue",
+              focused: false,
+              playing: false,
+              ...metrics,
+              primary: undefined,
+            });
+          } else {
+            excluded.add(normalizeKey(detailKind, frame.title));
+          }
         }
         return;
       }
 
       for (let i = 0; i < frame.cards.length; i++) {
         const card = frame.cards[i]!;
-        if (!isResumableCard(card)) continue;
+        const cardKind = card.isSeries ? "show" : "movie";
+        if (!isResumableCard(card)) {
+          excluded.add(normalizeKey(cardKind, card.title));
+          continue;
+        }
         const metrics = progressMetrics(card.positionSecs, card.durationSecs);
         push({
           id: `${prefix}:card:${i}:${card.title}`,
           offerKey,
-          kind: card.isSeries ? "show" : "movie",
+          kind: cardKind,
           title: card.title,
           subtitle: card.isSeries ? "Series" : "Movie",
           badge: "Continue",
@@ -367,8 +416,13 @@ export function createHome(sources: HomeSources, options?: HomeOptions): Home {
     if (recordings) {
       for (let i = 0; i < recordings.items.length; i++) {
         const rec = recordings.items[i]!;
-        const isActive = rec.playing || rec.busy || !!rec.select;
-        if (!isActive) continue;
+        const isPlayable =
+          rec.playing ||
+          (isPlayableRecordingStatus(rec.statusKind) && (rec.busy || !!rec.select));
+        if (!isPlayable) {
+          excluded.add(normalizeKey("recording", rec.title));
+          continue;
+        }
         push({
           id: `recordings:${i}:${rec.title}`,
           offerKey,
@@ -388,7 +442,7 @@ export function createHome(sources: HomeSources, options?: HomeOptions): Home {
     if (media) {
       for (let i = 0; i < media.movies.items.length; i++) {
         const item = media.movies.items[i]!;
-        if (!item.resume) continue;
+        if (!item.resume || excluded.has(normalizeKey("movie", item.title))) continue;
         push({
           id: `service:movie:${i}:${item.title}`,
           offerKey,
@@ -404,6 +458,13 @@ export function createHome(sources: HomeSources, options?: HomeOptions): Home {
       }
       for (let i = 0; i < media.recordings.items.length; i++) {
         const rec = media.recordings.items[i]!;
+        if (
+          !rec.resume ||
+          !isPlayableRecordingStatus(rec.status) ||
+          excluded.has(normalizeKey("recording", rec.title))
+        ) {
+          continue;
+        }
         push({
           id: `service:rec:${i}:${rec.title}`,
           offerKey,
@@ -457,15 +518,23 @@ export function createHome(sources: HomeSources, options?: HomeOptions): Home {
   });
 
   const favoritesProjection: () => SectionProjection<FavoriteItem> = computed(() => {
-    if (covered()) return coveredSection<FavoriteItem>("favorites", "Favorites");
+    if (coveredState()) return coveredSection<FavoriteItem>("favorites", "Favorites");
 
     const token = {};
     const offerKey = ++nextOfferKey;
-    const guard = makeGuard(token, () => favoritesProjection());
 
     const destination = sources.destination?.();
     const guide = sources.guide?.();
     const channels: ChannelPage | undefined = readServices()?.channels();
+
+    const guard = makeGuard(
+      token,
+      () => favoritesProjection(),
+      () =>
+        Object.is(sources.destination?.(), destination) &&
+        Object.is(sources.guide?.(), guide) &&
+        Object.is(readServices()?.channels(), channels),
+    );
 
     const hasSource = !!(destination || guide || channels);
     const items: FavoriteItem[] = [];
@@ -559,15 +628,20 @@ export function createHome(sources: HomeSources, options?: HomeOptions): Home {
       }
     }
 
-    const favGroup = channels?.groups.find(group => isFavoritesName(group.label));
-    const openCmd =
-      (guide?.favorites && !guide.favorites.selected ? guide.favorites.run : undefined) ??
-      (destination && !destination.favoritesOnly ? destination.filter : undefined) ??
-      favGroup?.open;
-    const openLabel =
-      (guide?.favorites && !guide.favorites.selected ? guide.favorites.label : undefined) ??
-      favGroup?.label ??
-      (openCmd ? "Favorites" : undefined);
+    const channelsOnFavorites = isFavoritesName(channels?.group);
+    const favGroup = !channelsOnFavorites
+      ? channels?.groups.find(group => isFavoritesName(group.label))
+      : undefined;
+    const openCmd = guideSuppliedFavorites
+      ? undefined
+      : (guide?.favorites && !guide.favorites.selected ? guide.favorites.run : undefined) ??
+        (destination && !destination.favoritesOnly ? destination.filter : undefined) ??
+        favGroup?.open;
+    const openLabel = !openCmd
+      ? undefined
+      : (guide?.favorites && !guide.favorites.selected ? guide.favorites.label : undefined) ??
+        favGroup?.label ??
+        "Favorites";
 
     const state: HomeSectionState = items.length
       ? "ready"
@@ -590,13 +664,17 @@ export function createHome(sources: HomeSources, options?: HomeOptions): Home {
   });
 
   const upcomingGamesProjection: () => SectionProjection<UpcomingGameItem> = computed(() => {
-    if (covered()) return coveredSection<UpcomingGameItem>("upcomingGames", "Upcoming Followed Games");
+    if (coveredState()) return coveredSection<UpcomingGameItem>("upcomingGames", "Upcoming Followed Games");
 
     const token = {};
     const offerKey = ++nextOfferKey;
-    const guard = makeGuard(token, () => upcomingGamesProjection());
 
     const sports = sources.sports?.();
+    const guard = makeGuard(
+      token,
+      () => upcomingGamesProjection(),
+      () => Object.is(sources.sports?.(), sports),
+    );
     if (!sports) {
       return Object.freeze({
         token,
@@ -648,9 +726,14 @@ export function createHome(sources: HomeSources, options?: HomeOptions): Home {
     });
   });
 
-  const recent = () => recentProjection().section;
-  const favorites = () => favoritesProjection().section;
-  const upcomingGames = () => upcomingGamesProjection().section;
+  const recent = () =>
+    live ? recentProjection().section : coveredSection<RecentItem>("recent", "Continue Watching").section;
+  const favorites = () =>
+    live ? favoritesProjection().section : coveredSection<FavoriteItem>("favorites", "Favorites").section;
+  const upcomingGames = () =>
+    live
+      ? upcomingGamesProjection().section
+      : coveredSection<UpcomingGameItem>("upcomingGames", "Upcoming Followed Games").section;
   const sections = computed(() => Object.freeze([recent(), favorites(), upcomingGames()] as const));
   const hasContent = computed(() =>
     recent().items.length > 0 || favorites().items.length > 0 || upcomingGames().items.length > 0,

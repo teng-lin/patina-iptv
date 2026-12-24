@@ -1,6 +1,13 @@
 import { computed, mount, signal, Text, View } from "nsh";
-import type { Browse, Control, Guide, MediaPage, Services } from "patina-sdk";
-import type { HomeDestinationFrame, HomeSportsFrame } from "./patina-sdk/home";
+import type {
+  Browse,
+  Control,
+  Guide,
+  HomeDestinationFrame,
+  HomeSportsFrame,
+  MediaPage,
+  Services,
+} from "patina-sdk";
 import { createPersonalizedHome } from "./Plugin";
 
 const control: Control = { label: "", focused: false, selected: false, destructive: false };
