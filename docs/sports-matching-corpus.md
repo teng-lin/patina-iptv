@@ -52,6 +52,29 @@ be explained by a matching listing that starts up to 29 minutes and 59 seconds
 before the window when it starts on the half-hour boundary for that kickoff.
 Unresolved listings are counted by their in-window starts.
 
+## Find channels for one game
+
+Rank the channels in a playlist and XMLTV file for a game between two teams:
+
+```sh
+cargo run --release --locked -p iptv-runtime --example find_game -- \
+  --playlist lineup.m3u --guide guide.xml Browns Ravens
+```
+
+Add `--date YYYY-MM-DD` for a particular day and `--league KEY` for a league
+other than `nfl`. The command prints channel names, so keep its output private.
+It fetches only the public schedule, and that request holds a league and dates.
+The answer gives a tier and reasons for each channel, or says why there is no
+suggestion. It can't start playback.
+
+[Labeled lineups](../crates/iptv-runtime/src/sports/finder/benchmark.txt) compare
+this ranking with the order in Sports. A wrong first channel shown as very
+likely or likely fails the test. No app screen uses the ranking yet.
+
+```sh
+cargo test --locked -p iptv-runtime --lib finder:: -- --nocapture
+```
+
 ## Matchup profiles
 
 The league catalog selects the built-in guide grammar and kickoff timing.
