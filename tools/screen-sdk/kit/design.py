@@ -38,7 +38,9 @@ def personalize(argv):
 
     def ask(question, choices):
         try:
-            answer = input(f"{question} ({'/'.join(choices)}) ").strip().lower()
+            answer = ""
+            while not answer:
+                answer = input(f"{question} ({'/'.join(choices)}) ").strip().lower()
         except (EOFError, KeyboardInterrupt):
             cli.exit(2, "\nInterview cancelled. Nothing changed.\n")
         if answer not in choices:

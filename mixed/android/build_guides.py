@@ -72,7 +72,11 @@ def build(packages, dest, work):
         if marker not in bundle:
             raise ValueError(f"missing bundled guide marker {marker}")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(stage / "bundle.nshc", dest)
+    # Keep the previous overlay intact if copying from the build volume fails.
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        pending = Path(tmp) / dest.name
+        shutil.copyfile(stage / "bundle.nshc", pending)
+        pending.replace(dest)
 
 
 if __name__ == "__main__":

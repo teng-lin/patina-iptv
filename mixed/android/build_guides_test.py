@@ -128,6 +128,25 @@ class GuideOverlay(unittest.TestCase):
         self.assertIn("// uhf", (work / "android/uhf.js").read_text())
         self.assertNotIn("rust", json.loads((work / "android/screens/nsh.json").read_text()))
 
+    def test_interrupted_update_preserves_previous_overlay_and_can_retry(self):
+        self.output.parent.mkdir(parents=True)
+        self.output.write_bytes(b"previous")
+        copyfile = build_guides.shutil.copyfile
+
+        def interrupted_copy(source, target):
+            if source.name == "bundle.nshc":
+                target.write_bytes(b"partial")
+                raise OSError("interrupted copy")
+            return copyfile(source, target)
+
+        with mock.patch.object(build_guides.shutil, "copyfile", interrupted_copy):
+            with self.assertRaisesRegex(OSError, "interrupted copy"):
+                self.build()
+        self.assertEqual(self.output.read_bytes(), b"previous")
+        self.assertEqual(list(self.output.parent.iterdir()), [self.output])
+        self.build()
+        self.assertEqual(self.output.read_bytes(), b"guide-bytecode")
+
     def test_a_changed_archive_never_reaches_the_compiler(self):
         path = self.packages / "uhf.zip"
         path.write_bytes(path.read_bytes()[::-1])

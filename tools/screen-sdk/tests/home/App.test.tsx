@@ -307,6 +307,33 @@ test("favorites respects Guide selection, never leaks All Channels, and connects
   expect(home.favorites().items.map((i) => i.title)).toEqual(["Jazz FM", "Civic One"]);
 });
 
+test("Favorites keeps same-name Guide channels independently selectable by row key", () => {
+  const calls: string[] = [];
+  const row = (rowKey: string, title: string) => ({
+    rowKey,
+    channel: "Civic One",
+    title,
+    timeSpan: "",
+    state: "title" as const,
+    live: true,
+    focused: rowKey === "west",
+    next: emptyNext,
+    select: () => calls.push(rowKey),
+  });
+  const east = row("east", "Debate");
+  const guide = signal(makeGuide({
+    favorites: { ...emptyControl, selected: true },
+    rows: [east, east, row("west", "Evening News")],
+  }));
+  const home = createHome({ guide }, { limit: 2 });
+  const items = home.favorites().items;
+  expect(items.map(item => item.subtitle)).toEqual(["Debate", "Evening News"]);
+  expect(items[1]!.focused).toBe(true);
+  items[1]!.primary?.();
+  items[0]!.primary?.();
+  expect(calls).toEqual(["west", "east"]);
+});
+
 test("upcoming followed games filters strictly to followed non-live games by default and supports includeLiveFollowed", () => {
   const calls: string[] = [];
   const sports = signal<HomeSportsFrame | undefined>(undefined);

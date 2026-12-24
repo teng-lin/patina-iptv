@@ -540,9 +540,10 @@ export function createHome(sources: HomeSources, options?: HomeOptions): Home {
     const items: FavoriteItem[] = [];
     const seen = new Set<string>();
 
-    const push = (item: FavoriteItem) => {
+    const push = (item: FavoriteItem, rowKey?: string) => {
       if (items.length >= limit) return;
-      const key = normalizeKey(item.kind, item.title);
+      // Different Guide channels can share a display name.
+      const key = rowKey ? "guide:" + rowKey : normalizeKey(item.kind, item.title);
       if (seen.has(key)) return;
       seen.add(key);
       items.push(Object.freeze(item));
@@ -587,7 +588,7 @@ export function createHome(sources: HomeSources, options?: HomeOptions): Home {
             focused: !!row.focused,
             primary: guard(row.select),
             secondary: guard(row.menu),
-          });
+          }, row.rowKey);
         }
       } else if (guide.favorite === true) {
         const focusedRow = guide.rows.find(row => row.focused);

@@ -743,10 +743,12 @@ fn row(
         if (store.hooks().guide_order_open)() {
             return None;
         }
-        (store.hooks().guide_data)();
-        let view = (store.hooks().list_view)();
         let f = store.focus();
-        (f.channel == at.index()).then(|| f.program(&view).start)
+        (f.channel == at.index()).then(|| {
+            (store.hooks().guide_data)();
+            let view = (store.hooks().list_view)();
+            f.program(&view).start
+        })
     });
     let focus = RowFocus {
         start: focus,

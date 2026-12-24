@@ -50,7 +50,13 @@ function Fixture() {
     log("apply-" + id);
     if (mode === "invalid" && id === "update-cinema") throw Error("invalid view");
     if (mode === "throws" && id === "uhf") throw Error("cannot install");
-    if (mode === "broken" && id === "uhf") hook!.failed();
+    if (mode === "broken" && id === "uhf") {
+      // First child draws, then another child fails in the same turn.
+      hook!.drawn();
+      hook!.failed();
+      // Observe storage after the queued draw, before any repair writes.
+      void Promise.resolve().then(() => Storage.getItem(key)).then(id => saved.set("first-" + id));
+    }
     else if (hook) { hooks.push(hook); if (!withhold) hook.drawn(); }
   }
   async function start(name: string) {
