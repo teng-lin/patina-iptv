@@ -131,6 +131,17 @@ impl Resolver {
         if doc.version != 1 || !(1..=128).contains(&doc.rules.len()) {
             return None;
         }
+        // Serde also decodes structs from positional arrays. Require the same
+        // object shape as the SDK, retaining duplicate-key checks above.
+        let shape: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+        if !shape
+            .get("rules")?
+            .as_array()?
+            .iter()
+            .all(serde_json::Value::is_object)
+        {
+            return None;
+        }
         let mut result = Self::default();
         for rule in doc.rules {
             if !rule.valid() {
@@ -212,6 +223,11 @@ mod tests {
     fn reject_bad_packages_in_full() {
         let row = SPORT.split_once('[').unwrap().1.trim_end_matches("]}");
         for invalid in [
+            format!("[1,[{row}]]"),
+            SPORT.replace(
+                row,
+                r#"["sport","nba","Team feeds","Local A","nba:atl",200]"#,
+            ),
             SPORT.replace("nba:atl", "nba:unknown"),
             SPORT.replace("nba:atl", "nfl:atl"),
             SPORT.replace("200", "null"),
