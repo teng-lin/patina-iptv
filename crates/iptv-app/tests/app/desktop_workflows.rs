@@ -6698,58 +6698,91 @@ fn mixed_shelf_back_never_opens_the_native_rail() {
     panic!("Back never reached the exit question");
 }
 
-/// A backdrop design with its own top navigation is left by Back one level at a
-/// time, and repeated Back stays at its Home. Patina's panel never opens.
+/// Every design that has its own Home keeps one contract. Whatever section is
+/// open, and from Home or from TV Guide, Back closes it onto the design, more
+/// presses end at that Home, and none lays Patina's panel over the page.
 #[cfg(feature = "mixed-pilot")]
 #[test]
-fn mixed_repeated_back_ends_at_the_designs_own_home() {
-    if std::env::var_os("PATINA_TEST_TOP_NAV").is_none() {
+fn mixed_back_ends_at_the_designs_home_from_every_section() {
+    let Ok(prefix) = std::env::var("PATINA_TEST_HOME") else {
         return;
-    }
-    let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
-    let Some(home) = isolated!() else { return };
-    let mut fixture = start_without_recordings(home);
+    };
+    fn here() {}
+    let name = std::any::type_name_of_val(&here);
+    let layout = [("PATINA_SPORTS_MATCHDAY", "1")];
+    let Some(home) = crate::isolated::run_with_env(name, &layout) else {
+        return;
+    };
+    let mut fixture = start_with(
+        home,
+        |settings| {
+            let sports = iptv_settings::keys::SPORTS_ENABLED.as_str();
+            settings.set(sports, Setting::Bool(true)).unwrap();
+        },
+        3,
+        0,
+    );
     let app = &mut fixture.app;
     let home_page = format!("id:app-ui >> id:{prefix}-home-guide");
     let guide_page = format!("id:app-ui >> id:{prefix}-home-open");
-    step(app.wait_for(&home_page));
-    let panel = |app: &Headless| {
-        bounds_width(app, "id:navigation-rail") + bounds_width(app, "id:guide-groups")
-    };
-    for playing in [false, true] {
-        if playing {
-            step(app.press_key("enter"));
-            step(app.wait_for_gone(&home_page, Duration::from_secs(5)));
-            step(app.press_key("escape"));
-            step(app.wait_for(&home_page));
-        }
-        step(app.press(&home_page));
-        step(app.wait_for(&guide_page));
-        // An open drawer is one level: Back closes it over the same page.
-        step(app.press_key("left"));
-        step(
-            app.wait_until("the groups open", Duration::from_secs(5), |screen| {
-                screen
-                    .layout("id:guide-groups")
-                    .ok()
-                    .flatten()
-                    .is_some_and(|groups| groups.bounds.size.width.0 > 1.0)
-            }),
-        );
+    let shows = |app: &Headless, selector: &str| app.screen().matches(selector).unwrap();
+    let back = |app: &mut Headless, place: &str| {
         step(app.press_key("escape"));
         app.settle();
-        assert!(panel(app) < 1.0, "Back left a drawer open");
-        assert!(app.screen().matches(&guide_page).unwrap());
-        for press in 0..5 {
-            step(app.press_key("escape"));
-            app.settle();
-            assert!(panel(app) < 1.0, "Back {press} opened Patina's panel");
+        let panel = bounds_width(app, "id:navigation-rail") + bounds_width(app, "id:guide-groups");
+        assert!(panel < 1.0, "Back opened Patina's panel: {place}");
+    };
+    step(app.wait_for(&home_page));
+    for from_guide in [false, true] {
+        for (section, screen) in [
+            ("Search", "id:search-screen"),
+            ("Movies", "id:vod-screen"),
+            ("Shows", "id:vod-screen"),
+            ("Recordings", "id:recordings-screen"),
+            ("Settings", "id:settings-screen"),
+            ("Sports hub", "id:sports-screen"),
+        ] {
+            let place = format!("{section}, from TV Guide: {from_guide}");
+            if from_guide {
+                step(app.press(&home_page));
+                step(app.wait_for(&guide_page));
+            }
+            click(app, &format!("id:{prefix}-guide >> label:{section}"));
+            let screen = format!("id:app-ui >> {screen}");
+            step(app.wait_for(&screen));
+            for _ in 0..3 {
+                if shows(app, &screen) {
+                    back(app, &place);
+                }
+            }
+            assert!(!shows(app, &screen), "Back never closed {place}");
+            for _ in 0..3 {
+                back(app, &place);
+            }
             assert!(
-                app.screen().matches(&home_page).unwrap(),
-                "Back {press} left Home, playing: {playing}"
+                shows(app, &home_page),
+                "Back did not end at Home: {place}; {:?}",
+                app.screen().texts()
             );
         }
     }
+    // A drawer is one level of its own, over the same page.
+    step(app.press(&home_page));
+    step(app.wait_for(&guide_page));
+    step(app.press_key("left"));
+    step(
+        app.wait_until("the groups open", Duration::from_secs(5), |screen| {
+            screen
+                .layout("id:guide-groups")
+                .ok()
+                .flatten()
+                .is_some_and(|groups| groups.bounds.size.width.0 > 1.0)
+        }),
+    );
+    back(app, "Groups");
+    assert!(shows(app, &guide_page));
+    back(app, "TV Guide");
+    assert!(shows(app, &home_page));
 }
 
 /// A design that draws the section rail itself never has Patina's panel laid

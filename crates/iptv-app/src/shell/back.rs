@@ -460,6 +460,13 @@ enum ShelfStep {
 
 #[cfg(feature = "mixed-screens")]
 fn shelf_step(ui: Owner) -> Option<ShelfStep> {
+    shelf_step_for(ui, desktop::DESKTOP)
+}
+
+/// On a desktop a design's own Home is the end of Back, also while a video
+/// plays. On a TV, Home still leads to its shortcuts and then to the video.
+#[cfg(feature = "mixed-screens")]
+fn shelf_step_for(ui: Owner, desktop: bool) -> Option<ShelfStep> {
     use crate::stores::guide::Shelf;
     use iptv_presentation::lists::ALL;
     let store = crate::root::guide::store(ui)?;
@@ -475,10 +482,8 @@ fn shelf_step(ui: Owner) -> Option<ShelfStep> {
     // A shelf or backdrop guide draws those destinations itself, so Back never
     // lays the native rail over it.
     let backdrop = crate::wiring::navigation::guide_backdrop();
-    let desktop_guide = desktop::DESKTOP
-        && facts.shelf.is_none()
-        && !backdrop
-        && crate::mixed::custom_surface("full-guide");
+    let desktop_guide =
+        desktop && facts.shelf.is_none() && !backdrop && crate::mixed::custom_surface("full-guide");
     if desktop_guide {
         match store.focus_pane() {
             Pane::Rail => return Some(ShelfStep::Leave),
@@ -498,7 +503,11 @@ fn shelf_step(ui: Owner) -> Option<ShelfStep> {
     } else if let Some(page) = facts.shelf {
         match page {
             Shelf::Timeline => return Some(ShelfStep::Home),
+            Shelf::Home if desktop => {}
             Shelf::Home => return Some(ShelfStep::Shortcuts),
+            Shelf::Destination(_) | Shelf::List(_) | Shelf::AddPlaylist if desktop => {
+                return Some(ShelfStep::Home);
+            }
             Shelf::Destination(_) | Shelf::List(_) | Shelf::AddPlaylist => {}
         }
     }
@@ -507,9 +516,7 @@ fn shelf_step(ui: Owner) -> Option<ShelfStep> {
         ShelfStep::ClearHint
     } else if desktop_guide {
         ShelfStep::OpenRail
-    } else if desktop::DESKTOP && facts.shelf.is_none() {
-        // On a desktop repeated Back ends at the backdrop's own Home, also
-        // while a video plays behind it.
+    } else if desktop {
         ShelfStep::Leave
     } else if crate::root::player::can_return(ui) {
         ShelfStep::Player
@@ -586,22 +593,22 @@ mod tests {
                 opening: Opening::Settled,
             });
             store.command(GuideCommand::Shelf(Some(Shelf::Timeline)));
-            let leaves = ui.run(move || {
-                computed(move || guide_at_root(ui, ViewMode::Guide, store.focus_pane()))
-            });
+            let leaves = ui
+                .run(move || computed(move || shelf_step_for(ui, false) == Some(ShelfStep::Leave)));
 
-            // Each press takes exactly one step, even with the rail open.
+            // A TV's steps. Each press takes one, even with the rail open.
+            let back = || shelf_back(ui, shelf_step_for(ui, false).unwrap());
             assert!(!leaves.get());
-            assert!(guide_back(ui, ViewMode::Guide));
+            assert!(back());
             assert_eq!(store.focus_pane(), Pane::Guide);
             assert!(store.facts().shelf == Some(Shelf::Timeline));
             assert_eq!(store.focus().cursor, 150);
             assert!(!leaves.get());
-            assert!(guide_back(ui, ViewMode::Guide));
+            assert!(back());
             assert!(store.facts().shelf == Some(Shelf::Home));
             assert_eq!(store.focus().cursor, 120);
             assert!(!leaves.get());
-            assert!(guide_back(ui, ViewMode::Guide));
+            assert!(back());
             assert!(store.facts().shelf == Some(Shelf::Destination(RailItem::Tv)));
 
             // No wrap to Home, no native Groups step and no second dispatch.
@@ -613,15 +620,58 @@ mod tests {
             ] {
                 store.command(GuideCommand::Shelf(Some(shortcut)));
                 assert!(leaves.get());
-                assert!(!guide_back(ui, ViewMode::Guide));
+                assert!(!back());
                 assert!(store.facts().shelf == Some(shortcut));
                 assert_eq!(store.focus_pane(), Pane::Guide);
             }
             fx.player.stream(0).play.set_row(Some(0));
             assert!(!leaves.get());
-            assert!(!guide_at_root(ui, ViewMode::Overlay, Pane::Guide));
-            assert!(guide_back(ui, ViewMode::Guide));
+            assert!(back());
             assert_eq!(crate::root::chrome::mode(ui), ViewMode::Fullscreen);
+            fx.dispose();
+        });
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn desktop_back_ends_at_the_designs_home_also_while_a_video_plays() {
+        use crate::stores::guide::{GuideCommand, Shelf};
+        use iptv_presentation::{
+            browse::RailItem,
+            guide::Focus,
+            lists::{ALL, ChannelList, Opening},
+        };
+        with_fixture(|fx| {
+            let ui = fx.owner;
+            let store = fx.guide;
+            store.command(GuideCommand::RestoreCatalog {
+                list: std::rc::Rc::new(ChannelList::new(ALL, vec![0])),
+                focus: Focus::at(120),
+                default_row: false,
+                opening: Opening::Settled,
+            });
+            let back = || shelf_back(ui, shelf_step_for(ui, true).unwrap());
+            for playing in [false, true] {
+                if playing {
+                    fx.player.stream(0).play.set_row(Some(0));
+                }
+                let mode = crate::root::chrome::mode(ui);
+                for page in [
+                    Shelf::Timeline,
+                    Shelf::Destination(RailItem::Search),
+                    Shelf::List(ALL),
+                    Shelf::AddPlaylist,
+                ] {
+                    store.command(GuideCommand::Shelf(Some(page)));
+                    assert!(back());
+                    for _ in 0..3 {
+                        assert!(store.facts().shelf == Some(Shelf::Home));
+                        assert!(shelf_step_for(ui, true) == Some(ShelfStep::Leave));
+                        assert!(!back());
+                    }
+                    assert_eq!(crate::root::chrome::mode(ui), mode);
+                }
+            }
             fx.dispose();
         });
     }
