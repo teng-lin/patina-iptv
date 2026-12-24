@@ -17,14 +17,14 @@ from mixed.desktop_artifact import (  # noqa: E402
 )
 
 UI_BUNDLE_ENV = "PATINA_PREVIEW_UI_BUNDLE"
-RENDERERS = ("mixed-screens", "rust")
+RENDERERS = ("mixed-screens", "previous-tsx")
 RENDERER_CONFIG = {
     "mixed-screens": {
         "features": "test-support,mixed-screens",
         "entry": SCREENS_ENTRY,
     },
-    "rust": {
-        "features": "test-support",
+    "previous-tsx": {
+        "features": "test-support,mixed-screens",
         "entry": None,
     },
 }
@@ -100,16 +100,34 @@ def prepare_ui_bundle(
     root=ROOT,
     run=None,
 ):
-    """Returns the validated TSX bundle path for `renderer`, or None for `--renderer rust`."""
-    if renderer == "rust":
+    """Resolve current Screens or restore the pinned previous bundle without compiling."""
+    if renderer not in RENDERERS:
+        raise SystemExit(f"unsupported renderer {renderer!r}")
+    target = Path(os.path.abspath(target))
+    if renderer == "previous-tsx":
         if ui_bundle is not None:
-            raise SystemExit("--ui-bundle cannot be combined with --renderer rust")
-        return None
+            raise SystemExit("--ui-bundle cannot be combined with --renderer previous-tsx")
+        # Even --no-build must authenticate the previous release, never trust a cached JS file.
+        platform = platform_name or {"linux": "linux", "darwin": "macos", "win32": "windows"}.get(sys.platform)
+        if platform not in ("linux", "macos", "windows"):
+            raise SystemExit("previous-tsx needs a desktop platform")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".restore-", dir=target.parent) as stage:
+            staged = Path(stage) / "bundle.js"
+            try:
+                subprocess.run(
+                    [sys.executable, "tools/ci/verified_ui.py", "restore", platform, str(staged)],
+                    cwd=root, check=True,
+                )
+            except (OSError, subprocess.CalledProcessError) as error:
+                raise SystemExit(f"cannot restore previous-tsx for {platform}: {error}") from error
+            validate_ui_bundle(staged, renderer)
+            os.replace(staged, target)
+        return target
     if ui_bundle is not None:
         resolved = Path(ui_bundle).resolve()
         validate_ui_bundle(resolved, renderer)
         return resolved
-    target = Path(os.path.abspath(target))
     if no_build:
         if not target.is_file():
             raise SystemExit(
@@ -127,12 +145,15 @@ def prepare_ui_bundle(
         raise SystemExit(
             f"{tool_name} with --renderer {renderer} needs the nsh CLI "
             "(set NSH_CLI, build ../nsh-patina/target/release/nsh, pass --ui-bundle PATH, "
-            "or use --renderer rust)"
+            "or use --renderer previous-tsx)"
         )
     entry = RENDERER_CONFIG[renderer]["entry"]
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".bundle-", dir=target.parent) as stage:
-        for command in ([cli, "check", entry], [cli, "build", entry, "-o", stage]):
+        check = [cli, "check", entry]
+        if tsc := os.environ.get("NSH_TSC"):
+            check.extend(["--tsc", tsc])
+        for command in (check, [cli, "build", entry, "-o", stage]):
             if run is not None:
                 code, output = run(command, cwd=root)
                 if code != 0:

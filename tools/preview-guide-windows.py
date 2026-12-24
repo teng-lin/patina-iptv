@@ -56,8 +56,8 @@ def main():
     args = parser.parse_args()
     if args.pip and not args.walkthrough:
         parser.error('--pip requires --walkthrough')
-    if args.renderer == 'rust' and args.ui_bundle is not None:
-        parser.error('--ui-bundle cannot be combined with --renderer rust')
+    if args.renderer == 'previous-tsx' and args.ui_bundle is not None:
+        parser.error('--ui-bundle cannot be combined with --renderer previous-tsx')
     platforms = {'linux': 'linux', 'darwin': 'macos', 'win32': 'windows'}
     if sys.platform not in platforms:
         raise SystemExit('This prototype runs on Linux, macOS and Windows.')
@@ -86,10 +86,7 @@ def main():
         env['IPTV_RS_AUDIO'] = 'null'
         env['DYLD_LIBRARY_PATH' if platform == 'macos' else 'LD_LIBRARY_PATH'] = str(runtime)
     ui_bundle = prepare_ui_bundle(args.renderer, args.ui_bundle, args.no_build, platform, temporary)
-    if ui_bundle is not None:
-        env[UI_BUNDLE_ENV] = str(ui_bundle)
-    else:
-        env.pop(UI_BUNDLE_ENV, None)
+    env[UI_BUNDLE_ENV] = str(ui_bundle)
     if not args.no_build:
         features = RENDERER_CONFIG[args.renderer]['features']
         subprocess.run(['cargo', 'build', '--locked', '-p', 'iptv-app', '--features', features, '--example', 'guide_window_preview'], cwd=ROOT, env=env, check=True)

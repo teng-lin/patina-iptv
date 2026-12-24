@@ -215,22 +215,22 @@ def exercise(desktop, app, phase):
         locate('Accent color · Amber', 'button')
         if json.loads(SETTINGS_PATH.read_text())['global']['appearance.accent'] != 'amber':
             raise RuntimeError('The synthetic profile lost its accent')
-        initial = {'verify-native': 75, 'edit-mixed': 65}.get(phase, 70)
+        initial = {'verify-previous': 75, 'edit-mixed': 65}.get(phase, 70)
         if read_setting() != initial:
             raise RuntimeError(f'Expected stored transparency {initial}')
         click(f'Video showing through screens · {initial} %')
         locate(f'◀  {initial} %  ▶', 'label')
-        if phase == 'edit-native':
+        if phase == 'edit-previous':
             # The fallback must also be able to change the stored value.
             click('+')
             locate('◀  75 %  ▶', 'label')
             click('Keep')
             locate('Video showing through screens · 75 %', 'button')
-            wait(lambda: read_setting() == 75, 'native persisted 75')
-            print('NATIVE_EDIT_VALUE=75', flush=True)
+            wait(lambda: read_setting() == 75, 'previous persisted 75')
+            print('PREVIOUS_EDIT_VALUE=75', flush=True)
             return
-        if phase == 'verify-native':
-            print('NATIVE_RESTART_EDITOR_VALUE=75', flush=True)
+        if phase == 'verify-previous':
+            print('PREVIOUS_RESTART_EDITOR_VALUE=75', flush=True)
             return
         if phase == 'verify-mixed':
             print('RESTART_EDITOR_VALUE=70', flush=True)
@@ -294,7 +294,7 @@ def session():
                 raise ValueError('Unexpected interaction mode')
             phases = [('extract', 'import'), ('extract', 'edit-mixed'), ('extract', 'verify-mixed')]
             if rollback or deb_rollback:
-                phases.extend([('native', 'edit-native'), ('native', 'verify-native')])
+                phases.extend([('previous', 'edit-previous'), ('previous', 'verify-previous')])
             # Snapshot the verified payloads before either launcher can run.
             def digest(path):
                 with path.open('rb') as handle:
@@ -359,7 +359,7 @@ def session():
                         raise RuntimeError(f'Unexpected error during {package} launch: {marker}')
                 if phase != 'import':
                     saved = json.loads(SETTINGS_PATH.read_text())['global']
-                    expected = 75 if package == 'native' else 70
+                    expected = 75 if package == 'previous' else 70
                     if saved['appearance.ui_transparency'] != expected or saved['appearance.accent'] != 'amber':
                         raise RuntimeError(f'Unexpected settings after {phase} shutdown')
                 print('CLEAN_EXIT', package, flush=True)

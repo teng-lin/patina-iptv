@@ -9,6 +9,10 @@ on:
         type: choice
         default: android-desktop
         options: [android-desktop, android, desktop, all]
+      previous_tsx:
+        description: Use the pinned previous TSX bundle in a fresh build
+        type: boolean
+        default: false
       rehearsal:
         description: Rehearsal (no release credentials; throwaway Android key, tag and draft release)
         type: boolean
@@ -52,6 +56,11 @@ jobs:
       # Refuses, before anything is built: a manual run outside master that is
       # not a rehearsal, and a rehearsal of anything but Android and desktop
       # (iOS cannot be signed without release credentials).
+      - name: Reject promotion with a renderer change
+        if: inputs.previous_tsx && (inputs.promote_tag != '' || inputs.validation_run != '')
+        run: |
+          echo "::error::Previous TSX requires a fresh build"
+          exit 1
       - id: platforms
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -119,7 +128,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          CANDIDATE_REUSE: ${{ steps.development.outputs.approved != 'true' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && !inputs.rehearsal && (inputs.platforms || 'android-desktop') == 'android-desktop' && inputs.promote_tag == '')) }}
+          CANDIDATE_REUSE: ${{ !inputs.previous_tsx && steps.development.outputs.approved != 'true' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && !inputs.rehearsal && (inputs.platforms || 'android-desktop') == 'android-desktop' && inputs.promote_tag == '')) }}
           PROMOTE_TAG: ${{ inputs.promote_tag }}
           VALIDATION_RUN: ${{ inputs.validation_run }}
         run: python3 tools/ci/release-candidate.py select target/candidate >> "$GITHUB_OUTPUT"
@@ -313,6 +322,8 @@ jobs:
           if-no-files-found: error
           overwrite: ${{ github.run_attempt > 1 }}
   verify-windows:
+    env:
+      PATINA_WINDOWS_RENDERER: ${{ inputs.previous_tsx && 'previous-tsx' || 'mixed-screens' }}
     if: always() && !cancelled() && needs.windows-sign.result == 'success'
     needs: windows-sign
     runs-on: windows-2025
@@ -339,8 +350,13 @@ jobs:
       android: ${{ contains(fromJSON(needs.plan.outputs.signing_matrix).include.*.platform, 'android') }}
       desktop-matrix: ${{ needs.plan.outputs.desktop_matrix }}
       windows: ${{ github.event_name == 'push' || inputs.platforms != 'android' }}
+      previous_tsx: ${{ github.event_name == 'workflow_dispatch' && inputs.previous_tsx }}
       retry-uploads: ${{ github.run_attempt > 1 }}
   sign:
+    env:
+      PATINA_MACOS_RENDERER: ${{ inputs.previous_tsx && 'previous-tsx' || 'mixed-screens' }}
+      PATINA_ANDROID_RENDERER: ${{ inputs.previous_tsx && 'previous-tsx' || 'mixed-screens' }}
+      PATINA_IOS_RENDERER: ${{ inputs.previous_tsx && 'previous-tsx' || 'mixed-screens' }}
     needs: [plan, tests, package, development-seal]
     if: always() && !cancelled() && needs.plan.result == 'success' && ((needs.plan.outputs.candidate != '' && needs.package.result == 'skipped' && needs.tests.result == 'skipped') || (needs.package.result == 'success' && needs.tests.result == 'success' && (needs.plan.outputs.development != 'true' || needs.development-seal.result == 'success')))
     environment:

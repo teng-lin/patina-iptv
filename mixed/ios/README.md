@@ -1,7 +1,9 @@
 # iOS device packages
 
-The stock device build embeds MobileScreens. To roll back to native views,
-export `PATINA_IOS_RENDERER=rust` before running `tools/ci/prepare-ios.sh`.
+The stock device build embeds the current MobileScreens bundle by default.
+For rollback, export `PATINA_IOS_RENDERER=previous-tsx` before running
+`tools/ci/prepare-ios.sh`. Keep that selection for verification of the
+device app containing the pinned JavaScript and bytecode.
 The simulator pilot below remains separate from device qualification.
 
 # MobileScreens on the iOS simulator

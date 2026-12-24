@@ -34,7 +34,7 @@
         },
         {
           "path": ".github/workflows/unsigned-candidate.yml",
-          "substring": "PATINA_LINUX_RENDERER: mixed-screens"
+          "substring": "PATINA_LINUX_RENDERER: ${{ inputs.previous_tsx && 'previous-tsx' || 'mixed-screens' }}"
         }
       ],
       "settings_renderer": "tsx-embedded",
@@ -44,8 +44,7 @@
       "retirement_ready": false,
       "evidence_paths": [],
       "blocking_evidence": [
-        "Linux packages select the embedded Screens host. Plain cargo run and the explicit PATINA_LINUX_RENDERER=rust rollback still use the native Settings renderer.",
-        "Recheck the packaged artifacts, runtime and same-profile rollback before qualifying a release. Local pilot runs do not qualify signed release artifacts."
+        "Verify the packaged current and previous TSX routes on the same isolated profile, including upgrade and recovery. Debug builds do not qualify release artifacts."
       ]
     },
     {
@@ -176,7 +175,7 @@
       "retirement_ready": false,
       "evidence_paths": [],
       "blocking_evidence": [
-        "The Windows installer defaults to embedded Screens. Verify the release installer and same-profile native rollback separately from illustrative pilot runs.",
+        "Verify the release installer and same-profile previous TSX rollback.",
         "No signed release.yml Windows embedded TSX installer, upgrade/rollback, explicit DLL load probe (libmpv/ANGLE/iptv_tunnel), physical IME, or Narrator/NVDA runtime verification"
       ]
     },
@@ -242,7 +241,7 @@
       "retirement_ready": false,
       "evidence_paths": [],
       "blocking_evidence": [
-        "Verify the stock tablet and TV release packages, including upgrade and native rollback with a disposable profile. Pilot package IDs provide separate evidence."
+        "Verify release packages on tablet and TV, including upgrade and previous TSX rollback with a disposable profile."
       ]
     },
     {
@@ -321,7 +320,7 @@
         "crates/iptv-app/build.rs"
       ],
       "blocking_evidence": [
-        "Strict embedded iOS device release builds exclude the Rust Settings renderer via patina_embedded_ui, while simulator/debug builds and the explicit PATINA_IOS_RENDERER=rust native rollback still retain it.",
+        "Verify the installed signed app and previous TSX bundle on both phone and tablet.",
         "Unsigned device compilation does not qualify an installed release; signed iOS/iPadOS IPA/TestFlight embedding, VoiceOver/IME, and device QA remain unverified."
       ]
     },
@@ -335,12 +334,17 @@
         "crates/iptv-app/tests/app/headless.rs",
         "crates/iptv-app/src/stores/settings_screen.rs",
         "crates/iptv-app/src/shell/app/settings_route.rs",
-        ".github/workflows/ci.yml"
+        ".github/workflows/ci.yml",
+        "crates/iptv-app/src/screens/settings_view/rows.rs"
       ],
       "marker_checks": [
         {
           "path": "crates/iptv-app/src/stores/settings_screen.rs",
-          "substring": "crate::screens::settings_view::layer("
+          "substring": "crate::screens::settings_view::probe_rows("
+        },
+        {
+          "path": "crates/iptv-app/src/screens/settings_view/rows.rs",
+          "substring": "fn probe_rows("
         }
       ],
       "settings_renderer": "rust-native",
@@ -350,58 +354,7 @@
       "retirement_ready": false,
       "evidence_paths": [],
       "blocking_evidence": [
-        "Headless Settings suites (cov_settings_screen.rs, device_settings.rs, keyboard_remote_settings.rs) exercise the verified mixed TSX route under mixed-pilot, while explicit native control checks (non-mixed cargo test and fallback negative controls) and stores/settings_screen.rs unit tests still directly mount iptv_app::App and settings_view::layer.",
-        "The mixed Settings route mounts the native layer in tests and non-embedded builds when the TSX renderer is absent. Embedded production builds omit this fallback.",
-        "build.rs explicitly excludes patina_embedded_ui when test-support is enabled, keeping native fallback compiled into test builds."
-      ]
-    },
-    {
-      "id": "guide-services-headless",
-      "kind": "test-host",
-      "entry_paths": [
-        "mixed/test-fixtures/guide-services/nsh.json",
-        "mixed/test-fixtures/guide-services/App.tsx",
-        "mixed/test-guide-services.py"
-      ],
-      "marker_checks": [
-        {
-          "path": "mixed/test-guide-services.py",
-          "substring": "test-fixtures/guide-services"
-        }
-      ],
-      "settings_renderer": "tsx-embedded",
-      "compile_status": "tsx-verified",
-      "artifact_status": "tsx-unverified",
-      "runtime_status": "tsx-headless-only",
-      "retirement_ready": false,
-      "evidence_paths": [
-        "mixed/test-fixtures/guide-services/guide-services.test.tsx",
-        "mixed/test-fixtures/guide-services/desktop.ts"
-      ],
-      "blocking_evidence": [
-        "This headless TSX fixture substitutes a synthetic desktop binding to test guide catalog grants. It does not render Settings or verify a packaged device build."
-      ]
-    },
-    {
-      "id": "native-player-integration-tests",
-      "kind": "test-host",
-      "entry_paths": [
-        "crates/iptv-app/tests/native_player.rs"
-      ],
-      "marker_checks": [
-        {
-          "path": "crates/iptv-app/tests/native_player.rs",
-          "substring": "Root::of::<iptv_app::App>()"
-        }
-      ],
-      "settings_renderer": "rust-native",
-      "compile_status": "rust-native",
-      "artifact_status": "rust-native",
-      "runtime_status": "rust-native",
-      "retirement_ready": false,
-      "evidence_paths": [],
-      "blocking_evidence": [
-        "Native player integration harness boots Root::of::<iptv_app::App>()"
+        "Gesture probes now mount shared rows. Plain app tests and explicit native omission controls in non-embedded hosts still need the Rust Settings route."
       ]
     },
     {
@@ -413,7 +366,9 @@
         "crates/iptv-app/examples/page_state.rs",
         "crates/iptv-app/src/test_support/pages.rs",
         "crates/iptv-app/src/shell/app/settings_route.rs",
-        "tools/ui-shot.py"
+        "tools/ui-shot.py",
+        "tools/preview_bundle.py",
+        "crates/iptv-app/examples/support/preview_source.rs"
       ],
       "marker_checks": [
         {
@@ -427,6 +382,10 @@
         {
           "path": "crates/iptv-app/examples/support/preview_source.rs",
           "substring": "platform::AppSource::Rust(fallback())"
+        },
+        {
+          "path": "crates/iptv-app/examples/page_state.rs",
+          "substring": "--require-tsx"
         }
       ],
       "settings_renderer": "rust-native",
@@ -436,8 +395,54 @@
       "retirement_ready": false,
       "evidence_paths": [],
       "blocking_evidence": [
-        "Whole-app previews still support native rollback. Single-page Settings fixtures still render the Rust layer."
+        "Mixed Settings previews require an actual TSX bundle. The plain test-support harness still mounts a native layer for direct page-state tests."
       ]
+    }
+  ],
+  "non_consumers": [
+    {
+      "id": "guide-services-headless",
+      "kind": "test-host",
+      "entry_paths": [
+        "mixed/test-fixtures/guide-services/nsh.json",
+        "mixed/test-fixtures/guide-services/App.tsx",
+        "mixed/test-guide-services.py"
+      ],
+      "marker_checks": [
+        {
+          "path": "mixed/test-guide-services.py",
+          "substring": "test-fixtures/guide-services"
+        },
+        {
+          "path": "mixed/test-guide-services.py",
+          "substring": "export { CatalogPilot, MediaCatalogPilot }"
+        }
+      ],
+      "evidence_paths": [
+        "mixed/test-guide-services.py"
+      ],
+      "reason": "The synthetic Guide fixture typechecks with only the catalog pilots exposed."
+    },
+    {
+      "id": "native-player-integration-tests",
+      "kind": "test-host",
+      "entry_paths": [
+        "crates/iptv-app/tests/native_player.rs"
+      ],
+      "marker_checks": [
+        {
+          "path": "crates/iptv-app/tests/native_player.rs",
+          "substring": "Root::of::<iptv_app::NativePlayerApp>()"
+        },
+        {
+          "path": "crates/iptv-app/tests/native_player.rs",
+          "substring": "assert!(shown(\"settings-layer\").is_none())"
+        }
+      ],
+      "evidence_paths": [
+        "crates/iptv-app/src/shell/app.rs"
+      ],
+      "reason": "The player journeys use the real application startup and player with the Settings child excluded."
     },
     {
       "id": "ci-lint-and-contract-references",
@@ -449,22 +454,17 @@
       "marker_checks": [
         {
           "path": "crates/iptv-app/tests/app/catalog_lint.rs",
-          "substring": "iptv-app/src/screens/settings_view/editors.rs"
+          "substring": "fn settings_button_checks_callers_and_only_forwards_its_own_label()"
         },
         {
           "path": "tools/ci/ownership-contracts.py",
-          "substring": "iptv-app/src/screens/settings_view/editors.rs"
+          "substring": "vpn_server_picker"
         }
       ],
-      "settings_renderer": "rust-native",
-      "compile_status": "rust-native",
-      "artifact_status": "rust-native",
-      "runtime_status": "rust-native",
-      "retirement_ready": false,
-      "evidence_paths": [],
-      "blocking_evidence": [
-        "catalog_lint.rs and ownership-contracts.py directly reference settings_view/editors.rs"
-      ]
+      "evidence_paths": [
+        "tools/ci/test-ownership-contracts.py"
+      ],
+      "reason": "Lint discovers Settings button calls and the ownership check verifies a native picker wherever it exists. Neither requires a specific editor file."
     }
   ]
 }

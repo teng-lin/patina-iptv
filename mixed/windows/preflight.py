@@ -15,7 +15,9 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import struct
+import subprocess
 import sys
+import tempfile
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
@@ -646,7 +648,7 @@ def inspect_stage(
     elif vpn_dll.exists() or vpn_dll.is_symlink():
         errors.append("unexpected iptv_tunnel.dll in stage built with --no-vpn")
 
-    # TSX mixed-screens vs Rust-native rollback verification.
+    # Both TSX release modes use screens checks. Native inspection is a negative control.
     expect_screens = screens or release_artifact_path is not None
     if expect_screens and release_artifact_path is None:
         errors.append("mixed-screens inspection requires --release-artifact")
@@ -729,53 +731,53 @@ def inspect_stage(
                         f"staged {EMBEDDED_UI_STAGED_FILENAME!r} bytes do not match supplied bundle "
                         f"{bundle_path.name!r}"
                     )
-            for component in ("mixed", "device", "model/contract", "view", "editors"):
+            for component in ("mixed", "device", "model/contract", "view", "editors", "rows"):
                 present = _dep_has_component(tokens, component)
-                expected_present = component not in ("view", "editors")
+                expected_present = component not in ("view", "editors", "rows")
                 if present != expected_present:
                     errors.append(
                         f"unexpected Settings renderer dependency {component} "
                         f"(present={present}, expected={expected_present})"
                     )
     else:
-        # Rollback / Rust-native shipping checks when dep-info or bundle is supplied.
+        # Native developer stage and negative-control checks.
         if dep_info_path is not None:
             if not dep_info_path.is_file():
-                errors.append(f"rollback dep-info file does not exist: {dep_info_path}")
+                errors.append(f"native dep-info file does not exist: {dep_info_path}")
             else:
                 tokens = _parse_dep_info_tokens(dep_info_path)
                 if _dep_has_test_support(tokens):
                     errors.append("Rust-native build must not compile test_support fixture code")
-                for component in ("view", "editors"):
+                for component in ("view", "editors", "rows"):
                     if not _dep_has_component(tokens, component):
                         errors.append(
-                            f"Rust-native/rollback build missing native Settings renderer dependency {component}"
+                            f"Rust-native build missing native Settings renderer dependency {component}"
                         )
                 if _dep_has_file(tokens, EMBEDDED_UI_STAGED_FILENAME):
                     errors.append(
-                        f"Rust-native/rollback Cargo .d dep-info still references staged TSX UI "
+                        f"Rust-native Cargo .d dep-info still references staged TSX UI "
                         f"{EMBEDDED_UI_STAGED_FILENAME!r}"
                     )
                 if bundle_path and _dep_has_file(tokens, bundle_path.name):
                     errors.append(
-                        f"Rust-native/rollback Cargo .d dep-info still references TSX bundle {bundle_path.name!r}"
+                        f"Rust-native Cargo .d dep-info still references TSX bundle {bundle_path.name!r}"
                     )
         if bundle_path is not None:
             if not bundle_path.is_file():
-                errors.append(f"rollback check bundle file does not exist: {bundle_path}")
+                errors.append(f"native check bundle file does not exist: {bundle_path}")
             else:
                 bundle_bytes = bundle_path.read_bytes()
                 if not bundle_bytes:
-                    errors.append("rollback check bundle.js is empty")
+                    errors.append("native check bundle.js is empty")
                 elif bundle_bytes in exe_bytes:
                     errors.append(
-                        "Rust-native/rollback Patina.exe still embeds TSX bundle bytes"
+                        "Rust-native Patina.exe still embeds TSX bundle bytes"
                     )
         elif exe_bytes and (
             SCREENS_PROFILE.encode("utf-8") in exe_bytes
             or SETTINGS_PROFILE.encode("utf-8") in exe_bytes
         ):
-            errors.append("Rust-native/rollback Patina.exe still embeds a TSX UI profile marker")
+            errors.append("Rust-native Patina.exe still embeds a TSX UI profile marker")
 
     return errors
 
@@ -802,28 +804,38 @@ def inspect_installed_binary(
 
     screens_marker = SCREENS_PROFILE.encode("utf-8")
     settings_marker = SETTINGS_PROFILE.encode("utf-8")
-    if renderer == "mixed-screens":
-        if screens_marker not in exe_bytes:
-            errors.append(f"installed mixed-screens Patina.exe missing profile marker {SCREENS_PROFILE!r}")
-        if settings_marker in exe_bytes:
-            errors.append(f"installed mixed-screens Patina.exe contains Settings-only marker {SETTINGS_PROFILE!r}")
-        for prop, marker in REQUIRED_SCREENS_RENDERERS:
-            if marker.encode("utf-8") not in exe_bytes:
-                errors.append(f"installed mixed-screens Patina.exe missing required renderer marker {marker!r} ({prop})")
-        if release_artifact_path is not None:
-            manifest = _load_json_object(release_artifact_path, "release artifact manifest", errors)
-            if manifest is not None:
-                try:
-                    verify_metadata(manifest, "patina.exe")
-                except ValueError as exc:
-                    errors.append(str(exc))
-                if hashlib.sha256(exe_bytes).hexdigest() != manifest.get("binary_sha256"):
-                    errors.append("installed Patina.exe SHA-256 does not match release artifact manifest")
-    else:
-        if release_artifact_path is not None:
-            errors.append("Rust-native renderer check cannot use --release-artifact")
-        if screens_marker in exe_bytes or settings_marker in exe_bytes:
-            errors.append("installed Rust-native Patina.exe unexpectedly embeds a TSX UI profile marker")
+    manifest = None
+    if screens_marker not in exe_bytes:
+        errors.append(f"installed {renderer} Patina.exe missing profile marker {SCREENS_PROFILE!r}")
+    if settings_marker in exe_bytes:
+        errors.append(f"installed {renderer} Patina.exe contains Settings-only marker {SETTINGS_PROFILE!r}")
+    for prop, marker in REQUIRED_SCREENS_RENDERERS:
+        if marker.encode("utf-8") not in exe_bytes:
+            errors.append(f"installed {renderer} Patina.exe missing required renderer marker {marker!r} ({prop})")
+    if release_artifact_path is not None:
+        manifest = _load_json_object(release_artifact_path, "release artifact manifest", errors)
+        if manifest is not None:
+            try:
+                verify_metadata(manifest, "patina.exe")
+            except ValueError as exc:
+                errors.append(str(exc))
+            if hashlib.sha256(exe_bytes).hexdigest() != manifest.get("binary_sha256"):
+                errors.append("installed Patina.exe SHA-256 does not match release artifact manifest")
+    if renderer == "previous-tsx" and not errors:
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                bundle = Path(tmp) / "bundle.js"
+                subprocess.run([sys.executable, REPO_ROOT / "tools/ci/verified_ui.py",
+                                "restore", "windows", bundle], check=True, stdout=subprocess.DEVNULL)
+                verified = bundle.read_bytes()
+        except (OSError, subprocess.CalledProcessError) as exc:
+            return [f"cannot restore verified previous TSX bundle: {exc}"]
+        if not verified:
+            errors.append("verified previous TSX bundle is empty")
+        elif verified not in exe_bytes:
+            errors.append("installed Patina.exe lacks verified previous TSX bundle")
+        elif manifest is not None and hashlib.sha256(verified).hexdigest() != manifest.get("bundle_sha256"):
+            errors.append("verified bundle SHA-256 does not match release artifact manifest")
     return errors
 
 
@@ -845,15 +857,15 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="Require mixed-screens checks and match Patina.exe and bundle.js to the builder's release artifact.json",
     )
-    p_stage.add_argument("--bundle", type=Path, default=None, help="Compiled bundle.js (embedded for mixed-screens; forbidden for rollback)")
-    p_stage.add_argument("--dep-info", type=Path, default=None, help="Cargo .d dep-info for renderer/rollback verification")
+    p_stage.add_argument("--bundle", type=Path, default=None, help="Compiled bundle.js (embedded for mixed-screens; forbidden for native controls)")
+    p_stage.add_argument("--dep-info", type=Path, default=None, help="Cargo .d dep-info for renderer verification")
     p_stage.add_argument("--tsx-source-dir", type=Path, default=None, help="Optional mixed/ source dir for stale-TSX mtime check")
     p_stage.add_argument("--package-marker", default="exe", help="Expected patina-package marker content")
     p_stage.add_argument("--json", action="store_true", help="Emit JSON output")
 
     p_installed = sub.add_parser("inspect-installed", help="Inspect an installed Windows Patina.exe for the selected renderer")
     p_installed.add_argument("exe_path", type=Path, help="Path to installed Patina.exe")
-    p_installed.add_argument("--renderer", required=True, help="Expected renderer mode (mixed-screens or rust)")
+    p_installed.add_argument("--renderer", required=True, help="Expected renderer mode (mixed-screens or previous-tsx)")
     p_installed.add_argument("--release-artifact", type=Path, default=None, help="Optional release artifact.json for SHA-256 and metadata verification")
     p_installed.add_argument("--json", action="store_true", help="Emit JSON output")
 

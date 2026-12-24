@@ -49,19 +49,18 @@ needed to change a release default.
 ## Windows Screens installer check
 
 The [Windows package check workflow](../.github/workflows/windows-package-check.yml)
-accepts `ui_mode=mixed-screens` and one to five synthetic smoke repetitions.
-Use a published candidate ref that contains the workflow inputs:
+defaults to `ui_mode=mixed-screens` and accepts one to five synthetic smoke
+repetitions. Run both selections against the same published candidate ref.
 
 ```sh
 gh workflow run windows-package-check.yml --ref "$candidate_ref" -f ui_mode=mixed-screens -f repetitions=1
+gh workflow run windows-package-check.yml --ref "$candidate_ref" -f ui_mode=previous-tsx -f repetitions=1
 ```
 
-Verify the commit in the run and the `Windows installer renderer: mixed-screens`
-log. The job uses the pinned Windows NSH CLI and MSVC feature graph, stages the
-optimized artifact with Inno, and checks the installed executable against
-the manifest before launching it with a fresh synthetic profile.
-The installer is under `target/windows-screens-qualification/installer`.
-Collect the `windows-screens-stage-*` and `windows-close-evidence-*` artifacts
-for manifest, staging and installed startup/close evidence. Keep installation
-upgrade and rollback, interactive accessibility and signing evidence separate.
-The workflow defaults to `native`.
+Check the mode and commit in each `Windows installer renderer:` log line.
+The job uses the pinned Windows NSH CLI and MSVC feature graph, builds the
+installer under `dist/` with Inno, checks the installed executable and
+launches it with a fresh synthetic profile. Collect the
+`windows-screens-stage-*` and `windows-close-evidence-*` artifacts for
+the build manifest and installed startup and close diagnostics. Verify
+upgrades, saved settings across rollback, accessibility and signing separately.

@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # The macOS app, self-contained: NSH's macOS package scaffold with the
-# embedded mixed-screens release host by default (or the native Rust runner
-# when PATINA_MACOS_RENDERER=rust), linked against Patina's pinned libmpv
+# embedded mixed-screens release host, linked against Patina's pinned libmpv
 # runtime (tools/mpv-runtime-unix: LGPL-only FFmpeg linked into one
 # libmpv.2.dylib, macOS 14 or newer), which tools/bundle-macos.py copies into
 # Contents/Frameworks and signs again. Runs on any Apple silicon Mac with
 # that macOS; not notarized (tools/ci/package-macos.sh does that when
 # signing credentials exist).
 # PATINA_MACOS_RENDERER selects the packaged renderer (default: mixed-screens;
-# explicit escape hatch: rust).
+# previous verified bundle: previous-tsx).
 # PATINA_MPV_RUNTIME_MANIFEST and PATINA_MPV_RUNTIME_ARCHIVE substitute a
 # locally built runtime candidate, still verified by hash.
 # Usage: tools/package-macos.sh [output directory, default target/package]
@@ -56,8 +55,6 @@ if [ "${#missing_tools[@]}" -gt 0 ]; then
   exit 1
 fi
 
-# Shipping macOS packages embed mixed-screens by default; PATINA_MACOS_RENDERER=rust
-# is the explicit native Rust escape hatch.
 renderer=${PATINA_MACOS_RENDERER-mixed-screens}
 python3 "$root/tools/ci/macos-release-host.py" validate "$renderer" --nsh "$nsh"
 
@@ -86,14 +83,10 @@ unset DYLD_FALLBACK_LIBRARY_PATH
 evidence="$out/release-host"
 rm -rf "$evidence"
 # NSH's native package supplies the release bundle identity, Info.plist, icons
-# and runner graph. The default mixed-screens host replaces only its executable
+# and runner graph. The selected mixed-screens host replaces only its executable
 # with the verified embedded production host before notices, Sparkle and signing.
 python3 "$root/tools/ci/macos-release-host.py" prepare "$renderer" "$out/Patina.app" "$evidence" "$nsh"
-notice_args=()
-if [ "$renderer" = mixed-screens ]; then
-  notice_args+=(--macos-mixed-screens)
-fi
-bash "$root/tools/ci/notices.sh" ${notice_args[@]+"${notice_args[@]}"}
+bash "$root/tools/ci/notices.sh" --macos-mixed-screens
 cp "$root/LICENSE" "$out/Patina.app/Contents/Resources/LICENSE"
 cp "$root/crates/iptv-app/fonts/OFL.txt" "$out/Patina.app/Contents/Resources/OFL.txt"
 cp -R "$root/target/notices" "$out/Patina.app/Contents/Resources/notices"
@@ -121,9 +114,6 @@ if [ -d "$out/Patina.app/Contents/Resources/notices/native" ]; then
   python3 "$root/tools/ci/check-notices.py" "$out/Patina.app" native/sources.json
 fi
 codesign --verify --deep --strict "$out/Patina.app"
-verify_args=(verify "$renderer" "$out/Patina.app")
-if [ "$renderer" = mixed-screens ]; then
-  verify_args+=(--evidence "$evidence")
-fi
+verify_args=(verify "$renderer" "$out/Patina.app" --evidence "$evidence")
 python3 "$root/tools/ci/macos-release-host.py" "${verify_args[@]}"
 echo "$out/Patina.app"

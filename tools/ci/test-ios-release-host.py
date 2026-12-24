@@ -91,7 +91,7 @@ class IosReleaseHostTests(unittest.TestCase):
         self.exe.chmod(0o755)
         self.evidence = self.root / "ios-release-host"
 
-    def make_candidate_evidence(self, *, bytecode=None, js=None, extra_payload=b""):
+    def make_candidate_evidence(self, *, bytecode=None, js=None, extra_payload=b"", mode="mixed-screens"):
         bytecode = mobile_screens_bytecode() if bytecode is None else bytecode
         js = mobile_screens_js() if js is None else js
         self.evidence.mkdir(exist_ok=True)
@@ -110,6 +110,7 @@ class IosReleaseHostTests(unittest.TestCase):
         )
         candidate.chmod(0o755)
         artifact = {
+            "renderer": mode,
             "profile": "release",
             "debug_assertions": False,
             "opt_level": "3",
@@ -125,12 +126,13 @@ class IosReleaseHostTests(unittest.TestCase):
         return candidate, artifact
 
     def test_mode_selection_and_ambient_env_guards(self):
-        for mode in ("mixed-screens", "rust"):
+        self.assertEqual(HOST.MODES, ("mixed-screens", "previous-tsx"))
+        for mode in HOST.MODES:
             self.assertEqual(HOST.validate_mode(mode, {}), mode)
             self.assertEqual(HOST.validate_mode(mode, {"VERSION": self.version}), mode)
             with self.assertRaises(ValueError):
                 HOST.validate_mode(mode, {"VERSION": "wrong"})
-        for bad in ("", "mixed-ui", "mixed-pilot", "true", "typo"):
+        for bad in ("", "rust", "mixed-ui", "mixed-pilot", "true", "typo"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 HOST.validate_mode(bad, {})
         for key in (
@@ -145,22 +147,87 @@ class IosReleaseHostTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     HOST.validate_mode("mixed-screens", {key: "1"})
 
-    def test_native_rollback_rejects_embedded_markers_and_sidecar_bytecode(self):
-        HOST.prepare_native(self.app, tool_runner=fake_device_tool)
-        self.assertEqual(HOST.verify(self.app, "rust", tool_runner=fake_device_tool), "rust")
-        marker = json.loads((self.app / HOST.MARKER_REL).read_text())
-        self.assertEqual(marker["renderer"], "rust")
-        self.assertNotIn("bundle_sha256", marker)
+    def test_previous_tsx_uses_embedded_host_and_matching_evidence(self):
+        mode = "previous-tsx"
+        bundle = HOST.select_bundle(mode, None, self.root, {})
+        self.make_candidate_evidence(
+            mode=mode,
+            js=(bundle / "bundle.js").read_bytes(),
+            bytecode=(bundle / "bundle.nshc").read_bytes(),
+        )
+        with self.assertRaisesRegex(ValueError, "metadata"):
+            HOST.install_candidate(self.app, self.evidence, tool_runner=fake_device_tool)
+        HOST.install_candidate(self.app, self.evidence, mode=mode, tool_runner=fake_device_tool)
+        self.assertEqual(HOST.verify(self.app, mode, self.evidence, tool_runner=fake_device_tool), mode)
+        self.assertEqual(HOST.verify(self.app, tool_runner=fake_device_tool), mode)
+        with self.assertRaisesRegex(ValueError, "expected"):
+            HOST.verify(self.app, "mixed-screens", tool_runner=fake_device_tool)
+        marker = self.app / HOST.MARKER_REL
+        marker.write_text(json.dumps(dict(json.loads(marker.read_text()), js_sha256="0" * 64)))
+        with self.assertRaisesRegex(ValueError, "evidence"):
+            HOST.verify(self.app, mode, self.evidence, tool_runner=fake_device_tool)
 
+        # Signing receives only the app, without the build evidence directory.
+        with self.assertRaisesRegex(ValueError, "verified pin"):
+            HOST.verify(self.app, tool_runner=fake_device_tool)
+
+    def test_previous_signing_rejects_substituted_bytecode_with_matching_marker(self):
+        mode = "previous-tsx"
+        bundle = HOST.select_bundle(mode, None, self.root, {})
+        self.make_candidate_evidence(mode=mode, js=(bundle / "bundle.js").read_bytes())
+        HOST.install_candidate(self.app, self.evidence, mode=mode, tool_runner=fake_device_tool)
+        with self.assertRaisesRegex(ValueError, "verified pin"):
+            HOST.verify(self.app, tool_runner=fake_device_tool)
+
+    def test_previous_restore_is_independent_of_current_sources(self):
+        def restore(args, **kwargs):
+            self.assertTrue(kwargs["check"])
+            self.assertEqual(args[2:4], ["restore", "ios"])
+            js = Path(args[4])
+            self.assertFalse(js.exists())
+            js.write_bytes(mobile_screens_js())
+            js.with_suffix(".nshc").write_bytes(mobile_screens_bytecode())
+
+        with mock.patch.object(HOST.subprocess, "run", side_effect=restore) as run:
+            bundle = HOST.select_bundle("previous-tsx", None, self.root, {})
+            run.assert_called_once()
+            self.assertEqual((bundle / "bundle.nshc").read_bytes(), mobile_screens_bytecode())
+
+    def test_previous_restore_requires_bytecode(self):
+        def restore_js_only(args, **kwargs):
+            Path(args[4]).write_bytes(mobile_screens_js())
+
+        with mock.patch.object(HOST.subprocess, "run", side_effect=restore_js_only):
+            with self.assertRaisesRegex(FileNotFoundError, "bundle.nshc"):
+                HOST.select_bundle("previous-tsx", None, self.root, {})
+
+    def test_current_mode_still_typechecks_and_builds(self):
+        cli = self.root / "nsh"
+        with (
+            mock.patch.object(HOST, "typecheck_ios_screens") as check,
+            mock.patch.object(HOST, "bundle_ui") as build,
+        ):
+            self.assertEqual(HOST.select_bundle("mixed-screens", cli, self.root, {}), build.return_value)
+            check.assert_called_once_with(cli, self.root)
+            build.assert_called_once_with(cli.resolve(), self.root, {})
+
+    def test_previous_restore_failure_stops_before_install(self):
+        with mock.patch.object(HOST.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "restore")):
+            with self.assertRaises(subprocess.CalledProcessError):
+                HOST.select_bundle("previous-tsx", None, self.root, {})
+        self.assertFalse((self.app / HOST.MARKER_REL).exists())
+
+    def test_scaffold_rejects_embedded_markers_and_sidecar_bytecode(self):
+        self.make_candidate_evidence()
         for bad_marker in (*HOST.FORBIDDEN_RUST_MARKERS, b"tsx-root-mixed-ui-v1"):
             self.exe.write_bytes(b"\xcf\xfa\xed\xfe " + bad_marker)
             with self.subTest(bad_marker=bad_marker), self.assertRaises(ValueError):
-                HOST.verify(self.app, "rust", tool_runner=fake_device_tool)
+                HOST.install_candidate(self.app, self.evidence, tool_runner=fake_device_tool)
 
         self.exe.write_bytes(b"\xcf\xfa\xed\xfe native synthetic ios device")
         (self.app / "nsh/bundle.nshc").write_bytes(b"sidecar")
         with self.assertRaisesRegex(ValueError, "external NSH bytecode"):
-            HOST.verify(self.app, "rust", tool_runner=fake_device_tool)
+            HOST.install_candidate(self.app, self.evidence, tool_runner=fake_device_tool)
 
     def test_device_macho_rejects_simulator_platform_wrong_arch_and_sim_entitlements(self):
         HOST.verify_macho_device(self.exe, tool_runner=fake_device_tool)
@@ -413,8 +480,9 @@ class IosReleaseHostTests(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
         with mock.patch.object(HOST.subprocess, "run", side_effect=fake_run):
-            with self.assertRaisesRegex(ValueError, "quickjs-jit"):
-                HOST.update_notices("mixed-screens", notices)
+            for mode in HOST.MODES:
+                with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "quickjs-jit"):
+                    HOST.update_notices(mode, notices)
 
     def test_ios_scripts_and_runner_contracts(self):
         prepare = (ROOT / "tools/ci/prepare-ios.sh").read_text(encoding="utf-8")
@@ -435,13 +503,17 @@ class IosReleaseHostTests(unittest.TestCase):
             prepare.index("ios-release-host.py notices"),
             prepare.index("cp -R target/notices target/ios/Patina.app/notices"),
         )
-        self.assertIn("ios-release-host.py verify", prepare)
+        self.assertIn('ios-release-host.py verify target/ios/Patina.app --mode "$renderer" --evidence "$evidence"', prepare)
+        self.assertNotIn('if [ "$renderer" = mixed-screens ]', prepare)
 
         package = (ROOT / "tools/ci/package-ios.sh").read_text(encoding="utf-8")
-        self.assertLess(
-            package.index("ios-release-host.py verify target/ios/Patina.app"),
-            package.index("codesign --force"),
-        )
+        self.assertIn("renderer=${PATINA_IOS_RENDERER-mixed-screens}", package)
+        unsigned = package.index('ios-release-host.py verify target/ios/Patina.app --mode "$renderer"')
+        self.assertLess(unsigned, package.index("security create-keychain"))
+        signed = package.index('ios-release-host.py verify target/ipa/Payload/Patina.app --mode "$renderer"')
+        self.assertLess(package.index("codesign --verify"), signed)
+        self.assertLess(package.index("cp -R target/ios/Patina.app"), signed)
+        self.assertLess(signed, package.index("zip -qry"))
 
         check = (ROOT / "tools/ci/check-ios.sh").read_text(encoding="utf-8")
         # A cold runner needs the Screens dependencies before the offline tree check.

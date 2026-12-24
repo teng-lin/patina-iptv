@@ -1,5 +1,6 @@
 """Focused failure controls for the opt-in packaged interaction check."""
 
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -13,23 +14,129 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import interaction_check
 
 
+PREVIOUS = b"verified previous JS"
+CURRENT = b"current JS"
+HOST = b"\x7fELF " + interaction_check.RELEASE_MARKER + b" " + interaction_check.SCREENS_MARKER
+
+
 class InteractionCheckTests(unittest.TestCase):
-    def test_native_selection_requires_exactly_one_native_release(self):
-        native = {
+    def setUp(self):
+        pin = mock.patch("tools.ci.verified_ui.verified_files", return_value={"js": PREVIOUS})
+        self.pin = pin.start()
+        self.addCleanup(pin.stop)
+
+    @staticmethod
+    def artifact(binary):
+        return {
             "reason": "compiler-artifact", "target": {"name": "iptv-app", "kind": ["bin"]},
             "profile": {"opt_level": "3", "debug_assertions": False, "test": False},
             "manifest_path": str(interaction_check.package_check.ROOT / "crates/iptv-app/Cargo.toml"),
-            "features": [], "executable": "/private/release/iptv-app",
+            "features": ["mixed-screens"], "executable": str(binary),
         }
-        choose = interaction_check.native_artifact
-        self.assertEqual(choose([{}, native]), Path(native["executable"]))
-        for records in ([], [native, native], [dict(native, profile={})],
-                        [dict(native, executable=None)], [dict(native, features=["mixed-ui"])],
-                        [dict(native, features=["test-support"])],
-                        [dict(native, features=["work-ledger"])], [dict(native, manifest_path="/other")],
-                        [dict(native, target={"name": "other", "kind": ["bin"]})]):
+
+    def test_previous_selection_requires_exactly_one_screens_release(self):
+        previous = self.artifact("/private/release/iptv-app")
+        choose = interaction_check.previous_artifact
+        self.assertEqual(choose([{}, previous]), Path(previous["executable"]))
+        for records in ([], [previous, previous], [dict(previous, profile={})],
+                        [dict(previous, executable=None)], [dict(previous, features=[])],
+                        [dict(previous, features=["mixed-screens", "test-support"])],
+                        [dict(previous, features=["test-support"])],
+                        [dict(previous, features=["work-ledger"])], [dict(previous, manifest_path="/other")],
+                        [dict(previous, target={"name": "other", "kind": ["bin"]})]):
             with self.subTest(records=records), self.assertRaises(ValueError):
                 choose(records)
+
+    def test_previous_build_uses_only_restored_js_and_checks_both_snapshots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "builder").mkdir()
+            (work / "builder/bundle.js").write_bytes(CURRENT)
+            current = work / "extract/opt/patina/patina"
+            current.parent.mkdir(parents=True)
+            current.write_bytes(HOST + CURRENT)
+
+            def build(cmd, *, env, **kwargs):
+                self.assertEqual(cmd[cmd.index("--features") + 1], "mixed-screens")
+                self.assertIn("--locked", cmd)
+                self.assertIn("--release", cmd)
+                self.assertEqual(Path(env["PATINA_COMPILED_UI"]).read_bytes(), PREVIOUS)
+                self.assertNotIn("PATINA_TSX_HUB", env)
+                binary = Path(cmd[cmd.index("--target-dir") + 1]) / "release/iptv-app"
+                binary.parent.mkdir()
+                binary.write_bytes(HOST + PREVIOUS)
+                return mock.Mock(stdout=json.dumps(self.artifact(binary)))
+
+            def stage(binary, lib, directory, archive):
+                self.assertEqual(lib, current.parent / "lib")
+                staged = directory / "opt/patina/patina"
+                staged.parent.mkdir(parents=True)
+                staged.write_bytes(binary.read_bytes())
+                with tarfile.open(archive, "w:gz") as package:
+                    package.add(staged, "opt/patina/patina")
+
+            with (
+                mock.patch.dict("os.environ", CARGO_TARGET_DIR=str(work), PATINA_TSX_HUB="1"),
+                mock.patch.object(interaction_check.subprocess, "run", side_effect=build),
+                mock.patch.object(interaction_check.package_check, "stage_package", side_effect=stage),
+                mock.patch.object(interaction_check.package_check, "verify_extracted_package"),
+                mock.patch.object(interaction_check.rollback_check, "verify_previous_binary",
+                                  create=True, return_value=hashlib.sha256(PREVIOUS).hexdigest()) as check,
+            ):
+                interaction_check.prepare_rollback(work)
+            self.pin.assert_called_once_with("linux")
+            self.assertEqual(check.call_args_list, [
+                mock.call(work / path, work / "builder/bundle.js")
+                for path in ("builder/previous-patina", "previous/opt/patina/patina")
+            ])
+
+    def test_pin_failure_never_starts_a_build(self):
+        self.pin.side_effect = ValueError("unapproved snapshot")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(interaction_check.subprocess, "run") as build:
+            with self.assertRaisesRegex(ValueError, "unapproved snapshot"):
+                interaction_check.prepare_rollback(Path(tmp))
+            build.assert_not_called()
+
+    def test_driver_previous_edit_and_restart_require_saved_value(self):
+        with mock.patch.dict(sys.modules, {"gi": mock.Mock(), "gi.repository": mock.Mock()}):
+            import interaction_driver as driver
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+
+            def save(value):
+                path.write_text(json.dumps({"global": {"appearance.accent": "amber", "appearance.ui_transparency": value}}))
+
+            save(70)
+            app = mock.Mock()
+            app.poll.return_value = None
+            node = mock.MagicMock()
+            clicks = []
+
+            def matching(desktop, name, role, prefix):
+                if role == "button":
+                    clicks.append(name)
+                return node
+
+            def click(x, y):
+                if clicks[-1] == "Keep":
+                    save(75)
+
+            with (
+                mock.patch.object(driver, "SETTINGS_PATH", path),
+                mock.patch.object(driver, "matching", side_effect=matching),
+                mock.patch.object(driver, "XInput") as inputs,
+            ):
+                inputs.return_value.click.side_effect = click
+                driver.exercise(None, app, "edit-previous")
+                self.assertIn("Video showing through screens · 70 %", clicks)
+                self.assertEqual(clicks[-3:], ["+", "Keep", "Video showing through screens · 75 %"])
+                clicks.clear()
+                driver.exercise(None, app, "verify-previous")
+                self.assertEqual(clicks[-1], "Video showing through screens · 75 %")
+                save(70)
+                with self.assertRaisesRegex(RuntimeError, "Expected stored transparency 75"):
+                    driver.exercise(None, app, "verify-previous")
 
     def test_rollback_is_explicit_and_in_the_same_sandbox(self):
         ordinary = interaction_check.sandbox_command(Path("/private/work"))
@@ -110,6 +217,7 @@ class InteractionCheckTests(unittest.TestCase):
         name: str,
         *,
         mixed: bool,
+        marker=None,
         control_version="0.2.5~beta.6",
         app_version="0.2.5-beta.6",
         stamp="deb",
@@ -118,16 +226,17 @@ class InteractionCheckTests(unittest.TestCase):
         lib_bytes=b"\x7fELF fake-libmpv",
         extra_tar_member=None,
     ):
-        import hashlib
         import subprocess
 
         stage = root / f"stage-{name}"
         stage.mkdir(parents=True, exist_ok=True)
         if binary_bytes is None:
-            if mixed:
-                binary_bytes = b"\x7fELF " + interaction_check.RELEASE_MARKER + b" " + interaction_check.SCREENS_MARKER
-            else:
-                binary_bytes = b"\x7fELF native-binary"
+            binary_bytes = HOST + (CURRENT if mixed else PREVIOUS)
+        if marker is None:
+            marker = {
+                "renderer": "mixed-screens" if mixed else "previous-tsx", "binary": "Patina",
+                "bundle_sha256": hashlib.sha256(CURRENT if mixed else PREVIOUS).hexdigest(),
+            }
         if launcher_text is None:
             launcher_text = '#!/bin/sh\nset -e\ncd /opt/patina\nexec "./Patina" "$@"\n'
 
@@ -158,7 +267,7 @@ class InteractionCheckTests(unittest.TestCase):
             )
             add_file(
                 "./opt/patina/patina-renderer.json",
-                json.dumps({"renderer": "mixed-screens" if mixed else "rust", "binary": "Patina"}).encode("utf-8"),
+                json.dumps(marker).encode("utf-8"),
                 0o644,
             )
             if extra_tar_member is not None:
@@ -183,29 +292,55 @@ class InteractionCheckTests(unittest.TestCase):
                     with self.subTest(members=members), self.assertRaises(ValueError):
                         interaction_check._single_member(members, prefix, prefix)
 
+    def test_rollback_rejects_identical_js_before_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "builder").mkdir()
+            (work / "builder/bundle.js").write_bytes(PREVIOUS)
+            with mock.patch.object(interaction_check.subprocess, "run") as build:
+                with self.assertRaisesRegex(ValueError, "identical"):
+                    interaction_check.prepare_rollback(work)
+                build.assert_not_called()
+
+    def test_deb_rollback_rejects_relabelled_or_unverified_js(self):
+        for mixed, payload, marker in (
+            (True, CURRENT, {"renderer": "mixed-screens", "binary": "Patina",
+                             "bundle_sha256": hashlib.sha256(PREVIOUS).hexdigest()}),
+            (True, PREVIOUS, None), (True, CURRENT + PREVIOUS, None),
+            (False, CURRENT, None), (False, PREVIOUS, {"renderer": "rust"}),
+            (False, PREVIOUS, {"renderer": "previous-tsx", "binary": "Patina", "bundle_sha256": "0" * 64}),
+        ):
+            with self.subTest(mixed=mixed, payload=payload, marker=marker), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                deb, sha, _ = self._write_synthetic_deb(
+                    root, "bad", mixed=mixed, binary_bytes=HOST + payload, marker=marker,
+                )
+                with self.assertRaises(ValueError):
+                    interaction_check.prepare_deb_package(deb, sha, root / "w/pkg", root / "w", expect_previous=not mixed)
+
     def test_deb_rollback_prepare_validates_deb_pins_and_writes_targets(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             mixed_deb, mixed_deb_sha, mixed_bin_sha = self._write_synthetic_deb(root, "mixed", mixed=True)
-            native_deb, native_deb_sha, native_bin_sha = self._write_synthetic_deb(
-                root, "native", mixed=False, control_version="0.2.5~beta.5", app_version="0.2.5-beta.5"
+            previous_deb, previous_deb_sha, previous_bin_sha = self._write_synthetic_deb(
+                root, "previous", mixed=False, control_version="0.2.5~beta.5", app_version="0.2.5-beta.5"
             )
             work = root / "work"
             work.mkdir()
             interaction_check.prepare_deb_rollback(
-                mixed_deb, mixed_deb_sha, native_deb, native_deb_sha, work,
-                mixed_version="0.2.5-beta.6", native_version="0.2.5-beta.5",
+                mixed_deb, mixed_deb_sha, previous_deb, previous_deb_sha, work,
+                mixed_version="0.2.5-beta.6", previous_version="0.2.5-beta.5",
             )
             targets = json.loads((work / "deb-targets.json").read_text(encoding="utf-8"))
             self.assertEqual(targets, {
                 "extract": {"binary": "Patina", "sha256": mixed_bin_sha},
-                "native": {"binary": "Patina", "sha256": native_bin_sha},
+                "previous": {"binary": "Patina", "sha256": previous_bin_sha},
             })
 
     def test_deb_rollback_rejects_altered_package_data_even_with_unchanged_elf(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            elf = b"\x7fELF " + interaction_check.RELEASE_MARKER + b" " + interaction_check.SCREENS_MARKER
+            elf = HOST + CURRENT
             orig_deb, orig_deb_sha, _ = self._write_synthetic_deb(
                 root, "orig", mixed=True, binary_bytes=elf, lib_bytes=b"\x7fELF original-lib",
             )
@@ -218,12 +353,12 @@ class InteractionCheckTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "DEB SHA-256 mismatch"),
             ):
                 interaction_check.prepare_deb_package(
-                    tampered_deb, orig_deb_sha, root / "w/extract", root / "w", expect_mixed=True,
+                    tampered_deb, orig_deb_sha, root / "w/extract", root / "w", expect_previous=False,
                 )
             extract.assert_not_called()
             # Original pinned DEB succeeds.
             interaction_check.prepare_deb_package(
-                orig_deb, orig_deb_sha, root / "ok/extract", root / "ok", expect_mixed=True,
+                orig_deb, orig_deb_sha, root / "ok/extract", root / "ok", expect_previous=False,
             )
 
     def test_deb_rollback_fails_closed_on_stamp_launcher_version_markers_and_unsafe_tar(self):
@@ -234,7 +369,7 @@ class InteractionCheckTests(unittest.TestCase):
             bad_stamp, bad_stamp_sha, _ = self._write_synthetic_deb(root, "bad-stamp", mixed=True, stamp="rpm")
             with self.assertRaisesRegex(ValueError, "patina-package stamp"):
                 interaction_check.prepare_deb_package(
-                    bad_stamp, bad_stamp_sha, root / "w1/extract", root / "w1", expect_mixed=True,
+                    bad_stamp, bad_stamp_sha, root / "w1/extract", root / "w1", expect_previous=False,
                 )
 
             # 2. Tampered launcher
@@ -243,7 +378,7 @@ class InteractionCheckTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "Launcher missing"):
                 interaction_check.prepare_deb_package(
-                    bad_launcher, bad_launcher_sha, root / "w2/extract", root / "w2", expect_mixed=True,
+                    bad_launcher, bad_launcher_sha, root / "w2/extract", root / "w2", expect_previous=False,
                 )
 
             # 3. Control version vs nsh/app.json mismatch
@@ -252,14 +387,16 @@ class InteractionCheckTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "does not match nsh/app.json"):
                 interaction_check.prepare_deb_package(
-                    bad_ver, bad_ver_sha, root / "w3/extract", root / "w3", expect_mixed=True,
+                    bad_ver, bad_ver_sha, root / "w3/extract", root / "w3", expect_previous=False,
                 )
 
             # 4. Renderer marker mismatch (native binary passed as mixed)
-            native_as_mixed, native_deb_sha, _ = self._write_synthetic_deb(root, "native-as-mixed", mixed=False)
+            native_as_mixed, native_deb_sha, _ = self._write_synthetic_deb(
+                root, "native-as-mixed", mixed=False, binary_bytes=b"\x7fELF native",
+            )
             with self.assertRaisesRegex(ValueError, "lacks expected screens/release markers"):
                 interaction_check.prepare_deb_package(
-                    native_as_mixed, native_deb_sha, root / "w4/extract", root / "w4", expect_mixed=True,
+                    native_as_mixed, native_deb_sha, root / "w4/extract", root / "w4", expect_previous=False,
                 )
 
             # 5. Unsafe tar path traversal rejected by filter="data"
@@ -273,7 +410,7 @@ class InteractionCheckTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "Unsafe or unreadable DEB payload"):
                 interaction_check.prepare_deb_package(
-                    unsafe_deb, unsafe_sha, root / "w5/extract", root / "w5", expect_mixed=True,
+                    unsafe_deb, unsafe_sha, root / "w5/extract", root / "w5", expect_previous=False,
                 )
 
     def test_parse_args_enforces_mutually_exclusive_modes(self):
@@ -292,11 +429,11 @@ class InteractionCheckTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             interaction_check.parse_args([
                 "--rollback", "--mixed-deb", "m.deb", "--mixed-deb-sha256", "a" * 64,
-                "--native-deb", "n.deb", "--native-deb-sha256", "b" * 64,
+                "--previous-deb", "n.deb", "--previous-deb-sha256", "b" * 64,
             ])
         args = interaction_check.parse_args([
             "--mixed-deb", "m.deb", "--mixed-deb-sha256", "a" * 64,
-            "--native-deb", "n.deb", "--native-deb-sha256", "b" * 64,
+            "--previous-deb", "n.deb", "--previous-deb-sha256", "b" * 64,
         ])
         self.assertTrue(args.deb_rollback)
         self.assertFalse(args.rollback)

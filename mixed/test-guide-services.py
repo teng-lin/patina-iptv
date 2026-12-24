@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Synthetic guide/catalog integration. Run alongside test-plugin-pages.py with NSH_CLI and NSH_TSC."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -21,6 +22,8 @@ class GuideServiceTests(unittest.TestCase):
             shutil.copytree(MIXED / FIXTURE, app / FIXTURE, ignore=shutil.ignore_patterns(".nsh"))
             for name in ("GuideServices.ts", "CatalogServices.ts", "ServiceSDK.ts", "playback.ts", "native.d.ts"):
                 shutil.copy2(MIXED / name, app)
+            manifest = json.loads((app / FIXTURE / "nsh.json").read_text(encoding="utf-8"))
+            self.assertCountEqual(manifest["capabilities"]["host"], ["channels", "media"])
             env = {"PATH": "/usr/bin:/bin", "NSH_TSC": str(tsc)}
             if "NSH_RUNTIME" in os.environ:
                 env["NSH_RUNTIME"] = os.environ["NSH_RUNTIME"]
@@ -38,7 +41,15 @@ class GuideServiceTests(unittest.TestCase):
 
             check = ("check", str(FIXTURE / "App.tsx"), "--tsc", str(tsc))
             run(*check)
-            # The headless host has no patina/desktop. Replace only the binding.
+            # Check the real adapter first, then expose only the frames and pilots
+            # available headlessly. Even unused references to Settings must fail.
+            native = app / "native.d.ts"
+            native.rename(app / "desktop-api.d.ts")
+            native.write_text(
+                'export type { CatalogFrame, MediaCatalogFrame, GuideHeaderFrame } from "./desktop-api";\n'
+                'export { CatalogPilot, MediaCatalogPilot } from "./desktop-api";\n',
+                encoding="utf-8",
+            )
             adapter = app / "CatalogServices.ts"
             source = adapter.read_text(encoding="utf-8")
             binding = 'import { cleanup, nativeModule, untracked } from "nsh";'

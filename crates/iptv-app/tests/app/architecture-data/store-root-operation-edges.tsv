@@ -1362,10 +1362,11 @@ screens/settings_view/model/contract.rs	stores::settings_screen::RowId
 screens/settings_view/model/contract.rs	stores::settings_screen::SettingsRowKind
 screens/settings_view/model/contract.rs	stores::settings_screen::VpnAction
 screens/settings_view/model/contract.rs	stores::settings_screen::VpnEditorView
+screens/settings_view/rows.rs	stores::settings_screen::PlaylistControl
+screens/settings_view/rows.rs	stores::settings_screen::SettingsRowKind
+screens/settings_view/rows.rs	stores::settings_screen::SettingsRowView
+screens/settings_view/rows.rs	stores::settings_screen::SettingsStore
 screens/settings_view/view.rs	stores::settings_screen::EditorAction
-screens/settings_view/view.rs	stores::settings_screen::PlaylistControl
-screens/settings_view/view.rs	stores::settings_screen::SettingsRowKind
-screens/settings_view/view.rs	stores::settings_screen::SettingsRowView
 screens/settings_view/view.rs	stores::settings_screen::SettingsStore
 screens/settings_view/view.rs	stores::settings_screen::VpnAction
 screens/sports_view.rs	stores::sports::ChannelNotice

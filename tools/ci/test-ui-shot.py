@@ -619,7 +619,7 @@ class Watching(unittest.TestCase):
             Path(directory, "view.rs.swp").write_text("x")
             Path(directory, "view.rs~").write_text("x")
             self.assertEqual(before, shot.fingerprint([directory]))
-            for name in ("Roboto.woff2", "001_init.sql", "messages.json", "splash.svg", "tiers.tsv"):
+            for name in ("Roboto.woff2", "001_init.sql", "messages.json", "splash.svg", "tiers.tsv", "Settings.tsx"):
                 Path(directory, name).write_text("x")
                 after = shot.fingerprint([directory])
                 self.assertNotEqual(before, after, name)
@@ -675,6 +675,92 @@ class TsxPreviewRenderer(unittest.TestCase):
     def main(self, argv, **stand_ins):
         return CommandLine().main(argv, **stand_ins)
 
+    def test_settings_render_including_all_requires_screens(self):
+        states = ["vod-loaded", "settings-general"]
+        for argv in (["render"], ["render", *states], ["render", "settings-general"]):
+            code, used = self.main(argv + ["--no-build"], state_names=mock.Mock(return_value=states))
+            self.assertEqual(code, 0)
+            used["prepare_ui_bundle"].assert_called_once_with("mixed-screens", None, True)
+            used["build"].assert_called_once_with(True, Path("/runtime/lib"), features="test-support,mixed-screens")
+            self.assertEqual(used["render"].call_args.kwargs["ui_bundle"], used["prepare_ui_bundle"].return_value)
+        _, used = self.main(["render", "vod-loaded"], state_names=mock.Mock(return_value=states))
+        used["prepare_ui_bundle"].assert_not_called()
+        render = mock.Mock()
+        with self.assertRaisesRegex(SystemExit, "missing bundle"):
+            self.main(["render"], state_names=mock.Mock(return_value=states), render=render,
+                      prepare_ui_bundle=mock.Mock(side_effect=SystemExit("missing bundle")))
+        render.assert_not_called()
+
+    def test_watch_uses_one_bundle_for_the_window_and_shot_and_keeps_them_on_build_failure(self):
+        state = "settings-font-size"
+        bundle = Path("/fake path/screens.js")
+        prepare = mock.Mock(side_effect=[bundle, SystemExit("invalid screens")])
+        with (
+            mock.patch.object(shot, "fingerprint", side_effect=[1, 2, 2, KeyboardInterrupt]),
+            mock.patch.object(shot.time, "sleep"),
+            mock.patch.object(shot.subprocess, "Popen") as window,
+            mock.patch.object(shot, "stop") as stop,
+        ):
+            code, used = self.main(["watch", state, "--window"], state_names=mock.Mock(return_value=[state]),
+                                   prepare_ui_bundle=prepare)
+        self.assertEqual(code, 0)
+        self.assertEqual(prepare.call_count, 2)
+        window.assert_called_once()
+        stop.assert_called_once_with(window.return_value)
+        self.assertIn("--require-tsx", window.call_args.args[0])
+        self.assertIn(f"{shot.UI_BUNDLE_ENV}={bundle}", window.call_args.args[0])
+        used["render"].assert_called_once()
+        self.assertEqual(used["render"].call_args.kwargs["ui_bundle"], bundle)
+
+    def test_watch_propagates_termination_during_bundle_build(self):
+        state = "settings-general"
+        with self.assertRaises(SystemExit) as ended:
+            self.main(["watch", state], state_names=mock.Mock(return_value=[state]),
+                      fingerprint=mock.Mock(side_effect=[1, KeyboardInterrupt]),
+                      prepare_ui_bundle=mock.Mock(side_effect=SystemExit(143)))
+        self.assertEqual(ended.exception.code, 143)
+
+    def test_settings_jobs_alone_get_the_selected_bundle(self):
+        bundle = Path("/fake path/screens.js")
+        with tempfile.TemporaryDirectory() as out, mock.patch.dict(os.environ, {shot.UI_BUNDLE_ENV: "stale"}), \
+             mock.patch.object(shot, "hidden_run", return_value=({}, ["", ""])) as run, mock.patch("sys.stderr"):
+            shot.render("preview", ["vod-loaded", "settings-general"], [(800, 600)], out, "/lib", ui_bundle=bundle)
+            jobs, _, env = run.call_args.args
+            self.assertNotIn(shot.UI_BUNDLE_ENV, env)
+            self.assertEqual(jobs[0][:2], ["preview", "vod-loaded"])
+            self.assertNotIn("--require-tsx", jobs[0])
+            self.assertIn("--require-tsx", jobs[1])
+            self.assertIn(f"{shot.UI_BUNDLE_ENV}={bundle}", jobs[1])
+
+    def test_previous_always_restores_pinned_platform_bundle_even_with_no_build(self):
+        from tools import preview_bundle
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "cache/bundle.js"
+            target.parent.mkdir()
+            target.write_text("stale")
+            helper = root / "tools/ci/verified_ui.py"
+            helper.parent.mkdir(parents=True)
+            helper.write_text(
+                "import sys, pathlib\n"
+                "assert sys.argv[1:3] == ['restore', 'windows']\n"
+                "with pathlib.Path(sys.argv[3]).open('x') as output:\n"
+                f"    output.write({self._screens_bundle_js()!r})\n"
+            )
+
+            def restore():
+                return preview_bundle.prepare_ui_bundle("previous-tsx", None, True, target=target,
+                                                        tool_name="preview", platform_name="windows", root=root)
+
+            self.assertEqual(restore().read_text(), self._screens_bundle_js())
+            helper.write_text("raise SystemExit(1)")
+            with self.assertRaises(SystemExit):
+                restore()
+            helper.write_text("import pathlib, sys\npathlib.Path(sys.argv[3]).write_text('bad')")
+            with self.assertRaises(SystemExit):
+                restore()
+
     def test_app_defaults_to_mixed_screens_renderer_and_passes_features_and_bundle(self):
         bundle = Path("/bundles/mixed-screens/bundle.js")
         code, used = self.main(["app", "demo"], prepare_ui_bundle=mock.Mock(return_value=bundle))
@@ -683,7 +769,7 @@ class TsxPreviewRenderer(unittest.TestCase):
         used["build"].assert_called_once_with(False, Path("/runtime/lib"), shot.APP_EXAMPLE, features="test-support,mixed-screens")
         self.assertEqual(used["run_app"].call_args.kwargs["ui_bundle"], bundle)
 
-    def test_app_supports_mixed_screens_and_rust_renderers_and_rejects_retired_tsx(self):
+    def test_app_supports_mixed_screens_and_previous_renderers_and_rejects_retired_tsx(self):
         screens_bundle = Path("/bundles/mixed-screens/bundle.js")
         code, used = self.main(
             ["app", "demo", "--renderer", "mixed-screens", "--ui-bundle", str(screens_bundle)],
@@ -695,24 +781,26 @@ class TsxPreviewRenderer(unittest.TestCase):
         self.assertEqual(used["run_app"].call_args.kwargs["ui_bundle"], screens_bundle)
 
         code, used = self.main(
-            ["app", "demo", "--renderer", "rust"],
-            prepare_ui_bundle=mock.Mock(return_value=None),
+            ["app", "demo", "--renderer", "previous-tsx"],
+            prepare_ui_bundle=mock.Mock(return_value=screens_bundle),
         )
         self.assertEqual(code, 0)
-        used["prepare_ui_bundle"].assert_called_once_with("rust", None, False)
-        used["build"].assert_called_once_with(False, Path("/runtime/lib"), shot.APP_EXAMPLE, features="test-support")
-        self.assertIsNone(used["run_app"].call_args.kwargs["ui_bundle"])
+        used["prepare_ui_bundle"].assert_called_once_with("previous-tsx", None, False)
+        used["build"].assert_called_once_with(False, Path("/runtime/lib"), shot.APP_EXAMPLE, features="test-support,mixed-screens")
+        self.assertEqual(used["run_app"].call_args.kwargs["ui_bundle"], screens_bundle)
 
+        with self.assertRaises(SystemExit):
+            self.main(["app", "demo", "--renderer", "rust"])
         with self.assertRaises(SystemExit):
             self.main(["app", "demo", "--renderer", "tsx"])
         with self.assertRaisesRegex(SystemExit, "unsupported renderer"):
             shot.prepare_ui_bundle("tsx", None, False)
 
-    def test_app_rejects_ui_bundle_with_rust_renderer_before_build(self):
+    def test_app_rejects_ui_bundle_with_previous_tsx_renderer_before_build(self):
         build = mock.Mock()
         require = mock.Mock()
         with self.assertRaisesRegex(SystemExit, "--ui-bundle"):
-            self.main(["app", "demo", "--renderer", "rust", "--ui-bundle", "/tmp/bundle.js"], build=build, require=require)
+            self.main(["app", "demo", "--renderer", "previous-tsx", "--ui-bundle", "/tmp/bundle.js"], build=build, require=require)
         build.assert_not_called()
         require.assert_not_called()
 
@@ -817,7 +905,7 @@ class TsxPreviewRenderer(unittest.TestCase):
         preview_spec.loader.exec_module(preview)
 
         self.assertEqual(preview.RENDERER_CONFIG["mixed-screens"]["features"], "test-support,mixed-screens")
-        self.assertEqual(preview.RENDERER_CONFIG["rust"]["features"], "test-support")
+        self.assertEqual(preview.RENDERER_CONFIG["previous-tsx"]["features"], "test-support,mixed-screens")
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -826,9 +914,10 @@ class TsxPreviewRenderer(unittest.TestCase):
             settings_only = root / "settings.js"
             settings_only.write_text('const id = "tsx-root-mixed-ui-v1";', encoding="utf-8")
             self.assertEqual(preview.prepare_ui_bundle("mixed-screens", str(screens), True, "macos", root), screens.resolve())
-            self.assertIsNone(preview.prepare_ui_bundle("rust", None, True, "macos", root))
             with self.assertRaises(SystemExit):
-                preview.prepare_ui_bundle("rust", str(screens), True, "macos", root)
+                preview.prepare_ui_bundle("rust", None, True, "macos", root)
+            with self.assertRaises(SystemExit):
+                preview.prepare_ui_bundle("previous-tsx", str(screens), True, "macos", root)
             with self.assertRaises(SystemExit):
                 preview.prepare_ui_bundle("mixed-screens", str(settings_only), True, "macos", root)
 

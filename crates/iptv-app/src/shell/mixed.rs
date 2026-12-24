@@ -305,6 +305,9 @@ fn install_root_props(props: MixedRootProps) {
     });
 }
 
+#[cfg(feature = "test-support")]
+pub use crate::test_support::pages::configure_settings_preview;
+
 fn mount_root(props: MixedRootProps) -> impl IntoElement {
     provide_context(crate::kit::presentation::Finish::from(
         props.surface_colors.get_untracked(),
@@ -333,7 +336,11 @@ fn mount_root(props: MixedRootProps) -> impl IntoElement {
         },
     ));
     install_root_props(props);
-    crate::shell::app::app_content()
+    #[cfg(feature = "test-support")]
+    if let Some(page) = crate::test_support::pages::settings_preview() {
+        return page;
+    }
+    crate::shell::app::app_content().into_element()
 }
 
 // TSX slots run outside the window's reactive context. Register only a

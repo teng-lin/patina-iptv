@@ -68,6 +68,19 @@ pub fn App() -> impl IntoElement {
     app_content()
 }
 
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy)]
+struct NativePlayerJourney;
+
+// Keep the real startup, stores, player and input paths in the GTK journeys.
+// Only this root opts out of the unrelated Settings presentation.
+#[cfg(feature = "test-support")]
+#[component]
+pub fn NativePlayerApp() -> impl IntoElement {
+    provide_context(NativePlayerJourney);
+    app_content()
+}
+
 // NSH resolves named slots against the nearest component host.
 pub(crate) fn app_content() -> impl IntoElement {
     if desktop::DESKTOP {
@@ -1202,6 +1215,10 @@ fn ui_layers(
     let surface = stores.player.surface();
     #[cfg(feature = "mixed-screens")]
     let screens = super::screen_host::ScreenHost::new(surface, kit, touch);
+    #[cfg(feature = "test-support")]
+    let mount_settings = use_context::<NativePlayerJourney>().is_none();
+    #[cfg(not(feature = "test-support"))]
+    let mount_settings = true;
     let primary_surface = surface == 0;
     #[cfg(feature = "mixed-screens")]
     let preview_body = crate::mixed::channel_preview_body(surface);
@@ -1560,7 +1577,7 @@ fn ui_layers(
                 fav_editor::layer(favorites_editor, kit, touch, covered)
             }
         })
-        .child({
+        .child(mount_settings.then(|| {
             let covered = move || crate::kit::overlay::Overlay::Settings.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]
             {
@@ -1570,7 +1587,7 @@ fn ui_layers(
             {
                 settings_view::layer(settings, kit, touch, covered)
             }
-        })
+        }))
         .child({
             let menu_hidden = move || Overlay::PlaylistMenu.accessibility_hidden(ui);
             let layer_covered = move || Overlay::PlaylistMenu.accessibility_covered(ui);
@@ -2483,7 +2500,7 @@ pub(crate) fn intercept_unavailable_settings(ui: Owner, action: iptv_nav::Action
 }
 
 #[cfg(feature = "mixed-screens")]
-mod settings_route;
+pub(crate) mod settings_route;
 
 #[cfg(test)]
 mod window_test {

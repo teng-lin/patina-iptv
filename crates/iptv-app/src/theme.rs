@@ -87,6 +87,12 @@ pub const TEXT_DISABLED_ALPHA: u8 = 0x60;
 /// Corner radii: focus shape and larger rounded surfaces, in dp.
 pub const RADIUS: f32 = 6.0;
 pub const RADIUS_LARGE: f32 = 16.0;
+/// Settings panel width in dp, shared with the default SDK.
+pub const SETTINGS_PANEL_WIDTH: f32 = 860.0;
+/// Width of the Settings page list in dp.
+pub const SETTINGS_PAGES_WIDTH: f32 = 230.0;
+/// Base height in dp for four lines of Settings help at the label text scale.
+pub const SETTINGS_FOOTER_HEIGHT: f32 = 72.0;
 /// List padding (dp).
 pub const LIST_PADDING: f32 = 16.0;
 /// Active recording control, distinct from the neutral idle icon.

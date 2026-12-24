@@ -1,11 +1,12 @@
 //! Selects the Screens TSX bundle (`AppSource::Bundle`) or native Rust root
 //! (`AppSource::Rust`) for desktop preview examples.
 //!
-//! When `PATINA_PREVIEW_UI_BUNDLE` is set, the preview loads that compiled `.js`
+//! With `mixed-screens`, require `PATINA_PREVIEW_UI_BUNDLE` and load that compiled `.js`
 //! bundle and registers `patina/desktop` Screens UI sets (fail-closed if the
 //! example was built without `mixed-screens` or if the bundle does not pass
 //! Screens verification). Native performance components (`iptv_app::components`)
-//! remain registered by the caller in both modes.
+//! remain registered by the caller in both modes. Only plain development builds
+//! without a bundle use the native root.
 
 #[cfg(any(test, feature = "mixed-screens"))]
 use std::path::Path;
@@ -43,7 +44,10 @@ pub fn app_source(
     fallback: impl FnOnce() -> platform::Root,
 ) -> Result<platform::AppSource, String> {
     let Some(raw) = std::env::var_os(ENV_VAR) else {
+        #[cfg(not(feature = "mixed-screens"))]
         return Ok(platform::AppSource::Rust(fallback()));
+        #[cfg(feature = "mixed-screens")]
+        return Err(format!("{ENV_VAR} is required for mixed-screens previews"));
     };
     if raw.is_empty() {
         return Err(format!("{ENV_VAR} is set but empty"));
@@ -57,6 +61,7 @@ pub fn app_source(
     }
     #[cfg(feature = "mixed-screens")]
     {
+        drop(fallback);
         let payload = load_bundle_source(Path::new(&raw))?;
         platform::set_ui_sets(vec![
             nsh_base::registry(),

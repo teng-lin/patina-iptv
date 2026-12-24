@@ -756,7 +756,7 @@ fn run_selection(clip: Clip) {
     }
     std::fs::write(data.join("settings.json"), settings.to_json_string()).unwrap();
     let mut cleanup = Cleanup::default();
-    let (main, view) = window(Root::of::<iptv_app::App>(), directory.path());
+    let (main, view) = window(Root::of::<iptv_app::NativePlayerApp>(), directory.path());
     cleanup.0.push((main.clone(), view.clone()));
     main.set_default_size(1280, 720);
     wait("persistent native surface realized before Enter", || {
@@ -775,6 +775,7 @@ fn run_selection(clip: Clip) {
         "actual App Enter selection reaches its current-source render",
         || sample.exists(),
     );
+    assert!(shown("settings-layer").is_none());
     let evidence: Value = serde_json::from_slice(&std::fs::read(sample).unwrap()).unwrap();
     let events = evidence["events"].as_array().unwrap();
     assert_eq!(events.len(), 2, "one start and one renderer terminal");
@@ -972,7 +973,7 @@ fn native_back_keys_and_button_go_back_in_the_main_window() {
     nsh_platform_linux::set_components(components);
     let _recording_host = RecordingHost(home.path().join(".local/share/iptv-rs"));
     let mut cleanup = Cleanup::default();
-    let (host, view) = window(Root::of::<iptv_app::App>(), home.path());
+    let (host, view) = window(Root::of::<iptv_app::NativePlayerApp>(), home.path());
     cleanup.0.push((host, view));
 
     const WELCOME: &str = "wizard-welcome";
@@ -981,6 +982,7 @@ fn native_back_keys_and_button_go_back_in_the_main_window() {
     wait("the first run's welcome screen", || {
         shown(WELCOME).is_some() && shown("startup-splash").is_none()
     });
+    assert!(shown("settings-layer").is_none());
     let main = shown(WELCOME)
         .and_then(|welcome| welcome.root())
         .and_downcast::<gtk::Window>()

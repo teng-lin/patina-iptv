@@ -127,7 +127,6 @@ const TRANSLATING_HELPERS: &[(&str, &str, usize)] = &[
     ("iptv-app/src/playback/multiview_view/chrome.rs", "pill", 0),
     ("iptv-app/src/playback/multiview_view/chrome.rs", "label", 0),
     ("iptv-app/src/screens/search_view.rs", "button", 2),
-    ("iptv-app/src/screens/settings_view/editors.rs", "button", 3),
     ("iptv-app/src/kit/settings_words.rs", "with_unit", 0),
     ("iptv-app/src/library_ui/wizard_view.rs", "button", 2),
 ];
@@ -213,7 +212,6 @@ const CARRIED_MESSAGES: &[(&str, &str)] = &[
     ("iptv-app/src/playback/multiview_view/chrome.rs", "name"),
     // Each typed control label arm is a checked key(…) message.
     ("iptv-app/src/playback/play_bar.rs", "control_label"),
-    ("iptv-app/src/screens/settings_view/editors.rs", "label"),
     ("iptv-app/src/kit/settings_words.rs", "message"),
 ];
 
@@ -620,6 +618,23 @@ fn uses(file: &str, tokens: &[Token]) -> Uses {
     let is =
         |i: usize, word: &str| matches!(tokens.get(i), Some(Token::Ident(name)) if name == word);
     let punct = |i: usize, c: char| tokens.get(i) == Some(&Token::Punct(c));
+    // Follow the local Settings button wherever it is defined. Only its
+    // own tr(label) forwards the fourth argument checked at each call.
+    let settings_button = if file.starts_with("iptv-app/src/screens/settings_view/") {
+        (0..tokens.len())
+            .find(|&i| {
+                is(i, "fn")
+                    && is(i + 1, "button")
+                    && punct(i + 2, '(')
+                    && arguments(tokens, i + 2)
+                        .get(3)
+                        .is_some_and(|&(start, _)| is(start, "label"))
+            })
+            .map(|start| start..after_item(tokens, start))
+    } else {
+        None
+    };
+    let mut forwards_label = false;
     let mut i = 0;
     while i < tokens.len() {
         let Token::Ident(name) = &tokens[i] else {
@@ -681,10 +696,20 @@ fn uses(file: &str, tokens: &[Token]) -> Uses {
             continue;
         }
         let arguments = arguments(tokens, i + 1);
-        let message = message_position(file, tokens, i, arguments.len())
+        let message = message_position(file, tokens, i, arguments.len(), settings_button.is_some())
             .and_then(|(kind, position)| Some((kind, position, *arguments.get(position)?)));
         if let Some((kind, position, (lo, hi))) = message {
             let given = &tokens[lo..hi];
+            if name == "tr"
+                && settings_button
+                    .as_ref()
+                    .is_some_and(|body| body.contains(&i))
+                && matches!(given, [Token::Ident(label)] if label == "label")
+            {
+                forwards_label = true;
+                i += 1;
+                continue;
+            }
             let skipped = match kind {
                 // A pattern: `Notify(_)`.
                 Translator::Type => {
@@ -740,6 +765,10 @@ fn uses(file: &str, tokens: &[Token]) -> Uses {
         }
         i += 1;
     }
+    if settings_button.is_some() && !forwards_label {
+        uses.unproven
+            .push("Settings button no longer calls tr(label)".to_owned());
+    }
     uses
 }
 
@@ -763,6 +792,7 @@ fn message_position(
     tokens: &[Token],
     at: usize,
     given: usize,
+    settings_button: bool,
 ) -> Option<(Translator, usize)> {
     let Token::Ident(name) = &tokens[at] else {
         return None;
@@ -786,6 +816,11 @@ fn message_position(
         "translate" if !method && given == 2 => Some((Translator::Plain, 1)),
         "format" if !method && given == 3 => Some((Translator::Filled, 1)),
         name if MESSAGE_TYPES.contains(&name) => Some((Translator::Type, 0)),
+        "button"
+            if settings_button && !method && matches!(qualifier, None | Some("self" | "Self")) =>
+        {
+            Some((Translator::Helper, 3))
+        }
         name => TRANSLATING_HELPERS
             .iter()
             .find(|(home, helper, _)| {
@@ -1809,6 +1844,30 @@ fn followed(file: &str, source: &str) -> (Vec<String>, Vec<String>, Vec<String>)
         })
         .collect();
     (literals, uses.carried, uses.unproven)
+}
+
+#[test]
+fn settings_button_checks_callers_and_only_forwards_its_own_label() {
+    let file = "iptv-app/src/screens/settings_view/dialog.rs";
+    let source = r#"
+        button(kit, touch, size, if ok { "Synthetic absent key" } else { unexpected }, act);
+        fn button(kit: Kit, touch: Touch, size: Scale, label: &'static str, act: Action) {
+            tr(label)
+        }
+        self::button(kit, touch, size, a + b, act);
+        tr(label);
+    "#;
+    let (messages, carriers, refused) = followed(file, source);
+    assert_eq!(messages, ["Synthetic absent key"]);
+    assert_eq!(carriers, ["unexpected", "label"]);
+    let stale = source.replace("tr(label)", "label");
+    assert_eq!(followed(file, &stale).2.len(), 2);
+    assert_eq!(refused.len(), 1);
+    assert!(
+        followed(file, "button(kit, touch, size, other, act)")
+            .1
+            .is_empty()
+    );
 }
 
 /// A message is followed through whatever wraps it: a parenthesis, a

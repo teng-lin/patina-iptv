@@ -46,7 +46,7 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=NSH, text=True).strip()
 
 
-def resolve_options(argv=None, env=None):
+def _parse_options(argv=None, env=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--profile",
@@ -58,6 +58,8 @@ def resolve_options(argv=None, env=None):
         action="store_true",
         help="Opt-in release profile build (shorthand for --profile release).",
     )
+    parser.add_argument("--previous-tsx", action="store_true",
+                        help="Embed the pinned previous TSX bundle in a Windows release.")
     args = parser.parse_args([] if argv is None else argv)
     if args.release and args.profile is not None and args.profile != "release":
         raise ValueError("Conflicting profile flags: --release with --profile " + args.profile)
@@ -70,7 +72,11 @@ def resolve_options(argv=None, env=None):
         profile = source_env.get("PATINA_MIXED_PROFILE", "debug")
     if profile not in PROFILES:
         raise ValueError(f"Unsupported profile: {profile!r} (expected one of {PROFILES})")
-    return profile
+    return profile, args.previous_tsx
+
+
+def resolve_options(argv=None, env=None):
+    return _parse_options(argv, env)[0]
 
 
 def build_plan(host, machine, profile="debug", root=ROOT):
@@ -174,9 +180,9 @@ def publish(stage, output, profile="debug", entry=None):
     binary = Path(app["executable"])
     opt_level, debug_assertions = _verify_profile(app, binary, profile)
     inputs = binary.with_suffix(".d").read_text(encoding="utf-8").replace("\\", "/")
-    for component in ("mixed", "device", "model/contract", "view", "editors"):
+    for component in ("mixed", "device", "model/contract", "view", "editors", "rows"):
         present = f"/screens/settings_view/{component}.rs" in inputs
-        if present != (component not in ("view", "editors")):
+        if present != (component not in ("view", "editors", "rows")):
             raise ValueError(f"Unexpected Settings renderer dependency: {component}")
     if "/playback/pip_window/native.rs" in inputs:
         raise ValueError("Unexpected native PiP chrome dependency in screens build")
@@ -234,9 +240,11 @@ def main(argv=None):
     if host not in ("Linux", "Darwin", "Windows"):
         raise SystemExit("Expected a desktop host")
     try:
-        profile = resolve_options(sys.argv[1:] if argv is None else argv)
+        profile, previous_tsx = _parse_options(sys.argv[1:] if argv is None else argv)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
+    if previous_tsx and (host != "Windows" or profile != "release"):
+        raise SystemExit("--previous-tsx requires a Windows release build")
     if git("rev-parse", "HEAD") != Path("nsh.rev").read_text().strip() or git(
         "status", "--porcelain", "--untracked-files=no"
     ):
@@ -248,8 +256,12 @@ def main(argv=None):
     output = plan["output"]
     with publication_owner(directory), tempfile.TemporaryDirectory(dir=directory) as tmp:
         stage = Path(tmp)
-        subprocess.run([cli, "check", plan["entry"]], check=True)
-        subprocess.run([cli, "build", plan["entry"], "-o", stage], check=True)
+        if previous_tsx:
+            subprocess.run([sys.executable, ROOT / "tools/ci/verified_ui.py", "restore",
+                            "windows", stage / "bundle.js"], check=True)
+        else:
+            subprocess.run([cli, "check", plan["entry"]], check=True)
+            subprocess.run([cli, "build", plan["entry"], "-o", stage], check=True)
         env = cargo_build_env(host, os.environ, stage / "bundle.js", directory)
         with (stage / "build.jsonl").open("wb") as log:
             subprocess.run(plan["cargo_cmd"], stdout=log, env=env, check=True)

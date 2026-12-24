@@ -26,11 +26,28 @@ class Parity(unittest.TestCase):
                 shutil.copyfile(sdk / name, host / name)
             css = root / "DefaultSettings.css"
             shutil.copyfile(default_ui.ROOT / css.name, css)
-            for path in (default_ui.THEME, default_ui.SETTINGS):
-                dest = Path(tmp) / path
-                dest.parent.mkdir(exist_ok=True, parents=True)
-                shutil.copyfile(default_ui.ROOT.parent.parent / path, dest)
+            # The SDK must still sync after the native Settings view retires.
             theme = Path(tmp) / default_ui.THEME
+            theme.parent.mkdir(parents=True)
+            shutil.copyfile(default_ui.ROOT.parent.parent / default_ui.THEME, theme)
+            default_ui.check(root)
+            dimensions = theme.read_text()
+            for name, old, new in (
+                ("SETTINGS_PANEL_WIDTH", 860, 900),
+                ("SETTINGS_PAGES_WIDTH", 230, 250),
+                ("SETTINGS_FOOTER_HEIGHT", 72, 80),
+            ):
+                dimensions = dimensions.replace(f"{name}: f32 = {old}.0;", f"{name}: f32 = {new}.0;")
+            theme.write_text(dimensions)
+            with self.assertRaisesRegex(ValueError, "Native theme"):
+                default_ui.check(root)
+            default_ui.check(root, sync=True)
+            default_ui.check(root)
+            for folder in (sdk, host):
+                generated = (folder / "DefaultTheme.ts").read_text()
+                self.assertIn("panelWidth: 900,", generated)
+                self.assertIn("pagesWidth: 250,", generated)
+                self.assertIn("footerHeight: 80,", generated)
             theme.write_text(theme.read_text().replace("0xC8DDEB", "0x123456"))
             with self.assertRaisesRegex(ValueError, "Native theme"):
                 default_ui.check(root)

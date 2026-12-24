@@ -607,6 +607,45 @@ class DesktopPublication(unittest.TestCase):
         self.assertEqual(evidence["binary_sha256"], hashlib.sha256(self.output.read_bytes()).hexdigest())
         self.assertEqual(evidence["bundle_sha256"], hashlib.sha256(self.bundle.read_bytes()).hexdigest())
 
+    def test_windows_previous_tsx_restores_into_fresh_release_stage(self):
+        build_desktop.platform.system.return_value = "Windows"
+        self.output = self.directory / "patina.exe"
+
+        def restore(args, **kwargs):
+            if args[0] == "cargo":
+                return self.fake_run(args, **kwargs)
+            self.assertEqual(args[:-1], [
+                build_desktop.sys.executable, self.root / "tools/ci/verified_ui.py", "restore", "windows",
+            ])
+            self.assertTrue(kwargs["check"])
+            destination = args[-1]
+            self.assertEqual(destination.parent.parent, self.directory)
+            self.assertFalse(destination.exists())
+            destination.write_bytes(self.bundle_bytes)
+
+        build_desktop.subprocess.run.side_effect = restore
+        build_desktop.main(["--release", "--previous-tsx"])
+        self.assertEqual(self.builds, 1)
+        self.assertEqual(self.bundle.read_bytes(), self.bundle_bytes)
+        self.assert_coherent()
+
+    def test_restore_failure_never_builds_or_reuses_previous_output(self):
+        build_desktop.platform.system.return_value = "Windows"
+        self.directory.mkdir(parents=True)
+        self.bundle.write_bytes(SCREENS_BUNDLE)
+        build_desktop.subprocess.run.side_effect = build_desktop.subprocess.CalledProcessError(1, "restore")
+        with self.assertRaises(build_desktop.subprocess.CalledProcessError):
+            build_desktop.main(["--release", "--previous-tsx"])
+        build_desktop.subprocess.run.assert_called_once()
+        self.assertFalse(self.manifest.exists())
+
+    def test_previous_tsx_requires_windows_release(self):
+        for host, args in (("Windows", []), ("Linux", ["--release"]), ("Darwin", ["--release"])):
+            build_desktop.platform.system.return_value = host
+            with self.subTest(host=host), self.assertRaisesRegex(SystemExit, "Windows release"):
+                build_desktop.main([*args, "--previous-tsx"])
+        build_desktop.subprocess.run.assert_not_called()
+
     def test_overlapping_builder_cannot_replace_owned_output(self):
         self.run_builder()
         original_replace = Path.replace

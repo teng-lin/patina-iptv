@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -24,11 +25,13 @@ class StagedRolloutPolicyTests(unittest.TestCase):
         rels: set[str] = set(data["rust_renderer_files"])
         for exp in data["rust_renderer_exports"]:
             rels.add(exp["path"])
-        for entry in data["entries"]:
+        for entry in data["entries"] + data.get("non_consumers", []):
             rels.update(entry["entry_paths"])
             rels.update(entry.get("evidence_paths") or [])
             for chk in entry.get("marker_checks") or []:
                 rels.add(chk["path"])
+        rels.add("nsh.rev")
+        rels.update(str(f.relative_to(REPO_ROOT)) for f in (REPO_ROOT / "tools/ci/previous-tsx").iterdir())
         for rel in rels:
             src = REPO_ROOT / rel
             dst = tmp / rel
@@ -67,7 +70,9 @@ class StagedRolloutPolicyTests(unittest.TestCase):
                 {
                     "platform": "linux",
                     "tested": True,
-                    "reverted_to_rust_renderer": True,
+                    "renderer": "previous-tsx",
+                    "js_sha256": hashlib.sha256(rollout.verified_files("linux", root)["js"]).hexdigest(),
+                    "same_profile_restart_verified": True,
                     "isolated_package_fallback_verified": True,
                     "evidence_paths": ["target/synthetic-evidence/linux-rollback-qa.txt"],
                 },
@@ -116,6 +121,22 @@ class StagedRolloutPolicyTests(unittest.TestCase):
             self.assertEqual(by_name["linux"]["recommendation"], "switch-eligible")
             for other in ("macos", "windows", "android", "ios"):
                 self.assertFalse(by_name[other]["eligible"], other)
+
+    def test_rollback_needs_pinned_bytes_and_profile_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, inventory, proof = self._make_linux_ready_fixture(Path(tmp))
+            original = json.loads(proof.read_text())
+            for key, value in (("js_sha256", "0" * 64), ("renderer", "rust"),
+                               ("same_profile_restart_verified", False)):
+                with self.subTest(key=key):
+                    proof.write_text(json.dumps({**original, key: value}))
+                    self.assertFalse(rollout.evaluate_platform(root, inventory, "linux",
+                                     rollback_evidence_path=proof)["eligible"])
+            proof.write_text(json.dumps(original))
+            (root / "tools/ci/previous-tsx/desktop.js.xz").unlink()
+            result = rollout.evaluate_platform(root, inventory, "linux", rollback_evidence_path=proof)
+            self.assertFalse(result["eligible"])
+            self.assertFalse(result["rollback_target_intact"])
 
     def test_negative_control_missing_rollback_evidence_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -195,7 +216,7 @@ class StagedRolloutPolicyTests(unittest.TestCase):
                 self.assertFalse(res["eligible"])
                 self.assertTrue(any(expected in b for b in res["blockers"]), res["blockers"])
 
-    def test_negative_control_missing_rust_renderer_breaks_rollback_target(self) -> None:
+    def test_missing_native_developer_source_still_breaks_inventory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root, inv_path, rb_json = self._make_linux_ready_fixture(Path(tmp))
             (root / "crates/iptv-app/src/screens/settings_view/view.rs").unlink()
@@ -206,26 +227,19 @@ class StagedRolloutPolicyTests(unittest.TestCase):
     def test_negative_control_malformed_or_outside_repo_rollback_evidence_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root, inv_path, rb_json = self._make_linux_ready_fixture(Path(tmp))
+            original = json.loads(rb_json.read_text())
             rb_json.write_text('{"platforms": []}', encoding="utf-8")
             res = rollout.evaluate_platform(root, inv_path, "linux", rollback_evidence_path=rb_json)
             self.assertFalse(res["eligible"])
             self.assertTrue(any("must be a JSON object" in b for b in res["blockers"]))
 
-            rb_json.write_text(
-                json.dumps(
-                    {
-                        "platform": "linux",
-                        "tested": True,
-                        "reverted_to_rust_renderer": True,
-                        "isolated_package_fallback_verified": True,
-                        "evidence_paths": ["/etc/hosts"],
-                    }
-                ),
-                encoding="utf-8",
-            )
-            res2 = rollout.evaluate_platform(root, inv_path, "linux", rollback_evidence_path=rb_json)
-            self.assertFalse(res2["eligible"])
-            self.assertTrue(any("missing or invalid rollback evidence_path" in b for b in res2["blockers"]))
+            (root / "empty.log").touch()
+            for invalid in ("/etc/hosts", "empty.log", "crates/iptv-app/src/screens/settings_view/view.rs"):
+                with self.subTest(invalid=invalid):
+                    rb_json.write_text(json.dumps(dict(original, evidence_paths=[invalid])), encoding="utf-8")
+                    res = rollout.evaluate_platform(root, inv_path, "linux", rollback_evidence_path=rb_json)
+                    self.assertFalse(res["eligible"])
+                    self.assertTrue(any("invalid rollback evidence_path" in b for b in res["blockers"]))
 
     def test_negative_control_missing_inventory_and_unknown_platform_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

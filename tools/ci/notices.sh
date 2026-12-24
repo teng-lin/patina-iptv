@@ -11,13 +11,12 @@ case ${1:-} in
   '') ;;
   --android)
     case ${PATINA_ANDROID_RENDERER-mixed-screens} in
-      mixed-screens)
+      mixed-screens|previous-tsx)
         runner_root=mixed/android/screens/.nsh
         runner_lock=tools/ci/android-screens.Cargo.lock
         feature_args+=(--features iptv-app/mixed-screens)
         audit_args+=(--android-mixed-screens)
         ;;
-      rust) ;;
       *) echo "Invalid PATINA_ANDROID_RENDERER" >&2; exit 1 ;;
     esac
     ;;

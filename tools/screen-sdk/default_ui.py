@@ -14,7 +14,6 @@ FILES = {"Default" + name + ".tsx" for name in VIEWS} | {"DefaultUI.ts", "Defaul
 # Rust owns the native palette and layout. Read only the literal declarations
 # below. A renamed token or an expression requires an explicit mapping review.
 THEME = Path("crates/iptv-app/src/theme.rs")
-SETTINGS = Path("crates/iptv-app/src/screens/settings_view/view.rs")
 COLORS = {
     "focusedCell": "FOCUSED_CELL", "focusedText": "FOCUSED_TEXT",
     "brightText": "BRIGHT_TEXT", "listText": "LIST_TEXT",
@@ -32,17 +31,19 @@ def literal(source, name, kind, pattern):
 
 def native_theme(repo, current):
     theme = (repo / THEME).read_text()
-    panel = (repo / SETTINGS).read_text()
     values = {}
     for key, name in COLORS.items():
         rgb = literal(theme, name, "u32", "0x[0-9A-Fa-f]{6}")
         values[key] = f'"#{rgb[2:].upper()}"'
     alpha = int(literal(theme, "RESTING_ALPHA", "u8", "0x[0-9A-Fa-f]{2}"), 16)
     values["restingBg"] = f'"rgba(255, 255, 255, {alpha / 255:.3f})"'
-    for key, name in (("panelWidth", "PANEL_W"), ("pagesWidth", "PAGES_W"),
-                      ("footerHeight", "FOOTER_H"), ("rowRadius", "RADIUS")):
-        source = theme if name == "RADIUS" else panel
-        values[key] = literal(source, name, "f32", r"[0-9]+\.0").removesuffix(".0")
+    for key, name in (
+        ("panelWidth", "SETTINGS_PANEL_WIDTH"),
+        ("pagesWidth", "SETTINGS_PAGES_WIDTH"),
+        ("footerHeight", "SETTINGS_FOOTER_HEIGHT"),
+        ("rowRadius", "RADIUS"),
+    ):
+        values[key] = literal(theme, name, "f32", r"[0-9]+\.0").removesuffix(".0")
     for key, value in values.items():
         current, count = re.subn(rf"^  {key}: .+,$", f"  {key}: {value},", current, flags=re.M)
         if count != 1:

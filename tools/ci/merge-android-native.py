@@ -11,7 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 ABIS = {"arm64-v8a": (2, 183, 64), "armeabi-v7a": (1, 40, 52)}
-RENDERERS = ("mixed-screens", "rust")
+RENDERERS = ("mixed-screens", "previous-tsx")
 
 
 def expected_renderer(env=None):
@@ -29,11 +29,8 @@ def assets(path, renderer):
     if not (path / "app.json").is_file():
         raise ValueError(f"missing app.json in {path}")
     bundle = path / "bundle.nshc"
-    if renderer == "mixed-screens":
-        if not bundle.is_file() or bundle.stat().st_size == 0:
-            raise ValueError(f"missing or empty bundle.nshc in {path} for mixed-screens")
-    elif bundle.exists():
-        raise ValueError(f"unexpected bundle.nshc in {path} for rust renderer")
+    if not bundle.is_file() or bundle.stat().st_size == 0:
+        raise ValueError(f"missing or empty bundle.nshc in {path} for {renderer}")
     checksums = {}
     for file in sorted(path.rglob("*")):
         if file.is_file():

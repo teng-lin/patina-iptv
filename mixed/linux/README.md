@@ -2,8 +2,9 @@
 
 Linux packages use embedded Screens by default. These checks stage and
 launch a local build of `mixed/Lab.tsx` without changing shipping artifacts.
-See [renderer selection and rollback](../rollout.md#linux-package-selection)
-for the native alternative.
+For a rollback build, set `PATINA_LINUX_RENDERER=previous-tsx` for both
+`tools/ci/package-linux.sh` and `tools/ci/check-linux-packages.sh`.
+See [package bundle selection](../README.md#select-a-package-bundle).
 
 ## Usage
 
@@ -51,33 +52,31 @@ Run negative-control unit tests:
 python3 -m unittest mixed/linux/package_check_test.py mixed/linux/rollback_check_test.py
 ```
 
-## Opt-in TSX -> Native Launch Smoke Check
+## Launch the current and previous TSX bundles
+
+Keep the current release binary with its `artifact.json` and `bundle.js`.
+Set `PREVIOUS_BINARY` to the separate Linux executable from the rollback
+build. It must embed the verified previous JavaScript and exclude the
+current bundle. Identical bundles cannot demonstrate rollback.
 
 ```sh
 NSH_CLI="$HOME/src/nsh-patina/target/release/nsh" \
 PATINA_MPV_LIB="$HOME/src/patina-iptv/target/mpv-runtime-linux/lib" \
 python3 mixed/linux/rollback_check.py \
   --mixed-binary target/mixed-desktop-screens-release/patina \
-  --native-binary <native-patina-binary>
+  --previous-binary "$PREVIOUS_BINARY"
 ```
 
-Packages both binaries into separate relocatable tarballs, extracts both into
-fresh roots, and launches Screens TSX first then native Rust second against one
-shared disposable synthetic profile (admissible seeded `settings.json`, private
-`Xvfb`, private `dbus-run-session`, disposable `gnome-keyring-daemon`). The
-checker compiles `mixed/Lab.tsx`, verifies the release `artifact.json` metadata
-and binary/bundle SHA-256 digests against a private snapshot, and verifies that
-`--native-binary` embeds neither TSX variant (`tsx-root-mixed-ui-v1` nor
-`tsx-root-mixed-screens-v1`).
-This smoke check verifies only startup/store-open logs and post-launch artifact
-presence.
+The checker verifies the current build against `mixed/Lab.tsx` and its
+release manifest, then checks the rollback executable against the Linux
+pin. It packages and extracts the two binaries separately and launches
+them in order against one disposable synthetic profile. Check
+`PREVIOUS_BUNDLE_SHA256` and `PHASE2_PREVIOUS_TSX_LOG` for the second run.
 
-**Not verified by this smoke check**: playlist import, forward or native
-renderer settings edits, persisted settings readback, post-edit native restart,
-or decrypted SQLite store/migration continuity. Passing `--smoke-report-out
-<path>` writes a smoke-only JSON summary with `tested: false` and unverified
-continuity flags that `mixed/rollout.py --rollback-evidence` rejects; this
-script never emits positive rollout evidence.
+This smoke check covers startup, store opening and artifact presence.
+The optional `--smoke-report-out` report leaves `tested` and continuity
+flags false. Playlist import, Settings edits, readback after restart and
+store migration need separate evidence.
 
 ## What it verifies
 
@@ -128,13 +127,15 @@ Run the focused argument/artifact checks with
 ### Check saved preferences across two DEB packages
 
 Use `ar` from binutils and the isolated desktop tools above. Choose a
-Screens package and a native rollback package. Set the four variables to
-their local paths and independently verified SHA-256 digests.
+current Screens DEB and a `previous-tsx` DEB with distinct embedded bundles.
+Each must include `patina-renderer.json` identifying the mode, executable
+and bundle digest. Supply the local paths and independently verified SHA-256
+digests of both packages.
 
 ```sh
 python3 mixed/linux/interaction_check.py \
   --mixed-deb "$SCREENS_DEB" --mixed-deb-sha256 "$SCREENS_SHA256" \
-  --native-deb "$NATIVE_DEB" --native-deb-sha256 "$NATIVE_SHA256"
+  --previous-deb "$PREVIOUS_DEB" --previous-deb-sha256 "$PREVIOUS_SHA256"
 ```
 
 The checker verifies each package before extracting it. It checks package
@@ -142,16 +143,16 @@ metadata, the updater stamp, renderer markers and the running executable.
 It uses the original launchers with a shared synthetic home on a private
 Xvfb display. No package is installed on the host.
 
-Check that the native app reads the value the Screens app saved, and
-that a second native launch retains its own change. Installer behavior,
-physical input and signed update discovery need separate checks.
+Check that the previous bundle reads the value the current bundle saved,
+then retains its own change after restart. Installer behavior, physical
+input and signed update discovery need separate checks.
 
-### Edit and restart after reverting to native Settings
+### Edit and restart with the previous bundle
 
-Staged archives always verify `mixed-screens`. Add `--rollback` to build the
-native release binary from this checkout, package it with the same pinned mpv
-library, and exercise both renderers in one private profile. This mode requires
-Cargo and the native build inputs.
+For a staged archive, add `--rollback` to build a second `mixed-screens`
+release executable with the pinned Linux JavaScript. This requires Cargo,
+the release build inputs and the same pinned mpv library. Both this route
+and the DEB check verify the rollback bundle against the Linux pin.
 
 ```sh
 python3 mixed/linux/interaction_check.py --rollback \
@@ -159,17 +160,17 @@ python3 mixed/linux/interaction_check.py --rollback \
   --archive "$ARCHIVE_PATH"
 ```
 
-Each launch imports or finds the synthetic channel. The mixed build cancels
-a draft, saves 70% transparency and reads it again after a restart. The
-native build must open the same editor at 70%, save 75% and show 75% again
-in a fresh process. Every Settings launch must retain the amber accent.
-Each launch must match the verified executable and SHA-256 via
-`/proc/<pid>/exe`. The native build uses a dedicated locked
-`patina-rollback` directory under the Cargo target directory. The driver
-checks the X window owner, requests a normal window close and checks the process status
-and persisted values after shutdown. A forced stop only cleans up a failed
-run. Look for `NATIVE_EDIT_VALUE=75`, `NATIVE_RESTART_EDITOR_VALUE=75` and
-five successful `CLEAN_EXIT` lines in order.
+The current build cancels a draft, saves 70% transparency and reads it
+again after restart. The previous bundle must open the same editor at 70%,
+save 75% and show 75% again in a fresh process. Each Settings launch must
+retain the amber accent. Check `PREVIOUS_BUNDLE_SHA256`,
+`PREVIOUS_EDIT_VALUE=75`, `PREVIOUS_RESTART_EDITOR_VALUE=75` and five
+successful `CLEAN_EXIT` lines in order.
+
+The driver checks the window owner and running executable against the
+verified binary via `/proc/<pid>/exe`. It requests a normal window close
+and checks process status and persisted values after shutdown. A forced
+stop only cleans up a failed run.
 
 The check uses private package layouts. It does not install over a user's
 application or change the rollout recommendation. Verify the exact shipping
@@ -181,8 +182,9 @@ Run the package manager in a disposable Ubuntu guest with the application
 dependencies installed. Use the installed launcher at `/usr/bin/patina` for
 each step. Keep the guest's home directory across the entire sequence.
 
-1. Install the previous native DEB, upgrade to the Screens DEB, then upgrade
-   to a newer native DEB. Downgrade through the same packages in reverse.
+1. Start with an older DEB, upgrade to the current Screens candidate, then
+   install a higher-version DEB built with `previous-tsx`. Downgrade through
+   the same packages in reverse.
 2. After each `dpkg -i`, check the installed version and status with
    `dpkg-query`, verify the package with `dpkg -V patina`, and compare the
    installed executable's SHA-256 to the payload of the expected DEB.

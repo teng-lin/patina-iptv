@@ -215,6 +215,24 @@ tools/ui-shot.py app play-bar Return Return wait:5 Return wait:2 Return shot:bar
 # target/ui-shots/app-play-bar.bar@1280x720.png and app-play-bar@1280x720.png
 ```
 
+To compare the current Screens bundle with the pinned rollback bundle, run
+the same whole-app steps under different capture names. For example, open
+the guide and move into the grid.
+
+```sh
+tools/ui-shot.py app guide-current Return
+tools/ui-shot.py app guide-previous Return --renderer previous-tsx
+```
+
+For an interactive comparison on Linux, macOS or Windows, run
+`python3 tools/preview-guide-windows.py`, close it and repeat with
+`--renderer previous-tsx`. Both tools default to `mixed-screens`. Only that
+mode accepts a custom `--ui-bundle`. Even with `--no-build`, `previous-tsx`
+restores and verifies the pinned bundle. A failed restore stops the preview.
+Settings page captures with `render` and `watch` use current Screens.
+Use the [package checks](../mixed/linux/README.md) to test saved settings
+across a Linux rollback.
+
 To reproduce the Matchday images with generated schedules, use the
 embedded renderer with the preview's synthetic Sports provider. The first
 capture shows the grid and the last shows the expanded destinations.

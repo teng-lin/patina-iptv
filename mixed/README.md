@@ -4,11 +4,29 @@ For local desktop customization, start with the [first plugin](../docs/plugin-de
 or the [SDK reference](../tools/screen-sdk/README.md). Sports layouts use a
 [separate launcher](#try-a-sports-layout-on-linux).
 
-Linux, macOS, Windows, Android and iOS release packages use embedded Screens by default. On Linux build and verify
-with `PATINA_LINUX_RENDERER=rust` for a [native rollback](rollout.md#linux-package-selection).
-On macOS set `PATINA_MACOS_RENDERER=rust` for both packaging and verification.
-On Windows set `PATINA_WINDOWS_RENDERER=rust` for the installer and its verification to use Rust.
-Plain Cargo builds keep their Rust interfaces.
+## Select a package bundle
+
+Package builds default to `mixed-screens`, which builds the current TSX.
+For rollback, rebuild the same host with the independently pinned
+`previous-tsx` bundle. Set the matching variable before packaging and keep
+it set through verification.
+
+| Target | Rollback selection |
+| --- | --- |
+| Linux | `PATINA_LINUX_RENDERER=previous-tsx` |
+| macOS | `PATINA_MACOS_RENDERER=previous-tsx` |
+| Windows | `PATINA_WINDOWS_RENDERER=previous-tsx` |
+| Android | `PATINA_ANDROID_RENDERER=previous-tsx` |
+| iOS device | `PATINA_IOS_RENDERER=previous-tsx` |
+
+The [restore helper](../tools/ci/verified_ui.py) checks the manifest pin,
+NSH revision and payload digests. Desktop uses JavaScript. Android and iOS
+also require the matching bytecode. If verification fails, stop and check
+the snapshot and `nsh.rev`. There is no automatic switch to Rust. To return
+to current Screens, unset the variable and rebuild.
+
+For a [desktop preview](../docs/development.md#see-a-view-change), select
+the bundle with `--renderer`. Plain Cargo builds keep their Rust interfaces.
 The [retirement inventory](retirement-inventory.json)
 tracks the native Settings consumers and the evidence required to remove them.
 For input ownership, stale commands and adding a second window, see
@@ -48,8 +66,8 @@ macOS, `./mixed/build-desktop.sh` wraps the desktop Python builder.
   APK as input to [`build_host_apk.py`](android/build_host_apk.py).
   The stock Android host builds embedded Screens by default using
   `tools/sync-host.sh` and the checked-in Android Screens runner lock.
-  To rebuild with native Rust views, export `PATINA_ANDROID_RENDERER=rust`
-  before host sync, `tools/ci/notices.sh --android` and Gradle. Use the same
+  For rollback, export `PATINA_ANDROID_RENDERER=previous-tsx` before
+  host sync, `tools/ci/notices.sh --android` and Gradle. Use the same
   renderer for every ABI. The pilot application ID stays separate.
 - **iOS** builds a separate arm64 simulator runner using the shared mobile
   Screens entry. Use

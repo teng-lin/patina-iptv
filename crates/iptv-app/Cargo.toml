@@ -140,6 +140,11 @@ iptv-net = { workspace = true, features = ["vpn", "test-support"] }
 workspace = true
 
 [[test]]
+name = "native_player"
+path = "tests/native_player.rs"
+required-features = ["test-support"]
+
+[[test]]
 name = "app"
 path = "tests/app/main.rs"
 required-features = ["test-support"]

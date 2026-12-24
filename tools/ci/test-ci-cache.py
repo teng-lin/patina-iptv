@@ -190,7 +190,7 @@ class ToolCache(unittest.TestCase):
         candidate = (ROOT / ".github/workflows/unsigned-candidate.yml").read_text(encoding="utf-8")
         windows = candidate.split("  windows-package:\n", 1)[1].split("  android-native:\n", 1)[0]
         # The preview and candidate share the Screens cache namespace.
-        self.assertIn("profile: ${{ inputs.ui_mode == 'mixed-screens' && 'installer-screens' || 'installer' }}", preview)
+        self.assertIn("profile: installer-screens", preview)
         self.assertEqual(preview.count("default: mixed-screens"), 2)
         self.assertIn("profile: installer-screens", windows)
         self.assertIn("cache-lookup-only: 'true'", windows)

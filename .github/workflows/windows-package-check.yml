@@ -16,7 +16,7 @@ on:
         description: Installer renderer to qualify
         type: choice
         options:
-          - native
+          - previous-tsx
           - mixed-screens
         default: mixed-screens
       repetitions:
@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-windows
         with:
-          profile: ${{ inputs.ui_mode == 'mixed-screens' && 'installer-screens' || 'installer' }}
+          profile: installer-screens
       - name: Set package metadata
         shell: pwsh
         run: python tools/ci/version.py
@@ -54,9 +54,9 @@ jobs:
         run: |
           if ($env:SMOKE_REPETITIONS -notmatch '^[1-5]$') { throw 'Repetitions must be an integer from 1 to 5.' }
           $count = [int]$env:SMOKE_REPETITIONS
-          if ($env:UI_MODE -cnotin @('native', 'mixed-screens')) { throw 'Unknown installer renderer.' }
+          if ($env:UI_MODE -cnotin @('previous-tsx', 'mixed-screens')) { throw 'Unknown installer renderer.' }
           Write-Host "Windows installer renderer: $env:UI_MODE at $env:GITHUB_SHA"
-          if ($env:UI_MODE -eq 'native') { $env:PATINA_WINDOWS_RENDERER = 'rust' }
+          $env:PATINA_WINDOWS_RENDERER = $env:UI_MODE
           ./tools/package-windows.ps1
           for ($index = 1; $index -le $count; $index++) {
             Write-Host "Synthetic installer smoke $index of $count at $env:GITHUB_SHA"
@@ -71,7 +71,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Mixed-screens stage evidence
-        if: always() && inputs.ui_mode == 'mixed-screens'
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-screens-stage-${{ github.run_id }}-${{ github.run_attempt }}

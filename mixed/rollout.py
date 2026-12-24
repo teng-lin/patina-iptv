@@ -5,7 +5,7 @@ Consumes mixed/retirement-inventory.json directly (no second status registry),
 verifies inventory integrity via mixed/retirement.py, distinguishes pilot builds
 from actual release hosts, and fails closed unless a target platform has:
   1. Valid release-host compilation, release-artifact, and device-runtime evidence.
-  2. An intact Rust Settings renderer rollback target in the repository.
+  2. An intact pinned TSX bundle compatible with the current NSH version.
   3. Tested rollback + isolated package fallback evidence for that platform.
 
 Unrelated platforms do not block a single host's staged switch recommendation,
@@ -15,6 +15,8 @@ mixed/retirement.py --require-ready.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import lzma
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -23,6 +25,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import retirement
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/ci"))
+from verified_ui import verified_files
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_INVENTORY = retirement.DEFAULT_INVENTORY
@@ -64,27 +68,6 @@ def _summarize_entry(entry: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
-def _check_rust_rollback_target(repo_root: Path, data: dict[str, Any]) -> list[str]:
-    """Verify the native Rust Settings renderer still exists as a rollback target."""
-    blockers: list[str] = []
-    renderer_files = data.get("rust_renderer_files") or []
-    renderer_exports = data.get("rust_renderer_exports") or []
-    if not renderer_files:
-        blockers.append("rollback target missing: rust_renderer_files is empty in inventory")
-    if not renderer_exports:
-        blockers.append("rollback target missing: rust_renderer_exports is empty in inventory")
-    for rel in renderer_files:
-        if not (repo_root / rel).is_file():
-            blockers.append(f"rollback target missing: Rust Settings renderer file {rel}")
-    for exp in renderer_exports:
-        rel = exp.get("path", "")
-        sub = exp.get("substring", "")
-        target = repo_root / rel
-        if not rel or not target.is_file() or sub not in target.read_text(encoding="utf-8"):
-            blockers.append(f"rollback target missing: Rust Settings export {sub!r} in {rel}")
-    return blockers
-
-
 def _check_rollback_evidence(
     repo_root: Path,
     platform: str,
@@ -124,10 +107,18 @@ def _check_rollback_evidence(
         )
     if record.get("tested") is not True:
         blockers.append(f"{platform}: rollback evidence must record tested=true")
-    if record.get("reverted_to_rust_renderer") is not True:
-        blockers.append(
-            f"{platform}: rollback evidence must confirm reverted_to_rust_renderer=true"
-        )
+    if record.get("renderer") != "previous-tsx":
+        blockers.append(f"{platform}: rollback must use previous-tsx")
+    try:
+        files = verified_files(platform, repo_root)
+    except (OSError, ValueError, lzma.LZMAError) as error:
+        blockers.append(f"{platform}: unavailable previous TSX target: {error}")
+    else:
+        for ext, data in files.items():
+            if record.get(ext + "_sha256") != hashlib.sha256(data).hexdigest():
+                blockers.append(f"{platform}: rollback {ext} digest mismatch")
+    if record.get("same_profile_restart_verified") is not True:
+        blockers.append(f"{platform}: verify a settings edit through rollback and restart")
     if record.get("isolated_package_fallback_verified") is not True:
         blockers.append(
             f"{platform}: rollback evidence must confirm isolated_package_fallback_verified=true"
@@ -143,6 +134,9 @@ def _check_rollback_evidence(
                 or Path(rel).is_absolute()
                 or ".." in Path(rel).parts
                 or not (repo_root / rel).is_file()
+                or not (repo_root / rel).resolve().is_relative_to(repo_root.resolve())
+                or (repo_root / rel).stat().st_size == 0
+                or Path(rel).suffix.lower() in {".py", ".rs", ".sh", ".tsx", ".ts"}
             ):
                 blockers.append(f"{platform}: missing or invalid rollback evidence_path {rel!r}")
     return len(blockers) == 0, blockers
@@ -247,7 +241,11 @@ def evaluate_platform(
             f"{platform}: missing pilot entry {spec.pilot_entry_id!r} in inventory"
         )
 
-    rollback_target_blockers = _check_rust_rollback_target(repo_root, data)
+    rollback_target_blockers = []
+    try:
+        verified_files(platform, repo_root)
+    except (OSError, ValueError, lzma.LZMAError) as error:
+        rollback_target_blockers.append(f"{platform}: previous TSX target missing or invalid: {error}")
     blockers.extend(rollback_target_blockers)
     rollback_ok, rollback_ev_blockers = _check_rollback_evidence(
         repo_root, platform, rollback_evidence_path

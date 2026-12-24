@@ -158,6 +158,41 @@ def verify(repo_root: Path, inventory_path: Path) -> list[str]:
                         f"{eid}: retirement_ready=false must list blocking_evidence"
                     )
 
+    # Audit former test/tool consumers too. They cannot shelter new callers
+    # from the scan below, or take the place of a shipping host.
+    independent = data.get("non_consumers", [])
+    if not isinstance(independent, list):
+        return [*errors, "non_consumers must be a list"]
+    for row in independent:
+        if not isinstance(row, dict):
+            errors.append("invalid non-consumer record")
+            continue
+        eid = row.get("id")
+        if not isinstance(eid, str) or not eid.strip() or eid in seen_ids:
+            errors.append(f"duplicate or missing non-consumer id: {eid}")
+            continue
+        seen_ids.add(eid)
+        if row.get("kind") not in ("test-host", "tooling"):
+            errors.append(f"{eid}: only tests and tools may be non-consumers")
+        if not isinstance(row.get("reason"), str) or not row["reason"].strip():
+            errors.append(f"{eid}: explain why this does not mount Settings")
+        for field in ("entry_paths", "evidence_paths", "marker_checks"):
+            if not isinstance(row.get(field), list) or not row[field]:
+                errors.append(f"{eid}: missing {field}")
+                continue
+            for item in row[field]:
+                marker = field == "marker_checks"
+                rel = item.get("path") if marker and isinstance(item, dict) else item
+                if (not isinstance(rel, str) or Path(rel).is_absolute() or ".." in Path(rel).parts
+                        or not (repo_root / rel).is_file()):
+                    errors.append(f"{eid}: invalid {field} path {rel}")
+                elif marker:
+                    sub = item.get("substring") if isinstance(item, dict) else None
+                    if not isinstance(sub, str) or not sub.strip() or sub not in (repo_root / rel).read_text(encoding="utf-8"):
+                        errors.append(f"{eid}: missing independence marker in {rel}")
+                elif field == "entry_paths":
+                    covered_paths.add(rel)
+
     # Preserve rollback until all hosts qualify, even after the last native switch.
     if has_native_host or any(not e.get("retirement_ready") for e in entries):
         reason = "still-native host" if has_native_host else "unretired TSX host"

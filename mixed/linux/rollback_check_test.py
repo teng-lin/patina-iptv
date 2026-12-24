@@ -1,8 +1,11 @@
 """Unit and fail-before negative-control tests for mixed/linux/rollback_check.py."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -13,7 +16,9 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import package_check  # noqa: E402
 import rollback_check  # noqa: E402
-from mixed.desktop_artifact import REQUIRED_SCREENS_RENDERERS, SCREENS_PROFILE  # noqa: E402
+from mixed import rollout  # noqa: E402
+from mixed.desktop_artifact import REQUIRED_SCREENS_RENDERERS, SCREENS_PROFILE, SETTINGS_PROFILE  # noqa: E402
+from tools.ci import verified_ui  # noqa: E402
 
 READELF_OK = (
     " 0x0000000000000001 (NEEDED) Shared library: [libmpv.so.2]\n"
@@ -21,8 +26,7 @@ READELF_OK = (
     " 0x0000000000000001 (NEEDED) Shared library: [libdbus-1.so.3]\n"
 )
 
-RETIRED_SETTINGS_PROFILE = rollback_check.SETTINGS_PROFILE
-SETTINGS_BUNDLE = f'/* synthetic settings */ "{RETIRED_SETTINGS_PROFILE}";'.encode("utf-8")
+SETTINGS_BUNDLE = f'/* synthetic settings */ "{SETTINGS_PROFILE}";'.encode("utf-8")
 SCREENS_BUNDLE = (
     f'/* synthetic screens */ "{SCREENS_PROFILE}"; '
     + "MixedRoot({ "
@@ -52,35 +56,30 @@ class RollbackCheckNegativeControls(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "appearance.ui_transparency"):
             rollback_check.validate_synthetic_settings(invalid)
 
-    def test_rejects_tsx_binary_passed_as_native_rollback_target(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            bundle = root / "bundle.js"
-            bundle.write_text("/* embedded mixed bundle */", encoding="utf-8")
-            mixed_elf = root / "patina"
-            mixed_elf.write_bytes(b"\x7fELF" + bundle.read_bytes())
-            with self.assertRaisesRegex(ValueError, "unexpectedly embeds"):
-                rollback_check.verify_native_binary(mixed_elf, bundle)
-
-    def test_rejects_either_tsx_profile_marker_as_native_rollback_target(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            settings_bundle = root / "app-bundle.js"
-            settings_bundle.write_bytes(SETTINGS_BUNDLE)
-            screens_bundle = root / "lab-bundle.js"
-            screens_bundle.write_bytes(SCREENS_BUNDLE)
-
-            # A retired Settings-only TSX binary must be rejected as a native rollback target.
-            settings_elf = root / "settings-patina"
-            settings_elf.write_bytes(b"\x7fELF" + SETTINGS_BUNDLE)
-            with self.assertRaisesRegex(ValueError, RETIRED_SETTINGS_PROFILE):
-                rollback_check.verify_native_binary(settings_elf, screens_bundle)
-
-            # A Screens TSX binary must also be rejected as a native rollback target.
-            screens_elf = root / "screens-patina"
-            screens_elf.write_bytes(b"\x7fELF" + SCREENS_BUNDLE)
-            with self.assertRaisesRegex(ValueError, SCREENS_PROFILE):
-                rollback_check.verify_native_binary(screens_elf, settings_bundle)
+    def test_previous_requires_distinct_verified_js(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+            subprocess, "check_output", return_value=READELF_OK
+        ):
+            binary = Path(tmp) / "patina"
+            current = Path(tmp) / "bundle.js"
+            current.write_bytes(SCREENS_BUNDLE)
+            previous = verified_ui.verified_files("linux")["js"]
+            for payload in (b"native", SETTINGS_BUNDLE, SCREENS_BUNDLE,
+                            previous[:-1], previous + SCREENS_BUNDLE):
+                with self.subTest(size=len(payload)), self.assertRaises(ValueError):
+                    binary.write_bytes(b"\x7fELF" + payload)
+                    rollback_check.verify_previous_binary(binary, current)
+            binary.write_bytes(b"\x7fELF" + previous)
+            self.assertEqual(
+                rollback_check.verify_previous_binary(binary, current),
+                hashlib.sha256(previous).hexdigest(),
+            )
+            with mock.patch.object(verified_ui, "verified_files", side_effect=ValueError("bad pin")):
+                with self.assertRaisesRegex(ValueError, "bad pin"):
+                    rollback_check.verify_previous_binary(binary, current)
+            current.write_bytes(previous)
+            with self.assertRaisesRegex(ValueError, "identical"):
+                rollback_check.verify_previous_binary(binary, current)
 
     def test_screens_prepare_verifies_release_artifact_and_rejects_mismatched_artifacts(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -90,8 +89,8 @@ class RollbackCheckNegativeControls(unittest.TestCase):
             mixed_bin = pub / "patina"
             mixed_bytes = b"\x7fELF-screens-release-" + SCREENS_BUNDLE
             mixed_bin.write_bytes(mixed_bytes)
-            native_bin = root / "native-patina"
-            native_bin.write_bytes(b"\x7fELF-pure-rust-native-binary")
+            previous_bin = root / "previous-patina"
+            previous_bin.write_bytes(b"\x7fELF" + verified_ui.verified_files("linux")["js"])
 
             manifest_path = pub / "artifact.json"
             valid_manifest = {
@@ -114,23 +113,22 @@ class RollbackCheckNegativeControls(unittest.TestCase):
             with (
                 mock.patch.object(package_check, "build_tsx_bundle", side_effect=fake_build) as mock_build,
                 mock.patch.object(package_check.subprocess, "check_output", return_value=READELF_OK),
-                mock.patch.object(rollback_check.subprocess, "check_output", return_value=READELF_OK),
             ):
                 # 1. Valid screens release artifact passes and returns verified snapshot.
                 work_ok = root / "work-ok"
                 work_ok.mkdir()
-                verified_mixed, verified_native, bundle = rollback_check.prepare_binaries(
-                    work_ok, mixed_bin, native_bin, Path("/fake/nsh")
+                verified_mixed, verified_previous, bundle = rollback_check.prepare_binaries(
+                    work_ok, mixed_bin, previous_bin, Path("/fake/nsh")
                 )
                 self.assertEqual(verified_mixed, work_ok / "verified-mixed-patina")
-                self.assertEqual(verified_native.read_bytes(), native_bin.read_bytes())
+                self.assertEqual(verified_previous.read_bytes(), previous_bin.read_bytes())
                 # A concurrent install can replace the source after verification.
-                # Staging must use the exact native bytes already verified.
-                native_bytes = native_bin.read_bytes()
-                native_bin.write_bytes(b"\x7fELF" + SCREENS_BUNDLE)
-                self.assertEqual(verified_native.read_bytes(), native_bytes)
-                self.assertEqual(verified_native, work_ok / "verified-native-patina")
-                native_bin.write_bytes(native_bytes)
+                # Staging must use the exact previous bytes already verified.
+                previous_bytes = previous_bin.read_bytes()
+                previous_bin.write_bytes(b"\x7fELF" + SCREENS_BUNDLE)
+                self.assertEqual(verified_previous.read_bytes(), previous_bytes)
+                self.assertEqual(verified_previous, work_ok / "verified-previous-patina")
+                previous_bin.write_bytes(previous_bytes)
                 self.assertTrue(bundle.is_file())
                 mock_build.assert_called_with(Path("/fake/nsh"), work_ok / "tsx")
 
@@ -141,7 +139,7 @@ class RollbackCheckNegativeControls(unittest.TestCase):
                 )
                 with self.assertRaisesRegex(ValueError, "mixed-screens"):
                     rollback_check.prepare_binaries(
-                        root / "work-bad-features", mixed_bin, native_bin, Path("/fake/nsh")
+                        root / "work-bad-features", mixed_bin, previous_bin, Path("/fake/nsh")
                     )
 
                 # 3. Mismatched binary digest is rejected.
@@ -151,7 +149,7 @@ class RollbackCheckNegativeControls(unittest.TestCase):
                 )
                 with self.assertRaisesRegex(ValueError, "binary SHA-256"):
                     rollback_check.prepare_binaries(
-                        root / "work-bad-sha", mixed_bin, native_bin, Path("/fake/nsh")
+                        root / "work-bad-sha", mixed_bin, previous_bin, Path("/fake/nsh")
                     )
 
                 # 4. Non-release / test-support manifest is rejected.
@@ -161,20 +159,20 @@ class RollbackCheckNegativeControls(unittest.TestCase):
                 )
                 with self.assertRaisesRegex(ValueError, "optimized release"):
                     rollback_check.prepare_binaries(
-                        root / "work-debug", mixed_bin, native_bin, Path("/fake/nsh")
+                        root / "work-debug", mixed_bin, previous_bin, Path("/fake/nsh")
                     )
 
                 # 5. Missing sibling artifact.json is rejected.
                 manifest_path.unlink()
                 with self.assertRaisesRegex(ValueError, "Cannot read release evidence"):
                     rollback_check.prepare_binaries(
-                        root / "work-missing-manifest", mixed_bin, native_bin, Path("/fake/nsh")
+                        root / "work-missing-manifest", mixed_bin, previous_bin, Path("/fake/nsh")
                     )
 
                 # 6. Obsolete screens=False keyword selector is rejected.
                 with self.assertRaises(TypeError):
                     rollback_check.prepare_binaries(
-                        root / "work-settings", mixed_bin, native_bin, Path("/fake/nsh"), screens=False
+                        root / "work-settings", mixed_bin, previous_bin, Path("/fake/nsh"), screens=False
                     )
 
     def test_rejects_broken_candidate_missing_store_opened(self):
@@ -187,7 +185,7 @@ class RollbackCheckNegativeControls(unittest.TestCase):
         with self.assertRaisesRegex(
             ValueError, "missing required startup marker 'iptv startup: store opened'"
         ):
-            rollback_check.validate_phase_log("phase2-native", broken_log)
+            rollback_check.validate_phase_log("phase2-previous-tsx", broken_log)
 
     def test_rejects_broken_candidate_with_panic(self):
         panicked_log = (
@@ -195,7 +193,7 @@ class RollbackCheckNegativeControls(unittest.TestCase):
             + "\nthread 'main' panicked at foo.rs:1\n"
         )
         with self.assertRaisesRegex(ValueError, "fatal error marker 'panicked at'"):
-            rollback_check.validate_phase_log("phase2-native", panicked_log)
+            rollback_check.validate_phase_log("phase2-previous-tsx", panicked_log)
 
     def test_rejects_lost_setting_after_smoke(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -255,7 +253,8 @@ class RollbackCheckNegativeControls(unittest.TestCase):
             self.assertEqual(report["platform"], "linux")
             self.assertEqual(report["kind"], "launch-smoke-only")
             self.assertFalse(report["tested"])
-            self.assertFalse(report["reverted_to_rust_renderer"])
+            self.assertEqual(report["renderer"], "previous-tsx")
+            self.assertFalse(report["same_profile_restart_verified"])
             self.assertFalse(report["isolated_package_fallback_verified"])
             self.assertFalse(report["setting_continuity_verified"])
             self.assertFalse(report["migration_continuity_verified"])
@@ -264,40 +263,46 @@ class RollbackCheckNegativeControls(unittest.TestCase):
             self.assertNotIn("evidence_paths", report)
 
             report_path.write_text(json.dumps(report), encoding="utf-8")
-            res = subprocess.run(
-                [
-                    sys.executable,
-                    str(rollback_check.ROOT / "mixed/rollout.py"),
-                    "--platform",
-                    "linux",
-                    "--rollback-evidence",
-                    str(report_path),
-                    "--json",
-                ],
-                cwd=rollback_check.ROOT,
-                text=True,
-                capture_output=True,
-                check=True,
+            accepted, blockers = rollout._check_rollback_evidence(
+                rollback_check.ROOT, "linux", report_path
             )
-            rollout = json.loads(res.stdout)
-            linux = rollout["platforms"][0]
-            self.assertEqual(linux["platform"], "linux")
-            self.assertTrue(linux["rollback_target_intact"])
-            self.assertFalse(linux["rollback_tested"])
-            self.assertFalse(linux["eligible"])
-            self.assertEqual(linux["recommendation"], "hold-release")
+            self.assertFalse(accepted)
+            self.assertTrue(any("tested=true" in reason for reason in blockers))
 
-    def test_cli_rejects_removed_screens_flag(self):
-        import contextlib
-        import io
-        with (
-            mock.patch("sys.argv", ["rollback_check.py", "--screens"]),
-            contextlib.redirect_stderr(io.StringIO()) as stderr,
+    def test_cli_requires_previous_binary_without_native_fallback(self):
+        for args, message in (
+            ([], "provide --previous-binary"),
+            (["--native-binary", "old"], "unrecognized arguments: --native-binary"),
+            (["--screens"], "unrecognized arguments: --screens"),
         ):
-            with self.assertRaises(SystemExit) as error:
-                rollback_check.main()
-            self.assertEqual(error.exception.code, 2)
-            self.assertIn("unrecognized arguments: --screens", stderr.getvalue())
+            with (
+                self.subTest(args=args),
+                mock.patch.dict(os.environ, {"PATINA_LINUX_NATIVE_BINARY": "old"}, clear=True),
+                mock.patch("sys.argv", ["rollback_check.py", *args]),
+                mock.patch.object(rollback_check, "prepare_binaries") as prepare,
+                contextlib.redirect_stderr(io.StringIO()) as stderr,
+            ):
+                with self.assertRaises(SystemExit) as error:
+                    rollback_check.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn(message, stderr.getvalue())
+                prepare.assert_not_called()
+
+    def test_cli_previous_input_and_verification_failure_stop_before_staging(self):
+        for args, expected in (([], "env"), (["--previous-binary", "cli"], "cli")):
+            with (
+                self.subTest(args=args),
+                mock.patch.dict(os.environ, {"PATINA_LINUX_PREVIOUS_BINARY": "env"}),
+                mock.patch("sys.argv", ["rollback_check.py", *args]),
+                mock.patch.object(
+                    rollback_check, "prepare_binaries", side_effect=ValueError("bad pin")
+                ) as prepare,
+                mock.patch.object(package_check, "stage_package") as stage,
+            ):
+                with self.assertRaisesRegex(ValueError, "bad pin"):
+                    rollback_check.main()
+                self.assertEqual(prepare.call_args.args[2], Path(expected))
+                stage.assert_not_called()
 
 
 if __name__ == "__main__":

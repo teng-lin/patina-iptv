@@ -7,8 +7,8 @@ $renderer = if (Test-Path Env:PATINA_WINDOWS_RENDERER) { $env:PATINA_WINDOWS_REN
 & python -c "import sys; sys.path.insert(0, sys.argv[1]); from mixed.desktop_artifact import validate_release_mode; validate_release_mode('Windows', sys.argv[2], {})" $root $renderer
 if ($LASTEXITCODE -ne 0) { throw "Invalid PATINA_WINDOWS_RENDERER: '$renderer'." }
 if ([bool]$InstallerPath -ne [bool]$ScreensArtifact) { throw 'Screens smoke requires both installer and artifact paths.' }
-if ($ScreensArtifact -and $renderer -ceq 'rust') {
-    throw 'Cannot combine PATINA_WINDOWS_RENDERER=rust with -InstallerPath/-ScreensArtifact.'
+if ($ScreensArtifact -and $renderer -ceq 'previous-tsx') {
+    throw 'Cannot combine PATINA_WINDOWS_RENDERER=previous-tsx with -InstallerPath/-ScreensArtifact.'
 }
 if ($SignedInstaller -and $ScreensArtifact) {
     throw 'Cannot combine -SignedInstaller with -InstallerPath/-ScreensArtifact.'
@@ -44,7 +44,7 @@ if ($ScreensArtifact) {
     $installers = @($candidate)
 } else {
     $installers = @(Get-ChildItem -Path "$root/dist/Patina-*-windows-x86_64-setup.exe")
-    if ($renderer -ceq 'mixed-screens' -and !$SignedInstaller) {
+    if (!$SignedInstaller) {
         $defaultArtifact = [IO.Path]::GetFullPath((Join-Path $root 'target/mixed-desktop-screens-release/artifact.json'))
         if (!(Test-Path -LiteralPath $defaultArtifact -PathType Leaf)) {
             throw "Missing screens release manifest: $defaultArtifact (pass -SignedInstaller only for fresh signed release verification)."
@@ -185,33 +185,31 @@ public static class PatinaEngineProbe {
     } while ($window -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
     if ($window -eq [IntPtr]::Zero) { throw 'Installed app did not create a window.' }
     if ([PatinaPackageWindow]::GetClassLongPtrW($window, -14) -eq [IntPtr]::Zero) { throw 'App window has no icon.' }
-    if ($renderer -ceq 'mixed-screens') {
-        # HWND creation alone does not establish app-root readiness.
-        $log = Join-Path $profile 'Patina/diagnostics/patina.log'
-        $phases = @('rust root', 'settings loaded', 'store opened', 'splash hidden')
-        $observed = @()
-        $startupDeadline = [DateTime]::UtcNow.AddSeconds(45)
-        do {
-            $app.Refresh()
-            if ($app.HasExited) { break }
-            if (Test-Path -LiteralPath $log) {
-                $contents = Get-Content -LiteralPath $log -Raw
-                $observed = @($phases | Where-Object { $contents -like "*iptv startup: $_ +*" })
-            }
-            if ($observed.Count -eq $phases.Count) { break }
-            Start-Sleep -Milliseconds 250
-        } while ([DateTime]::UtcNow -lt $startupDeadline)
-        [ordered]@{
-            renderer = $renderer
-            exe_sha256 = $installedHash
-            expected_sha256 = if ($manifest) { $manifest.binary_sha256 } else { $null }
-            entry = if ($manifest) { $manifest.entry } else { 'mixed/Lab.tsx' }
-            observed = $observed
-            expected = $phases
-            process_exited = $app.HasExited
-        } | ConvertTo-Json | Set-Content (Join-Path $scratch 'diagnostic-startup.json')
-        if ($app.HasExited -or $observed.Count -ne $phases.Count) { throw 'Installed mixed-screens startup did not reach the required phases.' }
-    }
+    # HWND creation alone does not establish app-root readiness.
+    $log = Join-Path $profile 'Patina/diagnostics/patina.log'
+    $phases = @('rust root', 'settings loaded', 'store opened', 'splash hidden')
+    $observed = @()
+    $startupDeadline = [DateTime]::UtcNow.AddSeconds(45)
+    do {
+        $app.Refresh()
+        if ($app.HasExited) { break }
+        if (Test-Path -LiteralPath $log) {
+            $contents = Get-Content -LiteralPath $log -Raw
+            $observed = @($phases | Where-Object { $contents -like "*iptv startup: $_ +*" })
+        }
+        if ($observed.Count -eq $phases.Count) { break }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $startupDeadline)
+    [ordered]@{
+        renderer = $renderer
+        exe_sha256 = $installedHash
+        expected_sha256 = if ($manifest) { $manifest.binary_sha256 } else { $null }
+        entry = if ($manifest) { $manifest.entry } else { 'mixed/Lab.tsx' }
+        observed = $observed
+        expected = $phases
+        process_exited = $app.HasExited
+    } | ConvertTo-Json | Set-Content (Join-Path $scratch 'diagnostic-startup.json')
+    if ($app.HasExited -or $observed.Count -ne $phases.Count) { throw "Installed $renderer startup did not reach the required phases." }
     [uint32]$windowOwner = 0
     $windowThread = [PatinaPackageWindow]::GetWindowThreadProcessId($window, [ref]$windowOwner)
     $closeStarted = [DateTime]::UtcNow.ToString('o')

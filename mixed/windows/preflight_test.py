@@ -19,6 +19,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import preflight
@@ -53,7 +54,7 @@ _SCREENS_SETTINGS_DEPS = tuple(
     rf"{_SETTINGS_VIEW_ROOT}\{part}.rs" for part in ("mixed", "device", r"model\contract")
 )
 _NATIVE_SETTINGS_DEPS = tuple(
-    rf"{_SETTINGS_VIEW_ROOT}\{part}.rs" for part in ("view", "editors", "device", r"model\contract")
+    rf"{_SETTINGS_VIEW_ROOT}\{part}.rs" for part in ("view", "editors", "rows", "device", r"model\contract")
 )
 _NOTICE_FILES: dict[str, str] = {
     "libmpv/licenses/mpv.txt": "GPL",
@@ -436,7 +437,7 @@ class WindowsPreflightTests(unittest.TestCase):
             fx.dep.write_text(fx.base_dep_text, encoding="utf-8")
             self._assert_error(self._inspect_screens(fx), "screens bridge")
             self.assertIn(
-                "Rust-native/rollback Patina.exe still embeds TSX bundle bytes",
+                "Rust-native Patina.exe still embeds TSX bundle bytes",
                 preflight.inspect_stage(fx.stage, fx.pin, REAL_ICO, bundle_path=fx.bundle, dep_info_path=fx.dep),
             )
 
@@ -616,7 +617,7 @@ class WindowsPreflightTests(unittest.TestCase):
             )
             self._assert_error(self._inspect_screens(fx), "unexpected Settings renderer dependency view")
 
-    def test_negative_control_rollback_missing_native_renderer_or_still_embeds_tsx_fails_closed(self) -> None:
+    def test_negative_control_native_missing_native_renderer_or_still_embeds_tsx_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             stage, pin, bundle, dep = self._build_synthetic_stage(
                 Path(tmp), bundle_bytes=STALE_SETTINGS_ONLY_BUNDLE
@@ -677,7 +678,7 @@ class WindowsPreflightTests(unittest.TestCase):
             iss.write_text('#define PatinaMutex "Local\\wrong.mutex"\n', encoding="utf-8")
             self._assert_error(preflight.verify_contracts(fake_repo), "PatinaMutex")
 
-    def test_inspect_installed_binary_mixed_screens_rust_and_invalid_modes(self) -> None:
+    def test_inspect_installed_binary_mixed_screens_and_invalid_modes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             screens_exe = root / "Patina-screens.exe"
@@ -708,19 +709,12 @@ class WindowsPreflightTests(unittest.TestCase):
             self.assertTrue(payload["ok"])
             self.assertEqual(payload["renderer"], "mixed-screens")
 
-            # Clean Rust-native binary passes rust mode and fails mixed-screens mode.
+            # A native binary cannot pass screens inspection.
             rust_exe = root / "Patina-rust.exe"
             rust_exe.write_bytes(b"MZ\x90\x00native-only-binary")
-            self.assertEqual(preflight.inspect_installed_binary(rust_exe, "rust"), [])
             self._assert_error(
                 preflight.inspect_installed_binary(rust_exe, "mixed-screens"),
                 "missing profile marker 'tsx-root-mixed-screens-v1'",
-            )
-
-            # Embedded screens binary fails closed under rust fallback mode.
-            self._assert_error(
-                preflight.inspect_installed_binary(screens_exe, "rust"),
-                "unexpectedly embeds a TSX UI profile marker",
             )
 
             # Settings-only binary fails closed under mixed-screens mode.
@@ -739,22 +733,16 @@ class WindowsPreflightTests(unittest.TestCase):
             )
 
             # Invalid renderer values fail closed.
-            for bad in ("", "native", "mixed-ui", "RUST", "tsx"):
+            for bad in ("", "native", "mixed-ui", "rust", "RUST", "tsx"):
                 with self.subTest(renderer=bad):
                     self._assert_error(
                         preflight.inspect_installed_binary(screens_exe, bad),
                         "PATINA_WINDOWS_RENDERER must be one of",
                     )
 
-            # Rust mode cannot accept --release-artifact.
-            self._assert_error(
-                preflight.inspect_installed_binary(rust_exe, "rust", release_artifact_path=manifest),
-                "cannot use --release-artifact",
-            )
-
             # Test-support fixture marker fails closed even without --release-artifact
             # (e.g. fresh signed release verification).
-            for mode, base_bytes in (("mixed-screens", screens_bytes), ("rust", b"MZ\x90\x00native")):
+            for mode, base_bytes in (("mixed-screens", screens_bytes), ("previous-tsx", screens_bytes)):
                 with self.subTest(fixture_mode=mode):
                     fixture_exe = root / f"Patina-fixture-{mode}.exe"
                     fixture_exe.write_bytes(base_bytes + b"\x00PATINA_TEST_FIXTURE\x00")
@@ -763,7 +751,39 @@ class WindowsPreflightTests(unittest.TestCase):
                         "PATINA_TEST_FIXTURE",
                     )
 
-    def test_negative_control_rollback_stage_without_bundle_rejects_embedded_marker(self) -> None:
+    def test_previous_tsx_requires_exact_verified_bytes_even_without_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            exe = root / "Patina.exe"
+            manifest = root / "artifact.json"
+            binary = b"MZ" + VALID_SCREENS_BUNDLE
+            exe.write_bytes(binary)
+            manifest.write_text(json.dumps(_release_manifest(binary, VALID_SCREENS_BUNDLE)))
+            helper = root / "tools/ci/verified_ui.py"
+            helper.parent.mkdir(parents=True)
+            helper.write_text(
+                "import sys, pathlib\n"
+                "assert sys.argv[1:3] == ['restore', 'windows']\n"
+                "with pathlib.Path(sys.argv[3]).open('xb') as f:\n"
+                f"    f.write({VALID_SCREENS_BUNDLE!r})\n"
+            )
+            with mock.patch.object(preflight, "REPO_ROOT", root):
+                def inspect(path=None):
+                    return preflight.inspect_installed_binary(exe, "previous-tsx", release_artifact_path=path)
+
+                self.assertEqual(inspect(), [])
+                self.assertEqual(inspect(manifest), [])
+                manifest.write_text(json.dumps(_release_manifest(binary, b"other")))
+                self._assert_error(inspect(manifest), "verified bundle SHA-256")
+                exe.write_bytes(b"MZ" + VALID_SCREENS_BUNDLE[:10] + b"changed" + VALID_SCREENS_BUNDLE[10:])
+                self._assert_error(inspect(), "verified previous TSX bundle")
+                exe.write_bytes(binary)
+                helper.write_text("raise SystemExit(1)")
+                self._assert_error(inspect(), "restore")
+                helper.write_text("import sys, pathlib; pathlib.Path(sys.argv[3]).touch()")
+                self._assert_error(inspect(), "empty")
+
+    def test_negative_control_native_stage_without_bundle_rejects_embedded_marker(self) -> None:
         for stale_bytes in (VALID_SCREENS_BUNDLE, STALE_SETTINGS_ONLY_BUNDLE):
             with self.subTest(stale=stale_bytes[:40]), tempfile.TemporaryDirectory() as tmp:
                 stage, pin, _, _ = self._build_synthetic_stage(Path(tmp), bundle_bytes=stale_bytes)
@@ -772,22 +792,22 @@ class WindowsPreflightTests(unittest.TestCase):
                     "still embeds a TSX UI profile marker",
                 )
 
-    def test_windows_release_scripts_wire_mixed_screens_default_and_rust_fallback(self) -> None:
+    def test_windows_release_scripts_wire_mixed_screens_default_and_previous_tsx(self) -> None:
         pkg = (REPO_ROOT / "tools/package-windows.ps1").read_text(encoding="utf-8")
         for needle in (
             "$renderer = if (Test-Path Env:PATINA_WINDOWS_RENDERER) { $env:PATINA_WINDOWS_RENDERER } else { 'mixed-screens' }",
             "validate_release_mode('Windows', sys.argv[1])",
-            "if ($qualification -and $renderer -ceq 'rust')",
+            "if ($qualification -and $renderer -ceq 'previous-tsx')",
             "Stale Windows installer for another version exists in dist:",
             "Remove-Item -LiteralPath $targetInstaller -Force",
             "Mixed-screens Windows packaging cannot use -SkipBuild",
             "fetch-cli $env:NSH_CLI --platform Windows-X64",
             "NSH CLI does not match nsh.rev",
             '& python "$root/mixed/build_desktop.py" --release',
-            "$exe = Join-Path $targetDir 'release/iptv-app.exe'",
-            "if ($screens) { $noticeArgs += '--screens' }",
+            "$buildArgs += '--previous-tsx'",
+            "windows-notices.py\" $stage --screens",
             "$PSNativeCommandUseErrorActionPreference = $previousNativeErrorPreference",
-            "inspect-installed (Join-Path $stage 'Patina.exe') --renderer rust",
+            "inspect-installed (Join-Path $stage 'Patina.exe') --renderer $renderer",
         ):
             self.assertIn(needle, pkg)
         # Early setup: Perl PATH, pinned mpv runtime, and NSH CLI pin check must precede build_desktop.py.
@@ -804,18 +824,20 @@ class WindowsPreflightTests(unittest.TestCase):
             "[switch]$SignedInstaller",
             "$renderer = if (Test-Path Env:PATINA_WINDOWS_RENDERER) { $env:PATINA_WINDOWS_RENDERER } else { 'mixed-screens' }",
             "validate_release_mode('Windows', sys.argv[2], {})",
-            "if ($ScreensArtifact -and $renderer -ceq 'rust')",
+            "if ($ScreensArtifact -and $renderer -ceq 'previous-tsx')",
             "if ($SignedInstaller -and $ScreensArtifact)",
-            "if ($renderer -ceq 'mixed-screens' -and !$SignedInstaller)",
+            "if (!$SignedInstaller)",
             "Missing screens release manifest:",
             "Screens release manifest must be a regular file.",
             "'inspect-installed', (Join-Path $installed 'Patina.exe'), '--renderer', $renderer",
-            "if ($renderer -ceq 'mixed-screens')",
+            "diagnostic-startup.json",
         ):
             self.assertIn(needle, chk)
 
         win_wf = (REPO_ROOT / ".github/workflows/windows-package-check.yml").read_text(encoding="utf-8")
-        self.assertIn("if ($env:UI_MODE -eq 'native') { $env:PATINA_WINDOWS_RENDERER = 'rust' }", win_wf)
+        self.assertIn("previous-tsx", win_wf)
+        self.assertNotIn("PATINA_WINDOWS_RENDERER = 'rust'", win_wf)
+        self.assertNotIn('build-windows.ps1" -Release', pkg)
         for key in ("PATINA_COMPILED_UI", "PATINA_LINUX_RELEASE_HOST", "PATINA_MACOS_RELEASE_HOST", "PATINA_ANDROID_MIXED_UI"):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 preflight.validate_release_mode("Windows", "mixed-screens", {key: "1"})

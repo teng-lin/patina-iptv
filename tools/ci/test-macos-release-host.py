@@ -65,35 +65,45 @@ class MacosReleaseHost(unittest.TestCase):
 
     def test_selection_defaults_to_mixed_screens_and_rejects_ambient_embedding(self):
         self.assertEqual(HOST.DEFAULT_MODE, "mixed-screens")
-        for mode in ("rust", "mixed-screens"):
+        for mode in ("previous-tsx", "mixed-screens"):
             self.assertEqual(HOST.validate_mode(mode, {}), mode)
             self.assertEqual(HOST.validate_mode(mode, {"VERSION": self.version}), mode)
             with self.assertRaises(ValueError):
                 HOST.validate_mode(mode, {"VERSION": "wrong"})
-        for mode in ("", "mixed-ui", "mixed-pilot", "true", "typo"):
+        for mode in ("rust", "", "mixed-ui", "mixed-pilot", "true", "typo"):
             with self.subTest(mode=mode), self.assertRaises(ValueError):
                 HOST.validate_mode(mode, {})
         for key in ("PATINA_COMPILED_UI", "PATINA_LINUX_RELEASE_HOST", "PATINA_MACOS_RELEASE_HOST",
                     "PATINA_ANDROID_MIXED_UI"):
             with self.subTest(key=key), self.assertRaises(ValueError):
-                HOST.validate_mode("rust", {key: "1"})
+                HOST.validate_mode("previous-tsx", {key: "1"})
             with self.assertRaises(ValueError):
                 HOST.validate_mode("mixed-screens", {key: "1"})
 
-    def test_native_rollback_requires_unembedded_macho_runner_and_no_sidecar(self):
-        HOST.prepare_native(self.app)
-        HOST.verify(self.app, "rust")
+    def test_install_requires_unembedded_macho_scaffold_and_no_sidecar(self):
+        self.fake_candidate()
         for marker in (HOST.SCREENS_MARKER, HOST.SETTINGS_MARKER, HOST.RELEASE_MARKER):
             self.exe.write_bytes(MACHO_64_LE + b" " + marker)
             with self.subTest(marker=marker), self.assertRaises(ValueError):
-                HOST.verify(self.app, "rust")
+                HOST.install_candidate(self.app, self.evidence)
         self.exe.write_bytes(b"\x7fELF not macho")
         with self.assertRaisesRegex(ValueError, "Mach-O"):
-            HOST.verify(self.app, "rust")
+            HOST.install_candidate(self.app, self.evidence)
         self.exe.write_bytes(MACHO_64_LE + b" native synthetic")
         (self.app / "Contents/Resources/nsh/bundle.nshc").write_bytes(b"unexpected bytecode")
         with self.assertRaises(ValueError):
-            HOST.verify(self.app, "rust")
+            HOST.install_candidate(self.app, self.evidence)
+
+    def test_previous_restore_failure_stops_before_compilation_or_install(self):
+        with mock.patch.object(HOST, "validate_candidate_host"), \
+             mock.patch.object(HOST.platform, "machine", return_value="arm64"), \
+             mock.patch.object(HOST.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "restore")) as run:
+            with self.assertRaises(subprocess.CalledProcessError):
+                HOST.build_candidate(self.app, self.evidence, "/mock/nsh", mode="previous-tsx")
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0][2:4], ["restore", "macos"])
+        self.assertFalse(HOST.marker_path(self.app).exists())
+        self.assertEqual(self.exe.read_bytes(), MACHO_64_LE + b" native synthetic")
 
     def test_candidate_build_is_release_bin_with_dmg_update_and_deployment_target(self):
         stage = self.root / "build"
@@ -134,7 +144,7 @@ class MacosReleaseHost(unittest.TestCase):
                 bundle = screens_bundle().replace(prop.encode(), b"missing")
                 self.exe.write_bytes(MACHO_64_LE + b" " + HOST.RELEASE_MARKER + b" " + bundle)
                 with self.assertRaisesRegex(ValueError, prop):
-                    HOST.verify_image(self.exe, "mixed-screens", bundle)
+                    HOST.verify_image(self.exe, bundle)
 
     def fake_candidate(self):
         bundle = screens_bundle()
@@ -165,7 +175,7 @@ class MacosReleaseHost(unittest.TestCase):
         HOST.verify(self.app, "mixed-screens", self.evidence)
         HOST.verify(self.app, "mixed-screens")
         with self.assertRaises(ValueError):
-            HOST.verify(self.app, "rust")
+            HOST.verify(self.app, "previous-tsx")
         self.exe.write_bytes(MACHO_64_LE + b" " + HOST.RELEASE_MARKER + b" " + HOST.SCREENS_MARKER)
         with self.assertRaises(ValueError):
             HOST.verify(self.app, "mixed-screens", self.evidence)
@@ -364,15 +374,27 @@ class MacosReleaseHost(unittest.TestCase):
                 HOST.validate_candidate_host("/mock/nsh")
 
     def test_real_prepare_path_with_mocked_compiler_uses_verified_artifact(self):
+        self.exercise_build("mixed-screens")
+
+    def test_previous_build_and_dmg_verification_require_the_pinned_bundle(self):
+        self.exercise_build("previous-tsx")
+
+    def exercise_build(self, mode):
         cargo_target = self.root / "cargo"
         output = cargo_target / "aarch64-apple-darwin" / "release" / "iptv-app"
         output.parent.mkdir(parents=True)
         calls = []
-        bundle = screens_bundle()
+        bundle = screens_bundle() + (b"// previous" if mode == "previous-tsx" else b"")
         revision = (ROOT / "nsh.rev").read_text(encoding="utf-8").strip()
 
         def run(cmd, **kwargs):
             calls.append(cmd)
+            if cmd[2:4] == ["restore", "macos"]:
+                self.assertEqual(cmd[1], str(ROOT / "tools/ci/verified_ui.py"))
+                path = Path(cmd[4])
+                self.assertTrue(path.is_absolute())
+                self.assertFalse(path.exists())
+                path.write_bytes(bundle)
             if cmd[:2] == ["/mock/nsh", "build"]:
                 Path(cmd[-1], "bundle.js").write_bytes(bundle)
             if cmd[:2] == ["/mock/cargo", "build"]:
@@ -417,13 +439,27 @@ class MacosReleaseHost(unittest.TestCase):
                  os.environ,
                  {"IPTV_REAL_CARGO": "/mock/cargo", "CARGO_TARGET_DIR": str(cargo_target)},
              ):
-            HOST.build_candidate(self.app, self.evidence, "/mock/nsh")
-        self.assertEqual(len(calls), 3)
-        self.assertEqual(calls[-1][0], "/mock/cargo")
-        self.assertIn("--release", calls[-1])
-        HOST.verify(self.app, "mixed-screens", self.evidence)
-        HOST.verify(self.app, "mixed-screens")
-        self.assertEqual(self.exe.read_bytes(), output.read_bytes())
+            HOST.build_candidate(self.app, self.evidence, "/mock/nsh", mode=mode)
+            self.assertEqual(calls[-1][0], "/mock/cargo")
+            self.assertIn("--release", calls[-1])
+            if mode == "previous-tsx":
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(calls[0][2:4], ["restore", "macos"])
+            else:
+                self.assertEqual(len(calls), 3)
+            HOST.verify(self.app, mode, self.evidence)
+            HOST.verify(self.app, mode)
+            self.assertEqual(self.exe.read_bytes(), output.read_bytes())
+            if mode == "previous-tsx":
+                # Preserve the profile and marker, replace only the embedded JS.
+                self.exe.write_bytes(output.read_bytes().replace(bundle, screens_bundle()))
+                with self.assertRaisesRegex(ValueError, "exact embedded"):
+                    HOST.verify(self.app, mode)
+                self.exe.write_bytes(output.read_bytes())
+                bundle = screens_bundle() + b"// different pin"
+                for evidence in (self.evidence, None):
+                    with self.subTest(evidence=evidence), self.assertRaisesRegex(ValueError, "previous-tsx"):
+                        HOST.verify(self.app, mode, evidence)
 
     def test_packaging_scripts_and_rust_host_wire_mixed_screens_default(self):
         script = (ROOT / "tools/package-macos.sh").read_text(encoding="utf-8")
@@ -441,6 +477,7 @@ class MacosReleaseHost(unittest.TestCase):
             script.index('tools/bundle-macos.py"'),
         )
         self.assertIn("--macos-mixed-screens", script)
+        self.assertNotIn('if [ "$renderer" = mixed-screens ]', script)
         self.assertLess(
             script.index('codesign --verify --deep --strict "$out/Patina.app"'),
             script.index('macos-release-host.py" "${verify_args[@]}"'),
@@ -448,7 +485,9 @@ class MacosReleaseHost(unittest.TestCase):
 
         ci_script = (ROOT / "tools/ci/package-macos.sh").read_text(encoding="utf-8")
         self.assertIn("renderer=${PATINA_MACOS_RENDERER-mixed-screens}", ci_script)
-        self.assertIn("python3 tools/ci/macos-release-host.py", ci_script)
+        self.assertLess(ci_script.index("verify_renderer target/package/Patina.app"), ci_script.index("security import"))
+        self.assertLess(ci_script.index('codesign --verify --deep --strict "$app"'), ci_script.index('verify_renderer "$app"'))
+        self.assertNotIn('if [ "$renderer" = mixed-screens ]', ci_script)
 
         build = (ROOT / "crates/iptv-app/build.rs").read_text(encoding="utf-8")
         self.assertIn("cargo:rustc-check-cfg=cfg(patina_macos_release_host)", build)

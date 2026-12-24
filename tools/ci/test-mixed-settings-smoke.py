@@ -115,6 +115,7 @@ class MixedSettingsSmokeTests(unittest.TestCase):
                 root=ROOT,
                 base_env={
                     "PATINA_MIXED_BUNDLE": "stale",
+                    "PATINA_SCREENS_GATE_TEST": "stale",
                     "PATINA_NATIVE_SETTINGS": "1",
                     "PATINA_LAB_SLOTS": "1",
                 },
@@ -136,6 +137,9 @@ class MixedSettingsSmokeTests(unittest.TestCase):
         self.assertEqual(tsx_env.get("PATINA_LAB_SLOTS"), "1")
         self.assertNotIn("PATINA_NATIVE_SETTINGS", tsx_env)
         # Isolated native reject run clears PATINA_MIXED_BUNDLE, PATINA_LAB_SLOTS, and opt-in.
+        self.assertEqual(tsx_env.get("PATINA_SCREENS_GATE_TEST"), "present")
+        for _, env in calls[3:]:
+            self.assertNotIn("PATINA_SCREENS_GATE_TEST", env)
         native_env = calls[3][1]
         self.assertNotIn("PATINA_MIXED_BUNDLE", native_env)
         self.assertNotIn("PATINA_LAB_SLOTS", native_env)

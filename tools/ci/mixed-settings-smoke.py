@@ -94,7 +94,9 @@ def _resolve_app_bin(app_bin: Path | None, manifest: Path | None) -> Path:
 
 def _clean_env(base_env: dict[str, str], **overrides: str) -> dict[str, str]:
     env = dict(base_env)
-    for key in ("PATINA_MIXED_BUNDLE", "PATINA_NATIVE_SETTINGS", "PATINA_LAB_SLOTS"):
+    for key in ("PATINA_MIXED_BUNDLE", "PATINA_NATIVE_SETTINGS", "PATINA_LAB_SLOTS",
+                "PATINA_SCREENS_GATE_TEST", "PATINA_TEST_SPORTS_PLUGIN", "PATINA_STALE_PROBE",
+                "PATINA_WRITE_TYPES", "IPTV_TEST_PLATFORM"):
         env.pop(key, None)
     env.update(overrides)
     return env
@@ -192,7 +194,7 @@ def run_smoke(
     base_env: dict[str, str] | None = None,
     runner=subprocess.run,
 ) -> int:
-    env = dict(os.environ if base_env is None else base_env)
+    env = _clean_env(os.environ if base_env is None else base_env)
     bundle = _prepare_bundle(nsh, bundle_dir, reuse_bundle, root=root, env=env, runner=runner)
 
     # 1. Normal Screens TSX Settings positive smoke (exact count + names).
@@ -206,7 +208,7 @@ def run_smoke(
     tsx_res = _run_captured(
         tsx_argv,
         cwd=root,
-        env=_clean_env(env, PATINA_MIXED_BUNDLE=str(bundle), PATINA_LAB_SLOTS="1"),
+        env=_clean_env(env, PATINA_MIXED_BUNDLE=str(bundle), PATINA_LAB_SLOTS="1", PATINA_SCREENS_GATE_TEST="present"),
         runner=runner,
     )
     if tsx_res.returncode != 0:

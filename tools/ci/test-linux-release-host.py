@@ -41,32 +41,31 @@ class ReleaseHost(unittest.TestCase):
         self.evidence = self.root / "release-host"
 
     def test_selection_is_explicit_and_rejects_ambient_embedding(self):
-        for mode in ("rust", "mixed-screens"):
+        for mode in ("previous-tsx", "mixed-screens"):
             self.assertEqual(HOST.validate_mode(mode, {}), mode)
             self.assertEqual(HOST.validate_mode(mode, {"VERSION": self.version}), mode)
             with self.assertRaises(ValueError):
                 HOST.validate_mode(mode, {"VERSION": "wrong"})
-        for mode in ("", "mixed-ui", "mixed-pilot", "true", "typo"):
+        for mode in ("", "rust", "mixed-ui", "mixed-pilot", "true", "typo"):
             with self.subTest(mode=mode), self.assertRaises(ValueError):
                 HOST.validate_mode(mode, {})
         for key in ("PATINA_COMPILED_UI", "PATINA_LINUX_RELEASE_HOST", "PATINA_MACOS_RELEASE_HOST",
                     "PATINA_ANDROID_MIXED_UI"):
             with self.subTest(key=key), self.assertRaises(ValueError):
-                HOST.validate_mode("rust", {key: "1"})
+                HOST.validate_mode("previous-tsx", {key: "1"})
             with self.assertRaises(ValueError):
                 HOST.validate_mode("mixed-screens", {key: "1"})
 
-    def test_native_rollback_requires_unembedded_runner_and_no_sidecar(self):
-        HOST.prepare_native(self.native, self.exe.name)
-        HOST.verify(self.native, "rust", self.evidence)
+    def test_scaffold_requires_unembedded_runner_and_no_sidecar(self):
+        self.fake_candidate()
         for marker in (HOST.SCREENS_MARKER, HOST.SETTINGS_MARKER, HOST.RELEASE_MARKER):
             self.exe.write_bytes(b"\x7fELF " + marker)
-            with self.subTest(marker=marker), self.assertRaises(ValueError):
-                HOST.verify(self.native, "rust", self.evidence)
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "scaffold"):
+                HOST.install_candidate(self.native, self.exe.name, self.evidence)
         self.exe.write_bytes(b"\x7fELF native synthetic")
         (self.native / "nsh/bundle.nshc").write_bytes(b"unexpected bytecode")
-        with self.assertRaises(ValueError):
-            HOST.verify(self.native, "rust", self.evidence)
+        with self.assertRaisesRegex(ValueError, "bytecode"):
+            HOST.install_candidate(self.native, self.exe.name, self.evidence)
 
     def test_candidate_build_is_release_bin_and_only_screens_feature(self):
         stage = self.root / "build"
@@ -86,7 +85,7 @@ class ReleaseHost(unittest.TestCase):
                 bundle = screens_bundle().replace(prop.encode(), b"missing")
                 self.exe.write_bytes(b"\x7fELF " + HOST.RELEASE_MARKER + b" " + bundle)
                 with self.assertRaisesRegex(ValueError, prop):
-                    HOST.verify_image(self.exe, "mixed-screens", bundle)
+                    HOST.verify_image(self.exe, bundle)
 
     def fake_candidate(self):
         bundle = screens_bundle()
@@ -109,7 +108,7 @@ class ReleaseHost(unittest.TestCase):
         HOST.install_candidate(self.native, self.exe.name, self.evidence)
         HOST.verify(self.native, "mixed-screens", self.evidence)
         with self.assertRaises(ValueError):
-            HOST.verify(self.native, "rust", self.evidence)
+            HOST.verify(self.native, "previous-tsx", self.evidence)
         self.exe.write_bytes(b"\x7fELF " + HOST.RELEASE_MARKER + b" " + HOST.SCREENS_MARKER)
         with self.assertRaises(ValueError):
             HOST.verify(self.native, "mixed-screens", self.evidence)
@@ -187,9 +186,18 @@ class ReleaseHost(unittest.TestCase):
                 HOST.install_candidate(self.native, self.exe.name, self.evidence)
         self.assertEqual(self.exe.read_bytes(), b"\x7fELF native synthetic")
 
-    def test_workflows_default_to_screens_with_manual_rust_rollback(self):
+    def test_workflows_default_to_screens_with_manual_tsx_rollback(self):
         workflows = ROOT / ".github/workflows"
-        self.assertIn("PATINA_LINUX_RENDERER: mixed-screens", (workflows / "unsigned-candidate.yml").read_text())
+        candidate = (workflows / "unsigned-candidate.yml").read_text()
+        self.assertEqual(candidate.count("previous_tsx:\n        type: boolean\n        default: false"), 2)
+        selection = "${{ inputs.previous_tsx && 'previous-tsx' || 'mixed-screens' }}"
+        for platform in ("LINUX", "WINDOWS", "MACOS", "IOS", "ANDROID"):
+            self.assertIn(f"PATINA_{platform}_RENDERER: {selection}", candidate)
+        release = (workflows / "release.yml").read_text()
+        self.assertIn("previous_tsx: ${{ github.event_name == 'workflow_dispatch' && inputs.previous_tsx }}", release)
+        self.assertIn("if: inputs.previous_tsx && (inputs.promote_tag != '' || inputs.validation_run != '')", release)
+        for platform in ("WINDOWS", "MACOS", "IOS", "ANDROID"):
+            self.assertIn(f"PATINA_{platform}_RENDERER: {selection}", release)
         check = (workflows / "package-check.yml").read_text()
         reusable, manual = check.split("  workflow_dispatch:", 1)
         self.assertNotIn("linux_screens", reusable)
@@ -197,7 +205,7 @@ class ReleaseHost(unittest.TestCase):
         self.assertIn("type: boolean\n        default: true", manual.split("linux_screens:", 1)[1])
         self.assertIn(
             "PATINA_LINUX_RENDERER: ${{ github.event_name == 'workflow_dispatch' && "
-            "inputs.linux_screens == false && 'rust' || 'mixed-screens' }}",
+            "toJSON(inputs.linux_screens) == 'false' && 'previous-tsx' || 'mixed-screens' }}",
             check,
         )
         notice = (ROOT / "tools/ci/notices.sh").read_text()
@@ -254,7 +262,7 @@ class ReleaseHost(unittest.TestCase):
             ([], None, native, [], []),
             (["--linux-mixed-screens"], None, native, screens_flags, ["--linux-mixed-screens"]),
             (["--android"], None, android, screens_flags, ["--android-mixed-screens"]),
-            (["--android"], "rust", native, [], []),
+            (["--android"], "previous-tsx", android, screens_flags, ["--android-mixed-screens"]),
         ):
             env.pop("PATINA_ANDROID_RENDERER", None)
             if renderer:
@@ -290,15 +298,56 @@ class ReleaseHost(unittest.TestCase):
                 HOST.validate_candidate_host("/mock/nsh")
 
     def test_real_prepare_path_with_mocked_compiler_uses_verified_artifact(self):
+        self.check_prepare("mixed-screens")
+
+    def test_previous_tsx_embeds_restored_bytes_and_rechecks_pin(self):
+        self.check_prepare("previous-tsx")
+        stamp = self.native / HOST.PACKAGE_STAMP
+        stamp.write_text("deb\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "expected 'rpm'"):
+            HOST.verify(self.native, "previous-tsx", self.evidence, package_format="rpm")
+        with mock.patch.object(HOST, "restore_previous", return_value=screens_bundle()):
+            with self.assertRaisesRegex(ValueError, "previous"):
+                HOST.verify(self.native, "previous-tsx", self.evidence)
+
+    def test_failed_restore_stops_before_compilation_or_staging(self):
+        with mock.patch.object(HOST, "validate_candidate_host"), \
+             mock.patch.dict(os.environ, {"IPTV_REAL_CARGO": "/mock/cargo"}), \
+             mock.patch.object(HOST.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "restore")) as run:
+            with self.assertRaises(subprocess.CalledProcessError):
+                HOST.build_candidate(self.native, self.exe.name, self.evidence, "/mock/nsh", "previous-tsx")
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0][2:4], ["restore", "linux"])
+        self.assertTrue(run.call_args.kwargs["check"])
+        self.assertEqual(self.exe.read_bytes(), b"\x7fELF native synthetic")
+        self.assertFalse((self.native / HOST.MARKER).exists())
+
+    def test_restore_requires_nonempty_regular_output(self):
+        with mock.patch.object(HOST.subprocess, "run"):
+            with self.assertRaisesRegex(ValueError, "Missing restored"):
+                HOST.restore_previous(self.root)
+            (self.root / "bundle.js").touch()
+            with self.assertRaisesRegex(ValueError, "Missing restored"):
+                HOST.restore_previous(self.root)
+
+    def check_prepare(self, mode):
         cargo_target = self.root / "cargo"
         output = cargo_target / "release" / "iptv-app"
         output.parent.mkdir(parents=True)
         calls = []
         bundle = screens_bundle()
-        revision = (ROOT / "nsh.rev").read_text().strip()
+        if mode == "previous-tsx":
+            bundle += b"/* previous */"
 
         def run(cmd, **kwargs):
             calls.append(cmd)
+            if cmd[0] == sys.executable:
+                self.assertEqual(cmd[1:4], [str(ROOT / "tools/ci/verified_ui.py"), "restore", "linux"])
+                self.assertTrue(kwargs["check"])
+                path = Path(cmd[4])
+                self.assertTrue(path.is_absolute())
+                self.assertFalse(path.exists())
+                path.write_bytes(bundle)
             if cmd[:2] == ["/mock/nsh", "build"]:
                 Path(cmd[-1], "bundle.js").write_bytes(bundle)
             if cmd[:2] == ["/mock/cargo", "build"]:
@@ -318,16 +367,15 @@ class ReleaseHost(unittest.TestCase):
                 }) + "\n").encode())
             return subprocess.CompletedProcess(cmd, 0)
 
-        with mock.patch.object(HOST.platform, "system", return_value="Linux"), \
-             mock.patch.object(HOST.platform, "machine", return_value="x86_64"), \
-             mock.patch.object(HOST.subprocess, "check_output", side_effect=[revision, "", f"nsh 0.9.0 ({revision[:7]})"]), \
+        with mock.patch.object(HOST, "validate_candidate_host") as validate, \
              mock.patch.object(HOST.subprocess, "run", side_effect=run), \
              mock.patch.dict(os.environ, {"IPTV_REAL_CARGO": "/mock/cargo", "CARGO_TARGET_DIR": str(cargo_target)}):
-            HOST.build_candidate(self.native, self.exe.name, self.evidence, "/mock/nsh")
-        self.assertEqual(len(calls), 3)
-        self.assertEqual(calls[-1][0], "/mock/cargo")
-        self.assertIn("--release", calls[-1])
-        HOST.verify(self.native, "mixed-screens", self.evidence)
+            HOST.build_candidate(self.native, self.exe.name, self.evidence, "/mock/nsh", mode)
+            validate.assert_called_once_with("/mock/nsh")
+            expected = [sys.executable] if mode == "previous-tsx" else ["/mock/nsh", "/mock/nsh"]
+            self.assertEqual([cmd[0] for cmd in calls], [*expected, "/mock/cargo"])
+            self.assertIn("--release", calls[-1])
+            HOST.verify(self.native, mode, self.evidence)
         self.assertEqual(self.exe.read_bytes(), output.read_bytes())
 
     def test_release_packaging_runs_selector_before_notices_and_deploy(self):
@@ -336,6 +384,7 @@ class ReleaseHost(unittest.TestCase):
         self.assertLess(script.index('linux-release-host.py validate'), script.index('"$NSH" package --target linux'))
         self.assertLess(script.index('linux-release-host.py prepare'), script.index('notices.sh'))
         self.assertLess(script.index('linux-release-host.py prepare'), script.index('fpm --force'))
+        self.assertIn('bash "$root/tools/ci/notices.sh" --linux-mixed-screens', script)
         checker = (ROOT / "tools/ci/check-linux-packages.sh").read_text()
         self.assertIn('linux-release-host.py verify', checker)
         self.assertIn('apt-get install --reinstall -y "$prefix.deb"', checker)
@@ -345,24 +394,25 @@ class ReleaseHost(unittest.TestCase):
         self.assertIn('--package-format deb', checker)
 
     def test_verify_package_format_stamp_checks_supported_formats_and_rejects_mismatches(self):
-        HOST.prepare_native(self.native, self.exe.name)
+        self.fake_candidate()
+        HOST.install_candidate(self.native, self.exe.name, self.evidence)
         stamp = self.native / HOST.PACKAGE_STAMP
 
         # Missing stamp fails closed when a package format is requested.
         with self.assertRaisesRegex(ValueError, "Missing Linux package updater stamp"):
-            HOST.verify(self.native, "rust", self.evidence, package_format="deb")
+            HOST.verify(self.native, "mixed-screens", self.evidence, package_format="deb")
 
         # Every supported Linux package format passes when stamped accurately (API + CLI).
         for fmt in HOST.PACKAGE_FORMATS:
             with self.subTest(format=fmt):
                 stamp.write_text(f"{fmt}\n", encoding="utf-8")
-                HOST.verify(self.native, "rust", self.evidence, package_format=fmt)
+                HOST.verify(self.native, "mixed-screens", self.evidence, package_format=fmt)
                 cli = subprocess.run(
                     [
                         sys.executable,
                         str(ROOT / "tools/ci/linux-release-host.py"),
                         "verify",
-                        "rust",
+                        "mixed-screens",
                         str(self.native),
                         str(self.evidence),
                         "--package-format",
@@ -377,19 +427,19 @@ class ReleaseHost(unittest.TestCase):
         # Wrong format stamp, empty stamp, invalid UTF-8, symlink, and unsupported format fail closed.
         stamp.write_text("appimage\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "updater stamp is 'appimage', expected 'deb'"):
-            HOST.verify(self.native, "rust", self.evidence, package_format="deb")
+            HOST.verify(self.native, "mixed-screens", self.evidence, package_format="deb")
 
         stamp.write_text("   \n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "updater stamp is '', expected 'rpm'"):
-            HOST.verify(self.native, "rust", self.evidence, package_format="rpm")
+            HOST.verify(self.native, "mixed-screens", self.evidence, package_format="rpm")
 
         stamp.write_bytes(b"\xff\xfe")
         with self.assertRaisesRegex(ValueError, "Cannot read Linux package updater stamp"):
-            HOST.verify(self.native, "rust", self.evidence, package_format="pacman")
+            HOST.verify(self.native, "mixed-screens", self.evidence, package_format="pacman")
 
         stamp.write_text("deb\nextra\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "expected 'deb'"):
-            HOST.verify(self.native, "rust", self.evidence, package_format="deb")
+            HOST.verify(self.native, "mixed-screens", self.evidence, package_format="deb")
 
         target = self.root / "real-stamp"
         target.write_text("deb\n", encoding="utf-8")
@@ -401,12 +451,12 @@ class ReleaseHost(unittest.TestCase):
                 raise
         else:
             with self.assertRaisesRegex(ValueError, "Missing Linux package updater stamp"):
-                HOST.verify(self.native, "rust", self.evidence, package_format="deb")
+                HOST.verify(self.native, "mixed-screens", self.evidence, package_format="deb")
             stamp.unlink()
 
         stamp.mkdir()
         with self.assertRaisesRegex(ValueError, "Missing Linux package updater stamp"):
-            HOST.verify(self.native, "rust", self.evidence, package_format="deb")
+            HOST.verify(self.native, "mixed-screens", self.evidence, package_format="deb")
         stamp.rmdir()
 
         stamp.write_text("rpm\n", encoding="utf-8")
@@ -415,7 +465,7 @@ class ReleaseHost(unittest.TestCase):
                 sys.executable,
                 str(ROOT / "tools/ci/linux-release-host.py"),
                 "verify",
-                "rust",
+                "mixed-screens",
                 str(self.native),
                 str(self.evidence),
                 "--package-format",
@@ -433,7 +483,7 @@ class ReleaseHost(unittest.TestCase):
                 sys.executable,
                 str(ROOT / "tools/ci/linux-release-host.py"),
                 "verify",
-                "rust",
+                "mixed-screens",
                 str(self.native),
                 str(self.evidence),
                 "--package-format",
@@ -448,19 +498,13 @@ class ReleaseHost(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unsupported Linux package format"):
             HOST.verify_package_stamp(self.native, "flatpak")
 
-        # Mixed-screens mode enforces the stamp as well.
-        self.fake_candidate()
-        HOST.install_candidate(self.native, self.exe.name, self.evidence)
-        stamp.write_text("deb\n", encoding="utf-8")
-        HOST.verify(self.native, "mixed-screens", self.evidence, package_format="deb")
-        with self.assertRaisesRegex(ValueError, "updater stamp is 'deb', expected 'rpm'"):
-            HOST.verify(self.native, "mixed-screens", self.evidence, package_format="rpm")
-
     def test_package_and_checker_select_the_same_renderer(self):
         for name in ("package-linux.sh", "check-linux-packages.sh"):
             script = (ROOT / "tools/ci" / name).read_text()
             selection = next(line for line in script.splitlines() if line.startswith("renderer="))
-            for value, expected in ((None, "mixed-screens"), ("rust", "rust"), ("", ""), ("bad", "bad")):
+            for value, expected in (
+                (None, "mixed-screens"), ("previous-tsx", "previous-tsx"), ("rust", "rust"), ("", ""), ("bad", "bad"),
+            ):
                 with self.subTest(script=name, renderer=value):
                     env = {} if value is None else {"PATINA_LINUX_RENDERER": value}
                     result = subprocess.run(
@@ -468,7 +512,7 @@ class ReleaseHost(unittest.TestCase):
                         env=env, text=True, capture_output=True, check=True, timeout=5,
                     )
                     self.assertEqual(result.stdout, expected)
-                    if expected not in ("rust", "mixed-screens"):
+                    if expected not in ("previous-tsx", "mixed-screens"):
                         with self.assertRaises(ValueError):
                             HOST.validate_mode(result.stdout, env)
 

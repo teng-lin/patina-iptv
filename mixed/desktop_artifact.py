@@ -189,7 +189,7 @@ def verify_release_inputs(binary, staged_binary, staged_bundle):
         raise ValueError("Release artifact bundle SHA-256 does not match builder evidence")
 
 
-RELEASE_MODES = ("rust", "mixed-screens")
+RELEASE_MODES = ("previous-tsx", "mixed-screens")
 
 
 def read_json(path):

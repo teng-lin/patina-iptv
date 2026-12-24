@@ -3,7 +3,8 @@ set -euo pipefail
 umask 077
 : "${VERSION:?}"
 test -f target/ios/Patina.app/Info.plist
-python3 tools/ci/ios-release-host.py verify target/ios/Patina.app
+renderer=${PATINA_IOS_RENDERER-mixed-screens}
+python3 tools/ci/ios-release-host.py verify target/ios/Patina.app --mode "$renderer"
 python3 tools/ci/check-notices.py target/ios/Patina.app mpvkit/components.json
 : "${IOS_CERTIFICATE:?}" "${IOS_PROFILE:?}" "${IOS_SIGN_IDENTITY:?}"
 keychain="$RUNNER_TEMP/release.keychain-db"
@@ -27,4 +28,5 @@ codesign --verify --deep --strict target/ios/Patina.app
 rm -rf target/ipa
 mkdir -p target/ipa/Payload dist
 cp -R target/ios/Patina.app target/ipa/Payload/
+python3 tools/ci/ios-release-host.py verify target/ipa/Payload/Patina.app --mode "$renderer"
 (cd target/ipa && zip -qry "$root/dist/Patina-$VERSION-ipad.ipa" Payload)

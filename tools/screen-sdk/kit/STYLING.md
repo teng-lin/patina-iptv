@@ -102,7 +102,7 @@ and callbacks for high-frequency work. Keep playback, permissions and
 validation in Rust. Use theme accessors for the active viewer's choices.
 
 Patina uses Rust's `theme.rs` for eight shared colors, resting opacity and
-row radius. The Settings view supplies three panel dimensions. The sync
+row radius. The same module supplies three Settings panel dimensions. The sync
 command reads those declarations and updates the public SDK. A declaration
 it cannot resolve stops the sync. The contrast-adjusted secondary text colors
 remain specific to TSX.

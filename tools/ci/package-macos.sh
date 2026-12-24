@@ -8,6 +8,15 @@ else
   python3 tools/ci/signing-config.py macos --prepare
 fi
 test -d target/package/Patina.app
+renderer=${PATINA_MACOS_RENDERER-mixed-screens}
+verify_renderer() {
+  local args=(verify "$renderer" "$1")
+  if [ -d target/package/release-host ]; then
+    args+=(--evidence target/package/release-host)
+  fi
+  python3 tools/ci/macos-release-host.py "${args[@]}"
+}
+verify_renderer target/package/Patina.app
 if [ -n "${MACOS_CERTIFICATE:-}" ]; then
   : "${MACOS_CERTIFICATE_PASSWORD:?}"
   umask 077
@@ -62,12 +71,7 @@ python3 tools/ci/check-notices.py "$app" mpv-runtime/components.json
 # A package without the VPN engine (or with a broken one) fails here, as Linux's does.
 python3 tools/ci/check-macos-engine.py "$app"
 codesign --verify --deep --strict "$app"
-renderer=${PATINA_MACOS_RENDERER-mixed-screens}
-verify_args=(verify "$renderer" "$app")
-if [ "$renderer" = mixed-screens ] && [ -d target/package/release-host ]; then
-  verify_args+=(--evidence target/package/release-host)
-fi
-python3 tools/ci/macos-release-host.py "${verify_args[@]}"
+verify_renderer "$app"
 python3 - "$app" <<'PY'
 from pathlib import Path
 import os

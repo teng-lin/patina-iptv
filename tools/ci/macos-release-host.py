@@ -2,6 +2,7 @@
 """Select and verify the executable staged by the macOS package script."""
 import argparse
 from functools import partial
+import hashlib
 import json
 import mmap
 import os
@@ -122,15 +123,15 @@ def executable(app, name):
     return executable_in_dir(app / "Contents/MacOS", name)
 
 
-def verify_image(binary, mode, bundle=None):
+def verify_image(binary, bundle=None, *, scaffold=False):
     with binary.open("rb") as source:
         magic = source.read(4)
         if magic not in MACHO_MAGICS:
             raise ValueError(f"Expected macOS Mach-O executable: {binary}")
         with mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as image:
-            if mode == "rust":
+            if scaffold:
                 if any(image.find(marker) != -1 for marker in (SCREENS_MARKER, SETTINGS_MARKER, RELEASE_MARKER)):
-                    raise ValueError("Native rollback contains an embedded UI profile marker")
+                    raise ValueError("Native scaffold contains an embedded UI profile marker")
             elif bundle is not None:
                 if (
                     not bundle
@@ -148,36 +149,35 @@ def verify_image(binary, mode, bundle=None):
                 raise ValueError("macOS release binary lacks the embedded screens profile or packaged host marker")
 
 
-def write_marker(app, mode, name, bundle_sha=None):
-    marker = {"renderer": mode, "binary": name}
-    if bundle_sha is not None:
-        marker["bundle_sha256"] = bundle_sha
+def write_marker(app, mode, name, bundle_sha):
+    marker = {"renderer": mode, "binary": name, "bundle_sha256": bundle_sha}
     path = marker_path(app)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(marker, indent=2) + "\n", encoding="utf-8")
 
 
-def prepare_native(app):
-    name = package_info(app)
-    verify_image(executable(app, name), "rust")
-    write_marker(app, "rust", name)
+def restore_previous(path):
+    subprocess.run(
+        [sys.executable, str(ROOT / "tools/ci/verified_ui.py"), "restore", "macos", str(path.resolve())],
+        cwd=ROOT, check=True,
+    )
 
 
-def install_candidate(app, evidence):
+def install_candidate(app, evidence, mode=DEFAULT_MODE):
     name = package_info(app, screens=True)
     target = executable(app, name)
-    verify_image(target, "rust")  # the actual staging input must be the native NSH runner
+    verify_image(target, scaffold=True)  # the actual staging input must be the native NSH runner
     manifest, bundle = candidate_evidence(evidence, name, subject="macOS")
     candidate = executable_in_dir(evidence, name)
     verify_release_inputs(candidate, candidate, bundle)
-    verify_image(candidate, "mixed-screens", bundle.read_bytes())
+    verify_image(candidate, bundle.read_bytes())
     # Verify before replacing the runner; publish atomically in Contents/MacOS.
     with tempfile.TemporaryDirectory(dir=target.parent) as temporary:
         staged = Path(temporary) / name
         shutil.copy2(candidate, staged)
         verify_release_inputs(candidate, staged, bundle)
         staged.replace(target)
-    write_marker(app, "mixed-screens", name, manifest["bundle_sha256"])
+    write_marker(app, mode, name, manifest["bundle_sha256"])
 
 
 def executable_in_dir(directory, name):
@@ -239,30 +239,33 @@ def validate_candidate_host(nsh):
         raise ValueError(f"NSH CLI does not match nsh.rev: {version}")
 
 
-def build_candidate(app, evidence, nsh):
+def build_candidate(app, evidence, nsh, mode=DEFAULT_MODE):
     from mixed.build_desktop import publish
 
     # Check again after the native scaffold: the sibling may have changed.
     validate_candidate_host(nsh)
     name = package_info(app, screens=True)
-    verify_image(executable(app, name), "rust")
+    verify_image(executable(app, name), scaffold=True)
     evidence.mkdir(parents=True, exist_ok=True)
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target/macos-release-host-cargo")).resolve()
     cargo = os.environ.get("IPTV_REAL_CARGO", "cargo")
     with tempfile.TemporaryDirectory(dir=evidence.parent) as temporary:
         stage = Path(temporary)
         commands, env = build_commands(nsh, cargo, stage, target, os.environ)
-        for cmd in commands[:2]:
-            subprocess.run(cmd, cwd=ROOT, check=True)
+        if mode == "previous-tsx":
+            restore_previous(stage / "bundle.js")
+        else:
+            for cmd in commands[:2]:
+                subprocess.run(cmd, cwd=ROOT, check=True)
         with (stage / "build.jsonl").open("wb") as log:
             subprocess.run(commands[2], cwd=ROOT, env=env, stdout=log, check=True)
         publish(stage, evidence / name, profile="release")
-    install_candidate(app, evidence)
+    install_candidate(app, evidence, mode)
 
 
 def verify(app, mode, evidence=None, reference=None):
     validate_mode(mode, {})
-    exe_name = package_info(app, screens=mode == "mixed-screens")
+    exe_name = package_info(app, screens=True)
     marker = read_json(marker_path(app))
     if marker.get("renderer") != mode:
         raise ValueError(f"macOS package renderer does not match {mode}")
@@ -272,19 +275,24 @@ def verify(app, mode, evidence=None, reference=None):
             f"macOS package marker binary {name!r} does not match Info.plist {exe_name!r}"
         )
     binary = executable(app, name)
+    marker_sha = marker.get("bundle_sha256")
+    if not isinstance(marker_sha, str) or not SHA256_RE.fullmatch(marker_sha):
+        raise ValueError(f"macOS {mode} marker lacks a valid bundle_sha256")
     bundle = None
-    if mode == "mixed-screens":
-        marker_sha = marker.get("bundle_sha256")
-        if not isinstance(marker_sha, str) or not SHA256_RE.match(marker_sha):
-            raise ValueError("macOS mixed-screens marker lacks a valid bundle_sha256")
-        if evidence is not None:
-            manifest, path = candidate_evidence(evidence, name, subject="macOS")
-            if marker_sha != manifest["bundle_sha256"]:
-                raise ValueError("macOS package marker differs from embedded build evidence")
+    if evidence is not None:
+        manifest, path = candidate_evidence(evidence, name, subject="macOS")
+        if marker_sha != manifest["bundle_sha256"]:
+            raise ValueError("macOS package marker differs from embedded build evidence")
+        bundle = path.read_bytes()
+    if mode == "previous-tsx":
+        # Signing jobs can receive the app without the original build directory.
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "bundle.js"
+            restore_previous(path)
             bundle = path.read_bytes()
-    elif "bundle_sha256" in marker:
-        raise ValueError("Native rollback declares an embedded bundle")
-    verify_image(binary, mode, bundle)
+        if hashlib.sha256(bundle).hexdigest() != marker_sha:
+            raise ValueError("macOS previous-tsx bundle differs from the verified pin")
+    verify_image(binary, bundle)
     if reference is not None:
         if marker != read_json(marker_path(reference)):
             raise ValueError("macOS package marker differs from its staged package")
@@ -312,16 +320,12 @@ def main():
     try:
         if args.command == "validate":
             validate_mode(args.mode)
-            if args.mode == "mixed-screens" and args.nsh is not None:
+            if args.nsh is not None:
                 validate_candidate_host(args.nsh)
         elif args.command == "prepare":
             validate_mode(args.mode)
-            if args.mode == "rust":
-                prepare_native(args.app)
-                verify(args.app, args.mode)
-            else:
-                build_candidate(args.app, args.evidence, args.nsh)
-                verify(args.app, args.mode, args.evidence)
+            build_candidate(args.app, args.evidence, args.nsh, args.mode)
+            verify(args.app, args.mode, args.evidence)
         else:
             verify(args.app, args.mode, args.evidence, args.reference)
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
