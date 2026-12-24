@@ -1311,7 +1311,10 @@ class Selection(unittest.TestCase):
                             {"EVENT": "push", "HEAD_REF": "release/v0.3.0"}):
             self.assertFalse(v.release_pull_request(environment), environment)
         workflow = (v.ROOT / v.WORKFLOW).read_text(encoding="utf-8")
-        self.assertIn("HEAD_REF: ${{ github.event.pull_request.head.ref }}", workflow)
+        # GitHub refuses the whole file when a step names a variable twice.
+        step = workflow.split("        id: select\n")[1].split("\n      - ")[0]
+        self.assertEqual(step.count(" HEAD_REF: "), 1)
+        self.assertIn("HEAD_REF: ${{ github.head_ref }}", step)
         self.assertIn("fromJSON(needs.plan.outputs.plan).release_pr == true", workflow)
 
     def test_the_linux_app_job_checks_the_release_build_with_the_embedded_ui(self):

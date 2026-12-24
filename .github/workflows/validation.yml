@@ -79,8 +79,6 @@ jobs:
           DEFER_REPEATED_DRAFT_JOBS: ${{ vars.VALIDATION_DEFER_REPEATED_DRAFT_JOBS }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
-          # A release/v* pull request builds every installer.
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
           # Kill switch (repository variable, off unless 'true'): a master candidate may
           # take Linux/coverage/smoke/stress/credentials results from a passing ready PR
           # run of the identical tree. Packages and the seal always run on this SHA.
