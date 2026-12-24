@@ -43,7 +43,11 @@ function browseSnapshot(f: VodBrowseFrame, send: Send): Browse {
     theme: palette,
     close: control(f.closeLabel, f.closeAction),
     tabs: Object.freeze(
-      f.tabs.map((t) => control(t.label, t.action, t.focused, t.selected)),
+      f.rail.rows
+        .filter((row) => row.section)
+        .map((row) =>
+          control(row.label, row.action, row.focused, row.selected),
+        ),
     ),
     tools: Object.freeze(
       f.tools.map((t) => control(t.label, t.action, t.focused)),

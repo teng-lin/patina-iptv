@@ -1,4 +1,5 @@
-//! Shared navigation tabs for the guide and Sports browser.
+//! Patina's left panel: its items, sizes and colors, for every page that shows it
+//! (Live TV, Sports, Movies and Shows).
 
 use iptv_presentation::browse::RailItem;
 use nsh_core::{element::ImageSrc, prelude::*};
@@ -22,6 +23,45 @@ pub(crate) const ITEM_MARGIN: f32 = 2.0;
 pub(crate) const ITEM_PADDING: f32 = 11.0;
 pub(crate) const ITEM_GAP: f32 = 10.0;
 pub(crate) const ITEM_SIDE_MARGIN: f32 = 6.0;
+
+/// Above and below the items.
+pub(crate) const PADDING_Y: f32 = 8.0;
+
+/// Every item a panel can have, in order. A command names an item by its place
+/// here, which stays when the shown items change.
+pub(crate) const ITEMS: [RailItem; 9] = [
+    RailItem::Search,
+    RailItem::Tv,
+    RailItem::Sports,
+    RailItem::Movies,
+    RailItem::Shows,
+    RailItem::Continue,
+    RailItem::Recent,
+    RailItem::Recordings,
+    RailItem::Settings,
+];
+
+/// The panel's width with icons only, and with labels.
+pub(crate) fn width(expanded: bool) -> f32 {
+    if expanded {
+        RAIL_W + (RAIL_OPEN_W - RAIL_W) * crate::kit::scale::now()
+    } else {
+        RAIL_W
+    }
+}
+
+/// The height of each of `count` items under `above` pixels of other content.
+pub(crate) fn item_height_below(above: f32, count: usize) -> f32 {
+    // Background recorder startup can mount the main window while it has no
+    // surface. Keep the hit targets usable when that window is shown.
+    let height = crate::kit::viewport::size().height.0;
+    if height <= 0.0 {
+        return ITEM_H;
+    }
+    let inset = safe_area();
+    let available = height - above - inset.top.0 - inset.bottom.0 - 2.0 * PADDING_Y;
+    item_height_for(available.max(0.0), count)
+}
 
 pub(crate) fn item_height_for(available: f32, count: usize) -> f32 {
     let count = count.max(1) as f32;
@@ -164,4 +204,97 @@ pub(crate) fn item_button(
                 .text_size(move || text_size(size, height()))
                 .text_color(color),
         )
+}
+
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct RailRow {
+    pub action: u32,
+    pub label: String,
+    pub icon: ImageSrc,
+    pub bottom: bool,
+    /// A page of the app, not Search, Settings or a shelf of titles.
+    pub section: bool,
+    pub focused: bool,
+    pub selected: bool,
+    pub color: String,
+    pub background: String,
+    pub height: f32,
+    pub side_margin: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct RailFrame {
+    pub surface: u32,
+    pub mount: u32,
+    pub version: u32,
+    pub destination: u32,
+    pub can_navigate: bool,
+    pub expanded: bool,
+    pub gap: f32,
+    pub margin: f32,
+    pub padding: f32,
+    pub radius: f32,
+    pub icon_size: f32,
+    pub text_size: f32,
+    pub font_family: String,
+    pub rows: Vec<RailRow>,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl RailFrame {
+    /// The panel as a page's TypeScript draws it.
+    pub(crate) fn of(
+        kit: Kit,
+        size: Scale,
+        items: &[RailItem],
+        expanded: bool,
+        height: f32,
+        focused: impl Fn(RailItem) -> bool,
+        selected: impl Fn(RailItem) -> bool,
+    ) -> Self {
+        let rows = ITEMS
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| items.contains(item))
+            .map(|(action, &item)| {
+                let (focused, selected) = (focused(item), selected(item));
+                let touch = touch_sports(item, expanded);
+                RailRow {
+                    action: action as u32,
+                    label: label(item).to_owned(),
+                    icon: icon(item),
+                    bottom: item.at_bottom(),
+                    section: !matches!(
+                        item,
+                        RailItem::Search
+                            | RailItem::Continue
+                            | RailItem::Recent
+                            | RailItem::Settings
+                    ),
+                    focused,
+                    selected,
+                    color: format!("#{:08x}", u32::from(item_color(kit, focused, selected))),
+                    background: if focused {
+                        format!("#{FOCUSED_CELL:06x}")
+                    } else {
+                        "transparent".to_owned()
+                    },
+                    height: button_height(height, touch),
+                    side_margin: side_margin(touch),
+                }
+            })
+            .collect();
+        Self {
+            expanded,
+            gap: size.px(ITEM_GAP).0,
+            margin: ITEM_MARGIN,
+            padding: ITEM_PADDING,
+            radius: RADIUS,
+            icon_size: height.min(ICON),
+            text_size: text_size(size, height).0,
+            font_family: crate::kit::fonts::SANS.to_owned(),
+            rows,
+            ..Self::default()
+        }
+    }
 }

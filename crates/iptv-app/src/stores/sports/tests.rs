@@ -3539,7 +3539,7 @@ fn spotlight_orders_games_by_the_live_badge_then_kickoff() {
 }
 
 #[test]
-fn spotlight_plays_verified_asks_for_candidates_and_falls_back_to_the_guide() {
+fn spotlight_prefers_verified_then_ranked_current_candidates_then_the_games_guide() {
     for expected in [Some("Verified"), Some("Favorite"), None] {
         let played = Rc::new(RefCell::new(Vec::new()));
         let log = Rc::clone(&played);
@@ -3582,15 +3582,6 @@ fn spotlight_plays_verified_asks_for_candidates_and_falls_back_to_the_guide() {
                 }));
                 assert!(store.focus_event(None, &fixture.key));
                 assert_eq!(store.activate_direct(&fixture.key), None);
-                if expected == Some("Favorite") {
-                    assert!(played.borrow().is_empty());
-                    assert!(guided.borrow().is_none());
-                    assert!(matches!(
-                        store.surfaces().panel_untracked(),
-                        Some((Panel::Game { event, .. }, _)) if event == fixture.key
-                    ));
-                    return;
-                }
                 assert!(store.surfaces().panel_untracked().is_none());
                 if let Some(name) = expected {
                     assert_eq!(

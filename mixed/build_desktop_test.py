@@ -477,7 +477,7 @@ class DesktopArtifact(unittest.TestCase):
             ("renderPlayerStatus", "playerStatusChrome", "DefaultStatus.tsx"),
             ("renderPlayerInfo", "playerInfoChrome", "DefaultInfo.tsx"),
             ("renderStartupRecovery", "startupRecoveryChrome", "DefaultRecovery.tsx"),
-            ("renderVodBrowse", "vodBrowseText", "DefaultMedia.tsx"),
+            ("renderVodBrowse", "vodBrowseText", "VodBrowse.tsx"),
             ("renderVodDetail", "renderVodDetail", "Vod.tsx"),
             ("renderRecordings", "recordingsChrome", "DefaultRecordings.tsx"),
             ("renderSportsPreview", "sportsPreviewChrome", "DefaultSports.tsx"),

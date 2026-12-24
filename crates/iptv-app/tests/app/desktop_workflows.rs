@@ -6897,14 +6897,15 @@ fn mixed_no_key_opens_the_panel_over_a_design_with_its_own_sections() {
     if std::env::var_os("PATINA_TEST_TOP_NAV").is_none() {
         return;
     }
-    // Left past the groups is the menu, and OK there opens a section.
+    // Left goes to the earliest programme, the groups and the menu, and stops at
+    // its first section. OK opens that.
     step(app.press(&home_page));
     step(app.wait_for(&guide_page));
-    step(app.press_key("g"));
-    for key in ["left", "left", "enter"] {
-        step(app.press_key(key));
+    for _ in 0..12 {
+        step(app.press_key("left"));
         app.settle();
     }
+    step(app.press_key("enter"));
     step(app.wait_for("id:app-ui >> id:search-screen"));
 }
 

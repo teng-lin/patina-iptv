@@ -26,10 +26,11 @@ use iptv_core::guide::Schedule;
 use iptv_providers::model::SourceKind;
 
 /// An item of the navigation rail.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RailItem {
     Search,
-    /// The guide (this screen).
+    /// The guide, the first page of the app.
+    #[default]
     Tv,
     /// The Sports guide with fixtures and local airing choices.
     Sports,

@@ -5,8 +5,6 @@
 use iptv_core::vod::Sort;
 use iptv_core::vod::{Card, Kind};
 use iptv_presentation::browse::RailItem;
-#[cfg(any(test, not(patina_embedded_ui)))]
-use iptv_presentation::vod::Destination;
 use iptv_presentation::vod::{CatalogGroup, Control};
 use nsh_base::input;
 use nsh_core::prelude::*;
@@ -14,7 +12,7 @@ use nsh_core::prelude::*;
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::i18n::{tr, trf};
 use crate::kit::scale::Scale;
-use crate::kit::ui_kit;
+use crate::kit::{navigation_rail as rail, ui_kit};
 use crate::stores::vod::VodStore;
 
 use super::browse_copy::{BrowseCopy, Part};
@@ -33,20 +31,73 @@ fn rail_labels(store: VodStore) -> bool {
     store.chrome().control == Control::Navigation && !store.chrome().one_pane
 }
 
+/// A finger has no Back key here, so the panel starts with Close. Elsewhere it
+/// is the panel beside Live TV, whose Live TV item leaves this page.
+pub(super) fn shows_close(kit: Kit) -> bool {
+    kit.back_controls() && ui_kit::touch_surface()
+}
+
+pub(super) fn rail_item_height(store: VodStore, kit: Kit) -> f32 {
+    let above = if shows_close(kit) {
+        ui_kit::TOUCH + 2.0 * rail::ITEM_MARGIN
+    } else {
+        0.0
+    };
+    rail::item_height_below(above, store.chrome().destinations.len())
+}
+
+pub(super) fn rail_focused(store: VodStore, kit: Kit, item: RailItem) -> bool {
+    let chrome = store.chrome();
+    chrome.control == Control::Navigation && chrome.destination == item && kit.keys_shown()
+}
+
+pub(super) fn rail_selected(store: VodStore, item: RailItem) -> bool {
+    match item {
+        RailItem::Movies => store.chrome().kind == Kind::Movie,
+        RailItem::Shows => store.chrome().kind == Kind::Series,
+        _ => false,
+    }
+}
+
 #[cfg(any(test, not(patina_embedded_ui)))]
 fn native_navigation(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
+    let part = move |bottom: bool| {
+        view().children(
+            rail::ITEMS
+                .into_iter()
+                .filter(move |item| item.at_bottom() == bottom)
+                .map(move |item| {
+                    rail::item_button(
+                        kit,
+                        touch,
+                        size,
+                        item,
+                        rail::ItemState {
+                            visible: move || store.chrome().destinations.contains(&item),
+                            expanded: move || rail_labels(store),
+                            focused: move || rail_focused(store, kit, item),
+                            selected: move || rail_selected(store, item),
+                            height: move || rail_item_height(store, kit),
+                        },
+                        move || store.choose_destination(item),
+                    )
+                }),
+        )
+    };
     view()
-        .w(move || size.px(if rail_labels(store) { 275.0 } else { 70.0 }))
+        .w(move || px(rail::width(rail_labels(store))))
         .h_full()
         .flex_shrink_0()
+        .overflow_hidden()
         .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
-        .py(move || size.px(24.0))
-        .gap(move || size.px(10.0))
+        .py(px(rail::PADDING_Y))
         .child(when(
-            move || kit.back_controls(),
+            move || shows_close(kit),
             move || {
                 view()
-                    .size(move || size.px(ui_kit::TOUCH))
+                    .size(px(ui_kit::TOUCH))
+                    .mx(px((rail::RAIL_W - ui_kit::TOUCH) / 2.0))
+                    .my(px(rail::ITEM_MARGIN))
                     .items_center()
                     .justify_center()
                     .role(AccessibilityRole::Button)
@@ -57,90 +108,14 @@ fn native_navigation(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -
                     })
                     .child(
                         svg(ui_kit::icons::src(ui_kit::icons::Icon::Close))
-                            .size(move || size.px(24.0))
+                            .size(px(rail::ICON))
                             .text_color(rgb(crate::theme::LIST_TEXT)),
                     )
             },
         ))
+        .child(part(false))
         .child(view().flex_1())
-        .children(
-            [
-                (Destination::Live, RailItem::Tv, tr("Live TV")),
-                (Destination::Sports, RailItem::Sports, tr("Sports")),
-                (Destination::Movies, RailItem::Movies, tr("Movies")),
-                (Destination::Shows, RailItem::Shows, tr("Shows")),
-                (
-                    Destination::Recordings,
-                    RailItem::Recordings,
-                    tr("Recordings"),
-                ),
-            ]
-            .into_iter()
-            .map(move |(destination, item, label)| {
-                let offered = move || store.chrome().destinations.contains(&destination);
-                when(offered, move || {
-                    let focused = move || {
-                        store.chrome().control == Control::Navigation
-                            && store.chrome().destination == destination
-                    };
-                    view()
-                        .h(move || size.px(52.0))
-                        .mx(move || size.px(6.0))
-                        .items_center()
-                        .justify_center()
-                        .rounded(move || size.px(crate::theme::RADIUS))
-                        .bg(move || {
-                            if focused() {
-                                rgb(crate::theme::FOCUSED_CELL)
-                            } else {
-                                crate::tint(0, 0)
-                            }
-                        })
-                        .role(AccessibilityRole::Tab)
-                        .label(label)
-                        .accessibility_state(move || AccessibilityState {
-                            selected: match destination {
-                                Destination::Movies => store.chrome().kind == Kind::Movie,
-                                Destination::Shows => store.chrome().kind == Kind::Series,
-                                _ => false,
-                            },
-                            ..Default::default()
-                        })
-                        .on_press(move || {
-                            touch.notify();
-                            store.choose_destination(destination);
-                        })
-                        .flex_row()
-                        .gap(move || size.px(14.0))
-                        .child(
-                            svg(ui_kit::icons::rail(item))
-                                .size(move || size.px(26.0))
-                                .text_color(move || {
-                                    rgb(if focused() {
-                                        crate::theme::FOCUSED_TEXT
-                                    } else {
-                                        crate::theme::LIST_TEXT
-                                    })
-                                }),
-                        )
-                        .child(when(
-                            move || rail_labels(store),
-                            move || {
-                                ui_kit::label(size, label).number_of_lines(1).text_color(
-                                    move || {
-                                        rgb(if focused() {
-                                            crate::theme::FOCUSED_TEXT
-                                        } else {
-                                            crate::theme::LIST_TEXT
-                                        })
-                                    },
-                                )
-                            },
-                        ))
-                })
-            }),
-        )
-        .child(view().flex_1())
+        .child(part(true))
 }
 
 fn category_button(

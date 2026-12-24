@@ -2161,7 +2161,8 @@ impl SportsStore {
         }
     }
 
-    /// Play verified feeds directly. Let the viewer choose among possible feeds.
+    /// Plays a verified feed, else the best possible one, which asks "Is this…?"
+    /// over the picture. The list of feeds is behind Details, never in between.
     fn activate_direct(self, key: &EventKey) -> Option<String> {
         use crate::kit::sports_words::event_time_for_league;
 
@@ -2181,17 +2182,20 @@ impl SportsStore {
             return None;
         }
 
-        let possible = self.choices(key, ChoiceOrder::PANEL).iter().any(|choice| {
-            sports::candidate(
-                &choice.option,
-                choice.in_schedule,
-                choice.start_over,
-                now,
-                sports::Try::Now,
-            )
-        });
-        if possible {
-            self.show_details(key.clone(), false);
+        let possible = self
+            .choices(key, ChoiceOrder::PANEL)
+            .into_iter()
+            .find(|choice| {
+                sports::candidate(
+                    &choice.option,
+                    choice.in_schedule,
+                    choice.start_over,
+                    now,
+                    sports::Try::Now,
+                )
+            });
+        if let Some(choice) = possible {
+            self.play(choice.option, PlaybackIntent::Live, true);
         } else {
             self.details_action(DetailsAction::Guide(event.key));
         }

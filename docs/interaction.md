@@ -83,7 +83,9 @@ The app tracks the last input used, not the device type.
 The navigation rail holds a stable set of destinations
 (`iptv_presentation::browse::rail_items`): Search, Live TV, Movies, Shows,
 Continue watching, Recently added, Recordings and Settings. Playlists are managed
-under Settings.
+under Settings. Movies and Shows open the same panel, with the same items and
+sizes (`iptv_app::kit::navigation_rail`). On a touch screen it starts with Close
+there. Back past it, or Live TV in it, leaves for Live TV.
 
 - **Now:** Live TV is the start screen. With **Play the last channel on start**
   (`general.resume_last_channel`, on by default) the last channel starts full
@@ -96,7 +98,7 @@ under Settings.
 - **Now:** Movies and Shows appear before the first playlist and whenever an
   enabled playlist is Xtream Codes or Stalker (even with movie and series import
   off). Once every enabled playlist is M3U, which never carries them, they leave
-  the rail and the Movies and Shows screen's own navigation. Recordings follows
+  the rail. Recordings follows
   the host's [library rule](platform-support.md#record-now-and-the-recordings-library).
   Continue watching and Recently added appear when any enabled playlist has movies
   or series.

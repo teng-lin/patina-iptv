@@ -2,7 +2,8 @@ import { browseView } from "./FullViews";
 import { action, palette, screen, slotSender } from "./ScreenSlot";
 import { catalogSlot } from "./SurfaceSlot";
 import { presentation } from "./Presentation";
-import { nativeModule } from "nsh";
+import { railItems } from "./Rail";
+import { Image, nativeModule, View } from "nsh";
 
 import type { VodBrowseFrame } from "./native";
 
@@ -100,20 +101,49 @@ export function vodBrowseText(value: VodBrowseFrame) {
     });
   }
   if (part === "navigation") {
-    return presentation().DefaultMediaBrowse({
-      ...controls,
-      part,
-      navWidth: value.navWidth,
-      navExpanded: value.navExpanded,
-      panelBg: value.panelBg,
-      showClose: value.showClose,
-      closeLabel: value.closeLabel,
-      closeIcon: value.closeIcon,
-      onClose: () => send(value.closeAction),
-      tabs: value.tabs.map(({ id, label, icon, focused, selected, action }) => ({
-        id, label, icon, focused, selected, onPress: () => send(action),
-      })),
-    });
+    return (
+      <View
+        testID="tsx-vod-browse-nav"
+        style={{
+          width: value.navWidth,
+          height: "100%",
+          flexShrink: 0,
+          overflow: "hidden",
+          backgroundColor: value.panelBg,
+          paddingVertical: 8,
+        }}
+      >
+        {value.showClose ? closeButton(value, send) : null}
+        {railItems(value.rail, send)}
+      </View>
+    );
   }
   return null;
+}
+
+/** Close above the panel's items, with its icon over theirs. */
+function closeButton(value: VodBrowseFrame, send: (action: number) => void) {
+  const size = 48;
+  return (
+    <View
+      testID="vod-nav-close"
+      accessible
+      role="button"
+      accessibilityLabel={value.closeLabel}
+      onPress={() => send(value.closeAction)}
+      style={{
+        width: size,
+        height: size,
+        marginHorizontal: 4,
+        marginVertical: value.rail.margin,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Image
+        src={value.closeIcon}
+        style={{ width: 22, height: 22, tintColor: value.color }}
+      />
+    </View>
+  );
 }

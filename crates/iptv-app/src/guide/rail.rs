@@ -10,29 +10,18 @@ use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
 pub(crate) use crate::kit::navigation_rail::RAIL_W;
-use crate::kit::navigation_rail::{ITEM_H, ItemState, RAIL_OPEN_W, item_button, item_height_for};
+use crate::kit::navigation_rail::{self, ITEMS, ItemState, PADDING_Y, item_button};
 use crate::kit::scale::Scale;
 use crate::stores::guide::{GuideCommand, GuideStore};
 
 #[cfg(feature = "mixed-screens")]
 mod model;
 #[cfg(feature = "mixed-screens")]
-pub(crate) use model::{ActionState, Model, RailFrame};
+pub(crate) use model::{ActionState, Model};
 
 fn item_height(store: GuideStore) -> f32 {
-    // Background recorder startup can mount the main window while it has no
-    // surface. Keep the rail's hit targets usable when that window is shown.
-    if crate::kit::viewport::size().height.0 <= 0.0 {
-        return ITEM_H;
-    }
     let hooks = store.hooks();
-    let inset = safe_area();
-    let available = crate::kit::viewport::size().height.0
-        - (hooks.guide_header)().height
-        - inset.top.0
-        - inset.bottom.0
-        - 16.0;
-    item_height_for(available.max(0.0), (hooks.rail_items)().len())
+    navigation_rail::item_height_below((hooks.guide_header)().height, (hooks.rail_items)().len())
 }
 
 /// The rail's width now (0 while the guide has the focus).
@@ -43,7 +32,7 @@ pub(crate) fn width(store: GuideStore) -> f32 {
         Pane::Groups if crate::wiring::navigation::guide_backdrop() => 0.0,
         Pane::Groups => RAIL_W,
         Pane::Rail if crate::wiring::navigation::section_menu() != SectionMenu::Patina => 0.0,
-        Pane::Rail => RAIL_W + (RAIL_OPEN_W - RAIL_W) * crate::kit::scale::now(),
+        Pane::Rail => navigation_rail::width(true),
     }
 }
 
@@ -149,7 +138,7 @@ fn column_frame(store: GuideStore, kit: Kit) -> View {
         .accessibility_elements_hidden(move || width(store) == 0.0)
         .w(move || px(width(store)))
         .overflow_hidden()
-        .py(px(8.0))
+        .py(px(PADDING_Y))
         .pb_safe_area()
         .bg(move || {
             surface_bg({
@@ -164,17 +153,10 @@ fn column_frame(store: GuideStore, kit: Kit) -> View {
 
 fn native_part(store: GuideStore, kit: Kit, touch: TouchHook, size: Scale, bottom: bool) -> View {
     view().children(
-        iptv_presentation::browse::rail_items_with_sports(
-            iptv_presentation::browse::VodAvailability {
-                shown: true,
-                any: true,
-                live_only: false,
-            },
-            true,
-        )
-        .into_iter()
-        .filter(move |i| i.at_bottom() == bottom)
-        .map(move |item| item_view(store, kit, touch, size, item)),
+        ITEMS
+            .into_iter()
+            .filter(move |i| i.at_bottom() == bottom)
+            .map(move |item| item_view(store, kit, touch, size, item)),
     )
 }
 

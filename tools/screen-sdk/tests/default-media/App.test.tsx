@@ -14,15 +14,13 @@ test("detail separates season and suppresses hidden panels", async () => {
   expect(app.texts()).toContain("Idle play season");
 });
 
-test("browse preserves catalog, rail and individual actions", async () => {
+test("browse preserves catalog and individual actions", async () => {
   const app = await open("./App.tsx");
-  await app.waitFor("id:tsx-vod-browse-nav");
+  await app.waitFor("id:tsx-vod-browse-tools");
   expect(app.texts()).toContain("Nothing here");
   expect(app.texts()).toContain("Catalog");
   await app.press("role:button[Movies]");
   await app.press("role:button[Local]");
   await app.press("id:tsx-vod-browse-tools >> role:button[Sort]");
-  await app.press("role:tab[Shows]");
-  await app.press("id:vod-nav-close");
-  expect(app.texts()).toContain("Idle movies local sort shows close");
+  expect(app.texts()).toContain("Idle movies local sort");
 });

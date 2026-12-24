@@ -1,6 +1,7 @@
 use super::session::{Panel, Sessions, Stamp};
-use crate::guide::rail::{ActionState, Model, RailFrame};
+use crate::guide::rail::{ActionState, Model};
 use crate::kit::facts::TouchHook;
+use crate::kit::navigation_rail::RailFrame;
 use nsh_core::prelude::*;
 
 #[derive(JsObject)]

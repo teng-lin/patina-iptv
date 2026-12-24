@@ -1370,6 +1370,8 @@ export interface RailRow {
   label: string;
   icon: string | ImageAsset;
   bottom: boolean;
+  section: boolean;
+  focused: boolean;
   selected: boolean;
   color: string;
   background: string;
@@ -1922,9 +1924,8 @@ export interface VodBrowseFrame {
   closeLabel: string;
   closeIcon: string | ImageAsset;
   closeAction: number;
-  navExpanded: boolean;
   navWidth: number;
-  tabs: (VodBrowseTab)[];
+  rail: RailFrame;
   tools: (VodBrowseTool)[];
   catalog: (VodBrowseCard)[];
   catalogOffset: number;
@@ -1952,15 +1953,6 @@ export interface VodBrowseFrame {
   retryAction: number;
   emptyAction: number;
   loadMoreAction: number;
-}
-
-export interface VodBrowseTab {
-  id: string;
-  label: string;
-  icon: string | ImageAsset;
-  selected: boolean;
-  focused: boolean;
-  action: number;
 }
 
 export interface VodBrowseTool {

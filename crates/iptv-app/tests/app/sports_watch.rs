@@ -3474,11 +3474,8 @@ fn mixed_switch_hint_keeps_the_pointer_when_controls_appear() {
     )));
     open_mixed_sports(app);
     step(app.wait_for("id:sports-event-0-1"));
-    step(app.press("id:sports-event-0-1"));
-    let first = "id:menu-panel >> role:menuitem[/^Local [AC] ·/] >> nth=0";
-    step(app.wait_for(first));
     let opens = iptv_app::player_opens(0);
-    step(app.press(first));
+    step(app.press("id:sports-event-0-1"));
     wait_open(app, opens);
     let hint = "id:game-switch-hint";
     let controls = "id:play-bar-details";
@@ -3529,11 +3526,7 @@ fn mixed_matchday_switch_hint_expires_without_blocking_player_details() {
     step(app.wait_for("id:sports-event-0-1"));
     let opens = iptv_app::player_opens(0);
     step(app.press("id:sports-event-0-1"));
-    // Both channels are possible. The viewer has to pick one before playback.
-    let first = "id:menu-panel >> role:menuitem[/^Local [AC] ·/] >> nth=0";
-    step(app.wait_for(first));
-    assert_eq!(iptv_app::player_opens(0), opens);
-    step(app.press(first));
+    // Both channels are possible: the best one plays, and the card asks about it.
     wait_open(app, opens);
     let hint = "id:game-switch-hint";
     step(app.wait_for(hint));
@@ -3585,9 +3578,6 @@ fn mixed_matchday_notice_expires_for_a_game_started_from_its_guide() {
     step(app.wait_for("id:sports-event-0-1"));
     let opens = iptv_app::player_opens(0);
     step(app.press("id:sports-event-0-1"));
-    let first = "id:menu-panel >> role:menuitem[/^Local [AC] ·/] >> nth=0";
-    step(app.wait_for(first));
-    step(app.press(first));
     wait_open(app, opens);
     // Refuse both candidates. The app then offers this game's guide.
     step(app.press(hint));
@@ -3786,11 +3776,8 @@ fn tries_both_candidates_then_opens_the_same_games_guide(
     step(app.wait_for("id:sports-focused-event >> text:/[Rr][Ee][Dd] [Vv][Aa][Ll][Ll][Ee][Yy]/"));
     let opens = iptv_app::player_opens(0);
     step(app.press("id:sports-event-0-1"));
-    let first = "id:menu-panel >> role:menuitem[/^Local [AC] ·/] >> nth=0";
-    step(app.wait_for(first));
-    assert_eq!(iptv_app::player_opens(0), opens);
-    step(app.press(first));
     wait_open(app, opens);
+    assert_eq!(app.screen().count("id:menu-panel").unwrap(), 0);
     let no = "id:tsx-game-check >> id:game-check-no";
     let hint = "id:game-switch-hint";
     if board || matchday == "1" {
