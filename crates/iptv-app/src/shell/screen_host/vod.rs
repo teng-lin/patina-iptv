@@ -7,6 +7,15 @@ use crate::stores::vod::VodStore;
 use iptv_core::vod::Kind;
 use nsh_core::prelude::*;
 
+/// Whether an installed page draws the whole library of `kind`.
+pub(crate) fn full_library(kind: Kind) -> bool {
+    match kind {
+        Kind::Movie => custom_surface("full-movies"),
+        Kind::Series => custom_surface("full-shows"),
+        Kind::Episode => false,
+    }
+}
+
 impl super::ScreenHost {
     pub(crate) fn vod(
         self,
@@ -20,11 +29,10 @@ impl super::ScreenHost {
                 detail,
                 browse,
                 custom_surface: |kind, full| match (kind, full) {
+                    (kind, true) => full_library(kind),
                     (Kind::Movie, false) => custom_surface("movies"),
                     (Kind::Series, false) => custom_surface("shows"),
-                    (Kind::Movie, true) => custom_surface("full-movies"),
-                    (Kind::Series, true) => custom_surface("full-shows"),
-                    (Kind::Episode, _) => false,
+                    (Kind::Episode, false) => false,
                 },
             },
             self.binder(bind),

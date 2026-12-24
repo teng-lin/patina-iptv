@@ -48,7 +48,7 @@ fn clicks_reach_the_guide_under_the_hidden_layers() {
     // Full screen and the volume slider are desktop controls. NSH defaults to iOS.
     config.environment.idiom = Idiom::Desktop;
     config.environment.os = nsh_core::platform::Os::Linux;
-    let mut app = Headless::start_controlled(config).unwrap();
+    let mut app = Headless::start_controlled(crate::headless::settings_config(config)).unwrap();
     let opened = crate::recorded::Recorded::<Vec<String>>::default();
     let seen = opened.clone();
     let control = app.engine().control().clone();
@@ -553,7 +553,7 @@ fn back_navigation_with_mode(home: &crate::isolated::Home, device: Idiom, overla
     } else {
         nsh_core::platform::Os::Android
     };
-    let mut app = Headless::start_controlled(config).unwrap();
+    let mut app = Headless::start_controlled(crate::headless::settings_config(config)).unwrap();
     app.on_pick(|_| crate::support::picked(PLAYLIST.to_owned()));
     let step = |r: Result<(), String>| r.unwrap_or_else(|e| panic!("{e}"));
     step(app.wait_for_first_run_wizard("id:wizard-welcome"));

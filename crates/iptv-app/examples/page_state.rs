@@ -1,8 +1,9 @@
 //! Open a desktop window on one synthetic page state.
 //!
-//! With mixed-screens, Settings requires PATINA_PREVIEW_UI_BUNDLE pointing
-//! to a compiled desktop Screens bundle. Pass --require-tsx to reject a
-//! native-only binary. Other page states always use their isolated Rust root.
+//! Settings states require mixed-screens and PATINA_PREVIEW_UI_BUNDLE pointing
+//! to a compiled desktop Screens bundle. Other page states always use their
+//! isolated Rust root. --require-tsx makes binaries from before this rule
+//! refuse Settings too.
 //!
 //! ```text
 //! cargo run -p iptv-app --features test-support --example page_state -- vod-loaded
@@ -83,14 +84,35 @@ fn page_source(request: &Request, root: platform::Root) -> Result<platform::AppS
         return Ok(platform::AppSource::Rust(root));
     }
     let source = preview_source::app_source(|| root)?;
-    if (request.require_tsx || cfg!(feature = "mixed-screens"))
-        && matches!(source, platform::AppSource::Rust(_))
-    {
+    if matches!(source, platform::AppSource::Rust(_)) {
         return Err(format!("Settings requires {}", preview_source::ENV_VAR));
     }
     #[cfg(feature = "mixed-screens")]
     iptv_app::mixed::configure_settings_preview(&request.state)?;
     Ok(source)
+}
+
+#[cfg(all(
+    test,
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_never_fall_back_to_the_rust_root() {
+        for (state, allowed) in [("settings-general", false), ("vod-loaded", true)] {
+            let request = Request {
+                state: state.into(),
+                require_tsx: false,
+                size: (1280, 720),
+                shot: None,
+            };
+            let root = iptv_app::mount_page_state(state).unwrap();
+            // No bundle is configured for this process.
+            assert_eq!(page_source(&request, root).is_ok(), allowed, "{state}");
+        }
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
