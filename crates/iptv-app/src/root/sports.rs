@@ -105,10 +105,6 @@ pub(crate) fn fixture_explore_offered(ui: Owner) -> bool {
 /// settings explorer, where Back returns (the same cases as
 /// `SportsStore::back`, which the Back prediction must agree with).
 pub(crate) fn in_panel(ui: Owner) -> bool {
-    // A custom screen opens a dismissible drawer over the selected event.
-    if crate::kit::layout::sports_drawer() {
-        return false;
-    }
     let searching = ui
         .run(crate::stores::window::WindowSet::lookup)
         .regular(|main| main.surfaces)

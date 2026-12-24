@@ -3227,7 +3227,18 @@ fn sports_navigation_case(name: &str, timeline: bool) {
     step(app.wait_for(groups));
     step(app.back());
     step(app.wait_for_gone(corner, WAIT));
-    step(app.back());
+    // The panel is where Back ends. It never starts the same steps again.
+    for press in 1..=4 {
+        step(app.press_key("escape"));
+        app.settle();
+        let panel = app.screen().layout(drawer).unwrap();
+        assert!(
+            panel.is_some_and(|node| node.bounds.size.width.0 > narrow.size.width.0),
+            "Back left the hub's panel at press {press}"
+        );
+    }
+    step(app.press_key("right"));
+    step(app.press_key("right"));
     step(app.wait_for_gone(drawer, WAIT));
     step(app.wait_for("id:sports-focused-event >> text:/Red Valley/"));
     step(app.press("id:sports-spotlight-details"));

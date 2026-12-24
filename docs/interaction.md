@@ -753,7 +753,8 @@ still available. Live games enter channel history once the stream is ready.
 The hub is a section with its own page, not a layer over Live TV. Back from
 its content goes to its own left panel with Sports selected and the page still
 shown; Back from the panel does what Back from the guide's rail does (leave the
-app, or ask first). The viewer reaches Live TV by choosing it in the panel, and
+app, or ask first), and nothing where that does nothing, in the layouts whose
+panel is a drawer too. The viewer reaches Live TV by choosing it in the panel, and
 choosing Sports again shows the hub as it was, on the game that was playing.
 Playback started in the hub belongs to it, also after a channel switch in the
 player, until Live TV is chosen there or a channel starts from the Live TV guide.

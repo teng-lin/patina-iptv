@@ -3030,9 +3030,8 @@ impl SportsStore {
             Pane::Grid | Pane::Controls(_) | Pane::Groups => {
                 self.panel.set(Pane::Rail(RailItem::Sports));
             }
-            Pane::Rail(_) if crate::kit::layout::sports_drawer() => {
-                self.panel.set(self.drawer_return.get_untracked())
-            }
+            // The end in every layout, a drawer's too: closing it here would
+            // start the same steps again. Right or choosing Sports returns.
             Pane::Rail(_) => return false,
             Pane::ClubGuide | Pane::StartOver(_, _, false, _) => self.panel.set(Pane::Grid),
             Pane::StartOver(option, _, true, _) => self.show_details(option.event.clone(), false),
