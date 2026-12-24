@@ -427,6 +427,39 @@ pub fn NativeGuideGrid() -> impl IntoElement {
         .child(child)
         .into_element()
 }
+/// Benchmark only: the native grid with its program cells painted by
+/// `render_row`. In a UI set of its own, so no shipped export changes.
+#[cfg(feature = "mixed-pilot")]
+#[derive(Debug, Clone, PartialEq, Props)]
+pub struct GuideRowBenchProps {
+    pub render_row: Prop<Option<Renderer<crate::guide::grid::row_slot::GuideRowFrame>>>,
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[component]
+pub fn GuideRowBench(props: GuideRowBenchProps) -> impl IntoElement {
+    // Both arms load one bundle, so the engine and its script cost the same.
+    let slot = std::env::var("PATINA_GUIDE_ROW_ARM").is_ok_and(|arm| arm == "slot");
+    global::<crate::guide::grid::row_slot::Installed>().set(
+        crate::guide::grid::row_slot::Installed(slot.then_some(props.render_row)),
+    );
+    let Some(child) = native_child::<Guide>() else {
+        return view().into_element();
+    };
+    view()
+        .flex_1()
+        .test_id("native-guide-host")
+        .child(child)
+        .into_element()
+}
+
+#[cfg(feature = "mixed-pilot")]
+pub fn row_bench_registry() -> Registry {
+    let mut r = Registry::ui_set("patina/row-bench");
+    r.register::<GuideRowBench>();
+    r
+}
+
 #[component]
 pub fn NativeCastPinInput() -> impl IntoElement {
     let Some(child) = native_child::<CastPinInput>() else {
