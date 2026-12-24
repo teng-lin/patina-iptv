@@ -1,3 +1,4 @@
+import { startGallery } from "./GuideGallery";
 import {installScreens} from "./ScreenSlot";
 import { installSurface } from "./SurfaceSlot";
 import { liveSender } from "./slotCommands";
@@ -46,6 +47,11 @@ export function installPlugin(module: unknown, reload?: Hooks) {
 import("./Plugin")
   .then((module) => {
     installPlugin(module);
+    if ((module as { gallery?: boolean }).gallery) {
+      void startGallery((id, local) => __nsh_import(`Gallery-${local ? "cached-" : ""}${id}.js`, []), installPlugin)
+        .catch(() => { console.warn("Guide gallery unavailable"); });
+      return;
+    }
     if ((module as { api: number }).api !== 5) return;
     void pluginReloader({
       load: (build) => __nsh_import(`PluginReload-${build}.js`, []),

@@ -106,6 +106,7 @@ SCREENS_TSX_SOURCES = (
     "FullViews.tsx",
     "CatalogServices.ts",
     "GuideServices.ts",
+    "GuideGallery.tsx",
     "PluginReload.ts",
     "ServiceSDK.ts",
     "WheelRows.ts",

@@ -1,0 +1,152 @@
+{
+  "schema": 1,
+  "sdk": "sha256:63bf042f70e84e02ad4c5e0a263f3861087f7b799d1cae9c77af0b26edc92ccc",
+  "plugins": [
+    {
+      "id": "lab.cinema",
+      "api": 5,
+      "sha256": "f8e35cfdd2ee8cbf2257bcedc5e5b4be265fc699aba578a8ab71d1df06bc7aee",
+      "name": "Cinema",
+      "screens": [
+        "guide",
+        "movies",
+        "shows",
+        "recordings"
+      ],
+      "file": "cinema.zip",
+      "bytes": 97493,
+      "archiveSha256": "285218e919946bea24f4e1c96c68197425dbf497b7465cd8b5dc7e2f280e186a"
+    },
+    {
+      "id": "lab.uhf",
+      "api": 5,
+      "sha256": "31cbef9b1f5a8401671877bc0761d06a3b1902c52cca714c2ddb67ebaee751a5",
+      "name": "UHF",
+      "screens": [
+        "guide",
+        "movies",
+        "shows",
+        "recordings"
+      ],
+      "file": "uhf.zip",
+      "bytes": 115404,
+      "archiveSha256": "a7c1ec15b390a855a195776706fd783db18520f9fa8a70bbae3add5669b5a001"
+    },
+    {
+      "id": "lab.harbor",
+      "api": 5,
+      "sha256": "f105827c397b6fad730144e99659b7abd739f2ecd72dca82624fd89e28cbd0d3",
+      "name": "Harbor",
+      "screens": [
+        "guide"
+      ],
+      "file": "harbor.zip",
+      "bytes": 20834,
+      "archiveSha256": "4854ab20bd49ab7988b21ef8a4cf18882397a249774b80db1de61615b11ab0d9"
+    },
+    {
+      "id": "lab.dusk",
+      "api": 5,
+      "sha256": "b9675cc16680d178642a74575ea2fe140066746551b8becf9fc115e0f40fc08f",
+      "name": "Dusk",
+      "screens": [
+        "guide"
+      ],
+      "file": "dusk.zip",
+      "bytes": 20589,
+      "archiveSha256": "bbfcf90a88d8415539e3a18055e13cd248802ac0de7fc7c56741e9ef18456a57"
+    },
+    {
+      "id": "lab.afterlight",
+      "api": 5,
+      "sha256": "b4118ee24703fe792f67c5bf7dcbf689d0aaa2947c6645a468297a1254ea2044",
+      "name": "Afterlight",
+      "screens": [
+        "guide"
+      ],
+      "file": "afterlight.zip",
+      "bytes": 23974,
+      "archiveSha256": "3068e9d5111fd889eead67d06fc4061747812070dab1570237dcbb7507fa890c"
+    },
+    {
+      "id": "lab.cove",
+      "api": 5,
+      "sha256": "d5128b365c95245fa675e572523e9fe525f3bf03863d486fd1d1f3de3115f5f0",
+      "name": "Cove",
+      "screens": [
+        "guide"
+      ],
+      "file": "cove.zip",
+      "bytes": 20203,
+      "archiveSha256": "f62d0d0493d1b2bc548c6ee423377fac46a296c3f5d95d5e8e6dba36aede7dbc"
+    },
+    {
+      "id": "lab.finch",
+      "api": 5,
+      "sha256": "5fcf969df1edf6b93b1505889ab882c7edc2ae69c3c4dc7c9a7818357845e5c1",
+      "name": "Finch",
+      "screens": [
+        "guide"
+      ],
+      "file": "finch.zip",
+      "bytes": 22937,
+      "archiveSha256": "c492315d1a78a8a806d602928b3b11d918eec4ec00486fe7eaf8fc922fffa3d0"
+    },
+    {
+      "id": "lab.pressroom",
+      "api": 5,
+      "sha256": "aa56d732e4d660b4d6431a0810f7b398532bd741824ced6798baab2466e03044",
+      "name": "Pressroom",
+      "screens": [
+        "guide"
+      ],
+      "file": "pressroom.zip",
+      "bytes": 39425,
+      "archiveSha256": "e23181de6f1a86cf5426850877147709394907dd3dba480caef6c8c3744a6e44"
+    },
+    {
+      "id": "lab.default-news",
+      "api": 5,
+      "sha256": "acc0d3672a5b4fa4046318581a27df3120f64f9be7dfb2890ab15daaf36d0aa3",
+      "name": "Default-News",
+      "screens": [
+        "news"
+      ],
+      "file": "default-news.zip",
+      "bytes": 39074,
+      "archiveSha256": "56eaf3c8a8e9ea15263881a83fe3b8e4ecb7e28c8f83db15fa4e1e371a8df114"
+    },
+    {
+      "id": "lab.cinema-news",
+      "api": 5,
+      "sha256": "c475f170ac04e567ea2206b36b546722f2fa96e0b3a1228341a11ff714f23501",
+      "name": "Cinema-News",
+      "screens": [
+        "guide",
+        "movies",
+        "shows",
+        "recordings",
+        "news"
+      ],
+      "file": "cinema-news.zip",
+      "bytes": 135948,
+      "archiveSha256": "52c50b1a282181eb0cd2ab7fa15eff0e490df5ec440b4f4b7ce6231107dbaffa"
+    },
+    {
+      "id": "lab.uhf-news",
+      "api": 5,
+      "sha256": "0082e6feb2e581b06578035776529618df01f54d80104b3fdde42e6dcd27c849",
+      "name": "UHF-News",
+      "screens": [
+        "guide",
+        "movies",
+        "shows",
+        "recordings",
+        "news"
+      ],
+      "file": "uhf-news.zip",
+      "bytes": 153859,
+      "archiveSha256": "4f0139d0be3d9532c9bdea47f7c887c6c84b695b4c3f2315330d5dea277ddbe1"
+    }
+  ]
+}

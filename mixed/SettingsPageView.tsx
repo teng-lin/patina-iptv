@@ -1,4 +1,5 @@
-import { cleanup, effect, Scroll, Text, View, type JSX, type ScrollRef, type ViewRef } from "nsh";
+import { available, Gallery } from "./GuideGallery";
+import { cleanup, effect, signal, Scroll, Text, View, type JSX, type ScrollRef, type ViewRef } from "nsh";
 
 import type { Frame, Item } from "./native";
 import { PATINA_THEME, SETTINGS_LAYOUT, valueColor } from "./settingsTheme";
@@ -308,6 +309,7 @@ export function SettingsPagesLayout(props: {
   probeSlot?: JSX.Element;
 }) {
   const { read, sender, probeSlot } = props;
+  const gallery = signal(false);
   const closeLabel = () => read().closeLabel || "Close";
   let live = true;
   cleanup(() => { live = false; });
@@ -341,6 +343,16 @@ export function SettingsPagesLayout(props: {
             {read().hint || ""}
           </Text>
           {probeSlot ?? null}
+          {() => read().surface === 0 && available() ?
+            <View testID="guide-plugins" accessible role="button"
+              accessibilityLabel={gallery() ? "Back to Settings" : "Plugins"}
+              onPress={() => gallery.set(!gallery())}
+              style={{paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6,
+                backgroundColor: PATINA_THEME.focusedCell}}>
+              <Text style={{fontSize: 15, color: PATINA_THEME.focusedText}}>
+                {gallery() ? "Back to Settings" : "Plugins"}
+              </Text>
+            </View> : null}
           <View
             testID="close"
             accessible
@@ -358,6 +370,7 @@ export function SettingsPagesLayout(props: {
           </View>
         </View>
 
+        {() => gallery() ? <Gallery /> :
         <View style={{ flex: 1, flexDirection: "row", gap: SETTINGS_LAYOUT.columnsGap }}>
           <Scroll
             ref={restoreScroll(() => scrollStateFor(read()).pagesY)}
@@ -372,7 +385,7 @@ export function SettingsPagesLayout(props: {
             </Each>
           </Scroll>
           {rowsFor(read(), sender)}
-        </View>
+        </View>}
 
         <View
           style={{
@@ -382,7 +395,7 @@ export function SettingsPagesLayout(props: {
           }}
         >
           <Text testID="settings-help" style={{ fontSize: 15 * read().textFactor, color: PATINA_THEME.secondaryText }}>
-            {read().message}
+            {gallery() ? "Use Built-in to restore Patina at any time." : read().message}
           </Text>
         </View>
       </View>

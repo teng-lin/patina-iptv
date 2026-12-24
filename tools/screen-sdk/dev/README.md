@@ -47,6 +47,54 @@ with a pinned Linux mpv runtime, a separate synthetic profile, and
 separately. Keep the private directory while using the host. Remove only
 the printed workspace when finished. Failed stages are cleaned automatically.
 
+## Try the guide gallery on Linux
+
+With the prerequisites above, build the Linux debug host from the Patina
+root. The helper embeds the current desktop shell and the [gallery catalog](gallery.json).
+
+```bash
+unset PATINA_COMPILED_UI
+host=$(python3 tools/screen-sdk/dev/build.py)
+```
+
+Start the host directly in a separate synthetic profile with the pinned mpv
+runtime. The gallery cannot run alongside a local view, hot reload or
+`provider-lab`.
+
+```bash
+(
+  unset PATINA_LOCAL_VIEW PATINA_DEV_RELOAD_DIR PATINA_SHARE_CATALOG
+  # Optional for independent browsing and tuning in News destinations
+  # export PATINA_SHARE_CATALOG=1
+  PATINA_GUIDE_GALLERY=1 "$host"
+)
+```
+
+In the main desktop window, open **Settings** and click **Plugins** in the
+header. Choose **Download & apply** or **Apply**, then close Settings.
+Choose **Built-in** to restore Patina. The button appears only after the
+host loads the gallery index using `/usr/bin/python3`.
+
+Plugins run with app access. Enable catalog sharing only if you trust every
+plugin you may activate in this session. A cache miss requires internet
+access to fetch the pinned archive. The host verifies the download and
+caches the plugin. On the next gallery launch, a saved choice is restored
+only if its cached code still matches the embedded catalog.
+
+This development snapshot pins [the merged gallery build](https://github.com/teng-lin/patina-plugins/actions/runs/51484231867).
+The anonymous download mirror serves the complete 158 KB artifact. The host
+checks the exact artifact digest before reading the selected ZIP and verifying
+its manifest and JS. New downloads require a new pin once the artifact expires.
+Changing guides does not unload already evaluated JS from the engine.
+Use only reviewed packages.
+
+For offline checks, set NSH_CLI and NSH_TSC to absolute paths and run
+
+```bash
+python3 -B tools/screen-sdk/dev/test_gallery.py
+bash tools/screen-sdk/dev/gallery-tests/check.sh
+```
+
 ## When the main engine stops
 
 Each Linux engine that uses the development loader owns a token in its

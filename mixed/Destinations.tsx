@@ -9,7 +9,7 @@ import {
 } from "nsh";
 import { computed, Overlay, untracked, windowSize } from "nsh";
 import type { GuideHeaderFrame, RailCommand, RailFrame } from "./native";
-import { destinations, palette } from "./ScreenSlot";
+import { destinationResult, destinations, palette } from "./ScreenSlot";
 import type { Destination, DestinationFrame } from "./DestinationSDK";
 import { createServices, type ServiceGrant } from "./CatalogServices";
 import type { CatalogSources } from "./GuideServices";
@@ -183,7 +183,7 @@ function page(
           });
         });
       }
-      return d.render(
+      const result = d.render(
         Object.freeze({
           title: d.title,
           channels: service()?.channels(),
@@ -200,7 +200,10 @@ function page(
           focusable: shown.focusable,
         }),
       );
+      destinationResult(d, !!result);
+      return result;
     } catch {
+      destinationResult(d, false);
       return <Text style={{ color: palette.text }}>View unavailable</Text>;
     }
   }
