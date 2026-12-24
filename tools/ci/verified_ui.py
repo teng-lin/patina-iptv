@@ -10,7 +10,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 PROFILES = {"linux": "desktop", "macos": "desktop", "windows": "desktop",
             "android": "android", "ios": "ios"}
-MANIFEST_SHA256 = "b02b549ebb9f8f6512a63822580963fd735198c0824b6a932858deece3d53a0b"
+MANIFEST_SHA256 = "52ac4436404351e06325f7ad0d461b62f406bad30705f1c25c860b67b7a376eb"
 LIMIT = 5 * 1024 * 1024
 
 
