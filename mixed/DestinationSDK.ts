@@ -1,6 +1,9 @@
+import type { ChannelPage } from "./ServiceSDK";
 import type { JSX, ViewRef } from "nsh";
 export type DestinationFrame = Readonly<{
   title: string;
+  /** Available to a granted channel destination only while its ticket is live. */
+  channels?: ChannelPage;
   theme: Readonly<{
     accent: string;
     text: string;
@@ -29,7 +32,11 @@ export type DestinationFrame = Readonly<{
 export type Destination = Readonly<{
   id: string;
   title: string;
-  source?: "lineup";
+  /** API 5 channelDestinations use "channels" on the main desktop rail.
+   * --share-catalog enables the service. Handle missing channels gracefully. */
+  source?: "lineup" | "channels";
+  /** Request explicit station selection on this page only. */
+  tune?: boolean;
   items: readonly Readonly<{
     id: string;
     title: string;

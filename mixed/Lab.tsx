@@ -317,7 +317,7 @@ mount(() => {
         quitDialog={<View>{() => Confirmation(quitDialog(), DialogPilot.sendQuit)}</View>}
         recoveryDialog={<View>{() => Confirmation(recoveryDialog(), DialogPilot.sendRecovery)}</View>}
         renderStartupRecovery={startupRecoveryChrome}
-        rail={<DesktopRail frame={mainRail} selection={selectedScreens} guide={guideHeaderMain} />}
+        rail={<DesktopRail frame={mainRail} sources={{ channels: channelCatalog, media: mediaCatalog }} selection={selectedScreens} guide={guideHeaderMain} />}
         peerRail={<DesktopRail frame={peerRail} selection={selectedScreens} guide={guideHeaderPeer} />}
         peerRail2={<DesktopRail frame={peerRail2} selection={selectedScreens} guide={guideHeaderPeer2} />}
         peerRail3={<DesktopRail frame={peerRail3} selection={selectedScreens} guide={guideHeaderPeer3} />}

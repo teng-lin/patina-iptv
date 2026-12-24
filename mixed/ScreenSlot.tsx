@@ -95,13 +95,15 @@ export function guideBackdrop() {
 
 function enabled() {
   const { screens, views, extensions } = installed;
+  const channelCatalog = (views.guide && installed.catalogs?.includes("channels"))
+    || extensions.some(d => d.source === "channels");
   return names
     .filter((name) => screens[name] || views[name])
     .map((name) => (views[name] ? "full-" + name : name))
     .concat(guideBackdrop() ? ["guide-backdrop"] : [])
     .concat(guideBackdrop() && installed.shelf ? ["guide-shelf"] : [])
     .concat(installed.directReturn && views.guide ? ["guide-return-direct"] : [])
-    .concat(views.guide && installed.catalogs?.includes("channels") ? ["channel-catalog"] : [])
+    .concat(channelCatalog ? ["channel-catalog"] : [])
     .concat(views.guide && installed.catalogs?.includes("media") ? ["media-catalog"] : [])
     .concat(extensions.map((d) => "extension-" + d.id))
     .join(",");
@@ -170,6 +172,7 @@ function readPackage(module: unknown): Installed {
     guideNavigation?: string;
     guideReturn?: string;
     destinations?: Record<string, Destination>;
+    channelDestinations?: Record<string, Destination>;
     lineup?: Views["guide"];
   } | null | undefined;
   const next: Installed = { screens: {}, views: {}, extensions: [] };
@@ -181,6 +184,10 @@ function readPackage(module: unknown): Installed {
     if (next.mountedGuide && Array.isArray(item.catalogServices)) {
       next.catalogs = Object.freeze(item.catalogServices.filter(s => typeof s === "string"));
     }
+    // A channel destination can accompany a replacement guide or the built-in guide.
+    // Do not pass the destination's permissions to a mounted guide.
+    next.extensions = readExtensions(item.channelDestinations, false)
+      .filter(d => d.source === "channels");
     next.shelf = item.guideNavigation === "shelf";
     next.directReturn = item.guideReturn === "direct";
     next.backdrop = item.guideLayout === "backdrop";
@@ -188,7 +195,7 @@ function readPackage(module: unknown): Installed {
   if (item?.api === 6) {
     const guide = item.lineup;
     const hasLineup = typeof guide === "function";
-    next.extensions = readExtensions(item.destinations, hasLineup);
+    next.extensions = readExtensions(item.destinations, hasLineup).filter(d => d.source !== "channels");
     if (hasLineup && next.extensions.some((d) => d.source === "lineup"))
       next.views = { guide };
   }

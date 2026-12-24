@@ -1,5 +1,6 @@
 import { computed, Image, nativeModule, Text, View } from "nsh";
 import { destinationRows, openDestination } from "./Destinations";
+import type { CatalogSources } from "./GuideServices";
 import type { GuideHeaderFrame, RailFrame, RailRow } from "./native";
 
 const { RailPilot } = nativeModule<typeof import("./native")>("patina/desktop");
@@ -92,6 +93,7 @@ export function Rail(
 
 /** A desktop rail with destination rows and their dialog. */
 export function DesktopRail(props: {
+  sources?: CatalogSources;
   frame: () => RailFrame;
   selection: () => string;
   guide: () => GuideHeaderFrame;
@@ -100,6 +102,7 @@ export function DesktopRail(props: {
     props.frame,
     props.selection,
     props.guide,
+    props.sources,
   );
   // Opening a page changes only the frame's ticket. Redrawing for that would
   // replace the pressed row, and focus could not return to it.
