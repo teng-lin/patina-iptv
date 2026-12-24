@@ -1888,11 +1888,20 @@ function tvGuide(read) {
 		}
 	}
 	const opened = remoteOf(untracked(read));
-	let entry = opened?.entry, done = opened?.keys.length ?? 0, told = "", page = untracked(home);
+	let entry = opened?.entry, done = opened?.keys.length ?? 0, told = "", jumped = "", page = untracked(home);
 	function pump() {
 		untracked(() => {
 			const f = read(), remote = remoteOf(f);
-			if (!remote || f.covered) return;
+			if (!remote || f.covered) {
+				told = "";
+				return;
+			}
+			const ahead = tAhead(f), minute = tMinuteOf(f.time) ?? 0;
+			if (!home() && !f.columnsOpen && here()?.live && ahead !== void 0 && f.now.run && jumped !== f.time && Math.floor(minute / 30) < Math.floor((minute - ahead) / 30)) {
+				jumped = f.time;
+				f.now.run();
+				return;
+			}
 			if (home() !== page) {
 				page = home();
 				zone.set("rows");

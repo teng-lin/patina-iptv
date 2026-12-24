@@ -449,8 +449,12 @@ impl Model {
                 }
             }
             Action::ToNow => {
-                if !(self.store.hooks().guide_order_open)() && self.ruler.away.get_untracked() {
-                    self.ruler.trigger_to_now();
+                if !(self.store.hooks().guide_order_open)() {
+                    if self.ruler.away.get_untracked() {
+                        self.ruler.trigger_to_now();
+                    } else if untracked(|| self.store.remote_before_now()) {
+                        self.store.command(GuideCommand::JumpToNow);
+                    }
                 }
             }
             Action::RemoveMissingFavorites => {

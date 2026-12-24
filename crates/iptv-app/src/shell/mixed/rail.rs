@@ -149,7 +149,7 @@ pub(crate) fn dismiss_destination(surface: usize) -> bool {
 
 pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) {
     Sessions::bind(surface, model, None);
-    Sessions::bind(surface, Actions(model), Some(touch));
+    Sessions::bind(surface, Actions(model), Some(super::unless_remote(touch)));
 }
 
 fn frame_for(surface: u32) -> Memo<RailFrame> {

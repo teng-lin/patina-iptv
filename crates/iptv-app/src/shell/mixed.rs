@@ -1026,6 +1026,16 @@ pub(crate) fn custom_surface(name: &str) -> bool {
     })
 }
 
+/// A guide that moves its own focus sends its commands for a remote's keys. They
+/// are no touch: the focus must stay lit on what they open.
+pub(crate) fn unless_remote(touch: crate::kit::facts::TouchHook) -> crate::kit::facts::TouchHook {
+    crate::kit::facts::TouchHook::new(move || {
+        if !custom_surface("guide-controls") {
+            touch.notify();
+        }
+    })
+}
+
 pub(crate) fn updates_lab_enabled() -> bool {
     (0..crate::playback::player::SURFACES)
         .filter_map(updates_slot)
@@ -1479,6 +1489,34 @@ mod tests {
         owner.dispose();
         assert!(global::<Option<MixedRootProps>>().get_untracked().is_none());
         assert!(tracked_settings_renderer(0).is_none());
+    }
+
+    #[test]
+    fn a_views_commands_are_a_touch_except_for_a_remotes_keys() {
+        use nsh_core::element::{Runtime, create_root};
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = create_root(|| {
+            let touches = std::rc::Rc::new(std::cell::Cell::new(0));
+            let counted = std::rc::Rc::clone(&touches);
+            let touch = unless_remote(crate::kit::facts::TouchHook::new(move || {
+                counted.set(counted.get() + 1);
+            }));
+            for (surfaces, total) in [
+                (None, 1),
+                (Some("full-guide,guide-backdrop"), 2),
+                (Some("full-guide,guide-backdrop,guide-controls"), 2),
+            ] {
+                global::<Option<MixedRootProps>>().set(Some(MixedRootProps {
+                    custom_surfaces: Prop::from(surfaces.map(str::to_owned)),
+                    ..Default::default()
+                }));
+                touch.notify();
+                assert_eq!(touches.get(), total, "{surfaces:?}");
+            }
+        });
+        owner.dispose();
     }
 
     #[test]

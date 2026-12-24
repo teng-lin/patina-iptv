@@ -169,6 +169,7 @@ pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) -> Memo<Frame
             computed(|| safe_area().top.0),
         );
     }
+    let touch = super::unless_remote(touch);
     Sessions::bind(surface, model.for_lease(), Some(touch));
     let guide = Sessions::<Model>::frame(surface as u32);
     Sessions::bind(surface, Page(model, guide), Some(touch));

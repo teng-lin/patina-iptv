@@ -408,6 +408,11 @@ impl ControlKeys {
     }
 }
 
+#[cfg(feature = "mixed-screens")]
+fn in_earlier_half_hour(cursor: i32, now: i32) -> bool {
+    cursor.div_euclid(30) < now.div_euclid(30)
+}
+
 /// Where the remote is in a guide that moves its own focus.
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -520,6 +525,13 @@ impl GuideStore {
     #[cfg(feature = "mixed-screens")]
     pub(crate) fn controls(&self) -> ControlKeys {
         self.controls.get()
+    }
+
+    /// Whether such a guide's ruler, which starts at the cursor's half hour, has
+    /// left now behind. It is shorter than the app's own ruler.
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn remote_before_now(&self) -> bool {
+        self.remote_place().is_some() && self.focus.with(|f| in_earlier_half_hour(f.cursor, f.now))
     }
 
     /// Where a guide that moves its own focus shows the picture: x, y, width and
@@ -1018,6 +1030,16 @@ mod tests {
     use super::*;
     use iptv_core::guide::SyntheticSchedule;
     use nsh_core::element::create_root;
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn a_televisions_ruler_leaves_now_behind_from_the_half_hour_before() {
+        // 17:18, with the cursor at 15:38, 16:59, 17:00, 17:18 and 18:38.
+        let now = 17 * 60 + 18;
+        let left = [15 * 60 + 38, 16 * 60 + 59, 17 * 60, now, 18 * 60 + 38]
+            .map(|cursor| in_earlier_half_hour(cursor, now));
+        assert_eq!(left, [true, true, false, false, false]);
+    }
 
     fn empty_view() -> ListView {
         ListView::new(

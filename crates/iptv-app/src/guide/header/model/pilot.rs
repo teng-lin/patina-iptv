@@ -337,7 +337,9 @@ impl Model {
         let shown = band_base + MARGIN + PAST;
         let ruler_date_time = super::super::ruler_label(&*catalog, shown, now);
         let guide_order_open = (hooks.guide_order_open)();
-        let (ruler_now_label, ruler_now) = if !guide_order_open && self.ruler.away.get() && !covered
+        let (ruler_now_label, ruler_now) = if !guide_order_open
+            && (self.ruler.away.get() || store.remote_before_now())
+            && !covered
         {
             (tr("Now").to_owned(), register(Action::ToNow))
         } else {
