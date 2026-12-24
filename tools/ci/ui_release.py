@@ -55,7 +55,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for flag in ("config", "key", "cert", "manifest-key", "directory"):
         parser.add_argument("--" + flag, required=True, type=Path)
-    parser.add_argument("--guides", type=Path, help="Bundle pinned Cinema and UHF from this ZIP directory")
     parser.add_argument("--platform", choices=publish_ui.ENTRIES, required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--build", required=True, type=int)
