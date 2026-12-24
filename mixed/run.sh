@@ -176,6 +176,9 @@ lab=(
     desktop_workflows::mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions
     vod_library::desktop_retries_a_failed_import_and_refreshes_an_empty_one
     casting::pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes
+    casting::this_ipad_in_the_still_open_menu_restores_the_play_bar
+    casting::this_ipad_while_the_receiver_approves_restores_the_play_bar
+    casting::this_mac_while_the_receiver_approves_restores_the_play_bar
     parental::number_key_entry_protects_settings_and_changes_an_existing_pin
     parental::parental_setting_without_pin_requires_setup_under_default_policy
     sports_watch::mixed_game_check_routes_typed_answers_and_replaces_candidate_safely
