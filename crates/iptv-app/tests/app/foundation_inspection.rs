@@ -351,6 +351,10 @@ fn guide_inspect_fixture(
 #[cfg(feature = "mixed-pilot")]
 #[test]
 fn mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount() {
+    let _ = env_logger::builder()
+        .is_test(true)
+        .filter_level(log::LevelFilter::Info)
+        .try_init();
     // Older bundles can supply the inspection header without a row renderer.
     let require_rows = std::env::var_os("PATINA_TEST_PASSIVE_ROWS").is_some();
     assert!(

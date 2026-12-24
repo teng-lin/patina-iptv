@@ -137,7 +137,7 @@ class Workflows(unittest.TestCase):
         self.assertIn("          - mixed-screens", triggers)
         run = text.split("      - name: Build and exercise the installer\n", 1)[1].split("      - name:", 1)[0]
         self.assertIn("UI_MODE: ${{ inputs.ui_mode }}", run)
-        self.assertLess(run.index("$env:UI_MODE -cnotin @('native', 'mixed-screens')"),
+        self.assertLess(run.index("$env:UI_MODE -cnotin @('previous-tsx', 'mixed-screens')"),
                         run.index("./tools/package-windows.ps1"))
         self.assertIn("Windows installer renderer: $env:UI_MODE at $env:GITHUB_SHA", run)
         self.assertNotIn("${{", run.split("        run: |", 1)[1])
@@ -889,6 +889,8 @@ class Workflows(unittest.TestCase):
         self.assertIn("python3 tools/ci/mixed-settings-smoke.py", ci)
         self.assertIn('--harness-manifest "$RUNNER_TEMP/patina-harnesses.json"', ci)
         self.assertIn('--bundle-dir "$RUNNER_TEMP/mixed-smoke"', ci)
+        self.assertIn('verified_ui.py restore linux "$RUNNER_TEMP/previous-ui/bundle.js"', ci)
+        self.assertIn('--bundle "$RUNNER_TEMP/previous-ui/bundle.js"', ci)
         self.assertIn('if [ "$PART" = app ]; then extra=(--app-features mixed-pilot); fi', ci)
 
     def test_gate_has_checks_read_and_token_to_diagnose_unacquired_macos_runners(self):
@@ -897,6 +899,45 @@ class Workflows(unittest.TestCase):
         self.assertIn("  checks: read", permissions)
         gate_job = validation.split("  validation:\n", 1)[1].split("  protected-contexts:", 1)[0]
         self.assertIn("GH_TOKEN: ${{ github.token }}", gate_job)
+
+    def test_manual_package_renderer_selection(self):
+        expressions = module("test-release-workflow")
+        workflows = ROOT / ".github/workflows"
+        for platform, workflow, job in (
+            ("macos", "package-check.yml", "desktop-packages"),
+            ("android", "android.yml", "android"),
+        ):
+            with self.subTest(platform=platform):
+                path = workflows / workflow
+                key = f"{platform}_renderer"
+                called, manual = path.read_text().split("  workflow_dispatch:\n", 1)
+                self.assertNotIn(key, called)
+                self.assertRegex(manual, rf"      {key}:\n +description: [^\n]+\n +type: choice\n"
+                                 r" +default: mixed-screens\n +options: \[mixed-screens, previous-tsx\]")
+                body = expressions.jobs(path)[job]
+                if platform == "macos":
+                    # The transferred DMG must be checked against the same mode as the build.
+                    scopes = [step.split("\n        run:", 1)[0] for step in body.split("\n      - ")
+                              if "package-macos.sh" in step]
+                    self.assertEqual(len(scopes), 2)
+                else:
+                    # Sync, notices and Gradle all consume the job environment.
+                    scopes = [body.split("\n    steps:", 1)[0]]
+                    self.assertIn("if: inputs.package == true", scopes[0])
+                variable = f"PATINA_{platform.upper()}_RENDERER"
+                for scope in scopes:
+                    values = re.findall(rf"^ +{variable}: (.+)$", scope, re.M)
+                    self.assertEqual(len(values), 1)
+                    match = expressions.EXPRESSION.fullmatch(values[0])
+                    self.assertIsNotNone(match)
+                    for event, inputs, expected in (
+                        ("workflow_dispatch", {key: "previous-tsx"}, "previous-tsx"),
+                        ("workflow_dispatch", {key: "mixed-screens"}, "mixed-screens"),
+                        ("workflow_dispatch", {}, "mixed-screens"),
+                        ("pull_request", {key: "previous-tsx"}, "mixed-screens"),
+                    ):
+                        context = {"github": {"event_name": event}, "inputs": inputs}
+                        self.assertEqual(expressions.evaluate(match[1], context), expected, context)
 
     def test_package_check_writes_first_stage_macos_dmg_outside_dist(self):
         packages = (ROOT / ".github/workflows/package-check.yml").read_text()

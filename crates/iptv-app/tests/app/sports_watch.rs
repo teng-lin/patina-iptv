@@ -3518,6 +3518,11 @@ fn mixed_matchday_switch_hint_expires_without_blocking_player_details() {
     step(app.wait_for("id:sports-event-0-1"));
     let opens = iptv_app::player_opens(0);
     step(app.press("id:sports-event-0-1"));
+    // Both channels are possible. The viewer has to pick one before playback.
+    let first = "id:menu-panel >> role:menuitem[/^Local [AC] ·/] >> nth=0";
+    step(app.wait_for(first));
+    assert_eq!(iptv_app::player_opens(0), opens);
+    step(app.press(first));
     wait_open(app, opens);
     let hint = "id:game-switch-hint";
     step(app.wait_for(hint));

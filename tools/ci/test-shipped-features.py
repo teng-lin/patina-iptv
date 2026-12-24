@@ -121,13 +121,13 @@ class ShippedFeatures(unittest.TestCase):
         self.assertIn("error: iptv-app on aarch64-apple-ios turns on test-only features: "
                       "iptv-runtime/test-pin-cost\n", out.getvalue())
 
-    def test_android_screens_bridge_is_queried_for_both_android_targets_alongside_rust_rollback(self):
+    def test_android_screens_bridge_is_queried_for_both_android_targets_alongside_plain_host(self):
         manifest, features = shipped.android_screens_bridge()
         self.assertEqual(manifest, "mixed/android/screens/bridge/Cargo.toml")
         self.assertEqual(features, [])
         all_builds = dict(shipped.builds())
         for target in shipped.ANDROID_TARGETS:
-            # Explicit `PATINA_ANDROID_RENDERER=rust` rollback remains audited.
+            # Plain developer host remains audited.
             self.assertIn(f"iptv-app on {target}", all_builds)
             # Production default `PATINA_ANDROID_RENDERER=mixed-screens` bridge is audited.
             screens_args = all_builds[f"patina-android-mixed-screens on {target}"]

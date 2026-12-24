@@ -19,7 +19,33 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 INVENTORY_PATH = Path(__file__).resolve().parent / "retirement-inventory.json"
 
 
+RELEASE_AND_PILOT_IDS = {
+    "linux-default-binary", "linux-embedded-pilot", "macos-package", "macos-embedded-pilot",
+    "windows-package", "windows-embedded-pilot", "android-host", "android-tablet-pilot", "ios-host",
+}
+TEST_AND_TOOL_IDS = {
+    "app-headless-test-suite", "guide-services-headless", "native-player-integration-tests",
+    "preview-examples-and-shots", "ci-lint-and-contract-references",
+}
+
+
 class SettingsRetirementGateTests(unittest.TestCase):
+    def test_unqualified_tsx_only_inventory_still_requires_rollback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._stage_minimal_repo(Path(tmp))
+            data = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
+            for entry in data["entries"]:
+                if entry["settings_renderer"] == "rust-native":
+                    entry.update(settings_renderer="tsx-embedded", compile_status="tsx-unverified",
+                                 artifact_status="tsx-unverified", runtime_status="tsx-unverified")
+            inventory = root / "inventory.json"
+            inventory.write_text(json.dumps(data), encoding="utf-8")
+            self.assertEqual(retirement.verify(root, inventory), [])
+            rel = data["rust_renderer_files"][0]
+            (root / rel).unlink()
+            errors = retirement.verify(root, inventory)
+            self.assertTrue(any(f"renderer file, missing: {rel}" in e for e in errors), errors)
+
     def _verify_mutated_inventory(self, mutator) -> list[str]:
         data = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
         mutated = copy.deepcopy(data)
@@ -34,7 +60,7 @@ class SettingsRetirementGateTests(unittest.TestCase):
         rels: set[str] = set(data["rust_renderer_files"])
         for exp in data["rust_renderer_exports"]:
             rels.add(exp["path"])
-        for entry in data["entries"]:
+        for entry in data["entries"] + data.get("non_consumers", []):
             rels.update(entry["entry_paths"])
             rels.update(entry.get("evidence_paths") or [])
             for chk in entry.get("marker_checks") or []:
@@ -53,8 +79,55 @@ class SettingsRetirementGateTests(unittest.TestCase):
             REPO_ROOT, INVENTORY_PATH
         )
         self.assertFalse(can_delete, "Rust Settings renderer must not be deletable yet")
-        self.assertEqual(len(blockers), 14)
-        self.assertTrue(any("guide-services-headless" in reason for reason in blockers))
+        data = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
+        entries = {e["id"] for e in data["entries"]}
+        independent = {e["id"] for e in data.get("non_consumers", [])}
+        self.assertEqual(entries | independent, RELEASE_AND_PILOT_IDS | TEST_AND_TOOL_IDS)
+        self.assertTrue(entries.isdisjoint(independent))
+        self.assertIn("guide-services-headless", independent)
+        self.assertEqual({e["id"] for e in data["entries"]
+                          if e["kind"] in ("platform-release", "pilot-build")}, RELEASE_AND_PILOT_IDS)
+        self.assertCountEqual([reason.split()[0] for reason in blockers], entries)
+
+    def test_non_consumer_requires_reviewable_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._stage_minimal_repo(Path(tmp))
+            data = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
+            inventory = root / "inventory.json"
+            rel = "crates/synthetic-host/src/probe.rs"
+            source = root / rel
+            source.parent.mkdir(parents=True)
+            source.write_text("fn probe() {}", encoding="utf-8")
+            proof = "probe-source.txt"
+            shutil.copy2(source, root / proof)
+            row = {
+                "id": "synthetic-probe", "kind": "test-host", "entry_paths": [rel],
+                "marker_checks": [{"path": rel, "substring": "fn probe()"}],
+                "evidence_paths": [proof], "reason": "Standalone probe with no UI.",
+            }
+            rows = data.setdefault("non_consumers", [])
+            rows.append(row)
+
+            def verify(**changes):
+                rows[-1] = {**row, **changes}
+                inventory.write_text(json.dumps(data), encoding="utf-8")
+                return retirement.verify(root, inventory)
+
+            self.assertEqual(verify(), [])
+            self.assertEqual(verify(kind="tooling"), [])
+            for changes in (
+                {"kind": "platform-release"}, {"kind": "pilot-build"},
+                {"id": "linux-default-binary"}, {"id": "guide-services-headless"},
+                {"reason": "  "}, {"entry_paths": []}, {"entry_paths": ["missing.rs"]},
+                {"marker_checks": []}, {"marker_checks": [{"path": rel, "substring": "absent"}]},
+                {"evidence_paths": []}, {"evidence_paths": ["missing.py"]},
+            ):
+                with self.subTest(changes=changes):
+                    self.assertTrue(verify(**changes), changes)
+            self.assertEqual(verify(), [])
+            source.write_text("fn probe() { settings_view::layer (); }", encoding="utf-8")
+            errors = verify()
+            self.assertTrue(any(rel in error for error in errors), errors)
 
     def test_direct_settings_caller_cannot_disappear_with_a_retired_host(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -69,15 +142,26 @@ class SettingsRetirementGateTests(unittest.TestCase):
             self.assertEqual(retirement.verify(root, INVENTORY_PATH), [])
 
     def test_ready_entry_cannot_still_mount_the_rust_settings_layer(self) -> None:
-        def claim_ready(data: dict) -> None:
-            host = next(e for e in data["entries"] if e["id"] == "preview-examples-and-shots")
-            host.update(settings_renderer="tsx-embedded", retirement_ready=True,
-                        compile_status="tsx-verified", artifact_status="tsx-release-verified",
-                        runtime_status="tsx-device-verified", blocking_evidence=[],
-                        evidence_paths=["tools/ui-shot.py"])
-
-        errors = self._verify_mutated_inventory(claim_ready)
-        self.assertTrue(any("test_support/pages.rs" in error for error in errors), errors)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._stage_minimal_repo(Path(tmp))
+            data = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
+            host = next(e for e in data["entries"] if e["id"] == "linux-embedded-pilot")
+            rel = "crates/synthetic-host/src/pages.rs"
+            host["entry_paths"].append(rel)
+            caller = root / rel
+            caller.parent.mkdir(parents=True)
+            caller.write_text("fn preview() { settings_view::layer(); }", encoding="utf-8")
+            inventory = root / "inventory.json"
+            inventory.write_text(json.dumps(data), encoding="utf-8")
+            self.assertEqual(retirement.verify(root, inventory), [])
+            host.update(retirement_ready=True, compile_status="tsx-verified",
+                        artifact_status="tsx-release-verified", runtime_status="tsx-device-verified",
+                        blocking_evidence=[])
+            inventory.write_text(json.dumps(data), encoding="utf-8")
+            errors = retirement.verify(root, inventory)
+            self.assertTrue(any(rel in error for error in errors), errors)
+            caller.write_text("fn preview() {}", encoding="utf-8")
+            self.assertEqual(retirement.verify(root, inventory), [])
 
     def test_new_mixed_host_requires_inventory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -112,9 +196,16 @@ class SettingsRetirementGateTests(unittest.TestCase):
                 errors,
             )
 
+    def _native_control(self, data: dict) -> dict:
+        host = next(e for e in data["entries"] if e["id"] == "linux-default-binary")
+        host.update(settings_renderer="rust-native", compile_status="rust-native",
+                    artifact_status="rust-native", runtime_status="rust-native",
+                    retirement_ready=False, blocking_evidence=["Synthetic native control"])
+        return host
+
     def test_native_host_cannot_claim_tsx_evidence(self) -> None:
         def relabel(data):
-            host = next(e for e in data["entries"] if e["id"] == "native-player-integration-tests")
+            host = self._native_control(data)
             host["runtime_status"] = "tsx-device-verified"
 
         errors = self._verify_mutated_inventory(relabel)
@@ -123,8 +214,13 @@ class SettingsRetirementGateTests(unittest.TestCase):
     def test_negative_control_missing_rust_renderer_file_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = self._stage_minimal_repo(Path(tmp))
+            data = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
+            self._native_control(data)
+            inventory = root / "inventory.json"
+            inventory.write_text(json.dumps(data), encoding="utf-8")
+            self.assertEqual(retirement.verify(root, inventory), [])
             (root / "crates/iptv-app/src/screens/settings_view/view.rs").unlink()
-            errors = retirement.verify(root, INVENTORY_PATH)
+            errors = retirement.verify(root, inventory)
             self.assertTrue(
                 any("still-native host requires Rust Settings renderer file" in e for e in errors),
                 errors,
@@ -177,9 +273,7 @@ class SettingsRetirementGateTests(unittest.TestCase):
 
     def test_negative_control_ready_claim_on_still_native_host_fails_closed(self) -> None:
         def mark_native_ready(data: dict) -> None:
-            for e in data["entries"]:
-                if e["id"] == "native-player-integration-tests":
-                    e["retirement_ready"] = True
+            self._native_control(data)["retirement_ready"] = True
 
         errors = self._verify_mutated_inventory(mark_native_ready)
         self.assertTrue(
@@ -225,7 +319,10 @@ class SettingsRetirementGateTests(unittest.TestCase):
         payload = json.loads(buf.getvalue())
         self.assertTrue(payload["ok"])
         self.assertFalse(payload["can_delete"])
-        self.assertEqual(payload["remaining_blockers"], 14)
+        data = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(payload["remaining_blockers"], len(data["entries"]))
+        self.assertCountEqual([b.split()[0] for b in payload["blockers"]],
+                              [e["id"] for e in data["entries"]])
 
     def test_negative_control_untracked_ci_package_script_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

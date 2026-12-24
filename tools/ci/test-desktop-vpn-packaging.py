@@ -151,7 +151,7 @@ class Scripts(unittest.TestCase):
     def test_package_windows_builds_and_stages_the_dll_beside_the_executable(self):
         script = (ROOT / "tools/package-windows.ps1").read_text()
         self.assertLess(script.index("if (!$env:PATINA_VPN) { $env:PATINA_VPN = '1' }"),
-                        script.index("if (!$SkipBuild)"))
+                        script.index("mixed/build_desktop.py"))
         build = script.index("cargo build --locked --release -p iptv-tunnel")
         self.assertLess(build, script.index("'release/iptv_tunnel.dll'"))
         self.assertLess(script.index("'release/iptv_tunnel.dll'"), script.index("windows-notices.py"))
@@ -194,8 +194,7 @@ class Scripts(unittest.TestCase):
 
     def test_screens_packaging_refreshes_pinned_runtime_before_staging(self):
         script = (ROOT / "tools/package-windows.ps1").read_text()
-        screens = script.split("    if ($screens) {", 1)[1].split("    } else {", 1)[0]
-        self.assertIn('fetch-mpv-windows.ps1', screens)
+        self.assertIn("fetch-mpv-windows.ps1", script.split("if ($qualification) {", 1)[1].split("if (!$qualification)", 1)[0])
         self.assertLess(script.index('fetch-mpv-windows.ps1'), script.index("Copy-Item -LiteralPath (Join-Path $root 'target/mpv/libmpv-2.dll')"))
 
     def test_notices_are_required_for_every_platform_engine(self):

@@ -1,3 +1,4 @@
+import { installPresentation } from "./Presentation";
 import { startGallery } from "./GuideGallery";
 import { restoreNews } from "./NewsSetting";
 import {installScreens} from "./ScreenSlot";
@@ -47,6 +48,15 @@ export function installPlugin(module: unknown, reload?: Hooks) {
 
 import("./Plugin")
   .then((module) => {
+    const startup = module as { api: number; presentation?: unknown };
+    if (startup.api === 7) {
+      try {
+        installPresentation(Object.getOwnPropertyDescriptor(startup, "presentation")?.value);
+      } catch {
+        console.warn("Incompatible Default presentation. Rebuild the package with the matching SDK. Using built-in views.");
+      }
+      return;
+    }
     installPlugin(module);
     if ((module as { gallery?: boolean }).gallery) {
       void restoreNews();

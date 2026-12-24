@@ -13,6 +13,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
+import default_ui
 from kit import module_digest, offline
 
 SDK = Path(__file__).resolve().parent
@@ -54,6 +55,7 @@ def run_fixture(source, cli, tsc):
 
 
 def main():
+    default_ui.check()
     tests = SDK / "tests"
     sources = sorted(path.parent for path in tests.glob("*/App.test.tsx"))
     if not sources:

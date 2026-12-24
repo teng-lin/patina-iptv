@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Both ARM architectures must survive APK/AAB packaging before upload/signing."""
+import io
 import os
 from pathlib import Path
 import runpy
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 
 CHECK = Path(__file__).with_name("check-android-artifacts.py")
 MERGE = runpy.run_path(str(Path(__file__).with_name("merge-android-native.py")))["merge"]
@@ -40,6 +42,23 @@ class Artifacts(unittest.TestCase):
                 environment["ABIS"] = abi_override
             return [subprocess.run([sys.executable, str(CHECK), str(artifact)], env=environment,
                                    capture_output=True, text=True) for artifact in artifacts]
+
+    def test_previous_tsx_asset_matches_pin(self):
+        check = runpy.run_path(str(CHECK))["check_previous_asset"]
+        for prefix in ("", "base/"):
+            for actual in (None, b"shorter", b"wrong", b"right"):
+                with zipfile.ZipFile(io.BytesIO(), "w") as package:
+                    if actual is not None:
+                        package.writestr(prefix + "assets/nsh/bundle.nshc", actual)
+                    with mock.patch("verified_ui.verified_files", return_value={"nshc": b"right"}):
+                        if actual == b"right":
+                            check(package, prefix)
+                            with mock.patch.object(package, "namelist", return_value=package.namelist() * 2):
+                                with self.assertRaisesRegex(ValueError, "exactly one"):
+                                    check(package, prefix)
+                        else:
+                            with self.assertRaises(ValueError):
+                                check(package, prefix)
 
     def test_universal_arm_packages_pass(self):
         for result in self.check_packages({"arm64-v8a": b"\x7fELFsynthetic64", "armeabi-v7a": b"\x7fELFsynthetic32"}):
@@ -127,16 +146,15 @@ class NativeArtifacts(unittest.TestCase):
         })
         self.assertEqual((self.output / "renderer").read_text().strip(), "mixed-screens")
 
-    def test_rust_rollback_stages_without_bundle_and_preserves_stamp(self):
+    def test_previous_tsx_preserves_bundle_and_stamp(self):
         for shard in self.shards.values():
-            (shard / "renderer").write_text("rust\n")
-            (shard / "assets/nsh/bundle.nshc").unlink()
-        MERGE(self.inputs, self.output, "synthetic-commit", renderer="rust")
+            (shard / "renderer").write_text("previous-tsx\n")
+        MERGE(self.inputs, self.output, "synthetic-commit", renderer="previous-tsx")
         self.assertEqual({str(path.relative_to(self.output)) for path in self.output.rglob("*") if path.is_file()}, {
-            "assets/nsh/app.json", "renderer",
+            "assets/nsh/app.json", "assets/nsh/bundle.nshc", "renderer",
             "jniLibs/arm64-v8a/libnsh.so", "jniLibs/armeabi-v7a/libnsh.so",
         })
-        self.assertEqual((self.output / "renderer").read_text().strip(), "rust")
+        self.assertEqual((self.output / "renderer").read_text().strip(), "previous-tsx")
 
     def test_missing_or_mismatched_renderer_stamp_fails_before_staging(self):
         (self.shards["armeabi-v7a"] / "renderer").unlink()
@@ -144,7 +162,7 @@ class NativeArtifacts(unittest.TestCase):
             MERGE(self.inputs, self.output, "synthetic-commit")
         self.assertFalse(self.output.exists())
 
-        (self.shards["armeabi-v7a"] / "renderer").write_text("rust\n")
+        (self.shards["armeabi-v7a"] / "renderer").write_text("previous-tsx\n")
         with self.assertRaisesRegex(ValueError, "renderer stamp"):
             MERGE(self.inputs, self.output, "synthetic-commit")
         self.assertFalse(self.output.exists())
@@ -166,9 +184,11 @@ class NativeArtifacts(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
         for shard in self.shards.values():
-            (shard / "renderer").write_text("rust\n")
-            (shard / "assets/nsh/bundle.nshc").write_bytes(b"stale-bytecode")
-        with self.assertRaisesRegex(ValueError, "unexpected bundle.nshc"):
+            (shard / "renderer").write_text("previous-tsx\n")
+            (shard / "assets/nsh/bundle.nshc").write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "missing or empty bundle.nshc"):
+            MERGE(self.inputs, self.output, "synthetic-commit", renderer="previous-tsx")
+        with self.assertRaisesRegex(ValueError, "unsupported renderer"):
             MERGE(self.inputs, self.output, "synthetic-commit", renderer="rust")
         self.assertFalse(self.output.exists())
 

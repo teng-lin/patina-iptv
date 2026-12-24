@@ -168,7 +168,7 @@ pub(crate) enum EditorKind {
     VpnServerPicker,
 }
 
-/// Row kind for accessibility and layout in `screens/settings_view/view.rs`.
+/// Row kind for accessibility and layout in `screens/settings_view/rows.rs`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SettingsRowKind {
     Heading,
@@ -3823,11 +3823,10 @@ mod tests {
             }))
             .child(text(move || result.get()))
             .child(text("Sample").on_press(move || result.set(inspect())))
-            .child(crate::screens::settings_view::layer(
+            .child(crate::screens::settings_view::probe_rows(
                 store,
                 kit,
                 TouchHook::new(|| {}),
-                || false,
             ))
     }
 

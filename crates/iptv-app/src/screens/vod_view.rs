@@ -406,6 +406,7 @@ fn episode_row(
     })
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn native_season_control(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
     button(
         store,
@@ -458,6 +459,7 @@ fn episodes(
         .child(list)
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn native_detail_actions(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
     let play_button = button(
         store,
@@ -559,7 +561,7 @@ fn details(
     size: Scale,
     detail_info: impl Fn(Scale) -> AnyElement + Copy + 'static,
     season_control: impl Fn() -> AnyElement + Copy + 'static,
-    tsx_detail_active: bool,
+    #[cfg(any(test, not(patina_embedded_ui)))] tsx_detail_active: bool,
 ) -> impl IntoElement {
     let page = ui_kit::FocusScroll::new();
     let seasons = when(
@@ -577,32 +579,31 @@ fn details(
             )
         },
     );
-    page.view().flex_1().child(
-        view()
-            .min_h(move || px(crate::kit::viewport::size().height.0 * 0.9))
-            .gap(move || size.px(12.0))
-            .child(
-                browser::hero_with_info(store, touch, size, detail_info)
-                    .h(move || px(crate::kit::viewport::size().height.0 * 0.75)),
-            )
-            .child(when(
-                move || !tsx_detail_active,
-                move || {
-                    page.control(native_detail_actions(store, kit, touch, size), move || {
-                        matches!(
-                            store.chrome().control,
-                            Control::Retry
-                                | Control::Play
-                                | Control::Restart
-                                | Control::Next
-                                | Control::Trailer
-                                | Control::Block
-                        )
-                    })
-                },
-            ))
-            .child(seasons),
-    )
+    let body = view()
+        .min_h(move || px(crate::kit::viewport::size().height.0 * 0.9))
+        .gap(move || size.px(12.0))
+        .child(
+            browser::hero_with_info(store, touch, size, detail_info)
+                .h(move || px(crate::kit::viewport::size().height.0 * 0.75)),
+        );
+    #[cfg(any(test, not(patina_embedded_ui)))]
+    let body = body.child(when(
+        move || !tsx_detail_active,
+        move || {
+            page.control(native_detail_actions(store, kit, touch, size), move || {
+                matches!(
+                    store.chrome().control,
+                    Control::Retry
+                        | Control::Play
+                        | Control::Restart
+                        | Control::Next
+                        | Control::Trailer
+                        | Control::Block
+                )
+            })
+        },
+    ));
+    page.view().flex_1().child(body.child(seasons))
 }
 
 fn detail_screen(
@@ -792,7 +793,16 @@ fn layer_with_details(
                             screen(browse_copy::BrowseCopy::new(browse_renderer, controls))
                         },
                     )
-                    .otherwise(move || screen(browse_copy::BrowseCopy::new(None, None)))
+                    .otherwise(move || {
+                        #[cfg(all(patina_embedded_ui, not(test)))]
+                        {
+                            crate::kit::missing_renderer(covered)
+                        }
+                        #[cfg(any(test, not(patina_embedded_ui)))]
+                        {
+                            screen(browse_copy::BrowseCopy::new(None, None))
+                        }
+                    })
                 },
             )
             .otherwise(move || {
@@ -817,6 +827,7 @@ fn layer_with_details(
     )
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn native_details(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> AnyElement {
     details(
         store,
@@ -906,8 +917,18 @@ pub(crate) fn mixed_layer(
         })
     });
     let content = move |size: Scale| {
+        let unavailable = move || {
+            #[cfg(all(patina_embedded_ui, not(test)))]
+            {
+                crate::kit::missing_renderer(covered)
+            }
+            #[cfg(any(test, not(patina_embedded_ui)))]
+            {
+                native_details(store, kit, touch, size)
+            }
+        };
         let Some(render) = render else {
-            return native_details(store, kit, touch, size);
+            return unavailable();
         };
         when(
             move || render.get().is_some(),
@@ -934,11 +955,12 @@ pub(crate) fn mixed_layer(
                     size,
                     move |_| part(false),
                     move || part(true),
+                    #[cfg(any(test, not(patina_embedded_ui)))]
                     true,
                 )
             },
         )
-        .otherwise(move || native_details(store, kit, touch, size))
+        .otherwise(unavailable)
         .into_element()
     };
     layer_with_details(

@@ -13,6 +13,7 @@ HERE = Path(__file__).resolve().parent
 KIT = HERE.parent
 
 sys.path.insert(0, str(KIT))
+from native_css import stage
 from offline import compiler, executable
 from verify import run
 
@@ -45,7 +46,7 @@ def main():
         for name in ("nsh.json", "tsconfig.json"):
             shutil.copyfile(KIT / "starter" / name, project / name)
 
-        shutil.copyfile(entry, project / "Plugin.tsx")
+        stage(entry, project / "Plugin.tsx")
         shutil.copytree(
             KIT / "patina-sdk",
             project / "patina-sdk",
@@ -83,5 +84,5 @@ if __name__ == "__main__":
         main()
     except subprocess.CalledProcessError as error:
         raise SystemExit(error.returncode)
-    except (OSError, subprocess.TimeoutExpired) as error:
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         raise SystemExit(f"Preview failed. {error}")

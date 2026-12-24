@@ -97,8 +97,10 @@ for (const id of ["cinema","uhf"]) {
     await app.keyboard.press("enter");
     await approve(app);
     expect(app.storage()[key]).toBe(id);
+    expect(app.count("text:full-guide-bundled")).toBe(1);
     await app.keyboard.press("enter");
     expect(app.storage()[key]).toBe("builtin");
+    expect(app.count("text:host-bundled")).toBe(1);
     expect(app.count(row+" >> text:Apply")).toBe(1);
     await app.keyboard.press("enter");
     expect(app.count("id:gallery-confirm")).toBe(0);
@@ -197,13 +199,17 @@ for (const id of ["cinema","uhf"]) {
     if(id==="uhf") await app.keyboard.press("down");
     await app.keyboard.press("enter");
     expect(app.storage()[key]).toBe(id);
+    expect(app.count("text:full-guide-bundled")).toBe(1);
     await app.clock!.runFor(1000);
     await app.waitFor("text:/Previous guide restored/");
+    expect(app.count("text:host-bundled")).toBe(1);
     expect(app.enabled(builtin)).toBe(false);
     await app.keyboard.press("enter");
     expect(app.storage()[key]).toBe(id);
+    expect(app.count("text:full-guide-bundled")).toBe(1);
     await app.keyboard.press("enter");
     expect(app.storage()[key]).toBe("builtin");
+    expect(app.count("text:host-bundled")).toBe(1);
     await app.keyboard.press("enter");
     expect(app.storage()[key]).toBe(id);
   });

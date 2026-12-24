@@ -2,7 +2,7 @@
 """Fail-closed release gate for retiring Rust Settings view.rs and editors.rs.
 
 Verifies:
-1. Every still-native host/package/test entry keeps its Rust Settings renderer
+1. Every unretired host/package/test entry keeps its Rust Settings renderer
    (view.rs, editors.rs, settings_view::layer export and shell/app.rs wiring).
 2. A ready TSX entry records compilation, release packaging and device checks
    and links to existing evidence. Reviewers verify the evidence itself.
@@ -65,7 +65,7 @@ def verify(repo_root: Path, inventory_path: Path) -> list[str]:
 
     seen_ids: set[str] = set()
     covered_paths: set[str] = set()
-    needs_rust_renderer = False
+    has_native_host = False
 
     for entry in entries:
         eid = entry.get("id", "<missing>")
@@ -117,7 +117,7 @@ def verify(repo_root: Path, inventory_path: Path) -> list[str]:
                 errors.append(f"{eid}: inconsistent {stage} status for {renderer}")
 
         if renderer == "rust-native":
-            needs_rust_renderer = True
+            has_native_host = True
             if ready:
                 errors.append(
                     f"{eid}: still-native host cannot claim retirement_ready=true"
@@ -158,22 +158,58 @@ def verify(repo_root: Path, inventory_path: Path) -> list[str]:
                         f"{eid}: retirement_ready=false must list blocking_evidence"
                     )
 
-    # Rule 1: Fail closed if any still-native host exists while Rust renderer is missing.
-    if needs_rust_renderer:
+    # Audit former test/tool consumers too. They cannot shelter new callers
+    # from the scan below, or take the place of a shipping host.
+    independent = data.get("non_consumers", [])
+    if not isinstance(independent, list):
+        return [*errors, "non_consumers must be a list"]
+    for row in independent:
+        if not isinstance(row, dict):
+            errors.append("invalid non-consumer record")
+            continue
+        eid = row.get("id")
+        if not isinstance(eid, str) or not eid.strip() or eid in seen_ids:
+            errors.append(f"duplicate or missing non-consumer id: {eid}")
+            continue
+        seen_ids.add(eid)
+        if row.get("kind") not in ("test-host", "tooling"):
+            errors.append(f"{eid}: only tests and tools may be non-consumers")
+        if not isinstance(row.get("reason"), str) or not row["reason"].strip():
+            errors.append(f"{eid}: explain why this does not mount Settings")
+        for field in ("entry_paths", "evidence_paths", "marker_checks"):
+            if not isinstance(row.get(field), list) or not row[field]:
+                errors.append(f"{eid}: missing {field}")
+                continue
+            for item in row[field]:
+                marker = field == "marker_checks"
+                rel = item.get("path") if marker and isinstance(item, dict) else item
+                if (not isinstance(rel, str) or Path(rel).is_absolute() or ".." in Path(rel).parts
+                        or not (repo_root / rel).is_file()):
+                    errors.append(f"{eid}: invalid {field} path {rel}")
+                elif marker:
+                    sub = item.get("substring") if isinstance(item, dict) else None
+                    if not isinstance(sub, str) or not sub.strip() or sub not in (repo_root / rel).read_text(encoding="utf-8"):
+                        errors.append(f"{eid}: missing independence marker in {rel}")
+                elif field == "entry_paths":
+                    covered_paths.add(rel)
+
+    # Preserve rollback until all hosts qualify, even after the last native switch.
+    if has_native_host or any(not e.get("retirement_ready") for e in entries):
+        reason = "still-native host" if has_native_host else "unretired TSX host"
         renderer_files = data.get("rust_renderer_files") or []
         renderer_exports = data.get("rust_renderer_exports") or []
         if not renderer_files:
             errors.append(
-                "still-native host requires non-empty rust_renderer_files in inventory"
+                f"{reason} requires non-empty rust_renderer_files in inventory"
             )
         if not renderer_exports:
             errors.append(
-                "still-native host requires non-empty rust_renderer_exports in inventory"
+                f"{reason} requires non-empty rust_renderer_exports in inventory"
             )
         for rel in renderer_files:
             if not (repo_root / rel).is_file():
                 errors.append(
-                    f"still-native host requires Rust Settings renderer file, missing: {rel}"
+                    f"{reason} requires Rust Settings renderer file, missing: {rel}"
                 )
         for exp in renderer_exports:
             rel = exp["path"]
@@ -181,7 +217,7 @@ def verify(repo_root: Path, inventory_path: Path) -> list[str]:
             target = repo_root / rel
             if not target.is_file() or sub not in target.read_text(encoding="utf-8"):
                 errors.append(
-                    f"still-native host requires Rust Settings export {sub!r} in {rel}"
+                    f"{reason} requires Rust Settings export {sub!r} in {rel}"
                 )
 
     # Track direct calls even when their original host has been retired. The

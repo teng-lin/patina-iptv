@@ -38,7 +38,7 @@ from mixed.ios.preflight import (  # noqa: E402
     resolved_features,
 )
 
-MODES = ("mixed-screens", "rust")
+MODES = ("mixed-screens", "previous-tsx")
 DEFAULT_MODE = "mixed-screens"
 TARGET = "aarch64-apple-ios"
 RUNNER = "patina-ios-release"
@@ -247,11 +247,11 @@ def verify_image(
         if magic not in MACHO_MAGICS:
             raise ValueError(f"Expected Mach-O executable: {binary}")
         with mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as image:
-            if mode == "rust":
+            if mode == "scaffold":
                 for marker in FORBIDDEN_RUST_MARKERS:
                     if image.find(marker) != -1:
                         raise ValueError(
-                            f"Native iOS rollback contains embedded UI marker {marker!r}"
+                            f"Native iOS scaffold contains embedded UI marker {marker!r}"
                         )
             else:
                 if image.find(RELEASE_MARKER) == -1:
@@ -296,17 +296,6 @@ def write_marker(app_dir, mode, exe_name, *, bundle_sha=None, js_sha=None):
     marker_path = app_dir / MARKER_REL
     marker_path.parent.mkdir(parents=True, exist_ok=True)
     marker_path.write_text(json.dumps(marker, indent=2) + "\n", encoding="utf-8")
-
-
-def prepare_native(app_dir, *, check_macho=True, tool_runner=_run_tool):
-    exe_name, _, _ = package_info(app_dir, screens=False)
-    verify_image(
-        executable_path(app_dir, exe_name),
-        "rust",
-        check_macho=check_macho,
-        tool_runner=tool_runner,
-    )
-    write_marker(app_dir, "rust", exe_name)
 
 
 def checked_release_runner(records, manifest):
@@ -356,10 +345,11 @@ def checked_release_runner(records, manifest):
     return binary, opt_level, packages
 
 
-def verify_evidence_manifest(evidence, exe_name):
+def verify_evidence_manifest(evidence, exe_name, mode):
     manifest = read_json(evidence / "artifact.json")
     if (
-        manifest.get("profile") != "release"
+        manifest.get("renderer") != mode
+        or manifest.get("profile") != "release"
         or manifest.get("debug_assertions") is not False
         or manifest.get("opt_level") not in ("1", "2", "3", "s", "z")
         or manifest.get("target") != TARGET
@@ -386,18 +376,19 @@ def verify_evidence_manifest(evidence, exe_name):
     return manifest, bytecode_path, js_path
 
 
-def install_candidate(app_dir, evidence, *, check_macho=True, tool_runner=_run_tool):
+def install_candidate(app_dir, evidence, *, mode=DEFAULT_MODE, check_macho=True, tool_runner=_run_tool):
+    validate_mode(mode, {})
     exe_name, _, _ = package_info(app_dir, screens=True)
     target_bin = executable_path(app_dir, exe_name)
-    verify_image(target_bin, "rust", check_macho=check_macho, tool_runner=tool_runner)
-    manifest, bytecode_path, _ = verify_evidence_manifest(evidence, exe_name)
+    verify_image(target_bin, "scaffold", check_macho=check_macho, tool_runner=tool_runner)
+    manifest, bytecode_path, _ = verify_evidence_manifest(evidence, exe_name, mode)
     candidate = executable_path(evidence, exe_name)
     if sha256_file(candidate) != manifest.get("binary_sha256"):
         raise ValueError("iOS candidate binary SHA-256 does not match artifact.json")
     bytecode = bytecode_path.read_bytes()
     verify_image(
         candidate,
-        "mixed-screens",
+        mode,
         bytecode,
         expected_bundle_sha=manifest["bundle_sha256"],
         check_macho=check_macho,
@@ -411,7 +402,7 @@ def install_candidate(app_dir, evidence, *, check_macho=True, tool_runner=_run_t
         staged.replace(target_bin)
     write_marker(
         app_dir,
-        "mixed-screens",
+        mode,
         exe_name,
         bundle_sha=manifest["bundle_sha256"],
         js_sha=manifest["js_sha256"],
@@ -487,10 +478,28 @@ def verify_runner_lock(runner_lock, root_lock=ROOT / "Cargo.lock"):
         raise ValueError(f"iOS runner lock is missing {RUNNER} 0.1.0")
 
 
-def build_candidate(app_dir, evidence, nsh, mpvkit):
+def select_bundle(mode, nsh, staging, config):
+    validate_mode(mode, {})
+    if mode == DEFAULT_MODE:
+        typecheck_ios_screens(nsh, staging)
+        return bundle_ui(Path(nsh).resolve(), staging, config)
+
+    # The device runner embeds QuickJS bytecode. Restore the pinned pair
+    # together so the JS evidence describes exactly the selected build.
+    bundle = staging / "bundle"
+    bundle.mkdir()
+    subprocess.run(
+        [sys.executable, ROOT / "tools/ci/verified_ui.py", "restore", "ios", bundle / "bundle.js"],
+        cwd=ROOT, check=True, timeout=120,
+    )
+    check_bundle(bundle)
+    return bundle
+
+
+def build_candidate(app_dir, evidence, nsh, mpvkit, mode):
     validate_candidate_host(nsh)
     exe_name, min_os, config = package_info(app_dir, screens=True)
-    verify_image(executable_path(app_dir, exe_name), "rust")
+    verify_image(executable_path(app_dir, exe_name), "scaffold")
     check_preflight_device()
     mpvkit = mpvkit.resolve()
     verify_mpvkit_receipt(mpvkit)
@@ -511,10 +520,12 @@ def build_candidate(app_dir, evidence, nsh, mpvkit):
 
     with tempfile.TemporaryDirectory(dir=evidence) as temporary:
         staging = Path(temporary)
-        typecheck_ios_screens(nsh, staging)
-        bundle_dir = bundle_ui(Path(nsh).resolve(), staging, config)
+        bundle_dir = select_bundle(mode, nsh, staging, config)
         bundle_nshc = bundle_dir / "bundle.nshc"
         bundle_js = bundle_dir / "bundle.js"
+        # Bind evidence to the inputs selected before the native build.
+        bundle_sha = sha256_file(bundle_nshc)
+        js_sha = sha256_file(bundle_js)
 
         runner_dir = evidence / "runner"
         shutil.copytree(RUNNER_SOURCE, runner_dir)
@@ -562,6 +573,7 @@ def build_candidate(app_dir, evidence, nsh, mpvkit):
         shutil.copy2(built_bin, out_bin)
         out_bin.chmod(0o755)
         artifact = {
+            "renderer": mode,
             "profile": "release",
             "debug_assertions": False,
             "opt_level": opt_level,
@@ -569,14 +581,14 @@ def build_candidate(app_dir, evidence, nsh, mpvkit):
             "entry": "mixed/ios/Screens.tsx",
             "features": ["mixed-screens", "nsh-platform-ios/js"],
             "binary": exe_name,
-            "bundle_sha256": sha256_file(evidence / "bundle.nshc"),
-            "js_sha256": sha256_file(evidence / "bundle.js"),
+            "bundle_sha256": bundle_sha,
+            "js_sha256": js_sha,
             "binary_sha256": sha256_file(out_bin),
         }
         (evidence / "artifact.json").write_text(
             json.dumps(artifact, indent=2) + "\n", encoding="utf-8"
         )
-    install_candidate(app_dir, evidence)
+    install_candidate(app_dir, evidence, mode=mode)
 
 
 def notice_commands(notices_dir, env=None):
@@ -612,8 +624,6 @@ def notice_commands(notices_dir, env=None):
 
 def update_notices(mode, notices_dir):
     validate_mode(mode, {})
-    if mode == "rust":
-        return
     cmds = notice_commands(notices_dir)
     subprocess.run(cmds["deny"], cwd=ROOT, check=True, timeout=300)
     about = subprocess.run(cmds["about"], cwd=ROOT, capture_output=True, text=True, check=True, timeout=300)
@@ -640,26 +650,34 @@ def verify(app_dir, mode=None, evidence=None, *, check_macho=True, tool_runner=_
             raise ValueError(f"iOS package renderer is {declared!r}, expected {mode!r}")
     if marker.get("target") != TARGET:
         raise ValueError(f"iOS package target is {marker.get('target')!r}, expected {TARGET!r}")
-    exe_name, _, _ = package_info(app_dir, screens=declared == "mixed-screens")
+    exe_name, _, _ = package_info(app_dir, screens=True)
     if marker.get("binary") != exe_name:
         raise ValueError("iOS renderer marker binary does not match Info.plist")
     binary = executable_path(app_dir, exe_name)
     bytecode = None
-    expected_bundle_sha = None
-    if declared == "mixed-screens":
-        expected_bundle_sha = marker.get("bundle_sha256")
-        if not isinstance(expected_bundle_sha, str) or not expected_bundle_sha:
-            raise ValueError("iOS mixed-screens marker is missing bundle_sha256")
-        if evidence is not None:
-            manifest, bytecode_path, _ = verify_evidence_manifest(evidence, exe_name)
-            if expected_bundle_sha != manifest["bundle_sha256"]:
-                raise ValueError("iOS package marker differs from embedded build evidence")
-            if sha256_file(binary) != manifest["binary_sha256"]:
-                raise ValueError("iOS package executable differs from embedded build evidence")
-            bytecode = bytecode_path.read_bytes()
-    else:
-        if "bundle_sha256" in marker or "js_sha256" in marker:
-            raise ValueError("Native iOS rollback declares an embedded bundle")
+    expected_bundle_sha = marker.get("bundle_sha256")
+    for key in ("bundle_sha256", "js_sha256"):
+        digest = marker.get(key)
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError(f"Invalid iOS renderer marker {key}")
+    if evidence is not None:
+        manifest, bytecode_path, _ = verify_evidence_manifest(evidence, exe_name, declared)
+        if any(marker[key] != manifest[key] for key in ("bundle_sha256", "js_sha256")):
+            raise ValueError("iOS package marker differs from embedded build evidence")
+        if sha256_file(binary) != manifest["binary_sha256"]:
+            raise ValueError("iOS package executable differs from embedded build evidence")
+        bytecode = bytecode_path.read_bytes()
+    if declared == "previous-tsx":
+        # Signing receives only the app. Check both marker digests against the
+        # trusted checkout before using the marker to verify embedded bytecode.
+        from tools.ci.verified_ui import verified_files
+
+        pinned = verified_files("ios")
+        if (
+            hashlib.sha256(pinned["js"]).hexdigest() != marker["js_sha256"]
+            or hashlib.sha256(pinned["nshc"]).hexdigest() != expected_bundle_sha
+        ):
+            raise ValueError("iOS previous-tsx bundle differs from the verified pin")
     verify_image(
         binary,
         declared,
@@ -694,15 +712,12 @@ def main():
     try:
         if args.command == "validate":
             validate_mode(args.mode)
-            if args.mode == "mixed-screens" and args.nsh:
+            if args.nsh:
                 validate_candidate_host(args.nsh)
         elif args.command == "prepare":
             validate_mode(args.mode)
-            if args.mode == "rust":
-                prepare_native(args.app)
-            else:
-                build_candidate(args.app, args.evidence, args.nsh, args.mpvkit)
-            verify(args.app, args.mode, args.evidence if args.mode == "mixed-screens" else None)
+            build_candidate(args.app, args.evidence, args.nsh, args.mpvkit, args.mode)
+            verify(args.app, args.mode, args.evidence)
         elif args.command == "notices":
             update_notices(args.mode, args.notices_dir)
         else:

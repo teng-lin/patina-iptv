@@ -257,9 +257,9 @@ def check_cargo_artifacts(jsonl_path: Path):
 
     dep_info = find_dep_info(Path(iptv_app["filenames"][0]))
     inputs = dep_info.read_text(encoding="utf-8").replace("\\", "/")
-    for component in ("mixed", "device", "model/contract", "view", "editors"):
+    for component in ("mixed", "device", "model/contract", "view", "editors", "rows"):
         present = f"/screens/settings_view/{component}.rs" in inputs
-        expected = component not in ("view", "editors")
+        expected = component not in ("view", "editors", "rows")
         if present != expected:
             raise ValueError(
                 f"Unexpected Settings renderer dependency {component} "

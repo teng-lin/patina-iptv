@@ -1150,7 +1150,10 @@ class Selection(unittest.TestCase):
     def test_shipped_tsx_packaging_and_android_screens_lock_select_exact_consumers(self):
         groups = (
             ("shared", ("mixed/Vpn.tsx", "mixed/VodBrowse.tsx", "mixed/settingsTheme.ts",
-                        "mixed/native.d.ts", "mixed/tsconfig.json"),
+                        "mixed/native.d.ts", "mixed/tsconfig.json", "tools/ci/verified_ui.py",
+                        "tools/ci/previous-tsx/manifest.json", "tools/ci/previous-tsx/desktop.js.xz",
+                        "tools/ci/previous-tsx/android.js.xz", "tools/ci/previous-tsx/android.nshc.xz",
+                        "tools/ci/previous-tsx/ios.js.xz", "tools/ci/previous-tsx/ios.nshc.xz"),
              ("packages", "windows-package", "android", "smoke", "ios", "mixed_qualify"), (), ("linux", "macos")),
             ("desktop", ("mixed/Lab.tsx", "mixed/build_desktop.py",
                          "mixed/desktop_artifact.py", "mixed/check-features.py"),
@@ -1162,11 +1165,14 @@ class Selection(unittest.TestCase):
              ("android", "smoke", "ios"), ("packages", "windows-package"), None),
             ("android", ("mixed/android/screens/Screens.tsx", "mixed/android/screens/nsh.json",
                          "mixed/android/screens/bridge/Cargo.toml", "mixed/android/Cargo.lock",
-                         "mixed/android/build_android.py", "tools/ci/android-screens.Cargo.lock"),
+                         "mixed/android/build_android.py", "tools/ci/android-screens.Cargo.lock",
+                         "tools/ci/android-verified-ui.py"),
              ("android", "smoke"), ("packages", "windows-package", "ios"), None),
             ("ios", ("mixed/ios/Screens.tsx", "mixed/ios/build_ios.py", "mixed/ios/runner/Cargo.toml",
                      "mixed/ios/release-runner/src/main.rs"),
              ("ios",), ("packages", "windows-package", "android", "smoke"), None),
+            ("helper_only", ("tools/ci/test-verified-ui.py", "tools/ci/previous-tsx/README.md"),
+             (), ("mixed_qualify", "host", "packages", "windows-package", "android", "smoke", "ios"), None),
             ("doc", ("mixed/README.md", "mixed/rollout.md", "mixed/linux/README.md", "mixed/ios/README.md"),
              (), ("mixed_qualify", "host", "packages", "windows-package", "android", "smoke", "ios"), None),
             ("helper_test", ("mixed/build_desktop_test.py", "mixed/android/build_android_test.py",
@@ -1181,6 +1187,8 @@ class Selection(unittest.TestCase):
                     plan = v.select([path])
                     self.assert_lanes(plan, expected_true=expected_true, expected_false=expected_false,
                                       platforms=platforms, msg=path)
+                    if group == "shared" and path.startswith("tools/ci/"):
+                        self.assertTrue(plan["host"], path)
                     if group == "android" and path.endswith(".lock"):
                         self.assertTrue(plan["advisories"], path)
 

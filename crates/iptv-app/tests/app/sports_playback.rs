@@ -2139,10 +2139,23 @@ pub(super) fn observe_refreshes() -> impl Fn() -> usize {
     struct Refreshes(AtomicUsize);
     impl log::Log for Refreshes {
         fn enabled(&self, meta: &log::Metadata<'_>) -> bool {
-            meta.target() == "iptv_runtime::data::library"
+            matches!(meta.target(), "iptv_runtime::data::library" | "js")
         }
 
         fn log(&self, record: &log::Record<'_>) {
+            // This logger owns the entire isolated process. Preserve the SDK's
+            // draw receipt without printing arbitrary plugin or fixture data.
+            if record.target() == "js" {
+                if matches!(
+                    record.args().to_string().as_str(),
+                    "DEFAULT_RENDER/DefaultGameCheck"
+                        | "DEFAULT_RENDER/DefaultActionToast"
+                        | "DEFAULT_RENDER/DefaultSpotlight"
+                ) {
+                    eprintln!("[INFO js] {}", record.args());
+                }
+                return;
+            }
             if self.enabled(record.metadata())
                 && record
                     .args()

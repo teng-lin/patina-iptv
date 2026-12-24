@@ -14,7 +14,8 @@ SUMMARY = re.compile(r"^test result: ok\. (\d+) passed; 0 failed; 0 ignored; ", 
 
 
 def launcher_tests():
-    suite = unittest.defaultTestLoader.discover(str(SDK), pattern="test_launch_view.py")
+    suite = unittest.TestSuite(unittest.defaultTestLoader.discover(str(SDK), pattern=name)
+                               for name in ("test_launch_view.py", "test_default_install.py"))
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     if not result.wasSuccessful() or not result.testsRun or result.skipped:
         raise RuntimeError("launcher suite failed, skipped or empty")
@@ -38,6 +39,9 @@ def kit_tests(env):
                    env=offline_env, check=True, timeout=120)
     subprocess.run([sys.executable, "-B", str(ROOT / "mixed/test-pressroom.py")],
                    env=offline_env, check=True, timeout=120)
+    for check in ("mixed/test-ui-updates.py", "tools/ci/test-publish-ui.py"):
+        subprocess.run([sys.executable, "-B", str(ROOT / check)],
+                       env=offline_env, check=True, timeout=180)
     # Execution requires a private network namespace. Validate the manifest
     # on every runner and run the isolated journeys on a suitable Linux host.
     subprocess.run([sys.executable, "-B", str(SDK / "journeys/qualify.py"), "--check"],

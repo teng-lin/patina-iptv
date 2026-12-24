@@ -12,6 +12,17 @@ use nsh_platform_macos as platform;
 #[cfg(windows)]
 use nsh_platform_windows as platform;
 
+#[cfg(patina_ui_ota)]
+#[path = "host/native/ui_ota.rs"]
+mod ui_ota;
+#[cfg(all(
+    not(patina_ui_ota),
+    any(target_os = "linux", target_os = "macos", windows)
+))]
+use platform::run_app;
+#[cfg(patina_ui_ota)]
+use ui_ota::run_app;
+
 #[cfg(all(
     patina_embedded_ui,
     any(target_os = "linux", target_os = "macos", windows)
@@ -40,7 +51,8 @@ fn embedded_bundle() -> platform::Bundle {
         )]);
     }
     #[cfg(all(debug_assertions, feature = "mixed-screens"))]
-    if std::env::var("PATINA_TRUST_LOCAL_VIEW").as_deref() == Ok("1")
+    if !cfg!(patina_ui_ota)
+        && std::env::var("PATINA_TRUST_LOCAL_VIEW").as_deref() == Ok("1")
         && let Some(path) = std::env::var_os("PATINA_LOCAL_VIEW")
         && let Some(js) = local_sports_view(path)
     {
@@ -74,7 +86,7 @@ fn embedded_bundle() -> platform::Bundle {
     patina_embedded_ui,
     any(target_os = "linux", target_os = "macos", windows),
     feature = "mixed-screens",
-    any(debug_assertions, feature = "provider-lab")
+    any(debug_assertions, feature = "provider-lab", patina_ui_ota)
 ))]
 fn restrict_plugin(bundle: platform::Bundle) -> platform::Bundle {
     let mut grants = nsh_core::access::Capabilities::default();
@@ -333,10 +345,10 @@ fn main() -> impl std::process::Termination {
             .with_app_id(Some(&options.app_id))
             .with_url_schemes(options.schemes.iter().map(String::as_str))
             .with_main_window(Some(&window_json));
-        platform::run_app(platform::AppSource::Bundle(bundle), options)
+        run_app(platform::AppSource::Bundle(bundle), options)
     };
     #[cfg(not(patina_linux_release_host))]
-    let code = platform::run_app(
+    let code = run_app(
         app_source(),
         platform::AppOptions {
             #[cfg(all(feature = "provider-lab", debug_assertions))]
@@ -411,10 +423,10 @@ fn main() -> impl std::process::Termination {
             .with_app_id(Some(&options.app_id))
             .with_url_schemes(schemes.iter().map(String::as_str))
             .with_main_window(Some(&window_json));
-        platform::run_app(platform::AppSource::Bundle(bundle), options)
+        run_app(platform::AppSource::Bundle(bundle), options)
     };
     #[cfg(not(patina_macos_release_host))]
-    let code = platform::run_app(
+    let code = run_app(
         app_source(),
         platform::AppOptions {
             title: "Patina".to_owned(),
@@ -433,7 +445,7 @@ fn main() -> impl std::process::Termination {
     iptv_app::install_diagnostics();
     iptv_app::exit_background_recorder_launch();
     platform::set_components(iptv_app::components);
-    let code = platform::run_app(
+    let code = run_app(
         app_source(),
         platform::AppOptions {
             title: "Patina".to_owned(),

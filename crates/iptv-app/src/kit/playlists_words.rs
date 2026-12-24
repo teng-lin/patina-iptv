@@ -210,6 +210,7 @@ pub(crate) fn guide_line_with(p: &Playlist, display: LinkDisplay) -> String {
 }
 
 /// Where the playlist's guide comes from.
+#[cfg(any(test, not(patina_embedded_ui)))]
 pub fn guide_line(p: &Playlist) -> String {
     guide_line_with(p, LinkDisplay::Native)
 }
@@ -317,6 +318,7 @@ pub(crate) fn param_value_with(form: &Form, p: Param, display: LinkDisplay) -> S
 
 /// A detail as the form shows it: logins and MAC addresses hidden, links
 /// without accounts or tokens.
+#[cfg(any(test, not(patina_embedded_ui)))]
 pub fn param_value(form: &Form, p: Param) -> String {
     param_value_with(form, p, LinkDisplay::Native)
 }

@@ -1,0 +1,99 @@
+import { Text, View } from "nsh";
+import { PATINA_THEME } from "./DefaultTheme";
+
+const FONT = "Roboto, sans-serif";
+
+export interface DefaultPickerTitleProps {
+  guide: boolean;
+  scale: number;
+  textScale: number;
+  title: string;
+  info: string;
+  hint: string;
+}
+
+export interface DefaultPickerActionsProps {
+  guide: boolean;
+  scale: number;
+  textScale: number;
+  accent: string;
+  currentLabel: string;
+  actions: readonly {
+    title: string;
+    detail: string;
+    current: boolean;
+    focused: boolean;
+    disabled: boolean;
+    onPress?: () => void;
+  }[];
+}
+
+export function DefaultPickerTitle(panel: DefaultPickerTitleProps) {
+  const { guide } = panel;
+  const caption = {
+    fontFamily: FONT,
+    fontSize: 15 * panel.textScale,
+    color: PATINA_THEME.secondaryText,
+  };
+  return (
+    <View style={{ gap: 4 * panel.scale }}>
+      <Text style={{
+        numberOfLines: 1, fontFamily: FONT, fontSize: 22 * panel.textScale,
+        color: PATINA_THEME.listText,
+      }}>{panel.title}</Text>
+      {guide ? <>
+        <Text style={{ ...caption, numberOfLines: 1 }}>{panel.info}</Text>
+        <Text style={caption}>{panel.hint}</Text>
+      </> : null}
+    </View>
+  );
+}
+
+export function DefaultPickerActions(panel: DefaultPickerActionsProps) {
+  const { guide } = panel;
+  return (
+    <View style={{ flexDirection: guide ? "column" : "row", gap: (guide ? 4 : 12) * panel.scale }}>
+      {panel.actions.map((action, index) => {
+        const disabled = action.disabled || !action.onPress;
+        const textColor = action.disabled ? PATINA_THEME.disabledText
+          : action.focused ? PATINA_THEME.focusedText : PATINA_THEME.listText;
+        const detailColor = action.focused ? PATINA_THEME.focusedSecondary : PATINA_THEME.secondaryText;
+        const backgroundColor = action.focused ? PATINA_THEME.focusedCell
+          : guide ? "transparent" : PATINA_THEME.restingBg;
+        return (
+          <View
+            testID={`picker-action-${guide ? index + 1 : index}`}
+            accessible
+            role={guide ? "option" : "button"}
+            accessibilityLabel={action.title}
+            accessibilityHint={action.detail || undefined}
+            accessibilityState={{ selected: guide ? action.current : action.focused, disabled }}
+            disabled={disabled}
+            onPress={disabled ? undefined : action.onPress}
+            style={{
+              flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+              minHeight: (guide ? 50 : 48) * panel.scale,
+              paddingHorizontal: (guide ? 12 : 20) * panel.scale,
+              borderRadius: 6, backgroundColor,
+            }}
+          >
+            <View style={{ gap: 2 * panel.scale, ...(guide ? { flex: 1 } : {}) }}>
+              <Text style={{
+                numberOfLines: 1, fontFamily: FONT, fontSize: 20 * panel.textScale,
+                color: textColor,
+              }}>{action.title}</Text>
+              {action.detail ? <Text style={{
+                numberOfLines: 1, fontFamily: FONT, fontSize: 16 * panel.textScale,
+                color: detailColor,
+              }}>{action.detail}</Text> : null}
+            </View>
+            {guide && action.current ? <Text style={{
+              fontFamily: FONT, fontSize: 15 * panel.textScale,
+              color: action.focused ? PATINA_THEME.focusedText : panel.accent,
+            }}>{panel.currentLabel}</Text> : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+}

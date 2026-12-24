@@ -77,6 +77,9 @@ pub use playback::video::has_source as player_has_source;
 #[doc(hidden)]
 pub use playback::video::opens as player_opens;
 pub use shell::app::App;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use shell::app::NativePlayerApp;
 pub use shell::back::confirm_leaving;
 /// Whether a keyboard binding fires on auto-repeats now (headless tests).
 #[cfg(feature = "test-support")]

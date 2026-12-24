@@ -27,7 +27,7 @@ rate_match	stores/rate_match.rs	playback/rate_match.rs	shell/ports/rate_match.rs
 recordings	stores/recordings.rs	screens/recordings_view.rs,screens/recordings_view/rows.rs,screens/recordings_view/style.rs	shell/ports/recordings.rs
 remote_editor	stores/remote_editor.rs	shell/remote_editor.rs	shell/ports/remote_editor.rs
 search	stores/search.rs	screens/search_view.rs	shell/ports/search.rs
-settings	stores/settings_screen.rs	screens/settings_view.rs,screens/settings_view/view.rs,screens/settings_view/editors.rs,screens/settings_view/device.rs,screens/settings_view/mixed.rs,screens/settings_view/model.rs,screens/settings_view/model/contract.rs	shell/ports/settings.rs
+settings	stores/settings_screen.rs	screens/settings_view.rs,screens/settings_view/view.rs,screens/settings_view/rows.rs,screens/settings_view/editors.rs,screens/settings_view/device.rs,screens/settings_view/mixed.rs,screens/settings_view/model.rs,screens/settings_view/model/contract.rs	shell/ports/settings.rs
 shared	stores/shared.rs	-	-
 sports	stores/sports.rs	screens/sports_view.rs	-
 tune	stores/tune.rs	-	-

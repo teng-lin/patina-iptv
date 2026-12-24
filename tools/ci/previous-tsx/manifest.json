@@ -1,0 +1,11 @@
+{
+  "revision": "7812d0f5a17ce47ce232a6a9fe04bb281160106e",
+  "nsh": "24aaed6cad66d4456cbaae5145694dd9c1aafae0",
+  "files": {
+    "desktop.js": "df307893a011133b1e4286cf5416abca72b1a281c17f18248ac0c2fd526dc18b",
+    "android.js": "391334c7297ab5add917d05c055513e663567c7acb7918b16acbc4273e91118a",
+    "android.nshc": "1385cf657f229411f810e1b4090c165f74eacbd7910fad359ba86dc86d4385e6",
+    "ios.js": "9226eb2793fb592be3414611c991abf005147ee800c0b9cf5840867a8c0f5c13",
+    "ios.nshc": "72c6a61ee24ce1a4afcda69f2c381bd2d2f5c8355deb3097b1436f75134d51d5"
+  }
+}

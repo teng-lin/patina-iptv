@@ -81,7 +81,8 @@ class ScreenSdkGate(unittest.TestCase):
                 run.return_value.skipped = skipped
                 with self.assertRaises(RuntimeError):
                     sdk.launcher_tests()
-            discover.assert_called_with(str(sdk.SDK), pattern="test_launch_view.py")
+            discover.assert_any_call(str(sdk.SDK), pattern="test_launch_view.py")
+            discover.assert_any_call(str(sdk.SDK), pattern="test_default_install.py")
 
 
 if __name__ == "__main__":

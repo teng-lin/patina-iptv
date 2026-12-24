@@ -4,7 +4,7 @@
   tools/ui-shot.py list
   tools/ui-shot.py render [STATE ...] [--size 1920x1080 ...] [--out DIR] [--no-build]
   tools/ui-shot.py watch STATE [--size 1920x1080] [--out DIR] [--window]
-  tools/ui-shot.py app NAME [STEP ...] [--size 1920x1080] [--streams DIR] [--out DIR] [--renderer mixed-screens|rust] [--ui-bundle FILE] [--no-build]
+  tools/ui-shot.py app NAME [STEP ...] [--size 1920x1080] [--streams DIR] [--out DIR] [--renderer mixed-screens|previous-tsx] [--ui-bundle FILE] [--no-build]
 
 A state is a name `list` prints: a real page and its store on synthetic
 in-memory data (crates/iptv-app/src/test_support/pages.rs). `render` without a
@@ -12,7 +12,7 @@ state renders them all. Pictures are written to
 target/ui-shots/<state>@<width>x<height>.png.
 
 `watch` renders once, then again after every source or asset change under
-crates/, vendor/ or art/ that still builds; `--window` also keeps a live window of the state open on this display
+crates/, vendor/, mixed/ or art/ that still builds; `--window` also keeps a live window of the state open on this display
 and replaces it after each successful build.
 
 `app` starts the whole app on a generated library (the guide_window_preview
@@ -71,10 +71,10 @@ KEY_SECONDS = 0.5
 # One picture: the window opens, draws, stays still, and is saved.
 JOB_SECONDS = 40
 # Sources and what they embed: queries, tables, fonts, pictures.
-WATCHED = (".rs", ".toml", ".lock", ".tsv", ".sql", ".json", ".ts", ".md", ".rev", ".svg", ".png", ".woff2")
+WATCHED = (".rs", ".toml", ".lock", ".tsv", ".sql", ".json", ".ts", ".tsx", ".md", ".rev", ".svg", ".png", ".woff2")
 # What `watch` looks at: our crates, the vendored one and the embedded art.
 # A new NSH pin or a dependency change needs a restart of `watch`.
-WATCH_ROOTS = ("crates", "vendor", "art")
+WATCH_ROOTS = ("crates", "vendor", "art", "mixed")
 SKIPPED = {"target", ".nsh", ".git", "node_modules"}
 
 
@@ -256,6 +256,7 @@ def app_environment(home, runtime):
     temporary = Path(home) / "tmp"
     temporary.mkdir(exist_ok=True)
     env = {name: value for name, value in os.environ.items() if name not in LOADER}
+    env.pop(UI_BUNDLE_ENV, None)
     path = env.get("LD_LIBRARY_PATH")
     env.update(
         HOME=str(home),
@@ -303,7 +304,7 @@ def run_group(command, **options):
 
 
 def prepare_ui_bundle(renderer, ui_bundle, no_build):
-    """Returns the validated Screens bundle path for `renderer`, or None for `--renderer rust`."""
+    """Returns the validated Screens bundle path for `renderer`, including restored previous-tsx."""
     if renderer not in APP_RENDERERS:
         raise SystemExit(
             f"unsupported renderer {renderer!r}; expected one of {', '.join(APP_RENDERERS)}"
@@ -313,7 +314,7 @@ def prepare_ui_bundle(renderer, ui_bundle, no_build):
         ui_bundle,
         no_build,
         target=ROOT / "target/ui-shots/.bundles" / renderer / "bundle.js",
-        tool_name="ui-shot app",
+        tool_name="ui-shot",
         root=ROOT,
         run=run_group,
     )
@@ -586,7 +587,23 @@ def shown(path):
     return path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
 
 
-def render(binary, states, sizes, out, runtime):
+def build_pages(no_build, runtime, states):
+    if not states or any(state.startswith("settings-") for state in states):
+        return build(no_build, runtime, features=APP_RENDERER_CONFIG["mixed-screens"]["features"])
+    return build(no_build, runtime)
+
+
+def page_command(binary, state, size, ui_bundle):
+    command = [str(binary), state, "--size", f"{size[0]}x{size[1]}"]
+    if state.startswith("settings-"):
+        if ui_bundle is None:
+            raise SystemExit("Settings previews require a Screens bundle")
+        # Older --no-build binaries must reject the request instead of rendering native Settings.
+        return ["env", f"{UI_BUNDLE_ENV}={ui_bundle}", *command, "--require-tsx"]
+    return command
+
+
+def render(binary, states, sizes, out, runtime, ui_bundle=None):
     """Renders every state at every size. Returns the number that failed."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -600,7 +617,7 @@ def render(binary, states, sizes, out, runtime):
     # runs into one folder never read or remove each other's files.
     with tempfile.TemporaryDirectory(prefix="ui-shot-home-") as home, tempfile.TemporaryDirectory(prefix=".ui-shot-", dir=out) as stage:
         staged = [Path(stage) / path.name for _, _, path in wanted]
-        jobs = [[str(binary), state, "--size", f"{size[0]}x{size[1]}", "--shot", str(file)] for (state, size, _), file in zip(wanted, staged)]
+        jobs = [[*page_command(binary, state, size, ui_bundle), "--shot", str(file)] for (state, size, _), file in zip(wanted, staged)]
         done, logs = hidden_run(jobs, output, app_environment(Path(home), runtime))
         for index, (state, size, path) in enumerate(wanted):
             code, millis = done.get(index, (None, None))
@@ -853,7 +870,7 @@ def watch(args, runtime):
                 now = fingerprint()
             seen = now
             started = time.monotonic()
-            binary = build(False, runtime)
+            binary = build_pages(False, runtime, [args.state])
             built = time.monotonic() - started
             if binary is None:
                 print(f"build failed after {built:.1f} s; keeping the last picture", file=sys.stderr)
@@ -861,17 +878,26 @@ def watch(args, runtime):
             # Before the name becomes a file path.
             if args.state not in state_names(binary, runtime):
                 raise SystemExit(f"unknown page state {args.state}; `tools/ui-shot.py list` names them")
+            ui_bundle = None
+            if args.state.startswith("settings-"):
+                try:
+                    ui_bundle = prepare_ui_bundle("mixed-screens", None, False)
+                except SystemExit as error:
+                    if isinstance(error.code, int):  # Termination from the signal handler.
+                        raise
+                    print(f"{error}; keeping the last picture", file=sys.stderr)
+                    continue
             if args.window:
                 if window is not None:
                     stop(window)
                 # A request to end waits until the window is ours to close.
                 with undisturbed():
                     window = subprocess.Popen(
-                        [str(binary), args.state, "--size", f"{size[0]}x{size[1]}"],
+                        page_command(binary, args.state, size, ui_bundle),
                         env=app_environment(Path(home.name), runtime),
                         preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, ENDING),
                     )
-            if render(binary, [args.state], [size], args.out, runtime) == 0:
+            if render(binary, [args.state], [size], args.out, runtime, ui_bundle=ui_bundle) == 0:
                 print(f"  build {built:.1f} s; watching {' and '.join(name + '/' for name in WATCH_ROOTS)} (Ctrl-C ends)", flush=True)
     except KeyboardInterrupt:
         return 0
@@ -928,8 +954,8 @@ def main(argv=None):
     if args.command == "app":
         if not args.name or not all(c.isalnum() or c in "-_" for c in args.name):
             raise SystemExit("NAME is letters, digits, - and _")
-        if args.renderer == "rust" and args.ui_bundle is not None:
-            raise SystemExit("--ui-bundle cannot be combined with --renderer rust")
+        if args.renderer == "previous-tsx" and args.ui_bundle is not None:
+            raise SystemExit("--ui-bundle cannot be combined with --renderer previous-tsx")
         app_pictures(args.out, args.name, args.size, args.steps)
         require(*NEEDS)
     elif args.command != "list":
@@ -944,7 +970,7 @@ def main(argv=None):
         return 1 if run_app(binary, args, runtime, ui_bundle=ui_bundle) else 0
     if args.command == "watch":
         return watch(args, runtime)
-    binary = build(getattr(args, "no_build", False), runtime)
+    binary = build(args.no_build, runtime) if args.command == "list" else build_pages(args.no_build, runtime, args.states)
     if binary is None:
         raise SystemExit("the page_state preview did not build" if not getattr(args, "no_build", False) else "no page_state preview is built yet; run without --no-build")
     known = state_names(binary, runtime)
@@ -954,7 +980,11 @@ def main(argv=None):
     unknown = [state for state in args.states if state not in known]
     if unknown:
         raise SystemExit(f"unknown page state {', '.join(unknown)}; `tools/ui-shot.py list` names them")
-    failed = render(binary, args.states or known, args.size or [DEFAULT_SIZE], args.out, runtime)
+    states = args.states or known
+    ui_bundle = None
+    if any(state.startswith("settings-") for state in states):
+        ui_bundle = prepare_ui_bundle("mixed-screens", None, args.no_build)
+    failed = render(binary, states, args.size or [DEFAULT_SIZE], args.out, runtime, ui_bundle=ui_bundle)
     return 1 if failed else 0
 
 

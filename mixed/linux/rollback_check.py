@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Smoke-check Linux opt-in TSX -> native Rust two-phase launch on local packages.
+"""Smoke-check Linux opt-in TSX -> previous TSX two-phase launch on local packages.
 
 Opt-in local verification only; never touches default shipping scripts,
 release branches, or user profiles. Packages both an opt-in embedded TSX binary
-and a reverted native Rust-root binary into separate relocatable tarballs,
+and a verified previous TSX binary into separate relocatable tarballs,
 extracts them into fresh roots, and runs both sequentially against ONE shared
 disposable synthetic profile (HOME, Xvfb, private D-Bus, disposable Secret
 Service, no network) to check that both phases start cleanly without fatal
@@ -11,7 +11,7 @@ errors.
 
 Scope limit: this script is a launch smoke check only. It does NOT import a
 synthetic playlist, drive settings edits through either renderer, validate
-persisted readback, restart the native renderer after editing, or decrypt and
+persisted readback, restart the previous TSX renderer after editing, or decrypt and
 verify SQLite store contents. It therefore NEVER emits positive
 ``mixed/rollout.py`` rollback evidence and NEVER claims migration, setting, or
 store continuity.
@@ -19,11 +19,11 @@ store continuity.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import mmap
 import os
 from pathlib import Path
-import re
 import runpy
 import shutil
 import subprocess
@@ -33,7 +33,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import package_check  # noqa: E402
-from mixed.desktop_artifact import SCREENS_PROFILE, SETTINGS_PROFILE  # noqa: E402
+from tools.ci import verified_ui  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 MIN_SQLITE_PAGE_BYTES = 4096
@@ -121,36 +121,20 @@ run_phase "$3" "$4" "$5"
 """
 
 
-def verify_native_binary(binary: Path, bundle: Path) -> list[str]:
-    """Verify rollback target is an ELF executable that embeds neither TSX variant."""
-    if not binary.is_file():
-        raise ValueError(f"Missing native binary: {binary}")
-    bundle_bytes = bundle.read_bytes()
-    with binary.open("rb") as fh:
-        if fh.read(4) != b"\x7fELF":
-            raise ValueError(f"Not an ELF executable: {binary}")
-        with mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as image:
-            if bundle_bytes and image.find(bundle_bytes) != -1:
-                raise ValueError(
-                    "Native rollback binary unexpectedly embeds compiled TSX bundle.js"
-                )
-            for profile in (SETTINGS_PROFILE, SCREENS_PROFILE):
-                if image.find(profile.encode("utf-8")) != -1:
-                    raise ValueError(
-                        f"Native rollback binary unexpectedly embeds TSX profile {profile!r}"
-                    )
-    dyn = subprocess.check_output(["readelf", "-d", str(binary)], text=True)
-    needed = re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", dyn)
-    for required in ("libmpv.so.2", "libgtk-4.so.1", "libdbus-1.so.3"):
-        if required not in needed:
-            raise ValueError(f"Expected NEEDED library missing from native binary: {required}")
-    for line in dyn.splitlines():
-        if "(RUNPATH)" in line or "(RPATH)" in line:
-            match = re.search(r"\[([^\]]+)\]", line)
-            rpath = match.group(1) if match else ""
-            if rpath not in ("$ORIGIN/lib", "$ORIGIN/../lib"):
-                raise ValueError(f"Unexpected build-machine RUNPATH/RPATH: {rpath}")
-    return needed
+def verify_previous_binary(binary: Path, current_bundle: Path) -> str:
+    """Check the independently pinned Linux JS and reject ambiguous rollback targets."""
+    previous = verified_ui.verified_files("linux")["js"]
+    current = current_bundle.read_bytes()
+    if not current or current == previous:
+        raise ValueError("Current TSX bundle is empty or identical to previous-tsx")
+    with tempfile.TemporaryDirectory(prefix="patina-previous-") as tmp:
+        bundle = Path(tmp) / "bundle.js"
+        bundle.write_bytes(previous)
+        package_check.verify_embedded_binary(binary, bundle)
+    with binary.open("rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as image:
+        if image.find(current) != -1:
+            raise ValueError("Previous TSX binary also embeds the current bundle")
+    return hashlib.sha256(previous).hexdigest()
 
 
 def validate_phase_log(phase: str, log_text: str) -> None:
@@ -211,12 +195,12 @@ def verify_smoke_profile_artifacts(data_dir: Path, expected_settings: dict) -> d
 
 def run_rollback_rehearsal(
     extract_mixed: Path,
-    extract_native: Path,
+    extract_previous: Path,
     run_ms: int = 3500,
 ) -> dict[str, object]:
-    """Run TSX forward phase then Native rollback phase against one disposable profile."""
+    """Run TSX forward phase then previous TSX rollback phase against one disposable profile."""
     mixed_launcher = extract_mixed / "usr" / "bin" / "patina"
-    native_launcher = extract_native / "usr" / "bin" / "patina"
+    previous_launcher = extract_previous / "usr" / "bin" / "patina"
     bus_mod = runpy.run_path(str(ROOT / "tools/ci/isolated-credentials.py"))
 
     validate_synthetic_settings(SYNTHETIC_SETTINGS)
@@ -232,7 +216,7 @@ def run_rollback_rehearsal(
         runtime_dir = home / "run"
         runtime_dir.mkdir(mode=0o700)
         mixed_log_path = home / "phase1-mixed.log"
-        native_log_path = home / "phase2-native.log"
+        previous_log_path = home / "phase2-previous-tsx.log"
 
         env = {
             k: v
@@ -279,25 +263,25 @@ def run_rollback_rehearsal(
             "patina-rollback-rehearsal",
             str(mixed_launcher),
             str(mixed_log_path),
-            str(native_launcher),
-            str(native_log_path),
+            str(previous_launcher),
+            str(previous_log_path),
             str(run_ms),
         ]
         res = subprocess.run(cmd, env=env, cwd=home, text=True, capture_output=True, timeout=45)
         mixed_log = mixed_log_path.read_text(encoding="utf-8", errors="replace") if mixed_log_path.is_file() else ""
-        native_log = native_log_path.read_text(encoding="utf-8", errors="replace") if native_log_path.is_file() else ""
+        previous_log = previous_log_path.read_text(encoding="utf-8", errors="replace") if previous_log_path.is_file() else ""
         if res.returncode != 0:
             raise RuntimeError(
                 f"Rollback rehearsal exited with {res.returncode}\n"
-                f"stderr: {res.stderr}\nphase1:\n{mixed_log}\nphase2:\n{native_log}"
+                f"stderr: {res.stderr}\nphase1:\n{mixed_log}\nphase2:\n{previous_log}"
             )
         validate_phase_log("phase1-mixed", mixed_log)
-        validate_phase_log("phase2-native", native_log)
+        validate_phase_log("phase2-previous-tsx", previous_log)
         profile = verify_smoke_profile_artifacts(data_dir, SYNTHETIC_SETTINGS)
         return {
             "returncode": res.returncode,
             "mixed_log": mixed_log,
-            "native_log": native_log,
+            "previous_log": previous_log,
             "profile": profile,
         }
 
@@ -313,7 +297,8 @@ def build_smoke_report(run_artifacts: list[str] | None = None) -> dict[str, obje
         "platform": "linux",
         "kind": "launch-smoke-only",
         "tested": False,
-        "reverted_to_rust_renderer": False,
+        "renderer": "previous-tsx",
+        "same_profile_restart_verified": False,
         "isolated_package_fallback_verified": False,
         "setting_continuity_verified": False,
         "migration_continuity_verified": False,
@@ -321,7 +306,7 @@ def build_smoke_report(run_artifacts: list[str] | None = None) -> dict[str, obje
         "unverified_requirements": [
             "synthetic playlist import",
             "forward renderer settings edit and persisted readback",
-            "native renderer settings readback, edit, and post-edit restart",
+            "previous TSX renderer settings readback, edit, and post-edit restart",
             "decrypted store content continuity across rollback",
         ],
         "run_artifacts": list(run_artifacts or []),
@@ -331,10 +316,10 @@ def build_smoke_report(run_artifacts: list[str] | None = None) -> dict[str, obje
 def prepare_binaries(
     work: Path,
     mixed_binary: Path,
-    native_binary: Path,
+    previous_binary: Path,
     nsh_cli: Path,
 ) -> tuple[Path, Path, Path]:
-    """Build the Screens TSX bundle and verify both mixed-screens and native binaries."""
+    """Build the Screens TSX bundle and verify both current and previous TSX binaries."""
     tsx_dir = work / "tsx"
     tsx_dir.mkdir(parents=True, exist_ok=True)
     bundle = package_check.build_tsx_bundle(nsh_cli, tsx_dir)
@@ -343,12 +328,12 @@ def prepare_binaries(
     package_check.snapshot_release_binary(mixed_binary, bundle, verified_mixed)
     package_check.verify_embedded_binary(verified_mixed, bundle)
 
-    # The installed native candidate can be replaced by an updater between
+    # The installed previous candidate can be replaced by an updater between
     # verification and packaging. Stage only the private copy we inspected.
-    verified_native = work / "verified-native-patina"
-    shutil.copy2(native_binary, verified_native)
-    verify_native_binary(verified_native, bundle)
-    return verified_mixed, verified_native, bundle
+    verified_previous = work / "verified-previous-patina"
+    shutil.copy2(previous_binary, verified_previous)
+    verify_previous_binary(verified_previous, bundle)
+    return verified_mixed, verified_previous, bundle
 
 
 def main() -> int:
@@ -360,10 +345,10 @@ def main() -> int:
         help="Path to the opt-in embedded TSX Linux binary (read-only).",
     )
     parser.add_argument(
-        "--native-binary",
+        "--previous-binary",
         type=Path,
-        default=Path(os.environ.get("PATINA_LINUX_NATIVE_BINARY", ROOT / "target/debug/iptv-app")),
-        help="Path to the reverted native Rust-root Linux binary (read-only).",
+        default=os.environ.get("PATINA_LINUX_PREVIOUS_BINARY") or None,
+        help="Path to the verified previous TSX Linux binary (read-only).",
     )
     parser.add_argument(
         "--mpv-lib",
@@ -389,6 +374,8 @@ def main() -> int:
     )
     parser.add_argument("--run-ms", type=int, default=3500)
     args = parser.parse_args()
+    if args.previous_binary is None:
+        parser.error("provide --previous-binary or PATINA_LINUX_PREVIOUS_BINARY")
     if args.mixed_binary is None:
         env_mixed = os.environ.get("PATINA_LINUX_MIXED_BINARY")
         if env_mixed:
@@ -397,40 +384,43 @@ def main() -> int:
             args.mixed_binary = ROOT / "target/mixed-desktop-screens-release/patina"
 
     def run_in(work: Path) -> int:
-        verified_mixed, verified_native, _bundle = prepare_binaries(
+        verified_mixed, verified_previous, bundle = prepare_binaries(
             work,
             args.mixed_binary,
-            args.native_binary,
+            args.previous_binary,
             args.nsh_cli,
         )
 
         mixed_archive = work / "Patina-mixed-screens-release-linux-x86_64.tar.gz"
-        native_archive = work / "Patina-native-linux-x86_64.tar.gz"
+        previous_archive = work / "Patina-previous-linux-x86_64.tar.gz"
         package_check.stage_package(verified_mixed, args.mpv_lib, work / "stage-mixed", mixed_archive)
-        package_check.stage_package(verified_native, args.mpv_lib, work / "stage-native", native_archive)
+        package_check.stage_package(verified_previous, args.mpv_lib, work / "stage-previous", previous_archive)
 
         extract_mixed = work / "extract-mixed"
-        extract_native = work / "extract-native"
+        extract_previous = work / "extract-previous"
         extract_mixed.mkdir(parents=True, exist_ok=True)
-        extract_native.mkdir(parents=True, exist_ok=True)
+        extract_previous.mkdir(parents=True, exist_ok=True)
         with tarfile.open(mixed_archive, "r:gz") as tar:
             tar.extractall(extract_mixed, filter="data")
-        with tarfile.open(native_archive, "r:gz") as tar:
-            tar.extractall(extract_native, filter="data")
+        with tarfile.open(previous_archive, "r:gz") as tar:
+            tar.extractall(extract_previous, filter="data")
 
+        package_check.verify_embedded_binary(extract_mixed / "opt/patina/patina", bundle)
+        previous_sha = verify_previous_binary(extract_previous / "opt/patina/patina", bundle)
         mixed_info = package_check.verify_extracted_package(extract_mixed)
-        native_info = package_check.verify_extracted_package(extract_native)
-        result = run_rollback_rehearsal(extract_mixed, extract_native, run_ms=args.run_ms)
+        previous_info = package_check.verify_extracted_package(extract_previous)
+        result = run_rollback_rehearsal(extract_mixed, extract_previous, run_ms=args.run_ms)
 
         print(f"MIXED_ARCHIVE_BYTES={mixed_archive.stat().st_size}")
-        print(f"NATIVE_ARCHIVE_BYTES={native_archive.stat().st_size}")
+        print(f"PREVIOUS_BUNDLE_SHA256={previous_sha}")
+        print(f"PREVIOUS_ARCHIVE_BYTES={previous_archive.stat().st_size}")
         print(f"MIXED_MPV={mixed_info['mpv_resolved']}")
-        print(f"NATIVE_MPV={native_info['mpv_resolved']}")
+        print(f"PREVIOUS_MPV={previous_info['mpv_resolved']}")
         print(f"SQLITE_FILES={result['profile']['sqlite_files']}")
         print("--- PHASE1_MIXED_LOG ---")
         print(result["mixed_log"])
-        print("--- PHASE2_NATIVE_LOG ---")
-        print(result["native_log"])
+        print("--- PHASE2_PREVIOUS_TSX_LOG ---")
+        print(result["previous_log"])
 
         if args.smoke_report_out:
             report = build_smoke_report()
@@ -441,7 +431,7 @@ def main() -> int:
 
     if args.work_dir:
         args.work_dir.mkdir(parents=True, exist_ok=True)
-        return run_in(args.work_dir)
+        return run_in(Path(tempfile.mkdtemp(prefix="rollback-", dir=args.work_dir.resolve())))
     with tempfile.TemporaryDirectory(prefix="patina-linux-rollback-") as tmp:
         return run_in(Path(tmp))
 

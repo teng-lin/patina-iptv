@@ -2,6 +2,9 @@ name: Unsigned candidate packages
 on:
   workflow_dispatch:
     inputs:
+      previous_tsx:
+        type: boolean
+        default: false
       matrix:
         type: string
         default: '{"include":[{"platform":"android","os":"ubuntu-24.04"},{"platform":"linux","os":"ubuntu-24.04"},{"platform":"macos","os":"macos-15"}]}'
@@ -14,6 +17,9 @@ on:
         default: true
   workflow_call:
     inputs:
+      previous_tsx:
+        type: boolean
+        default: false
       retry-uploads:
         type: boolean
         default: false
@@ -55,6 +61,8 @@ jobs:
           echo "android=$android" >> "$GITHUB_OUTPUT"
   windows-package:
     if: ${{ !cancelled() && inputs.windows }}
+    env:
+      PATINA_WINDOWS_RENDERER: ${{ inputs.previous_tsx && 'previous-tsx' || 'mixed-screens' }}
     runs-on: windows-2025
     timeout-minutes: 120
     steps:
@@ -111,6 +119,7 @@ jobs:
           overwrite: ${{ inputs.retry-uploads }}
   android-native:
     env:
+      PATINA_ANDROID_RENDERER: ${{ inputs.previous_tsx && 'previous-tsx' || 'mixed-screens' }}
       PATINA_VPN: ${{ inputs.android-vpn && '1' || '0' }}
     needs: dispatch-plan
     if: ${{ !cancelled() && (inputs.android || needs.dispatch-plan.outputs.android == 'true') }}
@@ -168,6 +177,7 @@ jobs:
           retention-days: 7
   android-package:
     env:
+      PATINA_ANDROID_RENDERER: ${{ inputs.previous_tsx && 'previous-tsx' || 'mixed-screens' }}
       PATINA_VPN: ${{ inputs.android-vpn && '1' || '0' }}
     needs: android-native
     # Reusable callers skip dispatch-plan. Gate assembly on the ABI matrix itself.
@@ -221,6 +231,10 @@ jobs:
           if-no-files-found: error
           overwrite: true
   package:
+    env:
+      PATINA_LINUX_RENDERER: ${{ inputs.previous_tsx && 'previous-tsx' || 'mixed-screens' }}
+      PATINA_MACOS_RENDERER: ${{ inputs.previous_tsx && 'previous-tsx' || 'mixed-screens' }}
+      PATINA_IOS_RENDERER: ${{ inputs.previous_tsx && 'previous-tsx' || 'mixed-screens' }}
     needs: dispatch-plan
     if: ${{ !cancelled() && fromJSON(inputs.desktop-matrix || needs.dispatch-plan.outputs.desktop || '{"include":[]}').include[0] != null }}
     strategy:
@@ -269,7 +283,6 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/desktop-cargo
           IPTV_CARGO_TIMINGS: '1'
-          PATINA_LINUX_RENDERER: mixed-screens
           PATINA_VPN: '1'
         run: |
           sudo gem install fpm -v 1.16.0 --no-document

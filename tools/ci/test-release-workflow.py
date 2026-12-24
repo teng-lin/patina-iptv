@@ -467,11 +467,14 @@ class Workflow(unittest.TestCase):
         expression = re.search(r"^          CANDIDATE_REUSE: \$\{\{(.*)\}\}$", step, re.M)[1]
         promoted = run(**MANUAL)
         promoted["inputs"]["promote_tag"] = "v9.8.7"
+        rollback = run(**MANUAL)
+        rollback["inputs"]["previous_tsx"] = True
         cases = (
             ("tag push", run(**TAG_PUSH), "true"),
             ("manual master android-desktop sign-only", run(**MANUAL), "true"),
             ("manual master default platforms (omitted)", run(**{**MANUAL, "platforms": ""}), "true"),
             ("manual master promotion", promoted, "false"),
+            ("manual previous TSX always rebuilds", rollback, "false"),
             ("rehearsal on branch", run(**REHEARSAL), "false"),
             ("rehearsal on master", run(**{**REHEARSAL, "ref": "refs/heads/master"}), "false"),
             ("manual non-master ref", run(**{**MANUAL, "ref": "refs/heads/synthetic-branch"}), "false"),

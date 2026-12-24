@@ -18,7 +18,7 @@ import sys
 import tempfile
 
 # What a view of each API must export besides api.
-SURFACES = {3: "render", 4: "screens", 5: "views", 6: "destinations"}
+SURFACES = {3: "render", 4: "screens", 5: "views", 6: "destinations", 7: "presentation"}
 SUPPORTED = ", ".join(map(str, list(SURFACES)[:-1])) + f" or {list(SURFACES)[-1]}"
 MAX_PLUGIN = 5 * 1024 * 1024  # Same limit as the app.
 MAX_MANIFEST = 64 * 1024
@@ -85,10 +85,16 @@ def check_exports(source, api):
     if not {"api", surface} <= exported.keys():
         raise Refused(f"an api {api} Plugin.js must export api and {surface}")
     assigned = r"(?<![\w$.])" + re.escape(exported["api"]) + r"\s*=\s*(\d+)(?![\w.])"
+    if api == 7:
+        assigned += r"(?=\s*[,;]|\s*$|\s*\n\s*export\b)"
     # Minifiers reuse short names in inner scopes, so other numbers may also appear.
     if str(api) not in re.findall(assigned, source):
         raise Refused(f"Plugin.js must export a literal api = {api}")
-    if api in (4, 5, 6):
+    if api == 7:
+        opening = r"(?<![\w$.])" + re.escape(exported[surface]) + r"\s*=\s*\{"
+        if not re.search(opening, source):
+            raise Refused("Plugin.js must export presentation as an object literal")
+    elif api in (4, 5, 6):
         opening = r"(?<![\w$.])" + re.escape(exported[surface]) + r"\s*=\s*(?:Object\.freeze\(\s*)?\{"
         if not re.search(opening, source):
             raise Refused(f"Plugin.js must export {surface} as an object literal, such as {{ movies: (f) => ... }}")
@@ -107,7 +113,7 @@ def decode(plugin):
         raise Refused("Plugin.js is not UTF-8 text") from error  # The app would ignore it silently.
 
 
-def load(package, approved, *, development=False):
+def load(package, approved, *, development=False, required_api=None, allow_presentation=True):
     """Return (id, exact plugin bytes) once every check has passed."""
     if not SHA256.fullmatch(approved):
         raise Refused("the approved digest must be 64 lowercase hex characters")
@@ -129,6 +135,8 @@ def load(package, approved, *, development=False):
         api, name = manifest["api"], manifest["id"]
         if type(api) is not int or api not in SURFACES:
             raise Refused(f"this launcher needs api {SUPPORTED}")
+        if required_api is not None and api != required_api:
+            raise Refused(f"this package must use API {required_api}")
         check_id(name)
         plugin = read_file(folder, "Plugin.js", MAX_PLUGIN)
     finally:
@@ -142,6 +150,11 @@ def load(package, approved, *, development=False):
     if development:
         if api != 5 or package_api(source) != 5:
             raise Refused("development reload requires an API 5 view")
+    elif api == 7:
+        if not allow_presentation:
+            raise Refused("API 7 requires a local startup package without catalog sharing or provider access")
+        if package_api(source) != api:
+            raise Refused("an api 7 Plugin.js must export presentation")
     else:
         check_exports(source, api)
     return name, plugin
@@ -155,7 +168,8 @@ def package_api(source):
                       " build it as one file that imports only nsh")
     surfaces = exports(source).keys() & set(SURFACES.values())
     if len(surfaces) != 1:
-        raise Refused("Plugin.js must export api with one of render (api 3), screens (api 4), views (api 5) or destinations (api 6),"
+        raise Refused("Plugin.js must export api with one of render (api 3), screens (api 4), views (api 5),"
+                      " destinations (api 6) or presentation (api 7),"
                       " not multiple; the unbuilt placeholder has none")
     api = next(key for key, surface in SURFACES.items() if surface in surfaces)
     check_exports(source, api)
@@ -331,7 +345,10 @@ def launch(options, command):
     if options.dev_reload and (options.headless or options.credential_file or options.allow_lan_origin
                                or environment.get("PATINA_PROVIDER_ORIGIN")):
         raise Refused("development reload needs a local desktop view without provider access")
-    name, plugin = load(options.package, options.approved, development=options.dev_reload)
+    allow_presentation = not (options.share_catalog or options.credential_file or options.allow_lan_origin
+                              or environment.get("PATINA_PROVIDER_ORIGIN"))
+    name, plugin = load(options.package, options.approved, development=options.dev_reload,
+                        allow_presentation=allow_presentation)
     if options.share_catalog:
         environment["PATINA_SHARE_CATALOG"] = "1"
     # mkdtemp makes the folder private to this user (0700).

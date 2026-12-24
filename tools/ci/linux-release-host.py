@@ -29,7 +29,7 @@ SETTINGS_MARKER = SETTINGS_PROFILE.encode()
 RELEASE_MARKER = b"patina-linux-release-host-v1"
 
 
-def package_info(directory, *, screens=False):
+def package_info(directory):
     info = read_json(directory / "nsh/app.json")
     expected = read_json(ROOT / "crates/iptv-app/nsh.json")
     if expected.get("root") != "App" or expected.get("rust") != ".":
@@ -37,21 +37,20 @@ def package_info(directory, *, screens=False):
     for key in ("name", "id", "appearance", "schemes", "version", "window"):
         if info.get(key) != expected.get(key):
             raise ValueError(f"Unexpected Linux package identity field {key}")
-    if screens:
-        # The embedded executable matches the current packaged host's options.
-        # A future manifest option must be wired deliberately, not dropped.
-        for key in ("dataDir", "logDir", "fileTypes", "singleInstance", "application", "links"):
-            if key in info:
-                raise ValueError(f"Embedded Linux release host does not support package field {key}")
-        default_size = info.get("window", {}).get("defaultSize") if isinstance(info.get("window"), dict) else None
-        if not isinstance(default_size, dict):
-            raise ValueError("Missing Linux package window.defaultSize")
-        for axis in ("width", "height"):
-            value = default_size.get(axis)
-            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-                raise ValueError(f"Invalid Linux package window.defaultSize.{axis}")
+    # The embedded executable matches the current packaged host's options.
+    # A future manifest option must be wired deliberately, not dropped.
+    for key in ("dataDir", "logDir", "fileTypes", "singleInstance", "application", "links"):
+        if key in info:
+            raise ValueError(f"Embedded Linux release host does not support package field {key}")
+    default_size = info.get("window", {}).get("defaultSize") if isinstance(info.get("window"), dict) else None
+    if not isinstance(default_size, dict):
+        raise ValueError("Missing Linux package window.defaultSize")
+    for axis in ("width", "height"):
+        value = default_size.get(axis)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(f"Invalid Linux package window.defaultSize.{axis}")
     if (directory / "nsh/bundle.nshc").exists():
-        raise ValueError("Unexpected external NSH bytecode in the Linux Rust/embedded package")
+        raise ValueError("Unexpected external NSH bytecode in the Linux embedded package")
 
 
 def executable(directory, name):
@@ -63,14 +62,14 @@ def executable(directory, name):
     return path
 
 
-def verify_image(binary, mode, bundle=None):
+def verify_image(binary, bundle=None):
     with binary.open("rb") as source:
         if source.read(4) != b"\x7fELF":
             raise ValueError(f"Expected Linux ELF executable: {binary}")
         with mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as image:
-            if mode == "rust":
+            if bundle is None:
                 if any(image.find(marker) != -1 for marker in (SCREENS_MARKER, SETTINGS_MARKER, RELEASE_MARKER)):
-                    raise ValueError("Native rollback contains an embedded UI profile marker")
+                    raise ValueError("Linux scaffold contains an embedded UI profile marker")
             elif (
                 not bundle or image.find(bundle) == -1
                 or image.find(RELEASE_MARKER) == -1
@@ -81,34 +80,38 @@ def verify_image(binary, mode, bundle=None):
                 verify_bundle_payload(bundle.decode("utf-8"), subject="Linux")
 
 
-def write_marker(directory, mode, name, bundle_sha=None):
+def write_marker(directory, mode, name, bundle_sha):
     marker = {"renderer": mode, "binary": name}
-    if bundle_sha is not None:
-        marker["bundle_sha256"] = bundle_sha
+    marker["bundle_sha256"] = bundle_sha
     (directory / MARKER).write_text(json.dumps(marker, indent=2) + "\n", encoding="utf-8")
 
 
-def prepare_native(directory, name):
+def restore_previous(stage):
+    output = stage.resolve() / "bundle.js"
+    subprocess.run(
+        [sys.executable, str(ROOT / "tools/ci/verified_ui.py"), "restore", "linux", str(output)],
+        cwd=ROOT, check=True,
+    )
+    if output.is_symlink() or not output.is_file() or not output.stat().st_size:
+        raise ValueError("Missing restored Linux previous-tsx bundle")
+    return output.read_bytes()
+
+
+def install_candidate(directory, name, evidence, mode="mixed-screens"):
     package_info(directory)
-    verify_image(executable(directory, name), "rust")
-    write_marker(directory, "rust", name)
-
-
-def install_candidate(directory, name, evidence):
-    package_info(directory, screens=True)
     target = executable(directory, name)
-    verify_image(target, "rust")  # the actual staging input must be the native NSH runner
+    verify_image(target)  # the actual staging input must be the native NSH runner
     manifest, bundle = candidate_evidence(evidence, name, subject="Linux")
     candidate = executable(evidence, name)
     verify_release_inputs(candidate, candidate, bundle)
-    verify_image(candidate, "mixed-screens", bundle.read_bytes())
+    verify_image(candidate, bundle.read_bytes())
     # Verify before replacing the runner; publish atomically in the staging directory.
     with tempfile.TemporaryDirectory(dir=directory) as temporary:
         staged = Path(temporary) / name
         shutil.copy2(candidate, staged)
         verify_release_inputs(candidate, staged, bundle)
         staged.replace(target)
-    write_marker(directory, "mixed-screens", name, manifest["bundle_sha256"])
+    write_marker(directory, mode, name, manifest["bundle_sha256"])
 
 
 def build_commands(nsh, cargo, stage, target, env):
@@ -144,24 +147,27 @@ def validate_candidate_host(nsh):
         raise ValueError(f"NSH CLI does not match nsh.rev: {version}")
 
 
-def build_candidate(directory, name, evidence, nsh):
+def build_candidate(directory, name, evidence, nsh, mode):
     from mixed.build_desktop import publish
 
     # Check again after the native scaffold: the sibling may have changed.
     validate_candidate_host(nsh)
-    package_info(directory, screens=True)
-    verify_image(executable(directory, name), "rust")
+    package_info(directory)
+    verify_image(executable(directory, name))
     evidence.mkdir()
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target/linux-release-host-cargo")).resolve()
     with tempfile.TemporaryDirectory(dir=evidence.parent) as temporary:
         stage = Path(temporary)
         commands, env = build_commands(nsh, os.environ["IPTV_REAL_CARGO"], stage, target, os.environ)
-        for cmd in commands[:2]:
-            subprocess.run(cmd, cwd=ROOT, check=True)
+        if mode == "previous-tsx":
+            restore_previous(stage)
+        else:
+            for cmd in commands[:2]:
+                subprocess.run(cmd, cwd=ROOT, check=True)
         with (stage / "build.jsonl").open("wb") as log:
             subprocess.run(commands[2], cwd=ROOT, env=env, stdout=log, check=True)
         publish(stage, evidence / name, profile="release")
-    install_candidate(directory, name, evidence)
+    install_candidate(directory, name, evidence, mode)
 
 
 def verify_package_stamp(directory, expected_format):
@@ -182,7 +188,7 @@ def verify_package_stamp(directory, expected_format):
 
 def verify(directory, mode, evidence, reference=None, package_format=None):
     validate_mode(mode, {})
-    package_info(directory, screens=mode == "mixed-screens")
+    package_info(directory)
     if package_format is not None:
         verify_package_stamp(directory, package_format)
     marker = read_json(directory / MARKER)
@@ -190,15 +196,15 @@ def verify(directory, mode, evidence, reference=None, package_format=None):
         raise ValueError(f"Linux package renderer does not match {mode}")
     name = marker.get("binary")
     binary = executable(directory, name)
-    bundle = None
-    if mode == "mixed-screens":
-        manifest, path = candidate_evidence(evidence, name, subject="Linux")
-        if marker.get("bundle_sha256") != manifest["bundle_sha256"]:
-            raise ValueError("Linux package marker differs from embedded build evidence")
-        bundle = path.read_bytes()
-    elif "bundle_sha256" in marker:
-        raise ValueError("Native rollback declares an embedded bundle")
-    verify_image(binary, mode, bundle)
+    manifest, path = candidate_evidence(evidence, name, subject="Linux")
+    if marker.get("bundle_sha256") != manifest["bundle_sha256"]:
+        raise ValueError("Linux package marker differs from embedded build evidence")
+    bundle = path.read_bytes()
+    if mode == "previous-tsx":
+        with tempfile.TemporaryDirectory() as temporary:
+            if bundle != restore_previous(Path(temporary)):
+                raise ValueError("Linux build evidence differs from verified previous-tsx bundle")
+    verify_image(binary, bundle)
     if reference is not None:
         if marker != read_json(reference / MARKER):
             raise ValueError("Linux package marker differs from its staged package")
@@ -228,14 +234,11 @@ def main():
     try:
         if args.command == "validate":
             validate_mode(args.mode)
-            if args.mode == "mixed-screens" and args.nsh is not None:
+            if args.nsh is not None:
                 validate_candidate_host(args.nsh)
         elif args.command == "prepare":
             validate_mode(args.mode)
-            if args.mode == "rust":
-                prepare_native(args.directory, args.executable)
-            else:
-                build_candidate(args.directory, args.executable, args.evidence, args.nsh)
+            build_candidate(args.directory, args.executable, args.evidence, args.nsh, args.mode)
             verify(args.directory, args.mode, args.evidence)
         else:
             verify(args.directory, args.mode, args.evidence, args.reference, args.package_format)

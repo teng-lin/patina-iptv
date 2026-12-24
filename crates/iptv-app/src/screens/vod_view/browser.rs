@@ -1,9 +1,13 @@
 //! Poster browsing view: navigation rail, category preview, focused metadata,
 //! and a bounded virtualized grid. Renders [`VodStore`] projections only.
 
-use iptv_core::vod::{Card, Kind, Sort};
+#[cfg(any(test, not(patina_embedded_ui)))]
+use iptv_core::vod::Sort;
+use iptv_core::vod::{Card, Kind};
 use iptv_presentation::browse::RailItem;
-use iptv_presentation::vod::{CatalogGroup, Control, Destination};
+#[cfg(any(test, not(patina_embedded_ui)))]
+use iptv_presentation::vod::Destination;
+use iptv_presentation::vod::{CatalogGroup, Control};
 use nsh_base::input;
 use nsh_core::prelude::*;
 
@@ -24,10 +28,12 @@ fn all_label(kind: Kind) -> &'static str {
     }
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn rail_labels(store: VodStore) -> bool {
     store.chrome().control == Control::Navigation && !store.chrome().one_pane
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn native_navigation(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
     view()
         .w(move || size.px(if rail_labels(store) { 275.0 } else { 70.0 }))
@@ -176,6 +182,7 @@ fn category_control(
         })
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn navigation(
     store: VodStore,
     kit: Kit,
@@ -208,23 +215,29 @@ fn categories(
                 .h_full()
                 .px(move || size.px(20.0))
                 .pt(move || size.px(210.0))
-                .child(copy.control(Part::Source, move || {
-                    category_button(
-                        touch,
-                        size,
-                        move || {
-                            store
-                                .catalog()
-                                .source_name
-                                .unwrap_or_else(|| tr("All playlists").into())
-                        },
-                        move || store.chrome().control == Control::Source,
-                        move || {
-                            store.set_control(Control::Source);
-                            store.cycle_source();
-                        },
-                    )
-                }))
+                .child(copy.control(
+                    Part::Source,
+                    #[cfg(all(patina_embedded_ui, not(test)))]
+                    view,
+                    #[cfg(any(test, not(patina_embedded_ui)))]
+                    move || {
+                        category_button(
+                            touch,
+                            size,
+                            move || {
+                                store
+                                    .catalog()
+                                    .source_name
+                                    .unwrap_or_else(|| tr("All playlists").into())
+                            },
+                            move || store.chrome().control == Control::Source,
+                            move || {
+                                store.set_control(Control::Source);
+                                store.cycle_source();
+                            },
+                        )
+                    },
+                ))
                 .child(
                     list(
                         move || store.catalog().category_count,
@@ -290,6 +303,7 @@ fn summary(card: &Card) -> String {
     parts.join(" · ")
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn native_tools(store: VodStore, touch: TouchHook, size: Scale) -> View {
     view().flex_row().gap(move || size.px(12.0)).children(
         [Control::Search, Control::Sort]
@@ -398,7 +412,7 @@ pub(super) fn hero_with_info(
 
 fn hero_with_controls(
     store: VodStore,
-    touch: TouchHook,
+    _touch: TouchHook,
     size: Scale,
     copy: BrowseCopy,
     info: impl Fn(Scale) -> AnyElement + Copy + 'static,
@@ -441,7 +455,13 @@ fn hero_with_controls(
                     .absolute()
                     .right(px(0.0))
                     .top(move || size.px(20.0))
-                    .child(copy.control(Part::Tools, move || native_tools(store, touch, size)))
+                    .child(copy.control(
+                        Part::Tools,
+                        #[cfg(all(patina_embedded_ui, not(test)))]
+                        view,
+                        #[cfg(any(test, not(patina_embedded_ui)))]
+                        move || native_tools(store, _touch, size),
+                    ))
             },
         ))
 }
@@ -675,40 +695,46 @@ fn grid(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoEl
 
 fn category_heading(
     store: VodStore,
-    touch: TouchHook,
-    size: Scale,
+    _touch: TouchHook,
+    _size: Scale,
     copy: BrowseCopy,
 ) -> impl IntoElement {
     when(
         move || !store.chrome().one_pane,
         move || {
-            copy.control(Part::Heading, move || {
-                let label = computed(move || -> SharedString {
-                    let catalog = store.catalog();
-                    if catalog.continue_watching {
-                        tr("Continue watching").into()
-                    } else {
-                        catalog
-                            .active_category_name
-                            .map(SharedString::from)
-                            .unwrap_or_else(|| all_label(store.chrome().kind).into())
-                    }
-                });
-                category_control(
-                    touch,
-                    size,
-                    label,
-                    || false,
-                    move || store.open_categories(),
-                )
-                .px(px(0.0))
-                .test_id("vod-browse-heading")
-                .child(
-                    ui_kit::label(size, move || label.get())
-                        .number_of_lines(1)
-                        .test_id("vod-browse-heading-native"),
-                )
-            })
+            copy.control(
+                Part::Heading,
+                #[cfg(all(patina_embedded_ui, not(test)))]
+                view,
+                #[cfg(any(test, not(patina_embedded_ui)))]
+                move || {
+                    let label = computed(move || -> SharedString {
+                        let catalog = store.catalog();
+                        if catalog.continue_watching {
+                            tr("Continue watching").into()
+                        } else {
+                            catalog
+                                .active_category_name
+                                .map(SharedString::from)
+                                .unwrap_or_else(|| all_label(store.chrome().kind).into())
+                        }
+                    });
+                    category_control(
+                        _touch,
+                        _size,
+                        label,
+                        || false,
+                        move || store.open_categories(),
+                    )
+                    .px(px(0.0))
+                    .test_id("vod-browse-heading")
+                    .child(
+                        ui_kit::label(_size, move || label.get())
+                            .number_of_lines(1)
+                            .test_id("vod-browse-heading-native"),
+                    )
+                },
+            )
         },
     )
 }
@@ -799,7 +825,16 @@ fn native_body(
     root.flex_row()
         .child(when(
             move || store.chrome().shows_navigation,
-            move || navigation(store, kit, touch, size, copy),
+            move || {
+                #[cfg(all(patina_embedded_ui, not(test)))]
+                {
+                    copy.control(Part::Navigation, view)
+                }
+                #[cfg(any(test, not(patina_embedded_ui)))]
+                {
+                    navigation(store, kit, touch, size, copy)
+                }
+            },
         ))
         .child(categories(store, touch, size, copy))
         .child(

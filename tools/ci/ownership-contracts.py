@@ -363,8 +363,12 @@ COMPANIONS = {
             "phone_handoff_survives_remote_focus_moves",
         ),
         (
-            "iptv-app/src/screens/settings_view/editors.rs",
-            "a_vpn_link_is_checked_then_its_servers_are_picked_and_saved",
+            "iptv-app/src/stores/settings_screen/vpn.rs",
+            "enter_link_and_custom_dns_flows_cover_validation_submit_and_cancel",
+        ),
+        (
+            "iptv-app/src/stores/settings_screen/vpn.rs",
+            "server_picker_import_cached_and_dns_picker_dpad_navigation",
         ),
     ],
     "ChromeFacts": [
@@ -531,6 +535,12 @@ COMPANIONS = {
 }
 
 
+def require_test(module, source, text, name):
+    pattern = rf"^\s*#\[(?:tokio::)?test\]\s+(?:async )?fn {re.escape(name)}\("
+    if not re.search(pattern, text, re.M):
+        raise ValueError(f"missing Rust test for {module} in {source}: {name}")
+
+
 def inventory(root):
     antt_contracts.inventory(root / PROJECT, CLAIMS)
     if COMPANIONS.keys() != CLAIMS.keys():
@@ -540,9 +550,18 @@ def inventory(root):
             raise ValueError(f"no Rust examples for {module}")
         for source, name in examples:
             text = (root / "crates" / source).read_text()
-            pattern = rf"^\s*#\[(?:tokio::)?test\]\s+(?:async )?fn {re.escape(name)}\("
-            if not re.search(pattern, text, re.M):
-                raise ValueError(f"missing Rust test for {module} in {source}: {name}")
+            require_test(module, source, text, name)
+
+    # Keep the native picker example while the view exists. The store
+    # examples above remain mandatory after the native view retires.
+    settings = root / "crates/iptv-app/src/screens/settings_view"
+    for source in settings.rglob("*.rs"):
+        text = source.read_text()
+        if re.search(r"\bfn\s+vpn_server_picker\s*\(", text):
+            require_test(
+                "SettingsEditorVpn", source, text,
+                "a_vpn_link_is_checked_then_its_servers_are_picked_and_saved",
+            )
 
 
 if __name__ == "__main__":

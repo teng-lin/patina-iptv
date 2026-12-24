@@ -9,6 +9,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
+from native_css import stage
 from offline import compiler, executable
 
 KIT = Path(__file__).resolve().parent
@@ -57,7 +58,8 @@ def main():
                    PYTHONDONTWRITEBYTECODE="1")
         project = work/"project"
         project.mkdir()
-        for file in ("App.tsx", "Plugin.tsx", "App.test.tsx"):
+        stage(source/"Plugin.tsx", project/"Plugin.tsx")
+        for file in ("App.tsx", "App.test.tsx"):
             shutil.copyfile(source/file, project/file)
         for file in ("nsh.json", "tsconfig.json"):
             shutil.copyfile(KIT/"starter"/file, project/file)
@@ -83,5 +85,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ET.ParseError, subprocess.TimeoutExpired) as error:
+    except (OSError, ValueError, ET.ParseError, subprocess.TimeoutExpired) as error:
         raise SystemExit(f"Verification failed. Check the project and tool paths. {error}")

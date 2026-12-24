@@ -1,0 +1,37 @@
+export * from "./DefaultActionToast";
+export * from "./DefaultChannelPreview";
+export * from "./DefaultChooser";
+export * from "./DefaultConfirmation";
+export * from "./DefaultCustomGroups";
+export * from "./DefaultFavorites";
+export * from "./DefaultGameCheck";
+export * from "./DefaultGuide";
+export * from "./DefaultGuideSources";
+export * from "./DefaultInfo";
+export * from "./DefaultInspect";
+export * from "./DefaultLibrary";
+export * from "./DefaultMedia";
+export * from "./DefaultMenu";
+export * from "./DefaultMissing";
+export * from "./DefaultMultiview";
+export * from "./DefaultOrganization";
+export * from "./DefaultPicker";
+export * from "./DefaultPip";
+export * from "./DefaultPlayback";
+export * from "./DefaultPlayerPanels";
+export * from "./DefaultPlaylists";
+export * from "./DefaultRail";
+export * from "./DefaultRecordings";
+export * from "./DefaultRecovery";
+export * from "./DefaultRemoteEditor";
+export * from "./DefaultSearch";
+export * from "./DefaultSettings";
+export * from "./DefaultSports";
+export * from "./DefaultSpotlight";
+export * from "./DefaultStatus";
+export * from "./DefaultTheme";
+export * from "./DefaultToast";
+
+type Components = typeof import("./DefaultUI");
+export type DefaultPresentation = Pick<Components,
+  Extract<keyof Components, `Default${string}` | `renderDefault${string}`>>;

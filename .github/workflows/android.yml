@@ -12,6 +12,11 @@ on:
         default: true
   workflow_dispatch:
     inputs:
+      android_renderer:
+        description: Android debug renderer (requires package enabled)
+        type: choice
+        default: mixed-screens
+        options: [mixed-screens, previous-tsx]
       package:
         type: boolean
         default: true
@@ -53,6 +58,7 @@ jobs:
     name: android-packaging
     # Exercise both ARM engines and the APK notice checks in debug packaging.
     env:
+      PATINA_ANDROID_RENDERER: ${{ github.event_name == 'workflow_dispatch' && inputs.android_renderer == 'previous-tsx' && 'previous-tsx' || 'mixed-screens' }}
       PATINA_VPN: '1'
     if: inputs.package == true
     runs-on: ubuntu-24.04

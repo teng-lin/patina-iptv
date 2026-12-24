@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -23,6 +24,7 @@ def build_fake_repo(tmp: Path, *, include_bundle: bool = True, apk_app_id: str |
     """Create a minimal repo tree that runs the real tools/sync-host.sh against a fake nsh CLI."""
     repo = tmp / "repo"
     (repo / "tools/ci").mkdir(parents=True)
+    shutil.copy2(ROOT / "tools/ci/android-verified-ui.py", repo / "tools/ci")
     shutil.copy2(SYNC_HOST, repo / "tools/sync-host.sh")
     (repo / "tools/ci/locked-build-env.sh").write_text("# stub locked env\n", encoding="utf-8")
     ndk = tmp / "ndk"
@@ -167,29 +169,52 @@ class SyncHostTest(unittest.TestCase):
                     self.assertTrue((staged / "jniLibs" / abi / lib).is_file(), (abi, lib))
             self.assertTrue((staged / "assets/notices/NDK-toolchain.txt").is_file())
 
-    def test_rust_rollback_uses_rust_root_and_forbids_bundle(self):
+    def test_previous_tsx_restores_only_verified_bytecode_even_without_rebuild(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
-            repo, fake_nsh = build_fake_repo(tmp, include_bundle=False)
-            result = self.run_sync(
-                repo,
-                fake_nsh,
-                env_overrides={
-                    "PATINA_ANDROID_RENDERER": "rust",
-                    "PATINA_ANDROID_MIXED_UI": "1",
-                },
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-
-            call = json.loads((tmp / "nsh-call.json").read_text(encoding="utf-8"))
-            self.assertTrue(call["cwd"].endswith("crates/iptv-app"))
-            self.assertIsNone(call["PATINA_ANDROID_MIXED_UI"])
-
+            repo, fake_nsh = build_fake_repo(tmp)
+            helper = repo / "tools/ci/verified_ui.py"
+            restore = """
+from pathlib import Path
+import sys
+assert sys.argv[1:3] == ["restore", "android"]
+js = Path(sys.argv[3])
+assert js.is_absolute() and not js.exists() and not js.with_suffix(".nshc").exists()
+js.write_bytes(b"verified-js")
+"""
+            helper.write_text(restore + 'js.with_suffix(".nshc").write_bytes(b"verified-bytecode")')
+            env = {"PATINA_ANDROID_RENDERER": "previous-tsx"}
             staged = repo / "hosts/android/app/build/nsh"
-            self.assertEqual((staged / "renderer").read_text(encoding="utf-8").strip(), "rust")
-            self.assertFalse((staged / "assets/nsh/bundle.nshc").exists())
-            app_json = json.loads((staged / "assets/nsh/app.json").read_text(encoding="utf-8"))
-            self.assertEqual(app_json["id"], "com.hantekllc.iptvrs")
+            for args in ([], ["--no-build"]):
+                if args:
+                    # Reuse must work without Rust tooling and replace stale bytecode.
+                    fake_nsh.unlink()
+                    (repo / "tools/ci/locked-build-env.sh").write_text("exit 77\n")
+                    (staged / "assets/nsh/bundle.nshc").write_bytes(b"stale")
+                result = self.run_sync(repo, fake_nsh, *args, env_overrides=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                call = json.loads((tmp / "nsh-call.json").read_text())
+                self.assertTrue(call["cwd"].endswith("mixed/android/screens"))
+                self.assertEqual(call["PATINA_ANDROID_MIXED_UI"], "1")
+                self.assertEqual((staged / "renderer").read_text().strip(), "previous-tsx")
+                assets = staged / "assets/nsh"
+                self.assertEqual((assets / "bundle.nshc").read_bytes(), b"verified-bytecode")
+                self.assertFalse((assets / "bundle.js").exists())
+                self.assertEqual(json.loads((assets / "app.json").read_text())["id"], "com.hantekllc.iptvrs")
+
+            bundle = assets / "bundle.nshc"
+            verify = [sys.executable, repo / "tools/ci/android-verified-ui.py", "verify", bundle]
+            subprocess.run(verify, check=True, timeout=30)
+            bundle.write_bytes(b"synthetic-nsh-bytecode")
+            mismatch = subprocess.run(verify, capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(mismatch.returncode, 0)
+            self.assertIn("differs from the verified", mismatch.stderr)
+
+            for failure in ("raise SystemExit(1)", "pass", 'js.with_suffix(".nshc").write_bytes(b"")'):
+                helper.write_text(restore + failure)
+                result = self.run_sync(repo, fake_nsh, "--no-build", env_overrides=env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((staged / "renderer").exists())
 
     def test_fail_closed_on_invalid_renderer_or_mismatched_assets(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -206,16 +231,11 @@ class SyncHostTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
             repo, fake_nsh = build_fake_repo(tmp, include_bundle=True)
-            leaked_bundle = self.run_sync(repo, fake_nsh, env_overrides={"PATINA_ANDROID_RENDERER": "rust"})
-            self.assertNotEqual(leaked_bundle.returncode, 0)
-            self.assertIn("unexpectedly includes", leaked_bundle.stderr)
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp = Path(tmpdir)
-            repo, fake_nsh = build_fake_repo(tmp, include_bundle=False, apk_app_id="com.hantekllc.iptvrs.mixed")
-            wrong_id = self.run_sync(repo, fake_nsh, env_overrides={"PATINA_ANDROID_RENDERER": "rust"})
-            self.assertNotEqual(wrong_id.returncode, 0)
-            self.assertIn("com.hantekllc.iptvrs", wrong_id.stderr)
+            for renderer in ("rust", ""):
+                result = self.run_sync(repo, fake_nsh, env_overrides={"PATINA_ANDROID_RENDERER": renderer})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("unsupported PATINA_ANDROID_RENDERER", result.stderr)
+            self.assertFalse((tmp / "nsh-call.json").exists())
 
 
 if __name__ == "__main__":

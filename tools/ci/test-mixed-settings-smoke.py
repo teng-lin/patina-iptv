@@ -91,6 +91,10 @@ class MixedSettingsSmokeTests(unittest.TestCase):
                 exact_idx = argv.index("--exact")
                 selected = argv[exact_idx + 1 :]
                 bundle = env.get("PATINA_MIXED_BUNDLE")
+                if env.get("PATINA_SCREENS_GATE_TEST") == "missing:renderSettings":
+                    self.assertEqual(selected, [smoke.STRICT_CONTROL])
+                    self.assertIn("fallback-out", bundle)
+                    return subprocess.CompletedProcess(argv, 0, stdout=_libtest_ok(selected), stderr="")
                 native_opt_in = env.get("PATINA_NATIVE_SETTINGS") == "1"
                 if bundle and "fallback-out" in bundle and not native_opt_in:
                     if stripped_bundle_passes:
@@ -115,6 +119,7 @@ class MixedSettingsSmokeTests(unittest.TestCase):
                 root=ROOT,
                 base_env={
                     "PATINA_MIXED_BUNDLE": "stale",
+                    "PATINA_SCREENS_GATE_TEST": "stale",
                     "PATINA_NATIVE_SETTINGS": "1",
                     "PATINA_LAB_SLOTS": "1",
                 },
@@ -126,8 +131,8 @@ class MixedSettingsSmokeTests(unittest.TestCase):
         rc, calls = self._run_with_fake_runner(reuse_bundle=False)
         self.assertEqual(rc, 0)
         # 1 nsh check + 1 nsh build (Lab.tsx) + 1 tsx positive + 1 native reject +
-        # 1 nsh build (fallback) + 1 stripped negative + 1 explicit native fallback = 7
-        self.assertEqual(len(calls), 7)
+        # 1 nsh build (fallback) + 1 stripped negative + 1 explicit native fallback + 1 strict omission = 8
+        self.assertEqual(len(calls), 8)
         self.assertEqual(calls[0][0][1:], ["check", "mixed/Lab.tsx"])
         self.assertEqual(calls[1][0][1:3], ["build", "mixed/Lab.tsx"])
         # Positive Screens TSX run sets PATINA_LAB_SLOTS=1 and clears PATINA_NATIVE_SETTINGS.
@@ -136,6 +141,10 @@ class MixedSettingsSmokeTests(unittest.TestCase):
         self.assertEqual(tsx_env.get("PATINA_LAB_SLOTS"), "1")
         self.assertNotIn("PATINA_NATIVE_SETTINGS", tsx_env)
         # Isolated native reject run clears PATINA_MIXED_BUNDLE, PATINA_LAB_SLOTS, and opt-in.
+        self.assertEqual(tsx_env.get("PATINA_SCREENS_GATE_TEST"), "present")
+        self.assertEqual(calls[-1][1]["PATINA_SCREENS_GATE_TEST"], "missing:renderSettings")
+        for _, env in calls[3:-1]:
+            self.assertNotIn("PATINA_SCREENS_GATE_TEST", env)
         native_env = calls[3][1]
         self.assertNotIn("PATINA_MIXED_BUNDLE", native_env)
         self.assertNotIn("PATINA_LAB_SLOTS", native_env)

@@ -2,6 +2,7 @@
 """Exercise Settings in an existing optimized Linux mixed package, offline."""
 
 import argparse
+import hashlib
 import json
 import mmap
 import os
@@ -14,6 +15,7 @@ import tempfile
 
 import package_check
 import rollback_check
+from tools.ci import verified_ui
 from mixed.desktop_artifact import SCREENS_PROFILE, SETTINGS_PROFILE
 
 BUS_CONFIG = """<busconfig>
@@ -67,7 +69,7 @@ def prepare(binary, archive, work):
     print(f"BUNDLE_SHA256={package_check.sha256_file(bundle)}", flush=True)
 
 
-def native_artifact(records):
+def previous_artifact(records):
     apps = [
         r for r in records if r.get("reason") == "compiler-artifact"
         and r.get("target", {}).get("kind") == ["bin"]
@@ -81,17 +83,27 @@ def native_artifact(records):
     manifest = package_check.ROOT / "crates/iptv-app/Cargo.toml"
     if (app.get("manifest_path") != str(manifest) or not app.get("executable") or profile.get("debug_assertions") is not False
             or profile.get("test") is not False or profile.get("opt_level") not in {"1", "2", "3", "s", "z"}
-            or features != []):
-        raise ValueError("Expected a native optimized build without the mixed renderer or test support")
+            or features != ["mixed-screens"]):
+        raise ValueError("Expected an optimized mixed-screens build without extra features")
     return Path(app["executable"])
 
 
 def prepare_rollback(work):
-    # Build the fallback from this checkout. Merely rejecting the candidate
-    # bundle cannot distinguish a native binary from an older mixed binary.
+    bundle = work / "builder/bundle.js"
+    previous = work / "builder/previous.js"
+    verified_ui.restore("linux", previous)
+    payload = previous.read_bytes()
+    if not payload or bundle.read_bytes() == payload:
+        raise ValueError("Empty or identical previous-tsx bundle")
+    with (work / "extract/opt/patina/patina").open("rb") as source:
+        with mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            if image.find(payload) != -1:
+                raise ValueError("Current executable already embeds previous-tsx")
     env = os.environ.copy()
-    for name in ("PATINA_COMPILED_UI", "PATINA_LINUX_RELEASE_HOST", "PATINA_MACOS_RELEASE_HOST", "PATINA_ANDROID_MIXED_UI"):
+    for name in ("PATINA_LINUX_RELEASE_HOST", "PATINA_MACOS_RELEASE_HOST", "PATINA_ANDROID_MIXED_UI",
+                 "PATINA_IOS_COMPILED_UI", "PATINA_TSX_HUB"):
         env.pop(name, None)
+    env["PATINA_COMPILED_UI"] = str(previous.resolve())
     # Never read the application's ordinary release path. Another build can
     # replace its executable after Cargo exits but before we take the snapshot.
     import fcntl
@@ -101,29 +113,29 @@ def prepare_rollback(work):
         fcntl.flock(lock, fcntl.LOCK_EX)
         built = subprocess.run(
             ["cargo", "build", "--target-dir", str(target), "--locked", "--release", "-p", "iptv-app", "--bin", "iptv-app",
-             "--message-format=json-render-diagnostics"],
+             "--features", "mixed-screens", "--message-format=json-render-diagnostics"],
             cwd=package_check.ROOT, env=env, stdout=subprocess.PIPE, text=True, check=True,
         )
-        source = native_artifact(json.loads(line) for line in built.stdout.splitlines())
+        source = previous_artifact(json.loads(line) for line in built.stdout.splitlines())
         if source.resolve() != target / "release/iptv-app":
-            raise ValueError("Expected executable under private native target")
-        binary = work / "builder/native-patina"
+            raise ValueError("Expected executable under private rollback target")
+        binary = work / "builder/previous-patina"
         digest = copy_checked(source, binary)
-    bundle = work / "builder/bundle.js"
-    rollback_check.verify_native_binary(binary, bundle)
+    bundle_digest = rollback_check.verify_previous_binary(binary, bundle)
     mpv_dir = work / "extract/opt/patina/lib"
-    archive = work / "native.tar.gz"
-    package_check.stage_package(binary, mpv_dir, work / "native-stage", archive)
-    root = work / "native"
+    archive = work / "previous.tar.gz"
+    package_check.stage_package(binary, mpv_dir, work / "previous-stage", archive)
+    root = work / "previous"
     with tarfile.open(archive, "r:gz") as package:
         package.extractall(root, filter="data")
     package_check.verify_extracted_package(root)
     extracted = root / "opt/patina/patina"
-    if package_check.sha256_file(extracted) != package_check.sha256_file(work / "native-stage/opt/patina/patina"):
-        raise ValueError("Native package does not match staged fallback")
-    rollback_check.verify_native_binary(extracted, bundle)
-    print(f"NATIVE_BUILD_SHA256={digest}", flush=True)
-    print(f"NATIVE_PACKAGE_BINARY_SHA256={package_check.sha256_file(extracted)}", flush=True)
+    if package_check.sha256_file(extracted) != package_check.sha256_file(work / "previous-stage/opt/patina/patina"):
+        raise ValueError("Previous TSX package does not match staged fallback")
+    rollback_check.verify_previous_binary(extracted, bundle)
+    print(f"PREVIOUS_BUNDLE_SHA256={bundle_digest}", flush=True)
+    print(f"PREVIOUS_BUILD_SHA256={digest}", flush=True)
+    print(f"PREVIOUS_PACKAGE_BINARY_SHA256={package_check.sha256_file(extracted)}", flush=True)
 
 
 def normalize_sha256(value, label):
@@ -211,7 +223,7 @@ def parse_deb_launcher(dest):
     return target
 
 
-def verify_deb_elf_markers(binary, *, expect_mixed):
+def verify_deb_elf_markers(binary, *, expect_previous):
     with binary.open("rb") as source:
         if source.read(4) != b"\x7fELF":
             raise ValueError(f"Expected Linux ELF executable: {binary}")
@@ -219,14 +231,16 @@ def verify_deb_elf_markers(binary, *, expect_mixed):
             has_screens = image.find(SCREENS_MARKER) != -1
             has_settings = image.find(SETTINGS_MARKER) != -1
             has_release = image.find(RELEASE_MARKER) != -1
-            if expect_mixed:
-                if not (has_screens and has_release) or has_settings:
-                    raise ValueError(f"Mixed DEB executable lacks expected screens/release markers: {binary}")
-            elif has_screens or has_settings or has_release:
-                raise ValueError(f"Native DEB executable contains unexpected embedded TSX markers: {binary}")
+            if not (has_screens and has_release) or has_settings:
+                raise ValueError(f"DEB executable lacks expected screens/release markers: {binary}")
+            previous = verified_ui.verified_files("linux")["js"]
+            has_previous = image.find(previous) != -1
+            if not previous or has_previous != expect_previous:
+                raise ValueError(f"Unexpected previous-tsx bundle presence in {binary}")
+            return hashlib.sha256(previous).hexdigest()
 
 
-def prepare_deb_package(deb_path, expected_deb_sha256, dest, work, *, expect_mixed, expected_version=None):
+def prepare_deb_package(deb_path, expected_deb_sha256, dest, work, *, expect_previous, expected_version=None):
     expected_deb_sha256 = normalize_sha256(expected_deb_sha256, "DEB")
     work.mkdir(parents=True, exist_ok=True)
     staged_deb = work / f"input-{dest.name}.deb"
@@ -253,7 +267,7 @@ def prepare_deb_package(deb_path, expected_deb_sha256, dest, work, *, expect_mix
     if binary.is_symlink() or not binary.is_file() or not os.access(binary, os.X_OK):
         raise ValueError(f"Missing regular executable payload: {binary}")
     binary_sha256 = package_check.sha256_file(binary)
-    verify_deb_elf_markers(binary, expect_mixed=expect_mixed)
+    previous_sha = verify_deb_elf_markers(binary, expect_previous=expect_previous)
 
     stamp = opt_dir / "patina-package"
     if stamp.is_symlink() or not stamp.is_file():
@@ -280,15 +294,15 @@ def prepare_deb_package(deb_path, expected_deb_sha256, dest, work, *, expect_mix
     if (opt_dir / "nsh/bundle.nshc").exists():
         raise ValueError(f"Unexpected external nsh/bundle.nshc in {deb_path.name}")
     renderer_marker = opt_dir / "patina-renderer.json"
-    if renderer_marker.exists():
-        if renderer_marker.is_symlink() or not renderer_marker.is_file():
-            raise ValueError(f"Invalid patina-renderer.json in {deb_path.name}")
-        renderer = json.loads(renderer_marker.read_text(encoding="utf-8")).get("renderer")
-        expected_renderer = "mixed-screens" if expect_mixed else "rust"
-        if renderer != expected_renderer:
-            raise ValueError(
-                f"DEB patina-renderer.json is {renderer!r}, expected {expected_renderer!r}"
-            )
+    if renderer_marker.is_symlink() or not renderer_marker.is_file():
+        raise ValueError(f"Invalid patina-renderer.json in {deb_path.name}")
+    marker = json.loads(renderer_marker.read_text(encoding="utf-8"))
+    expected_renderer = "previous-tsx" if expect_previous else "mixed-screens"
+    if marker.get("renderer") != expected_renderer or marker.get("binary") != target_name:
+        raise ValueError(f"Expected {expected_renderer} marker for {target_name}")
+    bundle_sha = normalize_sha256(marker.get("bundle_sha256", ""), "bundle")
+    if (bundle_sha == previous_sha) != expect_previous:
+        raise ValueError(f"Unexpected previous-tsx bundle digest for {expected_renderer}")
     return {
         "deb_name": deb_path.name,
         "deb_sha256": deb_sha256,
@@ -299,26 +313,26 @@ def prepare_deb_package(deb_path, expected_deb_sha256, dest, work, *, expect_mix
 
 
 def prepare_deb_rollback(
-    mixed_deb, mixed_deb_sha256, native_deb, native_deb_sha256, work, *, mixed_version=None, native_version=None
+    mixed_deb, mixed_deb_sha256, previous_deb, previous_deb_sha256, work, *, mixed_version=None, previous_version=None
 ):
     mixed_info = prepare_deb_package(
         mixed_deb, mixed_deb_sha256, work / "extract", work,
-        expect_mixed=True, expected_version=mixed_version,
+        expect_previous=False, expected_version=mixed_version,
     )
-    native_info = prepare_deb_package(
-        native_deb, native_deb_sha256, work / "native", work,
-        expect_mixed=False, expected_version=native_version,
+    previous_info = prepare_deb_package(
+        previous_deb, previous_deb_sha256, work / "previous", work,
+        expect_previous=True, expected_version=previous_version,
     )
     targets = {
         "extract": {"binary": mixed_info["binary_name"], "sha256": mixed_info["binary_sha256"]},
-        "native": {"binary": native_info["binary_name"], "sha256": native_info["binary_sha256"]},
+        "previous": {"binary": previous_info["binary_name"], "sha256": previous_info["binary_sha256"]},
     }
     (work / "deb-targets.json").write_text(json.dumps(targets, indent=2) + "\n", encoding="utf-8")
     print(f"MIXED_DEB={mixed_info['deb_name']} {mixed_info['deb_sha256']}", flush=True)
     print(f"MIXED_BINARY={mixed_info['version']} {mixed_info['binary_sha256']}", flush=True)
-    print(f"NATIVE_DEB={native_info['deb_name']} {native_info['deb_sha256']}", flush=True)
-    print(f"NATIVE_BINARY={native_info['version']} {native_info['binary_sha256']}", flush=True)
-    return mixed_info, native_info
+    print(f"PREVIOUS_DEB={previous_info['deb_name']} {previous_info['deb_sha256']}", flush=True)
+    print(f"PREVIOUS_BINARY={previous_info['version']} {previous_info['binary_sha256']}", flush=True)
+    return mixed_info, previous_info
 
 
 def sandbox_command(work, *, rollback=False, deb_rollback=False):
@@ -358,31 +372,31 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path)
     parser.add_argument("--archive", type=Path)
-    parser.add_argument("--rollback", action="store_true", help="Build and exercise the native fallback")
+    parser.add_argument("--rollback", action="store_true", help="Build and exercise the verified previous-tsx fallback")
     parser.add_argument("--mixed-deb", type=Path, help="Pinned mixed-screens .deb payload")
     parser.add_argument("--mixed-deb-sha256", help="Expected full SHA-256 of --mixed-deb")
     parser.add_argument("--mixed-version", help="Optional expected version of --mixed-deb")
-    parser.add_argument("--native-deb", type=Path, help="Pinned native .deb payload")
-    parser.add_argument("--native-deb-sha256", help="Expected full SHA-256 of --native-deb")
-    parser.add_argument("--native-version", help="Optional expected version of --native-deb")
+    parser.add_argument("--previous-deb", type=Path, help="Pinned previous-tsx .deb payload")
+    parser.add_argument("--previous-deb-sha256", help="Expected full SHA-256 of --previous-deb")
+    parser.add_argument("--previous-version", help="Optional expected version of --previous-deb")
     args = parser.parse_args(argv)
     staged_mode = any((args.binary is not None, args.archive is not None, args.rollback))
     deb_mode = any(
         v is not None
         for v in (
             args.mixed_deb, args.mixed_deb_sha256, args.mixed_version,
-            args.native_deb, args.native_deb_sha256, args.native_version,
+            args.previous_deb, args.previous_deb_sha256, args.previous_version,
         )
     )
     if staged_mode == deb_mode:
         parser.error(
-            "Choose either --binary + --archive or --mixed-deb/--mixed-deb-sha256 + --native-deb/--native-deb-sha256"
+            "Choose either --binary + --archive or --mixed-deb/--mixed-deb-sha256 + --previous-deb/--previous-deb-sha256"
         )
     if staged_mode and (args.binary is None or args.archive is None):
         parser.error("--binary and --archive are both required for staged archive mode")
-    if deb_mode and not all((args.mixed_deb, args.mixed_deb_sha256, args.native_deb, args.native_deb_sha256)):
+    if deb_mode and not all((args.mixed_deb, args.mixed_deb_sha256, args.previous_deb, args.previous_deb_sha256)):
         parser.error(
-            "--mixed-deb, --mixed-deb-sha256, --native-deb, and --native-deb-sha256 are all required for DEB rollback mode"
+            "--mixed-deb, --mixed-deb-sha256, --previous-deb, and --previous-deb-sha256 are all required for DEB rollback mode"
         )
     args.deb_rollback = deb_mode
     return args
@@ -396,11 +410,11 @@ def main(argv=None):
             prepare_deb_rollback(
                 args.mixed_deb.resolve(),
                 args.mixed_deb_sha256,
-                args.native_deb.resolve(),
-                args.native_deb_sha256,
+                args.previous_deb.resolve(),
+                args.previous_deb_sha256,
                 work,
                 mixed_version=args.mixed_version,
-                native_version=args.native_version,
+                previous_version=args.previous_version,
             )
         else:
             prepare(args.binary.resolve(), args.archive.resolve(), work)

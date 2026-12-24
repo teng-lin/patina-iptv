@@ -2,26 +2,20 @@
 # Builds the Android libnsh.so with nsh and copies it, plus the app's NSH
 # assets, into the Gradle host (hosts/android/app/build/nsh).
 # Usage: tools/sync-host.sh [--release] [--no-build]
-# PATINA_ANDROID_RENDERER: mixed-screens (default) or rust (explicit rollback).
+# PATINA_ANDROID_RENDERER: mixed-screens (default) or previous-tsx (explicit rollback).
 # --release: arm64-v8a and armeabi-v7a (ABIS=... to choose), smallest libraries.
 # ABIS also limits development builds (default x86_64,arm64-v8a).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-source "$root/tools/ci/locked-build-env.sh"
 renderer=${PATINA_ANDROID_RENDERER-mixed-screens}
 case "$renderer" in
-  mixed-screens)
+  mixed-screens|previous-tsx)
     app="$root/mixed/android/screens"
     runtime_dir="android-release"
     export PATINA_ANDROID_MIXED_UI=1
     ;;
-  rust)
-    app="$root/crates/iptv-app"
-    runtime_dir="android-rust-release"
-    unset PATINA_ANDROID_MIXED_UI
-    ;;
   *)
-    echo "unsupported PATINA_ANDROID_RENDERER=$renderer (expected mixed-screens or rust)" >&2
+    echo "unsupported PATINA_ANDROID_RENDERER=$renderer (expected mixed-screens or previous-tsx)" >&2
     exit 1
     ;;
 esac
@@ -47,6 +41,10 @@ export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${CARGO_PROFILE_RELEASE_CODEGEN_UNITS
 export CARGO_PROFILE_RUNNER_LTO=${CARGO_PROFILE_RUNNER_LTO:-$CARGO_PROFILE_RELEASE_LTO}
 export CARGO_PROFILE_RUNNER_CODEGEN_UNITS=${CARGO_PROFILE_RUNNER_CODEGEN_UNITS:-$CARGO_PROFILE_RELEASE_CODEGEN_UNITS}
 
+# Reusing the native workspace needs no Rust toolchain unless building the VPN tunnel.
+if [[ ${1:-} != --no-build || ${PATINA_VPN:-0} == 1 ]]; then
+  source "$root/tools/ci/locked-build-env.sh"
+fi
 if [ "${1:-}" != "--no-build" ]; then
   # Clear stale runner outputs and APKs so we never copy from an older workspace or mode.
   rm -rf "$app/.nsh/rust-describe/$runtime_dir" "$app/.nsh/rust/$runtime_dir" "$app/.nsh/out"
@@ -85,9 +83,13 @@ if [[ ${PATINA_VPN:-0} == 1 ]]; then
   mkdir -p "$out/assets/notices"
   cp "$ANDROID_NDK_HOME/NOTICE.toolchain" "$out/assets/notices/NDK-toolchain.txt"
 fi
-# The app's NSH assets (app.json, images, translations, and bundle.nshc for mixed-screens).
+# The app's NSH assets (app.json, images, translations, and bundle.nshc).
 (cd "$out/assets" && unzip -q -o "$apk" 'assets/nsh/*' && mv assets/nsh nsh && rmdir assets)
-# Normalize and verify stock identity and renderer-specific assets before stamping.
+# The Android asset loader consumes QuickJS bytecode. Never stamp the current
+# bundle as previous, even when reusing an existing native build.
+if [[ $renderer == previous-tsx ]]; then
+  python3 "$root/tools/ci/android-verified-ui.py" stage "$out/assets/nsh/bundle.nshc"
+fi
 python3 - "$renderer" "$stock_manifest" "$out/assets/nsh" <<'PY'
 import json
 from pathlib import Path
@@ -105,24 +107,14 @@ if not app_json_path.is_file():
 app_json = json.loads(app_json_path.read_text(encoding="utf-8"))
 
 bundle = nsh_dir / "bundle.nshc"
-if renderer == "mixed-screens":
-    if not bundle.is_file() or bundle.stat().st_size == 0:
-        raise SystemExit(f"mixed-screens staging missing non-empty {bundle}")
-    app_json["id"] = stock_id
-    if "schemes" in stock:
-        app_json["schemes"] = stock["schemes"]
-    app_json_path.write_text(
-        json.dumps(app_json, separators=(",", ":")) + "\n", encoding="utf-8"
-    )
-elif renderer == "rust":
-    if bundle.exists():
-        raise SystemExit(f"rust staging unexpectedly includes {bundle}")
-    if app_json.get("id") != stock_id:
-        raise SystemExit(
-            f"rust staging app.json id={app_json.get('id')!r}, expected {stock_id!r}"
-        )
-else:
-    raise SystemExit(f"unsupported renderer: {renderer!r}")
+if not bundle.is_file() or bundle.stat().st_size == 0:
+    raise SystemExit(f"{renderer} staging missing non-empty {bundle}")
+app_json["id"] = stock_id
+if "schemes" in stock:
+    app_json["schemes"] = stock["schemes"]
+app_json_path.write_text(
+    json.dumps(app_json, separators=(",", ":")) + "\n", encoding="utf-8"
+)
 PY
 printf '%s\n' "$renderer" > "$out/renderer"
 echo "synced ($renderer) from $(basename "$apk"):"

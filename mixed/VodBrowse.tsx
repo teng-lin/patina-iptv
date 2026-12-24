@@ -1,9 +1,10 @@
 import { browseView } from "./FullViews";
 import { action, palette, screen, slotSender } from "./ScreenSlot";
 import { catalogSlot } from "./SurfaceSlot";
-import { Image, nativeModule, Text, View } from "nsh";
+import { presentation } from "./Presentation";
+import { nativeModule } from "nsh";
 
-import type { VodBrowseFrame, VodBrowseTab, VodBrowseTool } from "./native";
+import type { VodBrowseFrame } from "./native";
 
 const { VodBrowsePilot } =
   nativeModule<typeof import("./native")>("patina/desktop");
@@ -62,206 +63,57 @@ export function vodBrowseText(value: VodBrowseFrame) {
     );
   }
 
-  if (value.part === "empty") {
-    return (
-      <Text
-        testID="tsx-vod-browse-empty"
-        style={{
-          fontFamily: value.fontFamily,
-          fontSize: value.fontSize,
-          color: value.color,
-        }}
-      >
-        {value.text}
-      </Text>
-    );
+  const { part, fontFamily, fontSize, color, touchSize, radius } = value;
+  if (part === "empty") {
+    return presentation().DefaultMediaBrowse({ part, fontFamily, fontSize, color, text: value.text });
+  }
+  if (part === "heading") {
+    return presentation().DefaultMediaBrowse({
+      part, fontFamily, fontSize, color, touchSize, radius,
+      text: value.text,
+      onPress: () => send(value.action),
+    });
   }
 
-  if (value.part === "heading") {
-    return (
-      <View
-        testID="vod-browse-heading"
-        accessible
-        role="button"
-        accessibilityLabel={value.text}
-        onPress={() => send(value.action)}
-        style={{
-          minHeight: value.touchSize,
-          justifyContent: "center",
-          borderRadius: value.radius,
-        }}
-      >
-        <Text
-          testID="tsx-vod-browse-heading"
-          style={{
-            fontFamily: value.fontFamily,
-            fontSize: value.fontSize,
-            color: value.color,
-            numberOfLines: 1,
-          }}
-        >
-          {value.text}
-        </Text>
-      </View>
-    );
+  const controls = {
+    fontFamily, fontSize, color, touchSize, radius, scale,
+    focusedColor: value.focusedColor,
+    focusedBg: value.focusedBg,
+  };
+  if (part === "source") {
+    return presentation().DefaultMediaBrowse({
+      ...controls,
+      part,
+      sourceLabel: value.sourceLabel,
+      sourceFocused: value.sourceFocused,
+      onPress: () => send(value.sourceAction),
+    });
   }
-
-  if (value.part === "source") {
-    const color = value.sourceFocused ? value.focusedColor : value.color;
-    return (
-      <View
-        testID="tsx-vod-browse-source"
-        accessible
-        role="button"
-        accessibilityLabel={value.sourceLabel}
-        onPress={() => send(value.sourceAction)}
-        style={{
-          minHeight: value.touchSize,
-          paddingHorizontal: Math.round(16 * scale),
-          justifyContent: "center",
-          borderRadius: value.radius,
-          backgroundColor: value.sourceFocused
-            ? value.focusedBg
-            : "transparent",
-        }}
-      >
-        <Text
-          style={{
-            fontFamily: value.fontFamily,
-            fontSize: value.fontSize,
-            color,
-            numberOfLines: 1,
-          }}
-        >
-          {value.sourceLabel}
-        </Text>
-      </View>
-    );
+  if (part === "tools") {
+    return presentation().DefaultMediaBrowse({
+      ...controls,
+      part,
+      renderCatalog: () => catalogSlot(value, send),
+      tools: value.tools.map(({ id, label, icon, focused, action }) => ({
+        id, label, icon, focused, onPress: () => send(action),
+      })),
+    });
   }
-
-  if (value.part === "tools") {
-    const iconSize = Math.round(26 * scale);
-    const renderTool = (tool: VodBrowseTool) => {
-      const color = tool.focused ? value.focusedColor : value.color;
-      return (
-        <View
-          testID={tool.id}
-          accessible
-          role="button"
-          accessibilityLabel={tool.label}
-          onPress={() => send(tool.action)}
-          style={{
-            width: value.touchSize,
-            height: value.touchSize,
-            borderRadius: value.radius,
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: tool.focused ? value.focusedBg : "transparent",
-          }}
-        >
-          <Image
-            src={tool.icon}
-            style={{ width: iconSize, height: iconSize, tintColor: color }}
-          />
-        </View>
-      );
-    };
-    return (
-      <View
-        testID="tsx-vod-browse-tools"
-        style={{ flexDirection: "row", gap: Math.round(12 * scale) }}
-      >
-        {catalogSlot(value, send)}
-        {value.tools.map(renderTool)}
-      </View>
-    );
+  if (part === "navigation") {
+    return presentation().DefaultMediaBrowse({
+      ...controls,
+      part,
+      navWidth: value.navWidth,
+      navExpanded: value.navExpanded,
+      panelBg: value.panelBg,
+      showClose: value.showClose,
+      closeLabel: value.closeLabel,
+      closeIcon: value.closeIcon,
+      onClose: () => send(value.closeAction),
+      tabs: value.tabs.map(({ id, label, icon, focused, selected, action }) => ({
+        id, label, icon, focused, selected, onPress: () => send(action),
+      })),
+    });
   }
-
-  if (value.part === "navigation") {
-    const iconSize = Math.round(26 * scale);
-    const closeIconSize = Math.round(24 * scale);
-    const renderTab = (tab: VodBrowseTab) => {
-      const color = tab.focused ? value.focusedColor : value.color;
-      return (
-        <View
-          testID={tab.id}
-          accessible
-          role="tab"
-          accessibilityLabel={tab.label}
-          accessibilityState={{ selected: tab.selected }}
-          onPress={() => send(tab.action)}
-          style={{
-            height: Math.round(52 * scale),
-            marginHorizontal: Math.round(6 * scale),
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: Math.round(14 * scale),
-            borderRadius: value.radius,
-            backgroundColor: tab.focused ? value.focusedBg : "transparent",
-          }}
-        >
-          <Image
-            src={tab.icon}
-            style={{ width: iconSize, height: iconSize, tintColor: color }}
-          />
-          {value.navExpanded ? (
-            <Text
-              style={{
-                fontFamily: value.fontFamily,
-                fontSize: value.fontSize,
-                color,
-                numberOfLines: 1,
-              }}
-            >
-              {tab.label}
-            </Text>
-          ) : null}
-        </View>
-      );
-    };
-    return (
-      <View
-        testID="tsx-vod-browse-nav"
-        style={{
-          width: value.navWidth,
-          height: "100%",
-          flexShrink: 0,
-          backgroundColor: value.panelBg,
-          paddingVertical: Math.round(24 * scale),
-          gap: Math.round(10 * scale),
-        }}
-      >
-        {value.showClose ? (
-          <View
-            testID="vod-nav-close"
-            accessible
-            role="button"
-            accessibilityLabel={value.closeLabel}
-            onPress={() => send(value.closeAction)}
-            style={{
-              width: value.touchSize,
-              height: value.touchSize,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Image
-              src={value.closeIcon}
-              style={{
-                width: closeIconSize,
-                height: closeIconSize,
-                tintColor: value.color,
-              }}
-            />
-          </View>
-        ) : null}
-        <View style={{ flex: 1 }} />
-        {value.tabs.map(renderTab)}
-        <View style={{ flex: 1 }} />
-      </View>
-    );
-  }
-
   return null;
 }

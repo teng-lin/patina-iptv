@@ -61,7 +61,7 @@ class GuideStudio(unittest.TestCase):
 
     def test_changed_guide_or_mockup_cannot_reach_the_compiler(self):
         self.interview()
-        for name in ("review.html", "details.tsx", "brief.json"):
+        for name in ("review.html", "details.tsx", "brief.json", "styles.css"):
             path = self.session / name
             body = path.read_bytes()
             path.write_bytes(b"{}")
@@ -91,6 +91,9 @@ class GuideStudio(unittest.TestCase):
             self.assertEqual(result["layout"], layout)
             self.assertEqual(json.loads((folder / "project/nsh.json").read_text())["id"], "local.study")
             self.assertEqual(result["sourceSha256"], hashlib.sha256(source).hexdigest())
+            css = (folder / "project/styles.css").read_bytes()
+            self.assertEqual(css, (self.session / "styles.css").read_bytes())
+            self.assertEqual(result["stylesSha256"], hashlib.sha256(css).hexdigest())
             pin = (folder / "pin").read_text().strip()
             self.assertEqual(result["sha256"], pin)
             name, _ = package_view.load(folder / "view", pin)

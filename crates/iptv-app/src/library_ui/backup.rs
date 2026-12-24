@@ -3,23 +3,33 @@
 //! Pure view over [`BackupStore`] — holds no `Ui`, no runtime/settings
 //! references, no `WindowSet`, and no sibling feature imports.
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 use std::cell::Cell;
 
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
-use crate::kit::fonts::MEDIUM;
-use crate::kit::i18n::tr;
-use crate::kit::scale::Scale;
-use crate::kit::setup_view;
-use crate::kit::ui_kit::icons::{self, Icon};
-use crate::kit::ui_kit::{self, FocusScroll};
-use crate::stores::backup::{BackupStore, RestoreChoice};
-use crate::theme::{LIST_TEXT, RADIUS};
+use crate::stores::backup::BackupStore;
+#[cfg(any(test, not(patina_embedded_ui)))]
+use crate::{
+    kit::{
+        fonts::MEDIUM,
+        i18n::tr,
+        scale::Scale,
+        setup_view,
+        ui_kit::{
+            self, FocusScroll,
+            icons::{self, Icon},
+        },
+    },
+    stores::backup::RestoreChoice,
+    theme::{LIST_TEXT, RADIUS},
+};
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) mod model;
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 pub(crate) fn layer(
     store: BackupStore,
     kit: Kit,
@@ -45,8 +55,23 @@ pub(crate) fn mixed_layer(
     kit: Kit,
     touch: TouchHook,
 ) -> impl IntoElement {
+    #[cfg(all(patina_embedded_ui, not(test)))]
+    let fallback = {
+        // The mixed binding already carries the touch hook on every surface.
+        let _ = touch;
+        move || {
+            when(
+                move || store.review_id().is_some(),
+                move || crate::kit::missing_renderer(covered),
+            )
+            .into_element()
+        }
+    };
+    #[cfg(any(test, not(patina_embedded_ui)))]
+    let fallback = move || layer(store, kit, touch, covered).into_element();
+
     let Some(render) = render else {
-        return layer(store, kit, touch, covered).into_element();
+        return fallback();
     };
     when(
         move || render.get().is_some() && store.review_id().is_some(),
@@ -66,10 +91,11 @@ pub(crate) fn mixed_layer(
                 }))
         },
     )
-    .otherwise(move || layer(store, kit, touch, covered))
+    .otherwise(fallback)
     .into_element()
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn screen(
     store: BackupStore,
     id: u64,
@@ -150,6 +176,7 @@ fn screen(
     .accessibility_elements_hidden(covered)
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn archive(store: BackupStore, kit: Kit, size: Scale) -> View {
     let filename = move || store.view().and_then(|v| v.filename);
     let shown = move || filename().unwrap_or_else(|| tr("Patina backup").to_owned());

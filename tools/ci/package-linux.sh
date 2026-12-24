@@ -4,7 +4,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 source "$root/tools/ci/locked-build-env.sh"
 cd "$root"
-# Set PATINA_LINUX_RENDERER=rust for an explicit rollback build.
+# Set PATINA_LINUX_RENDERER=previous-tsx for an explicit rollback build.
 renderer=${PATINA_LINUX_RENDERER-mixed-screens}
 python3 tools/ci/linux-release-host.py validate "$renderer" --nsh "${NSH:-}"
 out="$root/dist"
@@ -39,14 +39,10 @@ mapfile -t executables < <(find "$native" -maxdepth 1 -type f -executable -print
 test "${#executables[@]}" -eq 1
 exe=${executables[0]}
 # NSH's native package supplies the release metadata, icons and runner graph.
-# The opt-in candidate replaces only its executable with the verified embedded
+# Both renderer modes replace only its executable with the verified embedded
 # production host, before every real installer and AppImage is assembled.
 python3 tools/ci/linux-release-host.py prepare "$renderer" "$native" "$exe" "$evidence" "$NSH"
-notice_args=()
-if [ "$renderer" = mixed-screens ]; then
-  notice_args+=(--linux-mixed-screens)
-fi
-bash "$root/tools/ci/notices.sh" "${notice_args[@]}"
+bash "$root/tools/ci/notices.sh" --linux-mixed-screens
 cp -R target/notices "$native/notices"
 cp LICENSE "$native/LICENSE"
 cp crates/iptv-app/fonts/OFL.txt "$native/OFL.txt"

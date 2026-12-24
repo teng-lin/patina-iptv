@@ -9,15 +9,16 @@ for a first project. This reference covers **experimental desktop APIs**.
 | Replace a collection | `api = 4`, `screens` | [Screens](../../mixed/ScreenSDK.ts) |
 | Draw a full page | `api = 5`, `views` | [Views](../../mixed/ViewSDK.ts) |
 | Add a rail destination | `api = 6`, `destinations` | [Destination](../../mixed/DestinationSDK.ts) |
+| Replace Default presentation at startup | `api = 7`, `presentation` | [Standalone Default](examples/default/README.md) |
 | Request data or preview audio in a Linux development build | [Provider transport](#provider-transport-experiment-on-linux) used inside a package | [ProviderSDK](../../mixed/ProviderSDK.ts) and [ProviderQueue](../../mixed/ProviderQueue.ts) |
 
-Export exactly one of the four entry points. The launcher checks the compiled
+Export exactly one of these five entry points. The launcher checks the compiled
 module and the manifest. Sports uses [its own layout package](../../mixed/README.md#try-a-sports-layout-on-linux).
 Use the types from the same host revision you build.
 
 Replace the visible Live TV guide, Movies, Shows or Recordings pages in a local desktop debug build. Start with [Atlas](Atlas.tsx) for whole pages or [Beacon](Plugin.tsx) for API 4 collection areas. Omit any view to use its built-in renderer.
 
-**Only run code you trust.** The package runs inside Patina with access to the JavaScript engine. The digest pins the reviewed bytes. It does not grant isolation, restrict native module imports at runtime, or authenticate an author. Use generated data while developing. This experiment supports local desktop development. There is no installed-store, mobile distribution or release-mode loading path.
+**Only run code you trust.** The package runs inside Patina with access to the JavaScript engine. The digest pins the reviewed bytes. It does not grant isolation, restrict native module imports at runtime, or authenticate an author. Use generated data while developing. This experiment supports local desktop development. API 7 supports a private local install on Linux. The bundled [Default experience](examples/default/README.md) ships with the Screens UI on desktop and mobile. External API 7 loading remains a desktop development feature.
 
 ## Offline guide authoring
 
@@ -130,7 +131,7 @@ Run `python3 -B tools/screen-sdk/test_launch_view.py` for launcher checks. Run t
 tools/screen-sdk/test.sh
 ```
 
-To reuse an existing build, pass the mixed-pilot app test executable and the split desktop bundle as the two arguments. The script verifies the requested tests exist, supplies the opt-in environment and checks Atlas, withdrawal, Beacon and built-in controls. The [CI runner](ci.py) also verifies provider relay behavior. These examples do not certify third-party packages.
+To reuse an existing build, pass the mixed-pilot app test executable and the split desktop bundle as the two arguments. The script verifies the requested tests exist, supplies the opt-in environment and checks Atlas, withdrawal, Beacon, built-in controls and all 51 Default renderers on both the local and bundled paths. The [CI runner](ci.py) also verifies provider relay behavior. These examples do not certify third-party packages.
 
 ## API 6 destination experiment
 

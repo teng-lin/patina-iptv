@@ -299,6 +299,7 @@ pub(super) fn now_playing(
     )
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 pub(super) fn delete_confirmation(
     store: RecordingsStore,
     kit: Kit,

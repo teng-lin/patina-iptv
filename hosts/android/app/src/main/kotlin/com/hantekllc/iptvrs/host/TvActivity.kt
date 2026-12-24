@@ -16,6 +16,7 @@ import android.view.WindowInsetsController
 import android.widget.EditText
 import androidx.core.view.WindowCompat
 import com.longbridge.nsh.NshView
+import com.longbridge.nsh.PatinaLauncher
 import dev.nshtv.RemoteKeys
 
 /**
@@ -120,7 +121,13 @@ open class TvActivity : Activity() {
             launchHostApp(
                 tsxAssetBundle = BuildConfig.TSX_ASSET_BUNDLE,
                 runRustApp = nsh::runRustApp,
-                loadAssetBundle = nsh::loadAssetBundle,
+                loadAssetBundle = { directory ->
+                    if (BuildConfig.UI_PACKAGES) {
+                        PatinaLauncher.load(nsh, directory)
+                    } else {
+                        nsh.loadAssetBundle(directory)
+                    }
+                },
             )
         hostMounted = true
         mark(

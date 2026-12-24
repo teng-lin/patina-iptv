@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 stage=$(mktemp -d)
 trap 'rm -r -- "$stage"' EXIT
-cp ./*.tsx ../../../../mixed/{GuideGallery.tsx,NewsSetting.ts,settingsTheme.ts,PluginReload.ts} "$stage/"
+cp ./*.tsx ../../../../mixed/{GuideGallery.tsx,NewsSetting.ts,DefaultTheme.ts,settingsTheme.ts,PluginReload.ts} "$stage/"
 cd "$stage"
 echo '{"extends":"./.nsh/tsconfig.json","include":["*.ts","*.tsx"]}' >tsconfig.json
 export HOME="$stage"
@@ -11,8 +11,9 @@ export HOME="$stage"
 "${NSH_CLI:-nsh}" test .
 
 mkdir layout
-cp "$OLDPWD"/layout/*.tsx GuideGallery.tsx NewsSetting.ts settingsTheme.ts PluginReload.ts tsconfig.json layout/
-cp "$OLDPWD"/../../../../mixed/{SettingsPageView.tsx,native.d.ts} layout/
+cp "$OLDPWD"/../../../../mixed/{ScreenSlot.tsx,slotCommands.ts,DestinationSDK.ts,ServiceSDK.ts,ViewSDK.ts,ScreenSDK.ts,SurfaceSDK.ts} layout/
+cp "$OLDPWD"/layout/*.tsx GuideGallery.tsx NewsSetting.ts DefaultTheme.ts settingsTheme.ts PluginReload.ts tsconfig.json layout/
+cp "$OLDPWD"/../../../../mixed/{Default*.ts,Default*.tsx,SettingsPageView.tsx,UiUpdates.tsx,Presentation.ts,BundledDefault.ts,native.d.ts} layout/
 python3 -B - "$OLDPWD/../gallery.json" > layout/catalog.ts <<'PY'
 import json
 import sys

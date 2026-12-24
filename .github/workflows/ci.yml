@@ -180,6 +180,14 @@ jobs:
           python3 tools/ci/mixed-settings-smoke.py
           --harness-manifest "$RUNNER_TEMP/patina-harnesses.json"
           --bundle-dir "$RUNNER_TEMP/mixed-smoke"
+      - name: Verify the pinned previous TSX bundle against the current host
+        if: matrix.part == 'app'
+        timeout-minutes: 5
+        run: |
+          python3 tools/ci/verified_ui.py restore linux "$RUNNER_TEMP/previous-ui/bundle.js"
+          python3 tools/ci/mixed-settings-smoke.py \
+            --harness-manifest "$RUNNER_TEMP/patina-harnesses.json" \
+            --bundle-dir "$RUNNER_TEMP/previous-smoke" --bundle "$RUNNER_TEMP/previous-ui/bundle.js"
       - name: Verify provider relay and Screen SDK
         if: matrix.part == 'app'
         timeout-minutes: 15

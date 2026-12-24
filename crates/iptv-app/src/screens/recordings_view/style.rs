@@ -67,6 +67,7 @@ pub(super) fn action(
         })
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 pub(super) fn header(store: RecordingsStore, kit: Kit, size: Scale, title: &'static str) -> View {
     view()
         .flex_row()

@@ -15,6 +15,56 @@ fn main() {
     build_version::emit();
     // Set the same mode for the library and desktop binary. A binary-only
     // rustc flag leaves the complete native Settings renderer in the library.
+    println!("cargo:rustc-check-cfg=cfg(patina_ui_ota)");
+    println!("cargo:rerun-if-env-changed=PATINA_UI_OTA_CONFIG");
+    if let Some(config) = std::env::var_os("PATINA_UI_OTA_CONFIG") {
+        assert!(
+            std::env::var_os("CARGO_FEATURE_UI_OTA").is_some()
+                && std::env::var_os("PATINA_COMPILED_UI").is_some()
+                && std::env::var_os("PATINA_DEV_RELOAD_HOST").is_none()
+                && std::env::var_os("CARGO_FEATURE_PROVIDER_LAB").is_none()
+                && std::env::var_os("CARGO_FEATURE_TEST_SUPPORT").is_none()
+                && matches!(
+                    std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
+                    Ok("linux" | "macos" | "windows")
+                ),
+            "UI OTA requires a dedicated embedded desktop ui-ota build"
+        );
+        let path = std::path::PathBuf::from(config);
+        assert!(path.is_absolute(), "use an absolute OTA configuration path");
+        println!("cargo:rerun-if-changed={}", path.display());
+        for input in [
+            "mixed/native.d.ts",
+            "tools/screen-sdk/kit/sdk.pin",
+            "tools/ci/ui_contract.py",
+            "tools/ci/ui_updater.py",
+        ] {
+            println!("cargo:rerun-if-changed=../../{input}");
+        }
+        let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+        let result = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" })
+            .args([
+                "-B",
+                "../../tools/ci/ui_updater.py",
+                "desktop",
+                "--validate",
+            ])
+            .arg(path)
+            .arg("--output")
+            .arg(out.join("ui-updater.json"))
+            .output()
+            .expect("validate UI update configuration");
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        println!(
+            "cargo:rustc-env=PATINA_UI_ID={}",
+            String::from_utf8_lossy(&result.stdout).trim()
+        );
+        println!("cargo:rustc-cfg=patina_ui_ota");
+    }
     println!("cargo:rustc-check-cfg=cfg(patina_dev_reload)");
     println!("cargo:rerun-if-env-changed=PATINA_DEV_RELOAD_HOST");
     if std::env::var("PATINA_DEV_RELOAD_HOST").as_deref() == Ok("1") {

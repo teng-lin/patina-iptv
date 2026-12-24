@@ -7,9 +7,25 @@ import sys
 import zipfile
 
 
+def check_previous_asset(package, prefix):
+    from verified_ui import verified_files
+
+    expected = verified_files("android")["nshc"]
+    name = prefix + "assets/nsh/bundle.nshc"
+    if package.namelist().count(name) != 1:
+        raise ValueError(f"Expected exactly one {name}")
+    if package.getinfo(name).file_size != len(expected) or package.read(name) != expected:
+        raise ValueError(f"{name} differs from the verified previous TSX pin")
+
+
 def check(artifact, abis):
     prefix = "base/" if artifact.suffix == ".aab" else ""
+    renderer = os.environ.get("PATINA_ANDROID_RENDERER", "mixed-screens")
+    if renderer not in ("previous-tsx", "mixed-screens"):
+        raise ValueError(f"Invalid Android renderer {renderer!r}")
     with zipfile.ZipFile(artifact) as package:
+        if renderer == "previous-tsx":
+            check_previous_asset(package, prefix)
         if artifact.suffix == ".aab":
             # This metadata survives the isolated signing job and is the map
             # needed to symbolicate this exact bundle's Java/Kotlin crashes.

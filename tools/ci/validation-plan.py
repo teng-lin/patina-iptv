@@ -49,16 +49,19 @@ PYATV_NOTICE = "crates/iptv-cast/NOTICE-pyatv.md"
 ANDROID_SCREENS_LOCK = "tools/ci/android-screens.Cargo.lock"
 MIXED_DESKTOP_ONLY = ("mixed/Lab.tsx",)
 MIXED_MOBILE_ONLY = ("mixed/MobileScreens.tsx", "mixed/mobile_library.py")
-MIXED_DESKTOP_PACKAGING = ("mixed/build_desktop.py", "mixed/build-desktop.sh", "mixed/desktop_artifact.py",
-                           "mixed/env.sh", "mixed/check-features.py")
+# All rollback profiles share one pinned manifest and restore helper.
+PREVIOUS_TSX = ("tools/ci/verified_ui.py", "tools/ci/previous-tsx/**")
+MIXED_DESKTOP_PACKAGING = (*PREVIOUS_TSX, "mixed/build_desktop.py", "mixed/build-desktop.sh",
+                           "mixed/desktop_artifact.py", "mixed/env.sh", "mixed/check-features.py")
 MIXED_LINUX_PACKAGING = ("mixed/linux/package_check.py", "mixed/linux/rollback_check.py",
                          "mixed/linux/interaction_check.py", "mixed/linux/interaction_driver.py")
 MIXED_MACOS_PACKAGING = ("mixed/macos/package.py",)
 MIXED_WINDOWS_PACKAGING = ("mixed/windows/preflight.py",)
-MIXED_ANDROID_PACKAGING = ("mixed/android/Cargo.lock", "mixed/android/Cargo.toml", "mixed/android/screens/**",
+MIXED_ANDROID_PACKAGING = (*PREVIOUS_TSX, "tools/ci/android-verified-ui.py",
+                           "mixed/android/Cargo.lock", "mixed/android/Cargo.toml", "mixed/android/screens/**",
                            "mixed/android/Screens.tsx",
                            "mixed/android/build_android.py", "mixed/android/build_host_apk.py")
-MIXED_IOS_PACKAGING = ("mixed/ios/Screens.tsx", "mixed/ios/runner/**", "mixed/ios/build_ios.py",
+MIXED_IOS_PACKAGING = (*PREVIOUS_TSX, "mixed/ios/Screens.tsx", "mixed/ios/runner/**", "mixed/ios/build_ios.py",
                        "mixed/ios/preflight.py", "mixed/ios/release-runner/**", "tools/ci/ios-release-host.py",
                        "tools/ci/prepare-ios.sh", "tools/ci/package-ios.sh")
 ADVISORIES = ("Cargo.lock", "tools/ci/package.Cargo.lock", ANDROID_SCREENS_LOCK, "mixed/android/Cargo.lock", "deny.toml")
@@ -129,7 +132,7 @@ HELPER_TEST_PATHS = (
     "mixed/android/vpn_check_test.py",
     "mixed/ios/build_ios_test.py",
 )
-MIXED_INPUTS = ("mixed/**",)
+MIXED_INPUTS = ("mixed/**", *PREVIOUS_TSX)
 IOS = (*BUILD, *MIXED_IOS_PACKAGING, "crates/**/*.rs", "crates/iptv-app/nsh.json", "tools/fetch-mpvkit.sh", "tools/ci/check-ios.sh",
        "tools/check-ios-simulator-entitlements.sh", "tools/apple-airplay-probe/**",
        "crates/iptv-app/src/host/native/apple_airplay.m",
@@ -388,6 +391,7 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reus
                     "tools/bootstrap.ps1", "tools/sync-host.sh", "tools/package-*", "tools/bundle-*.py",
                     "tools/mock-server.py", "tools/make-*fixtures*")
     host = (full or ci or "host" in requested or matches(inputs, HOST_INPUTS)
+            or matches(production, PREVIOUS_TSX)
             or any(not documentation(path) and not matches([path], helper_paths) for path in inputs))
     desktop_mixed_tsx = any(mixed_desktop_tsx(path) for path in inputs)
     mobile_mixed_tsx = any(mixed_mobile_tsx(path) for path in production)

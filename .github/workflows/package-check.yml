@@ -34,8 +34,13 @@ on:
         value: ${{ jobs.desktop-packages.outputs.ios-verified }}
   workflow_dispatch:
     inputs:
+      macos_renderer:
+        description: macOS package renderer
+        type: choice
+        default: mixed-screens
+        options: [mixed-screens, previous-tsx]
       linux_screens:
-        description: Build embedded TSX Linux packages (disable for Rust rollback)
+        description: Build embedded TSX Linux packages (disable to restore the verified previous TSX bundle)
         type: boolean
         default: true
       matrix:
@@ -99,7 +104,7 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/desktop-cargo
           IPTV_CARGO_TIMINGS: '1'
           IPTV_DENY_ADVISORIES: ${{ inputs.advisories }}
-          PATINA_LINUX_RENDERER: ${{ github.event_name == 'workflow_dispatch' && inputs.linux_screens == false && 'rust' || 'mixed-screens' }}
+          PATINA_LINUX_RENDERER: ${{ github.event_name == 'workflow_dispatch' && toJSON(inputs.linux_screens) == 'false' && 'previous-tsx' || 'mixed-screens' }}
           PATINA_VPN: '1'
         run: |
           sudo gem install fpm -v 1.16.0 --no-document
@@ -121,11 +126,13 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/desktop-cargo
           IPTV_CARGO_TIMINGS: '1'
           IPTV_DENY_ADVISORIES: ${{ inputs.advisories }}
+          PATINA_MACOS_RENDERER: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_renderer == 'previous-tsx' && 'previous-tsx' || 'mixed-screens' }}
           PATINA_VPN: '1'
         run: bash tools/package-macos.sh
       - name: Check macOS DMGs and smoke-test the transferred package
         if: matrix.platform == 'macos'
         env:
+          PATINA_MACOS_RENDERER: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_renderer == 'previous-tsx' && 'previous-tsx' || 'mixed-screens' }}
           PATINA_VPN: '1'
         run: |
           sudo mdutil -a -i off || true

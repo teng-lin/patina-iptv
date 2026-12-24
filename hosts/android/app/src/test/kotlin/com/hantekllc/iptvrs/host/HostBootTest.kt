@@ -7,16 +7,14 @@ import org.junit.Test
 class HostBootTest {
     @Test
     fun buildConfigMatchesSelectedAndroidRendererAndPreservesStockIdentity() {
-        val expectedRenderer = System.getenv("PATINA_ANDROID_RENDERER") ?: "mixed-screens"
-        val expectedTsx = BuildConfig.MIXED_TSX_PILOT || expectedRenderer == "mixed-screens"
-        assertEquals(expectedTsx, BuildConfig.TSX_ASSET_BUNDLE)
+        assertEquals(true, BuildConfig.TSX_ASSET_BUNDLE)
         if (!BuildConfig.MIXED_TSX_PILOT && System.getenv("IPTV_VALIDATION_APP_ID") == null) {
             assertEquals("com.hantekllc.iptvrs", BuildConfig.APPLICATION_ID)
         }
     }
 
     @Test
-    fun rustRollbackLaunchesRustRootOnly() {
+    fun explicitPlainHostLaunchesRustRootOnly() {
         val calls = mutableListOf<String>()
         val mode =
             launchHostApp(

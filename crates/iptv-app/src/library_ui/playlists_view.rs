@@ -3,21 +3,27 @@
 //! Pure view over [`PlaylistsStore`] — holds no `Ui`, no runtime/settings
 //! references, no `WindowSet`, and no sibling feature imports.
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 mod details_card;
 #[cfg(feature = "mixed-screens")]
 pub(crate) mod model;
 
 use std::rc::Rc;
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 use iptv_library::SourceId;
 use iptv_presentation::library::details;
-use iptv_presentation::library::playlists::{Act, EditKind, Item, Layer, Only};
+#[cfg(any(test, not(patina_embedded_ui)))]
+use iptv_presentation::library::playlists::{Act, Only};
+use iptv_presentation::library::playlists::{EditKind, Item, Layer};
 use iptv_presentation::wizard::Shown;
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{CAPTION, LIST_ITEM, LIST_SECONDARY};
-use crate::kit::i18n::{tr, trf};
+use crate::kit::i18n::tr;
+#[cfg(any(test, not(patina_embedded_ui)))]
+use crate::kit::i18n::trf;
 use crate::kit::list_rows::{self, Mark};
 use crate::kit::playlists_words::{self as words, PlaylistActivity};
 use crate::kit::presentation::{DisplayRow, paint};
@@ -28,6 +34,7 @@ use crate::stores::playlists::PlaylistsStore;
 use crate::tint;
 
 const WHITE: u32 = 0xFFFFFF;
+#[cfg(any(test, not(patina_embedded_ui)))]
 const CARD_W: f32 = 640.0;
 
 fn mark(kit: Kit, focused: bool) -> Mark {
@@ -40,6 +47,7 @@ fn contents_hidden(store: PlaylistsStore) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 pub(crate) fn layer(
     store: PlaylistsStore,
     kit: Kit,
@@ -114,6 +122,18 @@ pub(crate) fn mixed_layer(
     kit: Kit,
     touch: TouchHook,
 ) -> impl IntoElement {
+    // Both callbacks are required on embedded hosts, including peer windows.
+    // A withdrawn binding must only cover an open playlists surface.
+    #[cfg(all(patina_embedded_ui, not(test)))]
+    let fallback = move || {
+        when(
+            move || store.is_open(),
+            move || crate::kit::missing_renderer(covered),
+        )
+    };
+    #[cfg(any(test, not(patina_embedded_ui)))]
+    let fallback = move || layer(store, kit, touch, covered);
+
     if let Some((render_header, render_modal)) = renderers {
         let entry = computed(move || store.editing_meta());
         let size = Scale::new();
@@ -227,12 +247,10 @@ pub(crate) fn mixed_layer(
                 })
             },
         )
-        // NSH resolves the JS callbacks through the live host props. Keep
-        // the whole native overlay available if either prop is withdrawn.
-        .otherwise(move || layer(store, kit, touch, covered))
+        .otherwise(fallback)
         .into_element();
     }
-    layer(store, kit, touch, covered).into_element()
+    fallback().into_element()
 }
 
 fn yes_no(yes: bool) -> &'static str {
@@ -487,6 +505,7 @@ fn row(
         ))
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 /// The open sheet (actions or delete confirmation) over the list; rebuilt
 /// only when another sheet opens.
 fn sheet(store: PlaylistsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
@@ -532,6 +551,7 @@ fn sheet(store: PlaylistsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl
     })
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sheet {
     Actions(SourceId),
@@ -539,6 +559,7 @@ enum Sheet {
     Details(SourceId),
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn backdrop(store: PlaylistsStore, touch: TouchHook, card: AnyElement) -> View {
     view()
         .accessibility_elements_hidden(move || store.editing_meta().is_some())
@@ -559,6 +580,7 @@ fn backdrop(store: PlaylistsStore, touch: TouchHook, card: AnyElement) -> View {
         .child(card)
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn card(kit: Kit, size: Scale) -> View {
     ui_kit::card_kit(kit, size, CARD_W)
         .gap(move || size.px(6.0))
@@ -566,6 +588,7 @@ fn card(kit: Kit, size: Scale) -> View {
         .on_press(|| {})
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn actions_card(
     store: PlaylistsStore,
     kit: Kit,
@@ -703,6 +726,7 @@ fn actions_card(
         })
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn confirm_card(
     store: PlaylistsStore,
     kit: Kit,

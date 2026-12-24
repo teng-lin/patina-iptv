@@ -55,7 +55,8 @@ pub(super) fn intercept_unavailable(
     })
 }
 
-fn mixed_settings_layer_with_policy(
+/// Previews can require the embedded renderer even in a developer build.
+pub(crate) fn mixed_settings_layer_with_policy(
     surface: usize,
     embedded: bool,
     covered: impl Fn() -> bool + Copy + 'static,
@@ -78,7 +79,7 @@ fn mixed_settings_layer_with_policy(
 
     // The native layer also owns alerts that can outlive the screen.
     // Keep it mounted across close, while strict hosts omit it entirely.
-    #[cfg(any(test, not(patina_embedded_ui)))]
+    #[cfg(not(patina_embedded_ui))]
     {
         let native = computed(move || route.get() == SettingsRoute::Native);
         when(
@@ -88,7 +89,7 @@ fn mixed_settings_layer_with_policy(
         .otherwise(mixed)
         .into_element()
     }
-    #[cfg(all(patina_embedded_ui, not(test)))]
+    #[cfg(patina_embedded_ui)]
     mixed()
 }
 
@@ -290,7 +291,6 @@ mod tests {
         owner.dispose();
     }
 
-    #[cfg(not(patina_embedded_ui))]
     #[test]
     fn mixed_settings_layer_routes_retires_sessions_and_handles_embedded_loss() {
         const GONE: Duration = Duration::from_secs(3);
@@ -424,9 +424,22 @@ mod tests {
         };
         let mut app = Headless::start_controlled(config).unwrap();
 
-        // Initial missing renderer: native fallback is available only outside embedded builds.
-        app.wait_for("id:s0 >> id:settings-content").unwrap();
-        app.wait_for("id:s1 >> id:settings-content").unwrap();
+        // s0 and s1 follow the build policy. Surface 2 always requires a renderer.
+        let (missing_primary, missing_peer, missing_editor) = if cfg!(patina_embedded_ui) {
+            (
+                "id:s0 >> id:renderer-unavailable",
+                "id:s1 >> id:renderer-unavailable",
+                "id:s0 >> id:renderer-unavailable",
+            )
+        } else {
+            (
+                "id:s0 >> id:settings-content",
+                "id:s1 >> id:settings-content",
+                "id:s0 >> id:settings-editor",
+            )
+        };
+        app.wait_for(missing_primary).unwrap();
+        app.wait_for(missing_peer).unwrap();
         app.wait_for("id:emb0 >> id:renderer-unavailable").unwrap();
         app.press("id:btn-probe").unwrap();
         app.wait_for("id:probe >> text:ok0=false:blocked2=true")
@@ -445,9 +458,9 @@ mod tests {
         app.wait_for("id:s0 >> id:tsx-route-a-0 >> text:tsx-a:0:mounts=1")
             .unwrap();
 
-        // Primary-only isolates peer surfaces (s1 native, emb0 surface 2 embedded alert on surface 2).
+        // Primary-only isolates both peers without remounting the primary.
         app.press("id:btn-primary-on").unwrap();
-        app.wait_for("id:s1 >> id:settings-content").unwrap();
+        app.wait_for(missing_peer).unwrap();
         app.wait_for("id:emb0 >> id:renderer-unavailable").unwrap();
         app.wait_for("id:s0 >> id:tsx-route-a-0 >> text:tsx-a:0:mounts=1")
             .unwrap();
@@ -461,10 +474,10 @@ mod tests {
         app.wait_for_gone("id:s0 >> id:tsx-route-a-0", GONE)
             .unwrap();
 
-        // Runtime drop: non-embedded retires session + falls back to native; embedded shows
-        // localized incomplete-interface alert without panicking and blocks blind input.
+        // Losing the renderer retires the text session. Only developer builds
+        // can continue editing in the native view.
         app.press("id:btn-drop").unwrap();
-        app.wait_for("id:s0 >> id:settings-editor").unwrap();
+        app.wait_for(missing_editor).unwrap();
         app.wait_for("id:emb0 >> id:renderer-unavailable >> text:/interface is incomplete/")
             .unwrap();
         app.press("id:btn-probe").unwrap();

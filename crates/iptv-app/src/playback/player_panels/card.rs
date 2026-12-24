@@ -355,36 +355,43 @@ impl InfoBody {
     }
 
     fn header(self, copy: Memo<PlayerInfoHeader>) -> AnyElement {
-        let native = move || native_header(copy);
+        #[cfg(all(patina_embedded_ui, not(test)))]
+        let fallback = || crate::kit::renderer_alert(|| false).pointer_events(PointerEvents::None);
+        #[cfg(any(test, not(patina_embedded_ui)))]
+        let fallback = move || native_header(copy);
         #[cfg(feature = "mixed-screens")]
         {
             self.place(
                 self.renderer,
                 "header",
                 move || Some(PlayerInfoFrame::new(Some(copy.get()), None)),
-                native,
+                fallback,
             )
         }
         #[cfg(not(feature = "mixed-screens"))]
         {
-            native().into_element()
+            fallback().into_element()
         }
     }
 
     fn footer(self, copy: Memo<PlayerInfoFooter>) -> AnyElement {
-        let native = move || native_footer(copy);
+        // The header already reports a missing renderer for both sections.
+        #[cfg(all(patina_embedded_ui, not(test)))]
+        let fallback = view;
+        #[cfg(any(test, not(patina_embedded_ui)))]
+        let fallback = move || native_footer(copy);
         #[cfg(feature = "mixed-screens")]
         {
             self.place(
                 self.renderer,
                 "footer",
                 move || Some(PlayerInfoFrame::new(None, Some(copy.get()))),
-                native,
+                fallback,
             )
         }
         #[cfg(not(feature = "mixed-screens"))]
         {
-            native().into_element()
+            fallback().into_element()
         }
     }
 }
@@ -524,6 +531,7 @@ fn header_copy(
     }
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn native_header(copy: Memo<PlayerInfoHeader>) -> View {
     view()
         .gap(px(5.0))
@@ -576,6 +584,7 @@ fn native_header(copy: Memo<PlayerInfoHeader>) -> View {
         ))
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn native_footer(copy: Memo<PlayerInfoFooter>) -> View {
     view()
         .gap(px(5.0))
@@ -1021,6 +1030,7 @@ fn game_view(
 
 /// Stream badge `index` (resolution class, frame rate, audio layout), once
 /// the player reported it.
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn badge(copy: Memo<PlayerInfoHeader>, index: usize) -> impl IntoElement {
     let present = move || copy.with(|header| !header.badges[index].is_empty());
     let shown = move || copy.with(|header| header.show_badges);

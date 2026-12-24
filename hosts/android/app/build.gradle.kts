@@ -69,11 +69,11 @@ require(validationAppId == null || validationAppId == disposableAppId) {
     "IPTV_VALIDATION_APP_ID must be com.hantekllc.iptvrs.validation"
 }
 
-// Standard Android renderer: full Screens TSX by default, explicit rust rollback.
+// Standard Android renderer: full Screens TSX by default, explicit verified TSX rollback.
 val rawAndroidRenderer = System.getenv("PATINA_ANDROID_RENDERER")
 val androidRenderer: String = (rawAndroidRenderer ?: "mixed-screens").also {
-    require(it == "mixed-screens" || it == "rust") {
-        "PATINA_ANDROID_RENDERER must be mixed-screens or rust, got '$it'"
+    require(it == "mixed-screens" || it == "previous-tsx") {
+        "PATINA_ANDROID_RENDERER must be mixed-screens or previous-tsx, got '$it'"
     }
 }
 
@@ -83,8 +83,8 @@ val mixedTsxPilot = System.getenv("IPTV_MIXED_TSX_PILOT") == "1"
 require(!(mixedTsxPilot && validationAppId != null)) {
     "IPTV_MIXED_TSX_PILOT=1 cannot be combined with IPTV_VALIDATION_APP_ID"
 }
-require(!(mixedTsxPilot && rawAndroidRenderer == "rust")) {
-    "IPTV_MIXED_TSX_PILOT=1 cannot be combined with PATINA_ANDROID_RENDERER=rust"
+require(!(mixedTsxPilot && rawAndroidRenderer == "previous-tsx")) {
+    "IPTV_MIXED_TSX_PILOT=1 cannot be combined with PATINA_ANDROID_RENDERER=previous-tsx"
 }
 // Verified guides are compiled into a single debug overlay. Never mutate the
 // staged stock assets shared with the other build types.
@@ -106,7 +106,6 @@ guidePackages?.let { packages ->
         dependsOn(compileGuides)
     }
 }
-val tsxAssetBundle = mixedTsxPilot || androidRenderer == "mixed-screens"
 val nshStageDir: File = if (mixedTsxPilot) {
     System.getenv("IPTV_MIXED_NSH_DIR")
         ?.takeIf { it.isNotBlank() }
@@ -125,6 +124,28 @@ val mixedAbis: List<String>? = if (mixedTsxPilot) {
     null
 }
 
+// Opt in only on disposable debug installs. Never change the shared NSH stage.
+val uiUpdater = System.getenv("IPTV_ANDROID_UI_UPDATER")
+val updaterAssets = layout.buildDirectory.dir("generated/uiUpdaterAssets")
+uiUpdater?.let { config ->
+    require(validationAppId == disposableAppId && androidRenderer == "mixed-screens" &&
+        guidePackages == null && File(config).isAbsolute) {
+        "IPTV_ANDROID_UI_UPDATER requires an absolute path and disposable mixed-screens debug without guides"
+    }
+    val stageUpdater = tasks.register<Exec>("stageValidationUiUpdater") {
+        outputs.dir(updaterAssets)
+        outputs.upToDateWhen { false }
+        workingDir(rootProject.file("../.."))
+        commandLine(
+            "python3", "-B", "tools/ci/android_ui_updater.py", config,
+            File(nshStageDir, "assets/nsh/app.json"), updaterAssets.get().asFile,
+        )
+    }
+    tasks.matching { it.name == "mergeDebugAssets" }.configureEach {
+        dependsOn(stageUpdater)
+    }
+}
+
 android {
     namespace = "com.hantekllc.iptvrs.host"
     compileSdk = 36
@@ -139,7 +160,8 @@ android {
         versionCode = appVersionCode
         versionName = appVersion
         buildConfigField("boolean", "MIXED_TSX_PILOT", "false")
-        buildConfigField("boolean", "TSX_ASSET_BUNDLE", tsxAssetBundle.toString())
+        buildConfigField("boolean", "TSX_ASSET_BUNDLE", "true")
+        buildConfigField("boolean", "UI_PACKAGES", "false")
         ndk { abiFilters += mixedAbis ?: listOf("x86_64", "arm64-v8a", "armeabi-v7a") }
     }
 
@@ -159,9 +181,9 @@ android {
             if (mixedTsxPilot) {
                 applicationIdSuffix = ".mixed"
                 buildConfigField("boolean", "MIXED_TSX_PILOT", "true")
-                buildConfigField("boolean", "TSX_ASSET_BUNDLE", "true")
             } else if (validationAppId != null) {
                 applicationIdSuffix = ".validation"
+                buildConfigField("boolean", "UI_PACKAGES", (uiUpdater != null).toString())
             }
         }
         // What a viewer installs: not debuggable, so ART compiles the host's
@@ -206,6 +228,9 @@ android {
     sourceSets["main"].jniLibs.srcDirs(File(nshStageDir, "jniLibs"))
     sourceSets["main"].assets.srcDirs(File(nshStageDir, "assets"))
 
+    if (uiUpdater != null) {
+        sourceSets["debug"].assets.srcDir(updaterAssets)
+    }
     if (guidePackages != null) {
         sourceSets["debug"].assets.srcDir(guideAssets)
     }
@@ -240,6 +265,9 @@ fun assertStagedNsh(
     expectedAppId: String,
     requireRendererStamp: Boolean,
 ) {
+    require(!File(stageDir, "assets/nsh/assets/nsh-updater.json").exists()) {
+        "UI updater configuration belongs only in the disposable debug overlay"
+    }
     val rendererFile = File(stageDir, "renderer")
     if (rendererFile.isFile) {
         val actualRenderer = rendererFile.readText().trim()
@@ -270,17 +298,9 @@ fun assertStagedNsh(
         )
     }
     val bundleFile = File(stageDir, "assets/nsh/bundle.nshc")
-    if (expectedRenderer == "mixed-screens") {
-        if (!bundleFile.isFile || bundleFile.length() == 0L) {
-            throw GradleException(
-                "Staged mixed-screens host is missing non-empty $bundleFile. " +
-                    "Re-run tools/sync-host.sh with PATINA_ANDROID_RENDERER=mixed-screens.",
-            )
-        }
-    } else if (bundleFile.exists()) {
+    if (!bundleFile.isFile || bundleFile.length() == 0L) {
         throw GradleException(
-            "Staged rust host unexpectedly includes $bundleFile. " +
-                "Re-run tools/sync-host.sh with PATINA_ANDROID_RENDERER=rust.",
+            "Staged $expectedRenderer host is missing non-empty $bundleFile. Re-run tools/sync-host.sh.",
         )
     }
     val jniLibs = File(stageDir, "jniLibs")
@@ -292,9 +312,19 @@ fun assertStagedNsh(
     }
 }
 
-val verifyStagedNshAssets by tasks.registering {
+// A matching renderer stamp alone cannot authenticate reused or merged bytecode.
+val verifyPreviousTsx by tasks.registering(Exec::class) {
     val stageDir = nshStageDir
-    val expectedRenderer = if (tsxAssetBundle) "mixed-screens" else "rust"
+    enabled = androidRenderer == "previous-tsx"
+    onlyIf { stageDir.exists() }
+    workingDir(rootProject.file("../.."))
+    commandLine("python3", "tools/ci/android-verified-ui.py", "verify", File(stageDir, "assets/nsh/bundle.nshc"))
+}
+
+val verifyStagedNshAssets by tasks.registering {
+    dependsOn(verifyPreviousTsx)
+    val stageDir = nshStageDir
+    val expectedRenderer = androidRenderer
     val expectedAppId = if (mixedTsxPilot) "com.hantekllc.iptvrs.mixed" else "com.hantekllc.iptvrs"
     val requireStamp = !mixedTsxPilot
     doLast {
@@ -303,8 +333,9 @@ val verifyStagedNshAssets by tasks.registering {
 }
 
 val verifyStagedNshIfPresent by tasks.registering {
+    dependsOn(verifyPreviousTsx)
     val stageDir = nshStageDir
-    val expectedRenderer = if (tsxAssetBundle) "mixed-screens" else "rust"
+    val expectedRenderer = androidRenderer
     val expectedAppId = if (mixedTsxPilot) "com.hantekllc.iptvrs.mixed" else "com.hantekllc.iptvrs"
     val requireStamp = !mixedTsxPilot
     onlyIf { stageDir.exists() }

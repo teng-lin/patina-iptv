@@ -159,3 +159,199 @@ Move by an offered row or page.
 Supply window from createGuideWindow, move, label and testID. Use rowUp,
 rowDown, pageUp or pageDown. Provide visible children. Check both ends,
 including where keyboard focus goes when a command becomes unavailable.
+
+## DefaultGuideHeader
+
+Keep the preview and channel information visible while browsing. Use the host's current action for Now.
+
+## DefaultGuideRuler
+
+Use the same time window as the grid. Draw the live marker independently of the focused programme.
+
+## DefaultGuideEmpty
+
+Explain the empty state and preserve the offered recovery action.
+
+## DefaultMediaBrowse
+
+Keep the host's list order and restore the focused item after closing details.
+
+## DefaultMediaDetail
+
+Render the current title and available actions. Opening details must leave playback unchanged.
+
+## DefaultMenu
+
+Preserve long press, context actions and keyboard activation. Bind each row to its original action.
+
+## DefaultDescription
+
+Keep Close reachable when the description scrolls. Back returns to the previous selection.
+
+## DefaultPlayBar
+
+Use the transport actions supplied for the playing stream. Preserve disabled controls and accessible labels.
+
+## DefaultPlayBarHeader
+
+Show the playing title and next programme independently of Guide focus.
+
+## DefaultRailItem
+
+Distinguish the current destination from keyboard focus and preserve the destination label.
+
+## DefaultRecordings
+
+Keep delete confirmation separate from row activation. Preserve pending and failed states.
+
+## DefaultSearchTitle
+
+Display the current search context and retain the host's close action.
+
+## DefaultSearchHint
+
+Keep the host's input guidance visible when the query is empty.
+
+## DefaultSearchHistoryHeading
+
+Use the localized history heading above recent queries.
+
+## DefaultSearchControls
+
+Keep Clear distinct from Close. Changing tabs must retire actions for earlier results.
+
+## DefaultSearchResultsChrome
+
+Keep result headings and status synchronized with the active query.
+
+## DefaultSportsBody
+
+Preserve the host's loading, empty and failed states as fixtures change.
+
+## DefaultSportsPreview
+
+Present the supplied preview while keeping the active stream independent of focus.
+
+## DefaultSportsRail
+
+Retain the supplied item identity when activating a league or tab.
+
+## DefaultSports
+
+Pass the original projected item to the offered callback. Only the host can authorize playback.
+
+## DefaultConfirmation
+
+Keep cancel and confirm distinct. Preserve disabled buttons, the focused row and its reveal callbacks.
+
+## DefaultGameCheck
+
+Show only offered choices for the current game. A later candidate has its own callbacks.
+
+## DefaultInfo
+
+Display channel, title and badges above playback. Keep rates and next programme in the footer.
+
+## DefaultMissing
+
+Explain missing favorites. Offer Review and Dismiss only while the host supplies the actions.
+
+## DefaultMultiviewControls
+
+Use the supplied tile controls and labels. Leave the video surfaces in their host positions.
+
+## DefaultMultiviewMenu
+
+Distinguish the selected tile from keyboard focus. Forward presses using the row's own callback.
+
+## DefaultPip
+
+Keep Back, Close and sound controls in the supplied order and preserve the audio badge.
+
+## DefaultPlayerPanels
+
+Preserve dimmed actions that can explain a limit when pressed.
+
+## DefaultRecovery
+
+Preserve scroll reveal, the focused recovery action and disabled states during recovery.
+
+## DefaultStatus
+
+Keep the status text and retry control over the existing player. Display the diagnostic detail slot as supplied.
+
+## DefaultToast
+
+Show a passive, non-interactive notice for the lifetime chosen by the host.
+
+## DefaultLibrary
+
+Keep the scroll position across updates and reveal the focused action when keyboard navigation resumes.
+
+## DefaultPlaylistsHeader
+
+Show only the supplied labels and preserve the host's detail slot for private provider information.
+
+## DefaultPlaylistsModal
+
+Keep masked fields in the supplied slot. Respect disabled actions and the current confirmation selection.
+
+## DefaultPickerTitle
+
+Use the offered title and guide assignment instructions above the existing list.
+
+## DefaultPickerActions
+
+Bind each action to its own callback and leave focus in the picker until the host closes it.
+
+## DefaultInspect
+
+Keep the inspected time range, loading status and navigation actions synchronized.
+
+## DefaultActionToast
+
+Keep the action label and focus state supplied by the host. Invoke the offered callback when pressed.
+
+## DefaultChannelPreview
+
+Show the supplied channel, programme and time. Keep the swipe presentation tied to the current preview.
+
+## DefaultChooser
+
+Distinguish keyboard focus from checked state. Forward each enabled row to its own callback.
+
+## DefaultCustomGroups
+
+Keep the group summary and the focused row visible. Use the supplied layout and press callbacks.
+
+## DefaultFavoritesHeader
+
+Show the supplied title and hint alongside the host's toolbar actions.
+
+## DefaultFavoritesMenu
+
+Keep the message and supplied confirmation buttons together. Forward actions through the host's buttons.
+
+## DefaultGuideSourcesHeader
+
+Keep the source hint and status notice visible with the labeled Close action.
+
+## DefaultGuideSourcesModal
+
+Use the supplied modal kind and focused action. Keep confirmation and destructive actions distinct.
+
+## DefaultOrganizationHeader
+
+Show the scope and visibility summary. Use the host's Close affordance when offered.
+
+## DefaultOrganizationControls
+
+Render the supplied organization buttons together and preserve their focus behavior.
+
+## DefaultRemoteEditor
+
+Keep the current binding rows and pending confirmation distinct. Use the host's callbacks for both.
+
+## DefaultSpotlight
+
+Render the supplied Sports content and optional expanded rail. Leave the underlying player mounted.

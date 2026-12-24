@@ -246,6 +246,7 @@ pub(super) fn feed_detail(feed: &repair_model::FeedPreview) -> String {
     .join(" · ")
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn outcome(store: GuideRepairStore, size: Scale) -> impl IntoElement {
     when(
         move || store.read_screen(|s| s.outcome.is_some()).unwrap_or(false),
@@ -265,6 +266,7 @@ fn outcome(store: GuideRepairStore, size: Scale) -> impl IntoElement {
     )
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn summary(store: GuideRepairStore, size: Scale) -> impl IntoElement {
     when(
         move || store.read_screen(|s| s.preview.is_some()).unwrap_or(false),
@@ -306,6 +308,7 @@ fn detail_label(
     })
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn feeds(store: GuideRepairStore, size: Scale) -> impl IntoElement {
     when(
         move || {
@@ -429,6 +432,7 @@ fn indirect(store: GuideRepairStore, size: Scale) -> impl IntoElement {
     )
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn rows(store: GuideRepairStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
     let visible_rows = computed(move || store.read_screen(|s| s.rows()).unwrap_or_default());
     let focused = computed(move || store.focused_index());
@@ -573,6 +577,7 @@ fn row_list(
     .flex_1()
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 pub(crate) fn layer(
     store: GuideRepairStore,
     kit: Kit,
@@ -698,6 +703,16 @@ pub(crate) fn mixed_layer(
     kit: Kit,
     touch: TouchHook,
 ) -> impl IntoElement {
+    #[cfg(all(patina_embedded_ui, not(test)))]
+    let fallback = move || {
+        when(
+            move || store.is_open(),
+            move || crate::kit::missing_renderer(covered),
+        )
+    };
+    #[cfg(any(test, not(patina_embedded_ui)))]
+    let fallback = move || layer(store, kit, touch, covered);
+
     if let Some(render) = render {
         let size = Scale::new();
         return when(
@@ -719,10 +734,10 @@ pub(crate) fn mixed_layer(
                     .child(virtualized_rows(store, kit, touch, size))
             },
         )
-        .otherwise(move || layer(store, kit, touch, covered))
+        .otherwise(fallback)
         .into_element();
     }
-    layer(store, kit, touch, covered).into_element()
+    fallback().into_element()
 }
 
 #[cfg(test)]

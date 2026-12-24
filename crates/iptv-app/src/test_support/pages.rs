@@ -19,7 +19,7 @@ use crate::{
         toast::{self, Placement},
     },
     library_ui::{device_sync as device_sync_view, guide_assign_view},
-    screens::{settings_view, vod_view},
+    screens::vod_view,
     shell::ports::{LiveKeyboardPort, LiveNoticePort},
     stores::{
         device_sync::{
@@ -158,9 +158,36 @@ struct PageFixtureProps {
     name: String,
 }
 
+// page_state runs one window per process. Keep the selection across JS remounts
+// so a remount cannot accidentally enter normal application startup.
+#[cfg(feature = "mixed-screens")]
+static SETTINGS_PREVIEW: std::sync::OnceLock<State> = std::sync::OnceLock::new();
+
+/// Select the synthetic Settings window before starting the desktop Screens bundle.
+#[cfg(feature = "mixed-screens")]
+pub fn configure_settings_preview(name: &str) -> Result<(), String> {
+    let state = State::named(name)
+        .filter(|_| name.starts_with("settings-"))
+        .ok_or_else(|| format!("unknown Settings preview {name:?}"))?;
+    SETTINGS_PREVIEW
+        .set(state)
+        .map_err(|_| "a Settings preview is already configured".to_owned())
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn settings_preview() -> Option<AnyElement> {
+    SETTINGS_PREVIEW
+        .get()
+        .map(|&state| page(state).into_element())
+}
+
 #[component]
 fn PageFixture(props: PageFixtureProps) -> impl IntoElement {
     let state = State::named(&props.name).expect("mount_page_state validates the fixture name");
+    page(state)
+}
+
+fn page(state: State) -> impl IntoElement {
     crate::kit::fonts::register();
     let mut preferences = Settings::new();
     if matches!(state, State::SportsLargeText) {
@@ -396,7 +423,22 @@ fn mount_settings(
         }
         _ => {}
     }
-    settings_view::layer(store, kit, touch, || false)
+    #[cfg(feature = "mixed-screens")]
+    {
+        // Direct headless mounts have no JS root. A configured bundle must
+        // stay strict even when its renderer disappears during a remount.
+        let strict = cfg!(patina_embedded_ui) || SETTINGS_PREVIEW.get().is_some();
+        crate::shell::app::settings_route::mixed_settings_layer_with_policy(
+            0,
+            strict,
+            || false,
+            store,
+            kit,
+            touch,
+        )
+    }
+    #[cfg(not(feature = "mixed-screens"))]
+    crate::screens::settings_view::layer(store, kit, touch, || false)
 }
 
 /// A device without a camera, whose code is on screen on either side.

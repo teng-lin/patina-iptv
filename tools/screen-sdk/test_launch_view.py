@@ -9,10 +9,13 @@ import sys
 import tempfile
 import unittest
 
+import launch_view
+
 LAUNCHER = Path(__file__).with_name("launch_view.py")
 GOOD = b"const api = 3;\nfunction render() { return null; }\nexport { api, render };\n"
 GOOD4 = b"const api = 4;\nconst screens = { movies: (f) => null };\nexport { api, screens };\n"
 GOOD5 = b"const api = 5;\nconst views = { movies: (f) => null };\nexport { api, views };\n"
+GOOD7 = b"export const api = 7; export const presentation = { DefaultGuideHeader: () => null };"
 FAKE = '''import json, os, stat, sys
 from pathlib import Path
 out = Path(sys.argv[1])
@@ -406,10 +409,10 @@ class LauncherTest(unittest.TestCase):
         self.assertRefused(self.trusted(digest="abc"), "64 lowercase hex")
 
     def test_wrong_api_in_manifest(self):
-        for api in (1, 2, 7, 3.0, 4.0, 5.0, True, "3", None):
+        for api in (1, 2, 8, 7.0, 3.0, 4.0, 5.0, True, "3", None):
             with self.subTest(api=api):
                 self.write(api=api)
-                self.assertRefused(self.trusted(), "needs api 3, 4, 5 or 6")
+                self.assertRefused(self.trusted(), "needs api 3, 4, 5, 6 or 7")
 
     def test_exports(self):
         for js in (b"export const api = 3; export function render() {}",
@@ -472,6 +475,35 @@ class LauncherTest(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertEqual(self.pack(bad, out="invalid").returncode, 125)
 
+    def test_api_7_requires_one_literal_presentation(self):
+        for bad in (GOOD7.replace(b"{ DefaultGuideHeader: () => null }", b"Object.freeze({})"),
+                    GOOD7.replace(b"{ DefaultGuideHeader: () => null }", b"registry"),
+                    GOOD7.replace(b"7;", b"7 + 1;"),
+                    GOOD7 + b"export const views = {};", GOOD7.replace(b"7", b"5")):
+            with self.subTest(bad=bad):
+                self.write(bad, api=7)
+                self.assertRefused(self.trusted(), "Plugin.js")
+                self.assertEqual(self.pack(bad).returncode, 125)
+
+    def test_api_7_is_local_and_pinned(self):
+        self.write(GOOD7, api=7)
+        seen = self.trusted(**STALE, PATINA_SHARE_CATALOG="1")
+        self.assertIsNotNone(seen, self.result.stderr)
+        self.assertEqual(seen["env"], {"PATINA_LOCAL_VIEW": seen["path"], "PATINA_TRUST_LOCAL_VIEW": "1"})
+        self.assertRefused(self.launch("--package", str(self.package), "--expect-sha256", self.digest), "--trust-local")
+        self.assertRefused(self.trusted(digest="0" * 64), "approved build")
+        self.assertRefused(self.trusted("--dev-reload"), "API 5")
+        self.assertRefused(self.trusted("--share-catalog"), "API 7")
+        self.assertRefused(self.trusted(PATINA_PROVIDER_ORIGIN="https://example.invalid"), "API 7")
+        self.assertRefused(self.trusted("--credential-file", str(self.root / "absent")), "API 7")
+
+    def test_load_can_require_api_7(self):
+        with self.assertRaisesRegex(launch_view.Refused, "API 7"):
+            launch_view.load(self.package, self.digest, required_api=7)
+        module = b"var a=7,p={};export{a as api,p as presentation};"
+        self.write(module, api=7)
+        self.assertEqual(launch_view.load(self.package, self.digest, required_api=7), ("demo.view", module))
+
     def test_api_5_views_shapes(self):
         for js in (b"export const api = 5; export const views = {};",
                    b"var a=5,$=Object.freeze({movies:b,shows:c,guide:d,recordings:e});export{a as api,$ as views};"):
@@ -493,7 +525,7 @@ class LauncherTest(unittest.TestCase):
         return self.result
 
     def test_pack_then_launch(self):
-        for api, js in ((3, GOOD), (4, GOOD4), (5, GOOD5)):
+        for api, js in ((3, GOOD), (4, GOOD4), (5, GOOD5), (7, GOOD7)):
             with self.subTest(api=api):
                 self.assertEqual(self.pack(js, out=f"new{api}").returncode, 0, self.result.stderr)
                 digest = self.result.stdout.strip()

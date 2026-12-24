@@ -1,0 +1,4 @@
+/* Shared by both layouts. Focus, text scale and theme colors come from the host. */
+.listing { flex-direction: row; flex-shrink: 0; gap: 6px; margin-bottom: 6px; }
+.options { justify-content: center; }
+.optionsLabel { text-align: center; }

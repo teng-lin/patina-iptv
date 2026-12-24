@@ -67,6 +67,7 @@ pub fn channel_width() -> f32 {
         .clamp(CHANNEL_MIN * scale, CHANNEL_MAX * scale)
 }
 
+#[cfg(any(test, not(feature = "mixed-screens")))]
 pub(crate) fn guide(
     store: GuideStore,
     kit: Kit,
@@ -353,7 +354,21 @@ fn guide_inner(
         .child(hint_card(store, kit));
     // Favorites missing from their playlists' latest updates: a line above
     // the channels, never a row (`missing_favorites`).
-    let native_missing_banner = move || {
+    #[cfg(all(patina_embedded_ui, not(test)))]
+    let missing_banner_fallback = move || {
+        // Keep a lost renderer's alert in the banner slot above the timeline.
+        when(
+            move || (store.hooks().missing_favorites_banner)().is_some(),
+            move || {
+                crate::kit::renderer_alert(move || {
+                    missing_banner_host.is_some_and(|host| host.covered.get())
+                })
+                .py(move || size.px(6.0))
+            },
+        )
+    };
+    #[cfg(any(test, not(patina_embedded_ui)))]
+    let missing_banner_fallback = move || {
         let missing = computed(move || (store.hooks().missing_favorites_banner)());
         let missing_text = move || {
             missing.with(|m| {
@@ -415,10 +430,10 @@ fn guide_inner(
         kit,
         touch,
         size,
-        native_missing_banner,
+        missing_banner_fallback,
     );
     #[cfg(not(feature = "mixed-screens"))]
-    let missing_banner = native_missing_banner();
+    let missing_banner = missing_banner_fallback();
     let timeline = wheel::trackball(pan, list_body).flex_1();
     #[cfg(feature = "mixed-screens")]
     let timeline = match lineup {

@@ -1,42 +1,22 @@
 import { cleanup, computed, effect, setAccessibilityFocus, Text, View, type ViewRef } from "nsh";
 import type { NotificationFrame, NotificationsPilotModule, PictureModeFrame } from "./native";
+import { presentation } from "./Presentation";
 import { PassiveToastBubble } from "./ToastBubble";
 
 export function Toast(frame: NotificationFrame, activate?: (frame: NotificationFrame) => void) {
   if (!frame.mount) return null;
   const { button, style, targetSize } = frame;
+  const action = button && activate ? activate.bind(null, { ...frame }) : undefined;
   const { scale, bodySize, fontFamily, textColor, radius } = style;
-  const body = { fontSize: bodySize, fontFamily, color: textColor };
   return (
     <View testID="tsx-toast" style={{ maxWidth: "100%", pointerEvents: "box-none" }}>
-      {button && activate ? (
-        <View
-          testID="toast-bubble"
-          style={{
-            maxWidth: "100%", minHeight: targetSize, flexDirection: "row", alignItems: "center",
-            paddingLeft: 14 * scale, paddingRight: 4 * scale, paddingVertical: 4 * scale,
-            gap: 12 * scale, backgroundColor: "#000000E8", borderRadius: radius, pointerEvents: "box-none",
-          }}
-        >
-          <Text style={{ ...body, flexShrink: 1, paddingVertical: 8 * scale }}>{frame.text}</Text>
-          <View
-            testID="toast-action"
-            role="button"
-            accessible
-            accessibilityLabel={button.label}
-            accessibilityState={{ selected: button.selected }}
-            focusable={button.focusable}
-            onPress={() => activate(frame)}
-            hoverStyle={{ backgroundColor: button.hover }}
-            style={{
-              minWidth: targetSize, minHeight: targetSize, paddingHorizontal: 10 * scale,
-              borderRadius: radius, backgroundColor: button.background, alignItems: "center",
-              justifyContent: "center", cursor: "pointer",
-            }}
-          >
-            <Text style={{ ...body, color: button.foreground, fontWeight: "500" }}>{button.label}</Text>
-          </View>
-        </View>
+      {button && action ? (
+        presentation().DefaultActionToast({
+          text: frame.text, scale, bodySize, fontFamily, textColor, radius, targetSize,
+          label: button.label, selected: button.selected, focusable: button.focusable,
+          background: button.background, foreground: button.foreground, hover: button.hover,
+          onPress: action,
+        })
       ) : (
         PassiveToastBubble(frame.text, style, "toast-bubble")
       )}
