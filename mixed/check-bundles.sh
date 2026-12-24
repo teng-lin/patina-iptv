@@ -202,7 +202,7 @@ grep -F 'last accent visible after keyboard navigation never happened' "$dir/no-
 cp mixed/SettingsPageView.tsx "$dir/"
 sed '/^[[:space:]]*renderSports={/d' mixed/Lab.tsx >"$dir/native-hub.tsx"
 "$cli" build "$dir/native-hub.tsx" -o "$dir/native-hub"
-sports=sports_ui::sports_master_setting_defaults_off_and_updates_the_live_rail
+sports=sports_ui::sports_master_setting_defaults_on_and_updates_the_live_rail
 "$bin" --list --exact "$sports" | grep -Fx "$sports: test"
 PATINA_MIXED_BUNDLE="$dir/native-hub/bundle.js" "$bin" --exact "$sports"
 

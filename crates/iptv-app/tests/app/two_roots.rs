@@ -407,7 +407,7 @@ enum SportsWrite {
 }
 
 fn sports_setting(test: &str, stored: Option<bool>, write: SportsWrite) {
-    let Some(home) = crate::isolated::run_with_env(test, &[("PATINA_SPORTS_HUB", "1")]) else {
+    let Some(home) = crate::isolated::run_with_env(test, &[]) else {
         return;
     };
     sports_windows(home, stored, true, write);
