@@ -55,12 +55,12 @@ fn assign(item: Item, target: &str, priority: Priority) -> Binding {
 
 const FEEDS: [Row<'static>; 2] = [
     Row {
-        name: "US: NFL CLEVELAND BROWNS",
+        name: "US: NFL CLEVELAND BROWNS HEVC",
         group: "USA NFL",
         listings: "0:195:NFL Football: Browns at Ravens^Sports!live",
     },
     Row {
-        name: "US: NFL BALTIMORE RAVENS",
+        name: "US: NFL BALTIMORE RAVENS HEVC",
         group: "USA NFL",
         listings: "",
     },
@@ -79,7 +79,7 @@ fn an_excluded_channel_never_appears_even_when_the_guide_names_the_game() {
 
 #[test]
 fn an_assigned_channel_leads_its_tier() {
-    let rows = [FEEDS[1].name, "US: NFL CLEVELAND BROWNS", "Den TV"].map(|name| Row {
+    let rows = [FEEDS[1].name, "US: NFL CLEVELAND BROWNS HEVC", "Den TV"].map(|name| Row {
         name,
         group: "USA NFL",
         listings: "",
@@ -196,8 +196,8 @@ fn dates_in_names_accept_either_order_and_neighboring_days() {
 #[test]
 fn a_playlist_and_guide_file_produce_the_same_kind_of_answer() {
     let playlist = b"#EXTM3U\n\
-        #EXTINF:-1 tvg-id=\"cle.us\" group-title=\"USA CBS\",US: CBS - OH - CLEVELAND (WOIO)\nhttp://lineup.invalid/1\n\
-        #EXTINF:-1 tvg-id=\"den.us\" group-title=\"USA CBS\",US: CBS - ID - BOISE (KBOI)\nhttp://lineup.invalid/2\n";
+        #EXTINF:-1 tvg-id=\"cle.us\" group-title=\"USA CBS\",US: CBS - OH - CLEVELAND (WQAH)\nhttp://lineup.invalid/1\n\
+        #EXTINF:-1 tvg-id=\"den.us\" group-title=\"USA CBS\",US: CBS - ID - BOISE (KQAC)\nhttp://lineup.invalid/2\n";
     let guide = b"<tv><channel id=\"cle.us\"><display-name>CLE</display-name></channel>\
         <channel id=\"den.us\"><display-name>DEN</display-name></channel>\
         <programme channel=\"cle.us\" start=\"20261227180000 +0000\" stop=\"20261227211500 +0000\"><title>NFL Football: Browns at Ravens</title></programme>\
@@ -211,7 +211,7 @@ fn a_playlist_and_guide_file_produce_the_same_kind_of_answer() {
         resolver: &Resolver::default(),
     };
     let found = find(&query("Browns", "Ravens"), &schedule(), &rows, viewer, NOW);
-    assert_eq!(names(&found), ["US: CBS - OH - CLEVELAND (WOIO)"]);
+    assert_eq!(names(&found), ["US: CBS - OH - CLEVELAND (WQAH)"]);
     assert_eq!(found.channels[0].tier, Tier::VeryLikely);
     assert!(files::evidence(b"", guide, window).is_err());
 }

@@ -19,57 +19,57 @@ game lv-lac | Las Vegas Raiders | Los Angeles Chargers | 5895 | Prime Video
 
 all News 24 | News | -600:900:World Update^News
 all Sports Talk | Sports | -600:900:Sports Desk Tonight^Sports
-all NFL Network FHD | USA NFL | -120:900:NFL Total Access^Sports
-all NFL RedZone | USA NFL | 0:420:NFL RedZone^Sports
+all NFL Network FHD HEVC | USA NFL | -120:900:NFL Total Access^Sports
+all NFL RedZone HEVC | USA NFL | 0:420:NFL RedZone^Sports
 all Movie House | Movies | -30:120:The Harbor Bears ; 120:300:Eagles of the North
 
 case guide-names-game | Browns | Ravens | answer
-+ US: CBS - VA - RICHMOND (WTVR) | USA CBS | 0:195:NFL Football: Cleveland Browns at Baltimore Ravens^Sports!live
-- US: CBS - MA - SPRINGFIELD (WSHM) | USA CBS | 0:195:NFL Football: New England Patriots at New York Jets^Sports!live
-- US: CBS - ID - BOISE (KBOI) | USA CBS | 0:195:NFL Football: New England Patriots at New York Jets^Sports!live
++ US: CBS - VA - RICHMOND (WQAA) | USA CBS | 0:195:NFL Football: Cleveland Browns at Baltimore Ravens^Sports!live
+- US: CBS - MA - SPRINGFIELD (WQAB) | USA CBS | 0:195:NFL Football: New England Patriots at New York Jets^Sports!live
+- US: CBS - ID - BOISE (KQAC) | USA CBS | 0:195:NFL Football: New England Patriots at New York Jets^Sports!live
 case initials-and-alias | CLE | Ravens | answer
-- US: CBS - ID - BOISE (KBOI) | USA CBS | 0:195:NFL Football: Patriots at Jets^Sports
-+ US: CBS - OH - TOLEDO (WTOL) | USA CBS | 0:195:NFL Football: Browns at Ravens^Sports
+- US: CBS - ID - BOISE (KQAC) | USA CBS | 0:195:NFL Football: Patriots at Jets^Sports
++ US: CBS - OH - TOLEDO (WQAD) | USA CBS | 0:195:NFL Football: Browns at Ravens^Sports
 case city-names | Kansas City | Denver | answer
-- US: CBS - OH - TOLEDO (WTOL) | USA CBS | 205:400:Local Programming
-+ US: CBS - CO - DENVER (KCNC) | USA CBS | 205:400:NFL Football: Kansas City Chiefs at Denver Broncos^Sports
+- US: CBS - OH - TOLEDO (WQAD) | USA CBS | 205:400:Local Programming
++ US: CBS - CO - DENVER (KQAE) | USA CBS | 205:400:NFL Football: Kansas City Chiefs at Denver Broncos^Sports
 case home-market-no-guide | Browns | Ravens | answer
-- US: CBS - ID - BOISE (KBOI) | USA CBS |
-- US: CBS - MA - BOSTON (WBZ) | USA CBS |
-- US: CBS - NY - NEW YORK (WCBS) | USA CBS |
-+ US: CBS - OH - CLEVELAND (WOIO) | USA CBS |
-+ US: CBS - MD - BALTIMORE (WJZ) | USA CBS |
-- US: CBS - TX - DALLAS (KTVT) | USA CBS |
+- US: CBS - ID - BOISE (KQAC) | USA CBS |
+- US: CBS - MA - BOSTON (WQF) | USA CBS |
+- US: CBS - NY - NEW YORK (WQAG) | USA CBS |
++ US: CBS - OH - CLEVELAND (WQAH) | USA CBS |
++ US: CBS - MD - BALTIMORE (WQI) | USA CBS |
+- US: CBS - TX - DALLAS (KQAJ) | USA CBS |
 case home-market-generic-guide | Patriots | Jets | answer
-- US: CBS - OH - CLEVELAND (WOIO) | USA CBS | 0:195:NFL on CBS^Sports
-+ US: CBS - MA - BOSTON (WBZ) | USA CBS | 0:195:NFL on CBS^Sports
-- US: CBS - ID - BOISE (KBOI) | USA CBS | 0:195:NFL on CBS^Sports
+- US: CBS - OH - CLEVELAND (WQAH) | USA CBS | 0:195:NFL on CBS^Sports
++ US: CBS - MA - BOSTON (WQF) | USA CBS | 0:195:NFL on CBS^Sports
+- US: CBS - ID - BOISE (KQAC) | USA CBS | 0:195:NFL on CBS^Sports
 case market-unknown | Falcons | Panthers | abstain
-- US: FOX - ID - BOISE (KNIN) | USA FOX |
-- US: FOX - ME - PORTLAND (WPFO) | USA FOX |
-- US: FOX - UT - SALT LAKE (KSTU) | USA FOX |
-- US: FOX - NM - ALBUQUERQUE (KRQE) | USA FOX |
-- US: FOX - IL - CHICAGO (WFLD) | USA FOX |
+- US: FOX - ID - BOISE (KQAK) | USA FOX |
+- US: FOX - ME - PORTLAND (WQAL) | USA FOX |
+- US: FOX - UT - SALT LAKE (KQAM) | USA FOX |
+- US: FOX - NM - ALBUQUERQUE (KQAN) | USA FOX |
+- US: FOX - IL - CHICAGO (WQAO) | USA FOX |
 case city-in-another-state | Browns | Ravens | abstain
-- US: CBS - TN - CLEVELAND (WDEF) | USA CBS |
-- US: CBS - ID - BOISE (KBOI) | USA CBS |
-- US: CBS - ME - PORTLAND (WGME) | USA CBS |
-- US: CBS - UT - SALT LAKE (KUTV) | USA CBS |
-- US: CBS - NM - ALBUQUERQUE (KRQE) | USA CBS |
+- US: CBS - TN - CLEVELAND (WQAP) | USA CBS |
+- US: CBS - ID - BOISE (KQAC) | USA CBS |
+- US: CBS - ME - PORTLAND (WQAQ) | USA CBS |
+- US: CBS - UT - SALT LAKE (KQAR) | USA CBS |
+- US: CBS - NM - ALBUQUERQUE (KQAN) | USA CBS |
 case national-game | Cowboys | Eagles | answer
-+ US: NBC - ID - BOISE (KTVB) | USA NBC | 440:640:Sunday Night Football^Sports!live
-+ US: NBC - TX - DALLAS (KXAS) | USA NBC | 440:640:NFL Football^Sports!live
-- US: CBS - TX - DALLAS (KTVT) | USA CBS | 440:500:Evening Drama^Drama
-- US: CNBC | Business | 440:640:Market Hour^News
++ US: NBC - ID - BOISE (KQAS) | USA NBC | 440:640:Sunday Night Football^Sports!live
++ US: NBC - TX - DALLAS (KQAT) | USA NBC | 440:640:NFL Football^Sports!live
+- US: CBS - TX - DALLAS (KQAJ) | USA CBS | 440:500:Evening Drama^Drama
+- US: CNBC HEVC | Business | 440:640:Market Hour^News
 case cable-national | Dolphins | Bills | answer
-- ESPN 2 | Sports | 1875:2070:College Basketball: Duke at Kansas^Sports
-+ ESPN FHD | Sports | 1875:2070:NFL Football^Sports!live
-- ESPN News | Sports | 1875:2070:SportsCenter^Sports
+- ESPN 2 HEVC | Sports | 1875:2070:College Basketball: Duke at Kansas^Sports
++ ESPN FHD HEVC | Sports | 1875:2070:NFL Football^Sports!live
+- ESPN News HEVC | Sports | 1875:2070:SportsCenter^Sports
 case streaming-alias | Raiders | Chargers | answer
-+ US: AMAZON PRIME VIDEO | USA Sports |
++ US: AMAZON PRIME VIDEO HEVC | USA Sports |
 - US: PRIME MOVIES | Movies | 5895:6000:Night Drive
 case network-shows-something-else | Dolphins | Bills | abstain
-- ESPN FHD | Sports | 1860:2100:College Football: Boise State at Navy^Sports!live
+- ESPN FHD HEVC | Sports | 1860:2100:College Football: Boise State at Navy^Sports!live
 case named-slot | Browns | Ravens | answer
 - NFL 01: Patriots @ Jets | NFL PPV |
 + NFL 02: Browns @ Ravens | NFL PPV |
@@ -87,28 +87,28 @@ case slot-reused-by-another-game | Chiefs | Broncos | answer
 + NFL 07 | NFL PPV | 200:400:NFL: Chiefs @ Broncos^Sports
 case slot-name-against-guide | Browns | Ravens | answer
 - NFL 02: Browns @ Ravens | NFL PPV | 0:195:NFL: Patriots @ Jets^Sports!live
-+ US: CBS - MD - BALTIMORE (WJZ) | USA CBS | 0:195:NFL Football: Browns at Ravens^Sports!live
++ US: CBS - MD - BALTIMORE (WQI) | USA CBS | 0:195:NFL Football: Browns at Ravens^Sports!live
 case team-feeds | Browns | Ravens | answer
-+ US: NFL CLEVELAND BROWNS | USA NFL |
-+ US: NFL BALTIMORE RAVENS | USA NFL |
-- US: NFL NEW YORK JETS | USA NFL |
-- US: NBA CLEVELAND CAVALIERS | USA NBA |
++ US: NFL CLEVELAND BROWNS HEVC | USA NFL |
++ US: NFL BALTIMORE RAVENS HEVC | USA NFL |
+- US: NFL NEW YORK JETS HEVC | USA NFL |
+- US: NBA CLEVELAND CAVALIERS HEVC | USA NBA |
 case team-feed-busy | Browns | Ravens | abstain
-- US: NFL CLEVELAND BROWNS | USA NFL | 0:195:NFL Football: Patriots at Jets^Sports
+- US: NFL CLEVELAND BROWNS HEVC | USA NFL | 0:195:NFL Football: Patriots at Jets^Sports
 case replay-of-same-teams | Browns | Ravens | abstain
 - US: NFL Archive | USA NFL | 0:180:NFL Replay: Browns at Ravens^Sports!replay
 - US: Gridiron Classics | USA Sports | 0:180:NFL Classics: Browns at Ravens^Sports
 - US: Gridiron Vault | USA Sports | 0:180:2012 AFC: Browns at Ravens^NFL
 case replay-beside-live | Browns | Ravens | answer
 - US: Gridiron Vault | USA Sports | 0:180:NFL Encore: Browns at Ravens^Sports
-+ US: CBS - VA - RICHMOND (WTVR) | USA CBS | 0:195:NFL Football: Browns at Ravens^Sports
++ US: CBS - VA - RICHMOND (WQAA) | USA CBS | 0:195:NFL Football: Browns at Ravens^Sports
 case other-sport-same-nicknames | Falcons | Panthers | abstain
 - Hockey Extra | Sports | 0:180:NHL Hockey: Panthers at Rangers^Hockey
 - College Extra | Sports | 0:195:College Football: Falcons vs Panthers^Sports
 case soccer-same-city | Kansas City | Denver | abstain
 - Soccer One | Sports | 200:330:Soccer: Kansas City vs Denver^Soccer
 case shared-nicknames-no-league | Falcons | Panthers | answer
-+ US: FOX - NC - CHARLOTTE (WJZY) | USA FOX | 0:195:Falcons at Panthers^Sports
++ US: FOX - NC - CHARLOTTE (WQAU) | USA FOX | 0:195:Falcons at Panthers^Sports
 - Campus TV | Sports | 0:195:Falcons at Panthers^College Football
 case wrong-time | Browns | Ravens | abstain
 - US: Gridiron Vault | USA Sports | 400:580:NFL Football: Browns at Ravens^Sports ; 0:180:Fishing Masters^Outdoors
@@ -116,45 +116,45 @@ case time-shifted-station | Browns | Ravens | answer
 - CBS Baltimore +1 | USA CBS | 0:195:NFL Football: Browns at Ravens^Sports
 + CBS Baltimore | USA CBS | 0:195:NFL Football: Browns at Ravens^Sports
 case stale-guide | Browns | Ravens | answer
-+ US: CBS - VA - RICHMOND (WTVR) | USA CBS | 0:195:NFL Football: Browns at Ravens^Sports!stale
++ US: CBS - VA - RICHMOND (WQAA) | USA CBS | 0:195:NFL Football: Browns at Ravens^Sports!stale
 case stale-other-listing | Cowboys | Eagles | answer
-+ US: NBC - TX - DALLAS (KXAS) | USA NBC | 440:640:Holiday Special!stale
++ US: NBC - TX - DALLAS (KQAT) | USA NBC | 440:640:Holiday Special!stale
 case unverified-guide | Browns | Ravens | answer
 + Local 6 | Local | 0:195:NFL Football: Browns at Ravens^Sports!unverified
 case description-names-teams | Bears | Packers | answer
-- US: FOX - ID - BOISE (KNIN) | USA FOX | 0:195:NFL Football~Falcons at Panthers^Sports
-+ US: FOX - WI - MADISON (WMSN) | USA FOX | 0:195:NFL Football~Bears at Packers^Sports
+- US: FOX - ID - BOISE (KQAK) | USA FOX | 0:195:NFL Football~Falcons at Panthers^Sports
++ US: FOX - WI - MADISON (WQAV) | USA FOX | 0:195:NFL Football~Bears at Packers^Sports
 case spanish-commentary | Cowboys | Eagles | answer
-+ US: NBC - TX - DALLAS (KXAS) | USA NBC | 440:640:NFL Football: Cowboys at Eagles^Sports
++ US: NBC - TX - DALLAS (KQAT) | USA NBC | 440:640:NFL Football: Cowboys at Eagles^Sports
 + Deportes Uno ES | Latino | 440:640:NFL: Cowboys vs. Eagles^Sports
 case multi-game-show | Browns | Ravens | abstain
 - US: Goal Line | USA NFL | 0:420:NFL: Browns at Ravens • Patriots at Jets • Falcons at Panthers^Sports
 case studio-show | Browns | Ravens | abstain
 - Sports Extra | Sports | 0:180:NFL Pregame: Browns at Ravens Preview^Sports
 case long-block | Chiefs | Broncos | answer
-+ US: CBS - ID - BOISE (KBOI) | USA CBS | 180:420:NFL Football: Chiefs at Broncos^Sports
-- US: CBS - NM - ALBUQUERQUE (KRQE) | USA CBS | 180:420:Holiday Movie^Movie
++ US: CBS - ID - BOISE (KQAC) | USA CBS | 180:420:NFL Football: Chiefs at Broncos^Sports
+- US: CBS - NM - ALBUQUERQUE (KQAN) | USA CBS | 180:420:Holiday Movie^Movie
 case one-team-in-guide | Bears | Packers | answer
-+ US: FOX - WI - MADISON (WMSN) | USA FOX | 0:195:NFL Football: Packers^Sports
-- US: FOX - GA - ATLANTA (WAGA) | USA FOX | 0:195:NFL Football: Falcons^Sports
++ US: FOX - WI - MADISON (WQAV) | USA FOX | 0:195:NFL Football: Packers^Sports
+- US: FOX - GA - ATLANTA (WQAW) | USA FOX | 0:195:NFL Football: Falcons^Sports
 case away-market-only | 49ers | Seahawks | answer
-+ US: FOX - CA - SAN FRANCISCO (KTVU) | USA FOX |
-- US: CBS - CA - SAN FRANCISCO (KPIX) | USA CBS |
++ US: FOX - CA - SAN FRANCISCO (KQAX) | USA FOX |
+- US: CBS - CA - SAN FRANCISCO (KQAY) | USA CBS |
 case not-scheduled | Browns | Cowboys | abstain
-- US: CBS - OH - CLEVELAND (WOIO) | USA CBS | 0:195:NFL Football: Browns at Ravens^Sports
+- US: CBS - OH - CLEVELAND (WQAH) | USA CBS | 0:195:NFL Football: Browns at Ravens^Sports
 case unknown-team | Browns | Lanterns | abstain
-- US: CBS - OH - CLEVELAND (WOIO) | USA CBS | 0:195:NFL Football: Browns at Ravens^Sports
+- US: CBS - OH - CLEVELAND (WQAH) | USA CBS | 0:195:NFL Football: Browns at Ravens^Sports
 case no-evidence | Raiders | Chargers | abstain
-- US: FOX - NV - LAS VEGAS (KVVU) | USA FOX | 5895:6090:Evening Drama^Drama
+- US: FOX - NV - LAS VEGAS (KQAZ) | USA FOX | 5895:6090:Evening Drama^Drama
 case french-title | Cowboys | Eagles | answer
 + Sport Un FR | France | 435:640:Football américain : Dallas Cowboys / Philadelphia Eagles^NFL
 case generic-listing-on-other-network | Cowboys | Eagles | abstain
 - Gridiron TV | Sports | 440:640:NFL Football^Sports
 case late-game-other-markets | 49ers | Seahawks | abstain
-- US: FOX - ID - BOISE (KNIN) | USA FOX |
-- US: FOX - ME - PORTLAND (WPFO) | USA FOX |
-- US: FOX - NM - ALBUQUERQUE (KRQE) | USA FOX |
-- US: FOX - TN - NASHVILLE (WZTV) | USA FOX |
+- US: FOX - ID - BOISE (KQAK) | USA FOX |
+- US: FOX - ME - PORTLAND (WQAL) | USA FOX |
+- US: FOX - NM - ALBUQUERQUE (KQAN) | USA FOX |
+- US: FOX - TN - NASHVILLE (WQBA) | USA FOX |
 case late-game-home-market | 49ers | Seahawks | answer
-- US: FOX - ID - BOISE (KNIN) | USA FOX |
-+ US: FOX - WA - SEATTLE (KCPQ) | USA FOX |
+- US: FOX - ID - BOISE (KQAK) | USA FOX |
++ US: FOX - WA - SEATTLE (KQBB) | USA FOX |
