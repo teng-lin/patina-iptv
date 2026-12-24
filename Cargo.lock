@@ -3310,7 +3310,7 @@ checksum = "cf370abdafd54d13e54a620e8c3e1145f28e46cc9d704bc6d94414559df41763"
 
 [[package]]
 name = "iptv-app"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -3374,7 +3374,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-cast"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "adts-reader",
  "dbus",
@@ -3408,7 +3408,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-core"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "chrono",
  "regex",
@@ -3419,7 +3419,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-epg"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "flate2",
  "iptv-core",
@@ -3431,7 +3431,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-guide"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "iptv-core",
  "iptv-epg",
@@ -3440,7 +3440,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-import"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "flate2",
  "iptv-core",
@@ -3456,7 +3456,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-library"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "iptv-epg",
  "iptv-providers",
@@ -3464,11 +3464,11 @@ dependencies = [
 
 [[package]]
 name = "iptv-nav"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 
 [[package]]
 name = "iptv-net"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3504,7 +3504,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-player-mpv"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "dispatch2",
  "iptv-core",
@@ -3536,7 +3536,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-presentation"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "iptv-core",
  "iptv-epg",
@@ -3551,7 +3551,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-providers"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "iptv-core",
  "percent-encoding",
@@ -3565,7 +3565,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-runtime"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "aes 0.8.4",
  "chrono",
@@ -3605,7 +3605,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-search"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "iptv-core",
  "iptv-epg",
@@ -3614,21 +3614,21 @@ dependencies = [
 
 [[package]]
 name = "iptv-settings"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "iptv-sqlcipher-init"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "rusqlite",
 ]
 
 [[package]]
 name = "iptv-store-sqlite"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "iptv-core",
  "iptv-epg",
@@ -3652,7 +3652,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-sync"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "blake3",
  "data-encoding",
@@ -3674,7 +3674,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-test-headless"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "iptv-import",
  "iptv-runtime",
@@ -3687,7 +3687,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-tui"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "base64 0.22.1",
  "crossterm",
@@ -3711,7 +3711,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-tunnel"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "hickory-proto",
  "iptv-core",
@@ -3727,7 +3727,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-web"
-version = "0.2.5-beta.7"
+version = "0.2.5"
 dependencies = [
  "futures-channel",
  "iptv-core",
