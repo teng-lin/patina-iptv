@@ -83,6 +83,12 @@ fn page_node(app: &Headless, name: &str) -> nsh_core::NodeId {
 /// The keys' page, tapped: its rows, and the bindings editor's row with
 /// the changed keys summed up (no row of their own).
 fn keys_page(app: &mut Headless, page: &str, edit: &str) {
+    open_keys_page(app, page, edit);
+    // No keys changed yet.
+    step(app.wait_for(&format!("role:button[/^{edit}/] >> text:None")));
+}
+
+fn open_keys_page(app: &mut Headless, page: &str, edit: &str) {
     let tab = if crate::headless::mixed_settings_active() {
         "id:tsx-settings >> id:page-remote"
     } else {
@@ -98,8 +104,6 @@ fn keys_page(app: &mut Headless, page: &str, edit: &str) {
     assert!(shows(app, SEEK_KEYS), "the seek keys are here");
     assert!(shows(app, "text:Channel number pause"));
     assert!(!shows(app, "text:Changed keys"), "summed up by the editor");
-    // No keys changed yet.
-    step(app.wait_for(&format!("role:button[/^{edit}/] >> text:None")));
 }
 
 fn mixed_remote_editor() -> bool {
@@ -470,7 +474,7 @@ fn a_held_ok_does_not_answer_the_confirmation_it_opened() {
     let app = &mut fixture.app;
     device_signals::report(app, "tv", false, true);
     open_settings(app);
-    keys_page(app, REMOTE, "Edit remote bindings");
+    open_keys_page(app, REMOTE, "Edit remote bindings");
 
     // A tap focuses the row and asks; Back keeps the focus on the row.
     step(app.press_settings_row(COMMAND, LABEL, "button"));
