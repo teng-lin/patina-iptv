@@ -635,10 +635,14 @@ fn back_navigation_with_mode(home: &crate::isolated::Home, device: Idiom, overla
         step(app.press("id:guide-ui >> role:cell[No information] >> nth=1"));
     }
     step(app.wait_for("id:guide-corner-back >> label:Groups"));
-    if device == Idiom::Desktop {
-        step(app.wait_for("id:guide-corner-back >> text:Groups"));
+    // The button is only ‹, the same on every step. Its name is not drawn.
+    for name in ["Groups", "Menu"] {
+        step(app.wait_for(&format!("id:guide-corner-back >> label:{name}")));
+        for word in ["Groups", "Menu", "Back"] {
+            let drawn = format!("id:guide-corner-back >> text:{word}");
+            assert!(!app.screen().matches(&drawn).unwrap(), "{word} beside ‹");
+        }
+        step(app.press(&format!("id:guide-corner-back >> label:{name}")));
     }
-    step(app.press("id:guide-corner-back >> label:Groups"));
-    step(app.press("id:guide-corner-back >> label:Menu"));
     step(app.wait_for("id:navigation-rail >> label:Settings"));
 }

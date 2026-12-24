@@ -697,7 +697,7 @@ fn header_shell(
                 .child(preview_ring(store, kit))
                 .child(when(
                     move || corner_back_shown(store, kit),
-                    move || corner_back(store, kit, touch, size),
+                    move || corner_back(store, kit, touch),
                 )),
         )
 }
@@ -715,12 +715,10 @@ use crate::kit::ui_kit::corner_back_left;
 /// A pointer or touch route to the left columns, over the preview where
 /// the full-screen player keeps its ‹: one step of the chain a remote's
 /// Back and Left walk, the guide to its groups, the groups to the rail
-/// with its names (Search, Settings).
-fn corner_back(store: GuideStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
-    use crate::kit::{
-        fonts::{CAPTION, text_width},
-        ui_kit::{TOUCH, back_chevron},
-    };
+/// with its names (Search, Settings). Only the ‹ is drawn, the same on every
+/// step. Its name is for screen readers.
+fn corner_back(store: GuideStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
+    use crate::kit::ui_kit::{TOUCH, back_chevron};
     let groups = move || store.focus().layout_pane() == Pane::Guide;
     let label = move || {
         if store.facts().game_guide.is_some() {
@@ -733,17 +731,6 @@ fn corner_back(store: GuideStore, kit: Kit, touch: TouchHook, size: Scale) -> im
     };
     let left =
         move || corner_back_left(safe_area().left.0, (store.hooks().guide_header)().preview.0);
-    // Keep the same 48-point chevron target on narrow previews. Add the
-    // destination only when it fits without covering the preview center.
-    let caption = computed(move || {
-        let (width, height) = (store.hooks().guide_header)().preview;
-        if store.facts().game_guide.is_some() || height < 2.0 * TOUCH {
-            return false;
-        }
-        let extra = text_width(size, CAPTION, SANS, 500)(label()) + 14.0;
-        left() + TOUCH + extra <= PREVIEW_MARGIN + width / 2.0
-            && size.text_scaled(CAPTION) * font_scale() <= TOUCH / 1.5
-    });
     view()
         .test_id("guide-corner-back")
         .absolute()
@@ -776,19 +763,7 @@ fn corner_back(store: GuideStore, kit: Kit, touch: TouchHook, size: Scale) -> im
                                 .size(px((TOUCH * 0.55).round()))
                                 .text_color(rgb(WHITE)),
                         ),
-                )
-                .child(when(
-                    move || caption.get(),
-                    move || {
-                        text(label)
-                            .font_family(SANS)
-                            .font_weight(MEDIUM)
-                            .text_size(move || size.text_px(CAPTION))
-                            .text_color(rgb(WHITE))
-                            .number_of_lines(1)
-                            .pr(px(14.0))
-                    },
-                )),
+                ),
         )
 }
 
