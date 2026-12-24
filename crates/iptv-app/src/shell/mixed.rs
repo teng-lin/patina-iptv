@@ -130,9 +130,12 @@ pub struct MixedRootProps {
     /// The primary Settings shows a UI update control that follows
     /// `updatesFocused` and `updatesRequest`. Older bundles have none.
     pub supports_ui_updates: Prop<Option<bool>>,
-    /// The primary Settings shows a Guides control that follows
-    /// `guidesFocused` and `guidesOpen`. Older bundles have none.
-    pub supports_guides: Prop<Option<bool>>,
+    /// The layout in use, when this bundle offers a choice in General → Layout
+    /// and follows `layoutRequest`: `builtin`, `cinema` or `uhf`.
+    pub layout: Prop<Option<String>>,
+    /// What last happened to a choice: empty, or `busy`, `unavailable`,
+    /// `failed`, `paused` or `unsaved`, then `:` and the layout.
+    pub layout_notice: Prop<Option<String>>,
     /// Mobile entries bind Settings and surface-indexed slots only on the primary surface.
     pub primary_settings_only: Prop<Option<bool>>,
     pub render_backup: Prop<Option<Renderer<backup_view::model::BackupFrame>>>,
@@ -910,14 +913,18 @@ pub(crate) fn shows_ui_updates(surface: usize) -> bool {
                 .is_some_and(|props| props.supports_ui_updates.get() == Some(true))
         })
 }
-/// Whether this surface's Settings shows a Guides control the keys can reach.
-pub(crate) fn shows_guides(surface: usize) -> bool {
-    surface == 0
-        && global::<Option<MixedRootProps>>().with(|props| {
-            props
-                .as_ref()
-                .is_some_and(|props| props.supports_guides.get() == Some(true))
+/// The layouts this surface's Settings may offer.
+pub(crate) fn layout_report(surface: usize) -> Option<crate::kit::layout::choice::LayoutReport> {
+    if surface != 0 {
+        return None;
+    }
+    global::<Option<MixedRootProps>>().with(|props| {
+        let props = props.as_ref()?;
+        Some(crate::kit::layout::choice::LayoutReport {
+            active: props.layout.get()?,
+            notice: props.layout_notice.get().unwrap_or_default(),
         })
+    })
 }
 pub(crate) use sports::bind as bind_sports;
 pub(crate) fn sports_renderers() -> Option<crate::screens::sports_view::SportsRenderers> {

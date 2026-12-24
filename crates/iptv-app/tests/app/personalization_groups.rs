@@ -937,7 +937,7 @@ fn a_channel_blocked_through_its_group_reads_blocked_by_group_and_cannot_be_togg
 
     // The channel menu's row says the same and is disabled; its name is the
     // reason.
-    step(app.press("id:organization-screen >> text:Close"));
+    step(app.press("id:organization-screen >> role:button[Close]"));
     step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
     open_program_menu(app);
     step(app.press("id:menu-panel >> text:Channel actions…"));

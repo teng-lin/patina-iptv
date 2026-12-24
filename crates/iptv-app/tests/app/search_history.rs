@@ -67,7 +67,7 @@ fn a_recent_search_shows_its_matches_again() {
     step(app.wait_for_within("text:1   US : New York Metro", RESULTS));
 
     // Closed and opened again: the saved recent search does too.
-    step(app.press("text:Close"));
+    step(app.press("id:search-screen >> role:button[Close]"));
     step(app.wait_for_gone("text:Recent searches", Duration::from_secs(2)));
     open_search(&mut app);
     step(app.wait_for("text:Recent searches"));
@@ -133,7 +133,7 @@ fn an_old_history_file_moves_into_the_store() {
     step(app.run_for(Duration::from_millis(200)));
     step(app.wait_for_within("text:1   US : New York Metro", RESULTS));
     step(app.press_key("enter"));
-    step(app.press("text:Close"));
+    step(app.press("id:search-screen >> role:button[Close]"));
     drop(app);
 
     for name in ["iptv.sqlite", "iptv.sqlite-wal"] {

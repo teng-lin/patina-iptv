@@ -69,8 +69,8 @@ pub(crate) fn mixed_settings_layer_with_policy(
     effect(move || {
         let js = matches!(route.get(), SettingsRoute::Js { .. });
         let updates = js && crate::mixed::shows_ui_updates(surface);
-        let guides = js && crate::mixed::shows_guides(surface);
-        untracked(|| store.show_controls(updates, guides));
+        let layout = js.then(|| crate::mixed::layout_report(surface)).flatten();
+        untracked(|| store.show_controls(updates, layout));
     });
     let mixed = move || {
         settings_view::mixed_layer(
@@ -583,7 +583,7 @@ mod tests {
                             "btn-back",
                             Box::new(move || {
                                 if !intercept_unavailable(0, true, &store, iptv_nav::Action::Back) {
-                                    store.key(iptv_nav::Action::Back);
+                                    store.back();
                                 }
                                 update_probe();
                             }),

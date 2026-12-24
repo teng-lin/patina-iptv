@@ -139,7 +139,7 @@ fn display_names_can_be_edited_while_settings_are_locked() {
     step(app.press("id:organization-name-sheet >> text:Cancel"));
     step(app.wait_for_gone(EDITOR, Duration::from_secs(5)));
     step(app.back());
-    step(app.press("id:organization-screen >> text:Close"));
+    step(app.press("id:organization-screen >> role:button[Close]"));
     step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
 
     settings_menu(app);

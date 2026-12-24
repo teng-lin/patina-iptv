@@ -294,7 +294,7 @@ fn organization_playlist_policies_and_remote_bindings_are_editable_and_persisted
             .all(|g| g.hidden)
     );
     edit_all(&mut app, "Show all", 17);
-    step(app.press("id:organization-screen >> text:Close"));
+    step(app.press("id:organization-screen >> role:button[Close]"));
     // Back to actions, refresh interval and startup setting are persisted.
     for _ in 0..3 {
         step(app.press_key("up"));
@@ -469,7 +469,7 @@ fn organization_playlist_policies_and_remote_bindings_are_editable_and_persisted
         bindings.len() == 1 && bindings[0].action == "open_search"
     });
     assert_eq!(bindings[0].action, "open_search");
-    step(app.press("id:remote-editor-screen >> text:Close"));
+    step(app.press("id:remote-editor-screen >> role:button[Close]"));
     step(app.back());
     step(app.back());
     step(app.wait_for("role:grid[All channels]"));

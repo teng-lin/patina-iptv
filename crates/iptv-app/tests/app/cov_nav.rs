@@ -498,7 +498,7 @@ fn search_keys(app: &mut Headless) {
     step(app.press_key("/"));
     step(app.wait_for("text:Recent searches"));
     step(app.wait_for("text:Recital"));
-    step(app.press("text:Close"));
+    step(app.press("id:search-screen >> role:button[Close]"));
     gone(app, FIELD);
 }
 

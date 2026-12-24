@@ -1,8 +1,9 @@
 import { UiUpdates, uiUpdatesAvailable } from "./UiUpdates";
-import { available, bundled, Gallery } from "./GuideGallery";
-import { windowSize, cleanup, computed, effect, signal, Scroll, Text, View, type JSX, type ScrollRef, type ViewRef } from "nsh";
+import { galleryShown, Gallery } from "./GuideGallery";
+import { windowSize, cleanup, computed, effect, signal, Image, Scroll, Text, View, type JSX, type ScrollRef, type ViewRef } from "nsh";
 
 import type { Frame, Item } from "./native";
+import { BACK_BUTTON_STYLE, BACK_ICON, BACK_ICON_STYLE } from "./DefaultTheme";
 import { PATINA_THEME, SETTINGS_LAYOUT } from "./settingsTheme";
 import { presentation } from "./Presentation";
 
@@ -166,16 +167,11 @@ export function SettingsPagesLayout(props: {
   probeSlot?: JSX.Element;
 }) {
   const { read, sender, probeSlot } = props;
-  // The host owns the keys, so it also owns whether the guide list is open.
-  const gallery = computed(() => read().guidesOpen);
-  // A new frame must not remount the button either.
-  const guides = computed(() => available() && read().guides !== 0);
-  const narrow = () => read().surface === 0 && guides() && windowSize().width < 540;
+  const gallery = signal(false);
+  const narrow = () => read().surface === 0 && galleryShown() && windowSize().width < 540;
   const shortGallery = () => gallery() && windowSize().height < 500;
   // A new frame must not remount the panel. It would drop the press the frame carries.
   const updates = computed(() => read().surface === 0 && !gallery() && uiUpdatesAvailable());
-  // While the list is open the keys are in it.
-  const lit = () => read().guidesFocused && !gallery();
   const closeLabel = () => read().closeLabel || "Close";
   let live = true;
   cleanup(() => { live = false; });
@@ -202,6 +198,10 @@ export function SettingsPagesLayout(props: {
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: narrow() ? 6 : 16 }}>
+          <View testID="close" accessible role="button" accessibilityLabel={closeLabel()}
+            onPress={() => close("close")} style={BACK_BUTTON_STYLE}>
+            <Image src={BACK_ICON} style={BACK_ICON_STYLE} />
+          </View>
           <Text style={{ flexShrink: 1, fontSize: 22 * read().textFactor, color: PATINA_THEME.brightText }}>
             {narrow() && gallery() ? "" : read().title || "Settings"}
           </Text>
@@ -209,35 +209,19 @@ export function SettingsPagesLayout(props: {
             {narrow() ? "" : read().hint || ""}
           </Text>
           {probeSlot ?? null}
-          {() => read().surface === 0 && guides() ?
+          {() => read().surface === 0 && galleryShown() ?
             <View testID="guide-plugins" accessible role="button"
-              accessibilityLabel={gallery() ? "Back to Settings" : bundled() ? "Guides" : "Plugins"}
-              onPress={() => { const panel = read(); if (live && panel.guides) sender(panel)(panel.guides, "guides"); }}
+              accessibilityLabel={gallery() ? "Back to Settings" : "Plugins"}
+              onPress={() => gallery.set(!gallery())}
               style={{paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6,
-                backgroundColor: lit() ? PATINA_THEME.focusedCell : PATINA_THEME.restingBg}}>
-              <Text testID={lit() ? "focused-guides" : "plain-guides"}
-                style={{fontSize: 15, color: lit() ? PATINA_THEME.focusedText : PATINA_THEME.listText}}>
-                {gallery() ? (narrow() ? "Back" : "Back to Settings") : bundled() ? "Guides" : "Plugins"}
+                backgroundColor: PATINA_THEME.focusedCell}}>
+              <Text style={{fontSize: 15, color: PATINA_THEME.focusedText}}>
+                {gallery() ? (narrow() ? "Back" : "Back to Settings") : "Plugins"}
               </Text>
             </View> : null}
-          <View
-            testID="close"
-            accessible
-            role="button"
-            accessibilityLabel={closeLabel()}
-            onPress={() => close("close")}
-            style={{
-              paddingHorizontal: 14,
-              paddingVertical: 8,
-              borderRadius: SETTINGS_LAYOUT.rowRadius,
-              backgroundColor: PATINA_THEME.restingBg,
-            }}
-          >
-            <Text style={{ fontSize: 15 * read().textFactor, color: PATINA_THEME.listText }}>{closeLabel()}</Text>
-          </View>
         </View>
 
-        {() => gallery() ? <Gallery keys={() => read().guidesKeys} /> :
+        {() => gallery() ? <Gallery /> :
         <View style={{ flex: 1, flexDirection: "row", gap: SETTINGS_LAYOUT.columnsGap }}>
           <Scroll
             ref={restoreScroll(() => scrollStateFor(read()).pagesY)}

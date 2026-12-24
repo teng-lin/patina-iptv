@@ -218,15 +218,35 @@ test("paused restore preserves preference and permits explicit apply", async () 
   trace("/restore-cinema/cinema/apply-cinema");
 });
 
-test("bundled guides are immutable, hidden entries never appear", async () => {
-  const {app,press,row,trace} = await start("bundled");
-  expect(app.count("id:news-rail")).toBe(0);
-  expect(app.count("id:gallery-hidden-news")).toBe(0);
-  expect(app.count("id:gallery-remove-cinema")).toBe(0);
-  expect(app.count("id:gallery-update-cinema")).toBe(0);
-  row("cinema","Active");
-  await press("gallery-builtin");
+test("bundled layouts follow each new pick from the host once", async () => {
+  const {app,press,trace} = await start("bundled");
+  const layout = (text: string) => expect(app.texts()).toContain("layout " + text);
+  layout("cinema ");
+  await press("pick-builtin");
+  layout("builtin ");
+  // Settings closes and reopens with the same last pick.
+  await press("closed");
+  await press("pick-builtin");
   trace("/cinema/apply-cinema/apply-builtin");
+  // A layout that cannot load leaves the current one.
+  await press("pick-cinema");
+  layout("builtin unavailable:cinema");
+});
+
+test("a developer gallery never offers the host's Layout row", async () => {
+  const {app,press,trace} = await start();
+  expect(app.texts()).toContain("layout none ");
+  await press("pick-cinema");
+  trace("");
+});
+
+test("a pick made while another is loading applies after it", async () => {
+  const {app,press} = await start("bundled-slow");
+  await press("pick-uhf");
+  expect(app.texts()).toContain("layout cinema busy:uhf");
+  await press("pick-builtin");
+  await press("accept");
+  await app.waitFor("text:layout builtin ");
 });
 
 test("an automatic bundled start is counted before its code runs and cleared by a draw", async () => {
@@ -240,18 +260,24 @@ test("an automatic bundled start is counted before its code runs and cleared by 
 });
 
 test("a bundled guide that twice never drew is paused until chosen again", async () => {
-  const {app,press,row,trace} = await start("started-twice");
+  const {app,press,trace} = await start("started-twice");
   trace("");
-  row("builtin","Active");
-  row("cinema","Apply");
-  expect(app.count("text:/startup paused/")).toBe(1);
+  expect(app.texts()).toContain("layout builtin paused:cinema");
   await press("read");
   await app.waitFor("text:saved-cinema");
-  await press("gallery-cinema");
+  await press("pick-cinema");
   trace("/cinema/apply-cinema");
   await press("drawn");
   await press("starts");
   await app.waitFor("text:starts-none");
+});
+
+test("keeping Built-in ends the wait for a paused layout", async () => {
+  const {app,press} = await start("started-twice");
+  await press("pick-builtin");
+  expect(app.texts()).toContain("layout builtin ");
+  await press("read");
+  await app.waitFor("text:saved-builtin");
 });
 
 test("a new build of a bundled guide gets fresh starts", async () => {

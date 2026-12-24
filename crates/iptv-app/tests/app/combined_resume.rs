@@ -401,7 +401,7 @@ fn adding_playlist_reauthenticates_a_cached_portal_after_startup_auth_failed() {
     step(app.wait_for_import("id:playlist-actions-list >> text:Refresh now"));
     step(app.back());
     step(app.wait_for_gone("id:playlists-task", IMPORT));
-    step(app.press("id:settings-content >> text:Close"));
+    step(app.press("id:settings-content >> role:button[Close]"));
     let failed_attempts = portal.auth_attempts();
     assert!(failed_attempts > 0);
     portal.recover_auth();

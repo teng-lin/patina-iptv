@@ -237,13 +237,13 @@ fn add(app: &mut Headless, name: &str) {
 /// Closes the screens over the guide, the top one first.
 pub(super) fn to_guide(app: &mut Headless) {
     for _ in 0..5 {
-        let open = app.screen().count("text:Close").unwrap();
+        let open = app.screen().count("role:button[Close]").unwrap();
         let task = app.screen().matches("id:playlist-actions-list").unwrap();
         if task {
             // A playlist's actions over the settings: Back closes them.
             step(app.back());
         } else if open > 0 {
-            step(app.press(&format!("text:Close >> nth={}", open - 1)));
+            step(app.press(&format!("role:button[Close] >> nth={}", open - 1)));
         } else if app.screen().matches("text:TV guide data").unwrap() {
             // The settings screen: Back to its pages, then closed.
             step(app.back());

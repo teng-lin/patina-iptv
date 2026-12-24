@@ -481,7 +481,7 @@ impl AppHeadlessExt for Headless {
         let close = if mixed_settings_active() {
             "id:tsx-settings >> id:close"
         } else {
-            "id:settings-content >> text:Close"
+            "id:settings-content >> role:button[Close]"
         };
         if self.screen().matches(close)? {
             self.press(close)?;

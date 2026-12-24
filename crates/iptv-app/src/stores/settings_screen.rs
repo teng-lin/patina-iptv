@@ -31,6 +31,7 @@ use presentation_settings::screen::{
 pub(crate) use presentation_settings::screen::{PlaylistControl, RowId};
 
 use crate::kit::i18n::{tr, trf};
+use crate::kit::layout::choice as layout;
 use crate::kit::settings_words::{self as words, PRIVACY_POLICY_URL};
 use crate::stores::ports::{
     BoxFuture, KeyboardPort, NoticePort, StoreNotice, TaskPort, guard_playlist_action,
@@ -42,6 +43,7 @@ pub(crate) const PAGES: &[Page] = &[
         key: "general",
         parts: &[
             Part::Section(Section::General),
+            Part::LocalCommand(&layout::COMMAND),
             Part::Section(Section::History),
         ],
     },
@@ -455,26 +457,6 @@ struct DraftBaseline {
     conflict_revision: u64,
 }
 
-/// The controls a renderer shows around the pages and rows.
-#[cfg(feature = "mixed-screens")]
-pub(crate) struct RendererControls {
-    /// The keys are on the UI update control.
-    pub(crate) updates_focused: bool,
-    /// How often OK pressed it.
-    pub(crate) updates_request: u32,
-    /// The Guides control, if shown.
-    pub(crate) guides: Option<GuidesControl>,
-}
-
-#[cfg(feature = "mixed-screens")]
-pub(crate) struct GuidesControl {
-    /// The keys are on it, or in its open list.
-    pub(crate) focused: bool,
-    pub(crate) open: bool,
-    /// The keys the open list got ([`Screen::guides_keys`]).
-    pub(crate) keys: String,
-}
-
 /// Feature store owning the settings screen state and commands.
 #[derive(Clone, Copy)]
 pub(crate) struct SettingsStore {
@@ -500,8 +482,9 @@ pub(crate) struct SettingsStore {
     updates_shown: Signal<bool>,
     /// Counts presses of that control. The renderer owns what a press does.
     updates_presses: Signal<u32>,
-    /// Whether this window's renderer shows a Guides control.
-    guides_shown: Signal<bool>,
+    /// The layouts this window's renderer offers, if any.
+    layout: Signal<Option<layout::LayoutReport>>,
+    layout_request: Signal<layout::LayoutRequest>,
     revision: Signal<u64>,
     port: Stored<Rc<dyn SettingsPort>>,
     tasks: Stored<Rc<dyn TaskPort>>,
@@ -535,7 +518,8 @@ impl SettingsStore {
             last_page: signal("general"),
             updates_shown: signal(false),
             updates_presses: signal(0),
-            guides_shown: signal(false),
+            layout: signal(None),
+            layout_request: signal(layout::LayoutRequest::default()),
             revision: signal(0),
             port: stored(Rc::new(port) as Rc<dyn SettingsPort>),
             tasks: stored(Rc::new(tasks) as Rc<dyn TaskPort>),
@@ -636,6 +620,13 @@ impl SettingsStore {
                 Offer::Hidden
             };
         }
+        if key == layout::KEY {
+            return if self.layout.with_untracked(Option::is_some) {
+                Offer::Active
+            } else {
+                Offer::Hidden
+            };
+        }
         self.vpn_summary
             .with(|summary| port.offer_with_vpn(key, Some(summary)))
     }
@@ -646,6 +637,26 @@ impl SettingsStore {
         let hooks = self.hooks();
         match effect {
             Effect::None => {}
+            Effect::Set {
+                key: layout::KEY,
+                value,
+            } => {
+                if let Value::Enum(id) = value {
+                    self.guard_session_action(
+                        self.session_epoch(),
+                        Box::new(move || {
+                            if let Some(choice) = layout::intern(&id) {
+                                store.layout_request.update(|r| {
+                                    *r = layout::LayoutRequest {
+                                        request: r.request.wrapping_add(1),
+                                        choice,
+                                    };
+                                });
+                            }
+                        }),
+                    );
+                }
+            }
             #[cfg(debug_assertions)]
             Effect::Set {
                 key: sports_choices::KEY,
@@ -972,59 +983,43 @@ impl SettingsStore {
             let mut screen = Screen::opened(PAGES, self.last_page.get_untracked(), &ctx);
             screen.set_playlists(self.playlist_rows());
             screen.set_updates(self.updates_shown.get_untracked());
-            screen.set_guides(self.guides_shown.get_untracked());
             self.screen.set(Some(screen));
             self.refresh_vpn_summary();
             log::info!("iptv settings: open");
         }
     }
 
-    /// Which controls of its own the renderer shows around the pages and rows.
+    /// What this window's renderer offers: its UI update control below the
+    /// pages, and the layouts for the Layout row.
     #[cfg(feature = "mixed-screens")]
-    pub(crate) fn show_controls(&self, updates: bool, guides: bool) {
-        if self.updates_shown.get_untracked() == updates
-            && self.guides_shown.get_untracked() == guides
-        {
-            return;
+    pub(crate) fn show_controls(&self, updates: bool, layout: Option<layout::LayoutReport>) {
+        if self.updates_shown.get_untracked() != updates {
+            self.updates_shown.set(updates);
+            self.update_screen(|s| {
+                if let Some(s) = s {
+                    s.set_updates(updates);
+                }
+            });
         }
-        self.updates_shown.set(updates);
-        self.guides_shown.set(guides);
-        self.update_screen(|s| {
-            if let Some(s) = s {
-                s.set_updates(updates);
-                s.set_guides(guides);
-            }
-        });
+        if self.layout.with_untracked(|now| *now != layout) {
+            self.layout.set(layout);
+            self.refresh_screen();
+        }
     }
 
-    /// What those controls show now.
+    /// Whether the keys are on the UI update control, its press count, and the
+    /// last layout pick.
     #[cfg(feature = "mixed-screens")]
-    pub(crate) fn controls(&self) -> RendererControls {
-        let guides_shown = self.guides_shown.get();
-        let updates_request = self.updates_presses.get();
-        self.screen.with(|s| RendererControls {
-            updates_focused: s
-                .as_ref()
-                .is_some_and(|s| s.pane() == Pane::Updates && s.editor().is_none()),
-            updates_request,
-            guides: s.as_ref().filter(|_| guides_shown).map(|s| GuidesControl {
-                focused: s.pane() == Pane::Guides,
-                open: s.guides_open(),
-                keys: s.guides_keys().to_owned(),
-            }),
-        })
-    }
-
-    /// A tap on the Guides control.
-    #[cfg(feature = "mixed-screens")]
-    pub(crate) fn press_guides(&self) {
-        self.mapping.set(None);
-        self.draft.set(None);
-        self.update_screen(|s| {
-            if let Some(s) = s {
-                s.press_guides();
-            }
+    pub(crate) fn controls(&self) -> (bool, u32, layout::LayoutRequest) {
+        let focused = self.screen.with(|s| {
+            s.as_ref()
+                .is_some_and(|s| s.pane() == Pane::Updates && s.editor().is_none())
         });
+        (
+            focused,
+            self.updates_presses.get(),
+            self.layout_request.get(),
+        )
     }
 
     pub(crate) fn close(&self) {
@@ -1137,6 +1132,11 @@ impl SettingsStore {
         }
         self.apply_effect(effect);
         self.sync_draft_open();
+        true
+    }
+
+    pub(crate) fn back(&self) -> bool {
+        self.key(Action::Back);
         true
     }
 
@@ -1462,6 +1462,22 @@ impl SettingsStore {
                             lit,
                         }
                     }
+                    Row::Command(c) if c.key == layout::KEY => {
+                        let (value, note) = self.layout.with(|report| {
+                            report.as_ref().map_or(("", String::new()), |r| {
+                                (layout::name(&r.active), layout::note(&r.notice))
+                            })
+                        });
+                        SettingsRowView {
+                            id,
+                            kind: SettingsRowKind::Button,
+                            title: tr("Layout").into(),
+                            note,
+                            value: value.into(),
+                            swatch: None,
+                            lit,
+                        }
+                    }
                     Row::Command(c) if c.key == "general.vpn" => {
                         let state = port.vpn_state();
                         let summary = self.vpn_summary.get();
@@ -1680,6 +1696,20 @@ impl SettingsStore {
                     conflict_revision: self.editor_conflict_revision(),
                 });
             }
+            if setting.key == layout::KEY {
+                return Some(ChoiceEditorView {
+                    subject: tr("Layout"),
+                    focus: *focus,
+                    selected: *selected,
+                    options: choices
+                        .variants
+                        .iter()
+                        .map(|id| (layout::name(id).into(), None))
+                        .collect(),
+                    #[cfg(feature = "mixed-screens")]
+                    conflict_revision: self.editor_conflict_revision(),
+                });
+            }
             let options = choices
                 .variants
                 .iter()
@@ -1850,9 +1880,7 @@ impl SettingsStore {
             (Pane::Rows, None) if self.focused_playlist().is_some() => {
                 tr("▲▼ move   ◀▶ playlist controls   OK select   Back pages")
             }
-            (Pane::Rows | Pane::Updates | Pane::Guides, None) => {
-                tr("▲▼ move   OK change   ◀ Back pages")
-            }
+            (Pane::Rows | Pane::Updates, None) => tr("▲▼ move   OK change   ◀ Back pages"),
         }
     }
 
@@ -2150,6 +2178,7 @@ impl SettingsStore {
             }
             #[cfg(debug_assertions)]
             sports_choices::KEY => self.open_layout(),
+            layout::KEY => self.open_layout_choice(),
             "sports.mappings" => self.open_mappings(),
             "history.clear" => {
                 (hooks.reset_watch_history)();
@@ -2244,6 +2273,22 @@ impl SettingsStore {
 
 #[cfg(all(test, feature = "mixed-screens"))]
 pub(crate) use tests::{SharedWindowPort, SharedWindowState};
+
+impl SettingsStore {
+    fn open_layout_choice(&self) {
+        let Some(selected) = self
+            .layout
+            .with_untracked(|r| r.as_ref().map(|r| layout::position(&r.active)))
+        else {
+            return;
+        };
+        self.update_screen(|screen| {
+            if let Some(screen) = screen {
+                screen.open_local_choice(&layout::EDITOR, selected);
+            }
+        });
+    }
+}
 
 #[cfg(debug_assertions)]
 impl SettingsStore {
