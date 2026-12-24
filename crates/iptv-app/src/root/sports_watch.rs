@@ -2535,7 +2535,10 @@ mod tests {
                 confirm(ui, &other, &channel, until);
                 for asked in [&alias, &canonical] {
                     assert!(is_confirmed(ui, asked, &channel), "asked as {asked:?}");
-                    assert_eq!(confirmed_channels(ui, asked), [channel.clone()]);
+                    assert_eq!(
+                        confirmed_channels(ui, asked).as_slice(),
+                        std::slice::from_ref(&channel)
+                    );
                 }
                 unconfirm(ui, &canonical, &channel);
                 assert!(
