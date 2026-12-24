@@ -9,13 +9,21 @@ is below 1.0, a minor release may change behavior.
 
 ### Added
 
-- On desktop and Android, choose Built-in, Cinema or UHF under
-  Settings > General > Layout. <!-- #1468 #1475 #1477 -->
+- On computers and on Android phones and tablets, choose Built-in, Cinema or
+  UHF under Settings > General > Layout. On TV, Patina uses
+  Built-in. <!-- #1468 #1475 #1477 #1482 -->
 - A tool for guide authors compares two layouts built from a viewer's answers
   and packages the chosen one as a working plugin. <!-- #1442 -->
 
 ### Changed
 
+- Sports Hub is on by default where your device supports it. If you already
+  turned it on or off, your choice is kept. <!-- #1483 -->
+- Pressing a live game in Sports plays it full screen straight away. If Patina
+  is not sure of the channel, it plays its best guess and offers to switch.
+  Hold the game, right-click it or press Menu for more choices. <!-- #1478 -->
+- Movies and Shows open the same side menu as Live TV. <!-- #1478 -->
+- Clearing the recently watched channels asks first. <!-- #1485 -->
 - A single back arrow at the top left closes full pages. <!-- #1477 -->
 - In Cinema, the top of Live TV stays in place as you scroll through
   channels. <!-- #1473 -->
@@ -41,6 +49,13 @@ is below 1.0, a minor release may change behavior.
   guide that shows its own destinations. <!-- #1454 -->
 - Rolling back the interface now returns to the version before the new default
   screens. <!-- #1457 -->
+- Patina no longer crashes when playback returns from casting. <!-- #1484 -->
+- On TV, a paused picture says it is paused, and leaving Add screen without a
+  choice returns to the player. <!-- #1485 -->
+- Pressing OK twice on Record no longer pauses live TV, and channel names with
+  24/7 are no longer hidden as if they were scores. <!-- #1485 -->
+- The TV Guide stays where you moved it as the minutes pass. <!-- #1478 -->
+- The play bar's record button is an icon again. <!-- #1480 -->
 - The unverified-game notice now goes away by itself, and video fits the Sports
   preview. <!-- #1461 -->
 - Swiping sideways in the Built-in, Cinema or UHF guide no longer starts a
@@ -67,6 +82,8 @@ is below 1.0, a minor release may change behavior.
 #1471 unused import and guide pan test inventory
 #1474 CI: register the row benchmark test suite
 #1476 catalog lint for internal strings
+#1479 docs: getting started with the guide design tool
+#1481 CI: iOS release typecheck and bundled guide versions
 -->
 
 ## [0.3.0-beta.1] - 2026-12-24
