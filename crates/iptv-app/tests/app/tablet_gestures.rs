@@ -628,7 +628,7 @@ fn cell_around(app: &Headless, text: &str, test_id: &str) -> NodeId {
 
 /// A press event as the platform reports it: one click for a finger's,
 /// none for a keyboard's or a screen reader's.
-fn send_press(app: &mut Headless, cell: NodeId, kind: EventKind, clicks: u32) {
+pub(crate) fn send_press(app: &mut Headless, cell: NodeId, kind: EventKind, clicks: u32) {
     app.engine().control().dispatch_event(
         cell,
         kind,

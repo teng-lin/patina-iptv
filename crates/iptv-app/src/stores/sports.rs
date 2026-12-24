@@ -169,8 +169,8 @@ impl Snapshot {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HubHint {
-    WatchOrReplay,
-    Preview,
+    /// A press plays the game full screen.
+    Watch,
     FullScreen,
     Channels,
     Reminder,
@@ -285,9 +285,6 @@ pub(crate) enum Pane {
     Groups,
     Rail(RailItem),
     Controls(SportsControl),
-    /// The question before watching a live game with hidden scores; `true`
-    /// when Back returns to the game's panel.
-    StartOver(Rc<WatchOption>, usize, bool, String),
     FixtureConsent(ConsentOpening, usize),
 }
 
@@ -2094,12 +2091,8 @@ impl SportsStore {
         {
             return HubHint::FullScreen;
         }
-        if let Some(choice) = self.preferred_live_choice(&event.key) {
-            return if self.offers_watch_question(&choice) {
-                HubHint::WatchOrReplay
-            } else {
-                HubHint::Preview
-            };
+        if self.press_choice(&event.key).is_some() {
+            return HubHint::Watch;
         }
         match self.details_actions(&event.key, None).first() {
             Some(DetailsAction::Reminder(_)) => HubHint::Reminder,
@@ -2145,7 +2138,6 @@ impl SportsStore {
             return;
         }
         let snapshot = self.snapshot();
-        let live = self.preferred_live_choice(&event);
         let playing = self.hooks.with(|hooks| Rc::clone(&hooks.playing));
         if let Some((choice, action)) = snapshot
             .options
@@ -2154,15 +2146,14 @@ impl SportsStore {
             .find_map(|choice| playing(&choice.option).map(|action| (choice, action)))
         {
             self.play(choice.option.clone(), action, false);
-        } else if let Some(choice) = live {
-            self.choose_live(&choice, false);
+        } else if let Some(choice) = self.press_choice(&event) {
+            self.play(choice.option, PlaybackIntent::Live, true);
         } else {
             self.show_details(event, false);
         }
     }
 
-    /// Plays a verified feed, else the best possible one, which asks "Is this…?"
-    /// over the picture. The list of feeds is behind Details, never in between.
+    /// Plays the game. One with no channel opens the guide on its sport.
     fn activate_direct(self, key: &EventKey) -> Option<String> {
         use crate::kit::sports_words::event_time_for_league;
 
@@ -2172,34 +2163,39 @@ impl SportsStore {
             self.cancel_playback();
             return Some(event_time_for_league(&event, Scores::Hidden, now));
         }
-        if let Some(choice) = self.preferred_live_choice(key) {
+        if let Some(choice) = self.press_choice(key) {
             let playing = self.hooks.with(|hooks| Rc::clone(&hooks.playing));
-            if let Some(intent) = playing(&choice.option) {
-                self.play(choice.option, intent, true);
-            } else {
-                self.choose_live(&choice, true);
-            }
-            return None;
-        }
-
-        let possible = self
-            .choices(key, ChoiceOrder::PANEL)
-            .into_iter()
-            .find(|choice| {
-                sports::candidate(
-                    &choice.option,
-                    choice.in_schedule,
-                    choice.start_over,
-                    now,
-                    sports::Try::Now,
-                )
-            });
-        if let Some(choice) = possible {
-            self.play(choice.option, PlaybackIntent::Live, true);
+            let intent = playing(&choice.option).unwrap_or(PlaybackIntent::Live);
+            self.play(choice.option, intent, true);
         } else {
             self.details_action(DetailsAction::Guide(event.key));
         }
         None
+    }
+
+    /// The channel a press on a live game plays: the verified feed that
+    /// leads, else the best-ranked channel that may be showing the game.
+    /// Owner decision (2026-12-24): a guess plays on a press too. It stays a
+    /// guess: playing it saves and confirms nothing.
+    fn press_choice(self, key: &EventKey) -> Option<Choice> {
+        self.preferred_live_choice(key).or_else(|| {
+            let event = self.event(key)?;
+            let now = self.now();
+            if !sports::live_now(event.status, event.interval, now) {
+                return None;
+            }
+            self.choices(key, ChoiceOrder::PANEL)
+                .into_iter()
+                .find(|choice| {
+                    sports::candidate(
+                        &choice.option,
+                        choice.in_schedule,
+                        choice.start_over,
+                        now,
+                        sports::Try::Now,
+                    )
+                })
+        })
     }
 
     /// Opens the game's panel on the shared context menu. `failed` says the
@@ -2226,9 +2222,6 @@ impl SportsStore {
         self.failed_game.set(failed.then(|| event.clone()));
         self.failed_event
             .set(failed.then(|| self.event(&event)).flatten());
-        if matches!(self.panel.get_untracked(), Pane::StartOver(..)) {
-            self.panel.set(Pane::Grid);
-        }
         self.open_panel(Panel::Game {
             event,
             team,
@@ -2923,35 +2916,8 @@ impl SportsStore {
         sports::lead(&feeds).map(|at| ranked.swap_remove(at))
     }
 
-    fn choose_live(self, choice: &Choice, fullscreen: bool) {
-        if self.offers_watch_question(choice) {
-            self.cancel_playback();
-            let title = self.event(&choice.option.event).map_or_else(
-                || {
-                    choice
-                        .listing
-                        .as_deref()
-                        .filter(|title| {
-                            !title.trim().is_empty()
-                                && !self.snapshot().programme_teams.hides(title)
-                        })
-                        .unwrap_or_else(|| crate::kit::i18n::tr("Sports airing"))
-                        .to_owned()
-                },
-                |event| self.display_title(&event),
-            );
-            self.panel.set(Pane::StartOver(
-                Rc::new(choice.option.clone()),
-                1,
-                false, // This choice originates from a card, outside the details panel.
-                title,
-            ));
-        } else {
-            self.play(choice.option.clone(), PlaybackIntent::Live, fullscreen);
-        }
-    }
-
-    /// The same decision used by OK and its hint in the hub.
+    /// Whether the game is far enough in, with a feed that can replay it, for
+    /// the header to name that feed first.
     fn offers_watch_question(self, choice: &Choice) -> bool {
         self.asks_at(choice, self.now())
     }
@@ -2970,27 +2936,6 @@ impl SportsStore {
     fn fullscreen(self) {
         let fullscreen = self.hooks.with(|hooks| Rc::clone(&hooks.fullscreen));
         fullscreen();
-    }
-
-    /// Only the displayed question can play or dismiss. A new opening for
-    /// the very same airing gets its own allocation. Focus moves keep it.
-    pub(crate) fn answer_watch(
-        self,
-        question: &Rc<WatchOption>,
-        intent: Option<PlaybackIntent>,
-    ) -> bool {
-        let Some(Pane::StartOver(active, ..)) = untracked(|| self.panel.try_get()) else {
-            return false;
-        };
-        if !Rc::ptr_eq(&active, question) {
-            return false;
-        }
-        if let Some(intent) = intent {
-            self.play((*active).clone(), intent, true);
-        } else {
-            self.back();
-        }
-        true
     }
 
     fn play(self, option: WatchOption, intent: PlaybackIntent, fullscreen: bool) {
@@ -3037,8 +2982,7 @@ impl SportsStore {
             // The end in every layout, a drawer's too: closing it here would
             // start the same steps again. Right or choosing Sports returns.
             Pane::Rail(_) => return false,
-            Pane::ClubGuide | Pane::StartOver(_, _, false, _) => self.panel.set(Pane::Grid),
-            Pane::StartOver(option, _, true, _) => self.show_details(option.event.clone(), false),
+            Pane::ClubGuide => self.panel.set(Pane::Grid),
             Pane::FixtureConsent(..) => self.close(),
         }
         true
@@ -3229,25 +3173,6 @@ impl SportsStore {
                     _ => {}
                 }
             }
-            Pane::StartOver(option, at, details, title) => match action {
-                Action::MoveLeft | Action::MoveRight => self.panel.set(Pane::StartOver(
-                    option,
-                    neighbor(at, 2, action == Action::MoveRight),
-                    details,
-                    title,
-                )),
-                Action::Select => {
-                    self.answer_watch(
-                        &option,
-                        Some(if at == 0 {
-                            PlaybackIntent::StartOver
-                        } else {
-                            PlaybackIntent::Live
-                        }),
-                    );
-                }
-                _ => {}
-            },
             Pane::FixtureConsent(opening, at) => match action {
                 Action::MoveLeft | Action::MoveRight => self.panel.set(Pane::FixtureConsent(
                     opening,

@@ -536,7 +536,7 @@ fn live_tv_in_a_section_opened_from_the_hub(
     step(app.wait_for("id:sports-screen"));
     step(app.press(&format!("id:sports-navigation-rail >> role:tab[{section}]")));
     step(app.wait_for("id:vod-screen"));
-    step(app.press("id:vod-screen >> label:Close"));
+    step(app.press("id:vod-screen >> role:tab[Live TV]"));
     step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
     step(app.wait_for_gone("id:sports-screen", Duration::from_secs(5)));
     // The guide is the page: its rail shows (the vod screen and the hub are
@@ -3374,7 +3374,7 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
     let close = format!("{replacement} >> id:vod-screen >> label:Close");
     step(app.press(&close));
     step(app.wait_for(&format!("{replacement} >> id:vod-title")));
-    step(app.press(&format!("{replacement} >> id:vod-screen >> label:Close")));
+    step(app.press(&close));
     step(app.wait_for_gone(
         &format!("{replacement} >> id:vod-screen"),
         Duration::from_secs(5),

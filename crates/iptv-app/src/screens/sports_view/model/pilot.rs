@@ -230,6 +230,8 @@ pub struct SportsFrame {
     pub controls: Vec<SportsItem>,
     pub events: Vec<SportsItem>,
     pub dialog: Option<DialogFrame>,
+    /// Always false: a press on a live game asks no question. It stays for
+    /// screens written when one did.
     pub dialog_watch: bool,
 }
 
@@ -301,19 +303,18 @@ impl Model {
             u32::try_from(actions.len()).expect("sports action count fits in u32")
         };
         if let Some(prompt) = super::super::dialog::Prompt::read(store) {
-            let watch = prompt.watch();
-            let buttons = (0..if watch { 3 } else { 2 })
+            let buttons = (0..2)
                 .map(|index| {
                     register(Action::Dialog(prompt.question.clone(), index));
                     DialogButton {
-                        label: prompt.label(store, index),
+                        label: prompt.label(index),
                         ..Default::default()
                     }
                 })
                 .collect();
             return SportsProjection {
                 frame: SportsFrame {
-                    dialog_watch: watch,
+                    dialog_watch: false,
                     dialog: Some(DialogFrame {
                         body: prompt.message().to_owned(),
                         title: prompt.title,
@@ -591,9 +592,8 @@ impl Model {
         frame.cards_focused = pane == Pane::Grid;
         frame.ok_hint = if geometry.is_some() {
             match header.hint {
-                Some(HubHint::Preview) => tr("Watch live").to_owned(),
+                Some(HubHint::Watch) => tr("Watch live").to_owned(),
                 Some(HubHint::FullScreen) => tr("Full screen").to_owned(),
-                Some(HubHint::WatchOrReplay) => super::super::header_ok_hint_text(&header),
                 _ if header
                     .event
                     .as_ref()
@@ -758,9 +758,8 @@ impl Model {
 
     pub(crate) fn paint_frame(self, frame: &mut SportsFrame) {
         if let Some(dialog) = &mut frame.dialog {
-            let focused = match self.store.pane() {
-                Pane::StartOver(_, index, ..) | Pane::FixtureConsent(_, index) => index,
-                _ => return,
+            let Pane::FixtureConsent(_, focused) = self.store.pane() else {
+                return;
             };
             let (size, button_height) = self
                 .wide
@@ -777,7 +776,7 @@ impl Model {
             dialog.button_height = button_height;
             dialog.button_padding = size.of(12.0);
             dialog.button_radius = RADIUS;
-            dialog.gap = size.of(if frame.dialog_watch { 8.0 } else { 10.0 });
+            dialog.gap = size.of(10.0);
             dialog.action_gap = size.of(8.0);
             for (index, button) in dialog.buttons.iter_mut().enumerate() {
                 button.focused = focused == index;

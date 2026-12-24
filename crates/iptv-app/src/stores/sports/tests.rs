@@ -658,7 +658,15 @@ fn reminder_deep_link_reaches_a_game_outside_today_and_uses_the_saved_key() {
 
 #[test]
 fn the_live_hint_and_ok_choose_the_verified_feed_that_keeps_a_replay() {
-    with_store(Hooks::default(), |store| {
+    let plays = Rc::new(RefCell::new(Vec::new()));
+    let played = Rc::clone(&plays);
+    let hooks = Hooks {
+        play: Rc::new(move |option, intent, fullscreen| {
+            played.borrow_mut().push((option, intent, fullscreen));
+        }),
+        ..Hooks::default()
+    };
+    with_store(hooks, |store| {
         let mut live = event("mixed-archives", -660, EventStatus::Live);
         live.league = LeagueKey("premier-league".into());
         let linear = choice(&live, "Generated live only");
@@ -672,15 +680,16 @@ fn the_live_hint_and_ok_choose_the_verified_feed_that_keeps_a_replay() {
         }));
         store.focus_event(None, &live.key);
         let header = store.hub_header();
-        assert_eq!(header.hint, Some(HubHint::WatchOrReplay));
+        assert_eq!(header.hint, Some(HubHint::Watch));
         assert_eq!(
             header.channel.as_ref().map(|(name, _)| name.as_str()),
             Some("Generated archive")
         );
         store.activate_focused();
+        assert_eq!(store.pane(), Pane::Grid, "a press asks no question");
         assert_eq!(
-            store.pane(),
-            Pane::StartOver(archive.option.into(), 1, false, store.display_title(&live))
+            *plays.borrow(),
+            [(archive.option, PlaybackIntent::Live, true)]
         );
     });
 }
@@ -727,35 +736,26 @@ fn nfl_nba_and_college_choose_ranked_live_then_prefer_a_replay_after_ten_minutes
                     ..Snapshot::default()
                 }));
                 assert!(store.focus_event(None, &live.key), "{league}");
-                let (hint, chosen, pane) = if elapsed < 600 {
-                    (HubHint::Preview, linear, Pane::Grid)
-                } else {
-                    (
-                        HubHint::WatchOrReplay,
-                        archive.clone(),
-                        Pane::StartOver(
-                            archive.option.into(),
-                            1,
-                            false,
-                            store.display_title(&live),
-                        ),
-                    )
-                };
-                assert_eq!(store.hub_header().hint, Some(hint), "{league} {elapsed}");
+                let chosen = if elapsed < 600 { linear } else { archive };
+                assert_eq!(
+                    store.hub_header().hint,
+                    Some(HubHint::Watch),
+                    "{league} {elapsed}"
+                );
                 assert_eq!(
                     store.preferred_live_choice(&live.key),
                     Some(chosen),
                     "{league} {elapsed}"
                 );
                 store.activate_focused();
-                assert_eq!(store.pane(), pane, "{league} {elapsed}");
+                assert_eq!(store.pane(), Pane::Grid, "{league} {elapsed}");
             }
         });
     }
 }
 
 #[test]
-fn showing_scores_uses_the_live_preview_even_when_a_verified_feed_keeps_a_replay() {
+fn a_press_plays_live_with_scores_shown_or_hidden_when_a_feed_keeps_a_replay() {
     let plays = Rc::new(RefCell::new(Vec::new()));
     let observed = Rc::clone(&plays);
     with_store(
@@ -777,23 +777,23 @@ fn showing_scores_uses_the_live_preview_even_when_a_verified_feed_keeps_a_replay
                 ..Snapshot::default()
             }));
             assert!(store.focus_event(None, &live.key));
-            assert_eq!(store.hub_header().hint, Some(HubHint::WatchOrReplay));
+            assert_eq!(store.hub_header().hint, Some(HubHint::Watch));
+            store.activate_focused();
+            let live_play = (archive.option, PlaybackIntent::Live, true);
+            assert_eq!(plays.borrow().last(), Some(&live_play));
 
             store.control(SportsControl::Scores);
             assert_eq!(store.scores(None), Scores::Visible);
-            assert_eq!(store.hub_header().hint, Some(HubHint::Preview));
+            assert_eq!(store.hub_header().hint, Some(HubHint::Watch));
             store.activate_focused();
             assert_eq!(store.pane(), Pane::Grid);
-            assert_eq!(
-                *plays.borrow(),
-                [(archive.option, PlaybackIntent::Live, false)]
-            );
+            assert_eq!(*plays.borrow(), [live_play.clone(), live_play]);
         },
     );
 }
 
 #[test]
-fn remote_moves_between_groups_controls_and_both_live_viewing_choices() {
+fn remote_moves_between_groups_controls_and_ok_plays_the_live_game() {
     let plays = Rc::new(RefCell::new(Vec::new()));
     let played = Rc::clone(&plays);
     with_store(
@@ -845,45 +845,13 @@ fn remote_moves_between_groups_controls_and_both_live_viewing_choices() {
             );
             assert_eq!(store.pane(), Pane::Grid);
 
-            store.key(Action::Select);
-            assert_eq!(
-                store.pane(),
-                Pane::StartOver(
-                    airing.option.clone().into(),
-                    1,
-                    false,
-                    store.display_title(&live)
-                )
-            );
-            let title = store.display_title(&live);
-            store.publish(Some(Snapshot::default()));
-            store.key(Action::MoveLeft);
-            assert_eq!(
-                store.pane(),
-                Pane::StartOver(airing.option.clone().into(), 0, false, title.clone())
-            );
-            store.key(Action::MoveRight);
-            assert_eq!(
-                store.pane(),
-                Pane::StartOver(airing.option.clone().into(), 1, false, title)
-            );
-            store.publish(Some(Snapshot {
-                events: vec![live.clone()],
-                options: vec![airing.clone()],
-                ..Snapshot::default()
-            }));
+            // OK plays live at once; the start is the panel's to offer.
+            store.surfaces().close_panel();
             store.key(Action::Select);
             assert_eq!(store.pane(), Pane::Grid);
-
-            store.key(Action::Select);
-            store.key(Action::MoveLeft);
-            store.key(Action::Select);
             assert_eq!(
                 *plays.borrow(),
-                [
-                    (airing.option.clone(), PlaybackIntent::Live, true),
-                    (airing.option, PlaybackIntent::StartOver, true)
-                ]
+                [(airing.option, PlaybackIntent::Live, true)]
             );
             store.control(SportsControl::Scores);
             assert_eq!(store.scores(None), Scores::Visible);
@@ -1059,7 +1027,7 @@ fn team_activation_uses_the_first_verified_feed_on_the_current_lineup() {
             store.activate_team(&RowKey::Team(game.participants[0].key.clone()));
             assert_eq!(
                 *plays.borrow(),
-                [(first.option, PlaybackIntent::Live, false)],
+                [(first.option, PlaybackIntent::Live, true)],
                 "use the ranked, verified local feed without opening a chooser"
             );
             let team = Panel::Team {
@@ -3539,7 +3507,7 @@ fn spotlight_orders_games_by_the_live_badge_then_kickoff() {
 }
 
 #[test]
-fn spotlight_prefers_verified_then_ranked_current_candidates_then_the_games_guide() {
+fn spotlight_plays_verified_then_the_best_candidate_and_falls_back_to_the_guide() {
     for expected in [Some("Verified"), Some("Favorite"), None] {
         let played = Rc::new(RefCell::new(Vec::new()));
         let log = Rc::clone(&played);
@@ -3659,12 +3627,80 @@ fn hub_ok_takes_the_hubs_first_live_only_feed_in_every_league() {
                 store.activate_focused();
                 assert_eq!(
                     played.borrow_mut().pop(),
-                    Some(("Generated Beta".into(), PlaybackIntent::Live, false)),
+                    Some(("Generated Beta".into(), PlaybackIntent::Live, true)),
                     "{league}"
                 );
             },
         );
     }
+}
+
+/// Owner decision (2026-12-24): a press on a live game plays the best guess
+/// when no channel is verified, and only then. A game that is not on, or has
+/// no channel, keeps its panel.
+#[test]
+fn a_press_plays_the_best_guess_only_for_a_live_game_without_a_verified_channel() {
+    let played = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&played);
+    with_store(
+        Hooks {
+            favorite_channel: Rc::new(|option| option.name == "Generated Beta"),
+            play: Rc::new(move |option, intent, fullscreen| {
+                log.borrow_mut().push((option.name, intent, fullscreen));
+            }),
+            ..Hooks::default()
+        },
+        |store| {
+            let press = |status, offset, statuses: &[(&str, WatchStatus)]| {
+                let game = event("generated", offset, status);
+                store.publish(Some(Snapshot {
+                    events: vec![game.clone()],
+                    options: statuses
+                        .iter()
+                        .map(|(name, status)| {
+                            let mut choice = choice(&game, name);
+                            choice.option.airing = Interval::new(NOW - 1_800, NOW + 1_800).unwrap();
+                            choice.option.status = *status;
+                            choice
+                        })
+                        .collect(),
+                    ..Snapshot::default()
+                }));
+                assert!(store.focus_event(None, &game.key));
+                let hint = store.hub_header().hint;
+                store.activate_focused();
+                let panel = store.surfaces().panel_untracked().is_some();
+                store.surfaces().close_panel();
+                (played.borrow_mut().pop(), panel, hint)
+            };
+            let alpha = ("Generated Alpha", WatchStatus::Possible);
+            let beta = ("Generated Beta", WatchStatus::Possible);
+            let plays = |name: &str| {
+                let play = (name.to_owned(), PlaybackIntent::Live, true);
+                (Some(play), false, Some(HubHint::Watch))
+            };
+            let live = EventStatus::Live;
+            // Two guesses: the best-ranked one, without asking which.
+            assert_eq!(press(live, -900, &[alpha, beta]), plays("Generated Beta"));
+            // A verified channel comes before any guess.
+            let verified = ("Generated Gamma", WatchStatus::Confirmed);
+            assert_eq!(
+                press(live, -900, &[beta, verified]),
+                plays("Generated Gamma")
+            );
+            // No channel, before kickoff, or over: the panel, as before.
+            for (status, offset, channels) in [
+                (live, -900, &[][..]),
+                (EventStatus::Scheduled, 1_200, &[beta][..]),
+                (EventStatus::Final, -900, &[beta][..]),
+            ] {
+                let (play, panel, hint) = press(status, offset, channels);
+                assert_eq!(play, None, "{status:?} plays nothing");
+                assert!(panel, "{status:?} opens the panel");
+                assert_ne!(hint, Some(HubHint::Watch), "{status:?}");
+            }
+        },
+    );
 }
 
 #[test]
@@ -3740,63 +3776,6 @@ fn playable_candidates_precede_the_guide_and_get_initial_focus_in_every_league()
             );
         });
     }
-}
-
-#[test]
-fn a_late_join_reply_belongs_to_one_opening_even_for_the_same_game() {
-    let plays = Rc::new(RefCell::new(Vec::new()));
-    let played = Rc::clone(&plays);
-    with_store(
-        Hooks {
-            play: Rc::new(move |option, intent, fullscreen| {
-                played.borrow_mut().push((option, intent, fullscreen));
-            }),
-            ..Hooks::default()
-        },
-        |store| {
-            let live = event("generated-game", -900, EventStatus::Live);
-            let mut airing = choice(&live, "Generated channel");
-            airing.start_over = true;
-            store.publish(Some(Snapshot {
-                events: vec![live.clone()],
-                options: vec![airing.clone()],
-                ..Snapshot::default()
-            }));
-            let open = || {
-                store.choose_live(&airing, false);
-                let Pane::StartOver(question, ..) = store.pane() else {
-                    panic!("missing late-join question");
-                };
-                question
-            };
-            let original = open();
-            store.back();
-            let current = open();
-            for stale in [
-                None,
-                Some(PlaybackIntent::Live),
-                Some(PlaybackIntent::StartOver),
-            ] {
-                store.answer_watch(&original, stale);
-            }
-            assert!(plays.borrow().is_empty());
-            assert!(matches!(store.pane(), Pane::StartOver(..)));
-
-            store.key(Action::MoveLeft);
-            store.answer_watch(&current, Some(PlaybackIntent::StartOver));
-            store.answer_watch(&current, Some(PlaybackIntent::Live));
-            assert_eq!(
-                *plays.borrow(),
-                [(airing.option.clone(), PlaybackIntent::StartOver, true)]
-            );
-            assert_eq!(store.pane(), Pane::Grid);
-
-            let dismissed = open();
-            store.answer_watch(&dismissed, None);
-            assert_eq!(store.pane(), Pane::Grid);
-            assert_eq!(plays.borrow().len(), 1);
-        },
-    );
 }
 
 #[test]

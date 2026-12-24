@@ -340,19 +340,23 @@ use the guide's context menu.
   Scores do not affect row order. The league tab keeps idle clubs only
   when they are saved.
 - **Matchday** shows the selected matchup beside the preview. Select a
-  live game with OK, a click or a tap to request full-screen playback.
-  Patina tries the preferred live feed, then an eligible possible match.
-  A possible match can require confirmation. With no candidate, the
-  game guide opens so you can find the channel. Selecting a game outside
-  its live window gives timing information. Use **Details** for options.
-- **Start over.** From ten minutes after kickoff, when scores are hidden
-  and the verified feed offers catch-up, the viewer can choose **Watch
-  live** or **Watch from kickoff** (**Watch from tip-off** for NBA).
-  Watch live has focus first. Back returns to the game while playback
-  continues.
-- **Classic** retains the preview-first interaction. OK can preview a
-  live channel and a second OK fills the screen. Games without a playable
-  choice can open their panel.
+  live game with OK, a click or a tap to play it full screen.
+  With no channel at all, the game guide opens so you can find one.
+  Selecting a game outside its live window gives timing information. Use
+  **Details** for options.
+- **A press plays (owner decision, 2026-12-24).** OK, Enter, a click or a
+  tap on a live game plays it full screen in every Sports layout, with no
+  menu or question first. It plays the verified feed that leads, else the
+  best-ranked channel that may be showing the game. Such a guess stays
+  **Not verified** and shows its notice over the video (below), as when it
+  is chosen in the panel. Playing it saves and confirms nothing, and gives no
+  access to recording, reminders, automatic playback or multiview. PIN
+  checks apply as for any channel. The panel offers **Watch from kickoff**
+  (**Watch from tip-off** for NBA) when a feed has catch-up.
+- **Classic** opens a game's panel when no channel may be showing it, or
+  when it has not started or has ended. Back from full screen leaves the
+  game playing in the preview.
+- A sideways pan of the timeline never plays a game or opens a panel.
 - **Navigation.** In Matchday, Back from the game grid reveals the groups.
   Back again opens the main destinations. The top-left arrow provides a
   pointer target. A panel consumes Back before the hub does. Menu, Hold OK,

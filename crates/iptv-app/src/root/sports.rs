@@ -163,7 +163,7 @@ pub(crate) fn search_offered(ui: Owner) -> bool {
 
 fn notice_allowed_on(store: SportsStore) -> bool {
     use crate::stores::sports::Pane;
-    !matches!(store.pane(), Pane::StartOver(..) | Pane::FixtureConsent(..))
+    !matches!(store.pane(), Pane::FixtureConsent(..))
 }
 
 pub(crate) fn watch_notice_allowed(ui: Owner) -> bool {
@@ -599,7 +599,6 @@ pub(crate) fn install(
             };
             let choice = find_choice(index, &option);
             if watch_enabled
-                && crate::kit::layout::sports_custom()
                 && action == PlaybackIntent::Live
                 && option.status == iptv_core::sports::WatchStatus::Possible
             {

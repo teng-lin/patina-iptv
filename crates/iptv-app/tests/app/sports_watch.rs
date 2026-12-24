@@ -332,6 +332,7 @@ fn open_game_and_summit_tile(
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     select(app);
     wait_open(app, before);
+    crate::sports_ui::back_to_the_hub(app);
     step(app.long_press("id:sports-game >> text:Red Valley – Summit >> nth=0"));
     step(app.press("id:menu-panel >> role:menuitem[Add Local C live to multiview]"));
     step(app.run_for(DELAY));
@@ -406,7 +407,6 @@ fn watch_from_the_hub(app: &mut Headless) -> u64 {
     wait_preferences(app);
     select(app);
     wait_open(app, before);
-    step(app.press("id:sports-preview"));
     step(app.wait_for_gone("id:sports-screen", WAIT));
     iptv_app::player_opens(0)
 }
@@ -438,6 +438,186 @@ fn texts(app: &Headless, id: &str) -> Vec<String> {
         .filter(|node| !node.hidden && node.test_id.as_deref() == Some(id))
         .filter_map(|node| node.text.map(|text| text.text.text.to_string()))
         .collect()
+}
+
+/// Owner decision (2026-12-24): a press on a live game plays it full screen
+/// even when its channel is only a guess. Right click, touch and hold, Menu
+/// and holding OK open its menu instead, and the guess stays a guess.
+fn press_on_a_guess(home: crate::isolated::Home, classic: bool) {
+    use crate::{AppHeadlessExt, headless::KeyPhase};
+    use nsh_core::platform::{Idiom, Os};
+    use nsh_tv::RemoteKey;
+
+    iptv_app::use_remote_key_phases();
+    let server = streams();
+    let mut fixture = launch(&server, home, false, &[]);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    wait_preferences(app);
+    let game = "id:sports-timeline >> role:cell[/^Red Valley – Summit/] >> nth=0";
+    step(app.wait_for(game));
+    let opens = iptv_app::player_opens(0);
+    let requests = iptv_app::main_tune_requests();
+    let guess = "id:menu-panel >> role:menuitem[/^Local C.*Not verified/]";
+    let set_idiom = |app: &mut Headless, idiom: Idiom, os: Os| {
+        step(app.set_environment("the device", |env| {
+            env.idiom = idiom;
+            env.os = os;
+        }));
+    };
+    let (idiom, os) = {
+        let mut now = None;
+        step(app.set_environment("as it is", |env| now = Some((env.idiom, env.os))));
+        now.unwrap()
+    };
+    for gesture in ["right click", "touch and hold", "Menu", "hold OK"] {
+        match gesture {
+            "right click" => {
+                set_idiom(app, Idiom::Desktop, Os::Linux);
+                step(app.right_click(game));
+                set_idiom(app, idiom, os);
+            }
+            "touch and hold" => step(app.long_press(game)),
+            "Menu" => step(app.remote_tap(RemoteKey::Menu)),
+            _ => {
+                step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
+                for _ in 0..14 {
+                    step(app.run_for(std::time::Duration::from_millis(50)));
+                    step(app.remote_phase(RemoteKey::Ok, KeyPhase::Repeat));
+                }
+                step(app.remote_phase(RemoteKey::Ok, KeyPhase::Up));
+            }
+        }
+        wait_panel_title(app, OTHER_GAME);
+        step(app.wait_for(guess));
+        step(app.press_key("escape"));
+        step(app.wait_for_gone("id:menu-title", WAIT));
+        step(app.run_for(DELAY));
+        assert_eq!(iptv_app::main_tune_requests(), requests, "{gesture}");
+    }
+
+    step(app.press(game));
+    step(app.run_for(DELAY));
+    wait_open(app, opens);
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    assert!(!app.screen().matches("id:menu-title").unwrap());
+    // Classic asks. The other layouts show a brief notice, which only their
+    // TSX renderer draws, and no question.
+    if classic {
+        step(app.wait_for("id:game-check"));
+    } else {
+        assert!(!app.screen().matches("id:game-check").unwrap());
+    }
+
+    // Playing it answered nothing: the hub still offers it as a guess.
+    crate::sports_ui::back_to_the_hub(app);
+    step(app.long_press(game));
+    wait_panel_title(app, OTHER_GAME);
+    step(app.wait_for(guess));
+}
+
+#[test]
+fn a_press_plays_a_guess_and_the_menu_gestures_still_open_its_menu() {
+    let Some(home) = sports_home!() else { return };
+    press_on_a_guess(home, true);
+}
+
+/// The same where a custom Sports screen is on (Matchday, the default).
+#[test]
+fn a_press_plays_a_guess_on_a_custom_sports_screen_too() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_SPORTS_GEOMETRY", "grid"),
+        ],
+    ) else {
+        return;
+    };
+    press_on_a_guess(home, false);
+}
+
+/// Android keeps the press of a cell whose finger pans the timeline inside
+/// it (see `tablet_gestures`): the long press comes while the finger moves
+/// and the press after the lift. Neither may act on the game or its team.
+#[test]
+fn a_pan_android_ends_with_a_press_opens_no_game() {
+    let Some(home) = sports_home!() else { return };
+    pan_over(
+        home,
+        "id:sports-timeline >> role:cell[/^Northport – Lake City/] >> nth=0",
+    );
+}
+
+#[test]
+fn a_pan_android_ends_with_a_press_opens_no_team() {
+    let Some(home) = sports_home!() else { return };
+    pan_over(
+        home,
+        "id:sports-timeline >> id:sports-team-channel >> nth=0",
+    );
+}
+
+fn pan_over(home: crate::isolated::Home, cell: &str) {
+    use crate::tablet_gestures::send_press;
+    use nsh_core::{EventKind, Point, prelude::px};
+
+    let server = streams();
+    let mut fixture = launch_configured(&server, home, true, |config| {
+        config.environment.idiom = nsh_core::platform::Idiom::Pad;
+        config.environment.os = nsh_core::platform::Os::Android;
+        config.viewport = nsh_core::Size::new(px(1280.0), px(800.0));
+    });
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    wait_preferences(app);
+    let game = "id:sports-timeline >> role:cell[/^Northport – Lake City/] >> nth=0";
+    let menu_open = |app: &Headless| {
+        app.screen()
+            .accessibility(Some("id:menu-title"))
+            .is_ok_and(|title| title.is_some())
+    };
+    // On air since before the first hour shown, so a pan moves its end only.
+    let width = |app: &Headless| {
+        let cell = app.screen().layout(game).unwrap().expect("the game");
+        cell.bounds.size.width.0
+    };
+    let opens = iptv_app::player_opens(0);
+    let mut acted = Vec::new();
+
+    step(app.wait_for(cell));
+    let (node, before) = (app.screen().id(cell).unwrap(), width(app));
+    step(app.drag_and_hold(cell, Point::new(px(-40.0), px(2.0))));
+    assert_ne!(width(app), before, "the timeline panned");
+    assert_eq!(app.screen().id(cell).unwrap(), node, "same cell");
+    send_press(app, node, EventKind::LongPress, 1);
+    if menu_open(app) {
+        acted.push("a menu while panning");
+        step(app.back());
+    }
+    step(app.drop_held());
+    send_press(app, node, EventKind::Press, 1);
+    step(app.run_for(DELAY));
+    if menu_open(app) {
+        acted.push("a menu after the pan");
+    }
+    if iptv_app::player_opens(0) != opens {
+        acted.push("a stream");
+    }
+    assert_eq!(acted, Vec::<&str>::new(), "a pan is no choice");
+
+    // With that pan the last touch, a screen reader's press still plays the
+    // game. A finger's own long press still opens its details.
+    let node = app.screen().id(game).unwrap();
+    send_press(app, node, EventKind::Press, 0);
+    step(app.run_for(DELAY));
+    wait_open(app, opens);
+    crate::sports_ui::back_to_the_hub(app);
+    step(app.long_press(game));
+    wait_panel_title(app, "Northport – Lake City");
 }
 
 #[test]
@@ -924,7 +1104,6 @@ fn sports_playback_keeps_provider_scores_out_of_labels_and_announcements() {
     step(app.wait_for("role:button[Show scores]"));
     select(app);
     wait_open(app, before);
-    step(app.press("id:sports-preview"));
     step(app.wait_for_gone("id:sports-screen", WAIT));
 
     open_live_games(app);
@@ -1020,7 +1199,6 @@ fn shown_scores_stay_visible_in_live_playback_tiles_announcements_and_toggle_bac
     step(app.wait_for("role:button[Hide scores]"));
     select(app);
     wait_open(app, before);
-    step(app.press("id:sports-preview"));
     step(app.wait_for_gone("id:sports-screen", WAIT));
 
     open_live_games(app);
@@ -1198,10 +1376,11 @@ fn assert_following_results(
     select(app);
     wait_open(app, before);
     if show_scores {
+        crate::sports_ui::back_to_the_hub(app);
         step(app.press("role:button[Show scores]"));
         step(app.wait_for("role:button[Hide scores]"));
+        step(app.press("id:sports-preview"));
     }
-    step(app.press("id:sports-preview"));
     step(app.wait_for_gone("id:sports-screen", WAIT));
 
     let mut seen = Vec::new();
@@ -1319,7 +1498,7 @@ fn ask_about_summit(app: &mut Headless) -> u64 {
 }
 
 #[test]
-fn a_game_started_in_preview_is_announced_on_entering_fullscreen() {
+fn a_game_started_from_the_hub_is_announced_full_screen() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
     let mut fixture = launch(&server, home, true, &[]);
@@ -1335,8 +1514,6 @@ fn a_game_started_in_preview_is_announced_on_entering_fullscreen() {
             .iter()
             .any(|text| text.starts_with("Now playing Northport versus Lake City on "))
     };
-    speech.never("preview is quiet", announced);
-    step(app.press("id:sports-preview"));
     step(app.wait_for_gone("id:sports-screen", WAIT));
     speech.wait(app, "the full-screen game was announced", WAIT, announced);
 }
@@ -2177,7 +2354,6 @@ fn a_remapped_key_toggles_sports_program_details() {
     step(app.remote_tap(RemoteKey::Ok));
     step(app.run_for(DELAY));
     wait_open(app, before);
-    step(app.press("id:sports-preview"));
     step(app.wait_for_gone("id:sports-screen", WAIT));
     step(app.remote_tap(RemoteKey::Record));
     wait_text(app, "menu-title", CURRENT_GAME);
@@ -4063,13 +4239,15 @@ fn mixed_sports_renders_header_status_and_routes_hub_controls() {
     step(app.press(toggle));
     step(app.wait_for("id:tsx-sports >> text:Show scores"));
 
-    // Real pointer press on a live game executes the native watch journey (opens preview player,
-    // NOT Next) and updates the TSX header to Red Valley / Local C.
+    // A pointer press on a live game plays it full screen (NOT Next). Back
+    // in the hub, the TSX header has Red Valley / Local C.
     let before_opens = iptv_app::player_opens(0);
     let game = "id:sports-game >> text:Red Valley – Summit >> nth=0";
     step(app.press(game));
     step(app.run_for(DELAY));
     wait_open(app, before_opens);
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::back_to_the_hub(app);
     step(app.wait_for("id:tsx-sports >> id:sports-header >> text:/Red Valley/"));
     step(app.wait_for("id:tsx-sports >> id:sports-header >> text:/Local C/"));
 

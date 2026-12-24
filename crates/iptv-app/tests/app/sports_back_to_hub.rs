@@ -147,7 +147,6 @@ fn a_phones_back_returns_to_the_hub_after_a_channel_switch() {
     step(app.set_viewport(Size::new(px(390.0), px(740.0))));
     open_rail_item(app, "Sports hub");
     Device::Phone.play(app);
-    step(app.press("id:sports-preview"));
     step(app.run_for(DELAY));
     zap(app);
     assert!(leave_the_video(app, Leave::Back), "the hub shows");
@@ -187,6 +186,7 @@ fn choosing_live_tv_in_the_left_panel_hands_the_video_to_live_tv() {
     wait_preferences(app);
     select(app);
     wait_open(app, before);
+    crate::sports_ui::back_to_the_hub(app);
     step(app.wait_for("id:sports-preview"));
     step(app.press("id:sports-navigation-rail >> role:tab[Live TV]"));
     step(app.wait_for_gone("id:sports-screen", WAIT));
@@ -212,6 +212,7 @@ fn a_channel_started_from_the_live_tv_guide_returns_to_the_guide_after_a_hub_gam
     wait_preferences(app);
     select(app);
     wait_open(app, before);
+    crate::sports_ui::back_to_the_hub(app);
     step(app.wait_for("id:sports-preview"));
     // Live TV chosen in the hub's panel, the game still playing: a channel
     // started in the guide is Live TV's.
@@ -403,6 +404,7 @@ macro_rules! panel_and_page {
                 let app = &mut fixture.app;
                 open_rail_item(app, "Sports hub");
                 $device.play(app);
+                crate::sports_ui::back_to_the_hub(app);
                 step(app.wait_for("id:sports-preview"));
                 assert!(panel_and_page_agree(app, "the game plays"));
                 let backs = back_until_the_end(app, "preview");
@@ -419,8 +421,6 @@ macro_rules! panel_and_page {
                 let app = &mut fixture.app;
                 open_rail_item(app, "Sports hub");
                 $device.play(app);
-                step(app.wait_for("id:sports-preview"));
-                step(app.press("id:sports-preview"));
                 step(app.run_for(DELAY));
                 step(app.run_for(Duration::from_secs(12)));
                 let backs = back_until_the_end(app, "full screen");
@@ -437,6 +437,7 @@ macro_rules! panel_and_page {
                 let app = &mut fixture.app;
                 open_rail_item(app, "Sports hub");
                 $device.play(app);
+                crate::sports_ui::back_to_the_hub(app);
                 step(app.wait_for("id:sports-preview"));
                 let backs = back_until_the_end(app, "before Live TV");
                 assert_the_hub_stays(app, &backs, "before Live TV");
@@ -478,6 +479,7 @@ fn choosing_sports_again_keeps_the_game_that_was_played() {
     step(app.press(game));
     step(app.run_for(DELAY));
     wait_open(app, before);
+    crate::sports_ui::back_to_the_hub(app);
     step(app.wait_for("id:sports-preview"));
     let backs = back_until_the_end(app, "second game");
     assert_the_hub_stays(app, &backs, "second game");
@@ -552,6 +554,7 @@ macro_rules! section_from_the_panel {
             let app = &mut fixture.app;
             open_rail_item(app, "Sports hub");
             $device.play(app);
+            crate::sports_ui::back_to_the_hub(app);
             step(app.wait_for("id:sports-preview"));
             choose_in_the_panel(app, "Settings");
             step(app.wait_for("id:settings-content"));
@@ -586,6 +589,7 @@ macro_rules! corner_back {
             let app = &mut fixture.app;
             open_rail_item(app, "Sports hub");
             $device.play(app);
+            crate::sports_ui::back_to_the_hub(app);
             step(app.wait_for("id:sports-corner-back"));
             step(app.press("id:sports-corner-back"));
             step(app.wait_for_gone("id:sports-corner-back", WAIT));
@@ -622,7 +626,10 @@ fn a_late_ready_after_live_tv_is_chosen_does_not_give_the_video_back_to_the_hub(
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     wait_preferences(app);
-    select(app);
+    // From the menu, the hub stays until the game is ready.
+    step(app.press_key("m"));
+    step(app.press("id:menu-panel >> role:menuitem[/^Local B/]"));
+    step(app.run_for(DELAY));
     step(app.wait_outside("the game's source opens", WAIT, || {
         iptv_app::player_opens(0) > before
     }));
