@@ -1524,7 +1524,7 @@ pub(crate) fn install(
             if browse_fixtures
                 && !reuse
                 && !refresh_windows.is_empty()
-                && last_good_query.with(Option::is_none)
+                && last_good_query.with(|key| key.is_none())
             {
                 let snapshot = untracked(|| store.snapshot());
                 if snapshot.fixture_events.is_empty()
