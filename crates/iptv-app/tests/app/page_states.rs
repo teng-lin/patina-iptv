@@ -24,9 +24,34 @@ fn open_at(state: &str, marker: &str, idiom: Idiom, width: f32, height: f32) -> 
     if idiom == Idiom::Tv {
         config.environment.os = Os::Android;
     }
+    let settings = state.starts_with("settings-");
+    let tsx = settings && mount_settings_preview(state, &mut config);
     let mut app = Headless::start_controlled(config).unwrap();
     app.wait_for(marker).unwrap();
+    if settings {
+        // An open editor replaces the TSX page, so check the renderer's root.
+        let shown = |id| app.screen().count(id).unwrap();
+        assert_eq!(shown("id:tsx-settings"), usize::from(tsx));
+        assert_eq!(shown("id:settings-layer"), usize::from(!tsx));
+    }
     app
+}
+
+/// With a Screens bundle, start Settings states the way `page_state` does:
+/// the strict registry and a configured preview. The Rust root is replaced.
+#[cfg(feature = "mixed-pilot")]
+fn mount_settings_preview(state: &str, config: &mut EngineConfig) -> bool {
+    if !crate::headless::mount_mixed_bundle(config) {
+        return false;
+    }
+    config.ui_sets = vec![nsh_base::registry(), iptv_app::mixed::screens_registry()];
+    iptv_app::mixed::configure_settings_preview(state).unwrap();
+    true
+}
+
+#[cfg(not(feature = "mixed-pilot"))]
+fn mount_settings_preview(_: &str, _: &mut EngineConfig) -> bool {
+    false
 }
 
 const GONE: Duration = Duration::from_secs(3);
@@ -210,7 +235,6 @@ fn settings_general_can_open_appearance() {
     let Some(_home) = isolated!() else { return };
     let general = "text:Play the last channel on start";
     let mut app = open("settings-general", general);
-    let desktop = app.screen().span_style(general).unwrap().font_size.0;
     assert_eq!(app.screen().count("text:Language").unwrap(), 0);
     assert_eq!(app.screen().count("text:Restart the app").unwrap(), 0);
     let appearance = "role:tab[Appearance]";
@@ -224,12 +248,29 @@ fn settings_general_can_open_appearance() {
             .selected
     );
     app.wait_for_gone(general, GONE).unwrap();
-    let tv = open_at("settings-general", general, Idiom::Tv, 960.0, 540.0)
-        .screen()
-        .span_style(general)
-        .unwrap()
-        .font_size
-        .0;
+}
+
+/// Rust only: TSX Settings scales with the text size setting, not with the
+/// smaller TV viewport (mixed/retirement-inventory.json records the gap).
+#[test]
+fn native_settings_scales_at_the_smaller_tv_viewport() {
+    let Some(_home) = isolated!() else { return };
+    let general = "text:Play the last channel on start";
+    let font_size = |idiom, os, width, height| {
+        let mut config = EngineConfig {
+            viewport: Size::new(px(width), px(height)),
+            ..EngineConfig::new(iptv_app::mount_page_state("settings-general").unwrap())
+        };
+        config.environment.idiom = idiom;
+        if let Some(os) = os {
+            config.environment.os = os;
+        }
+        let mut app = Headless::start_controlled(config).unwrap();
+        app.wait_for(general).unwrap();
+        app.screen().span_style(general).unwrap().font_size.0
+    };
+    let desktop = font_size(Idiom::Desktop, None, 1280.0, 720.0);
+    let tv = font_size(Idiom::Tv, Some(Os::Android), 960.0, 540.0);
     assert!(
         tv < desktop,
         "Settings scales at the smaller TV viewport: {tv} vs {desktop}"
@@ -241,7 +282,12 @@ fn settings_font_size_updates_in_memory() {
     let Some(_home) = isolated!() else { return };
     let mut app = open("settings-font-size", "id:settings-editor >> text:Large");
     let size = "id:settings-content >> text:Text size";
+    // Keep the current choice first: TSX shows the page only without an editor.
+    app.press("id:settings-editor >> text:/Medium$/").unwrap();
+    app.wait_for_gone("id:settings-editor", GONE).unwrap();
+    app.wait_for(size).unwrap();
     let medium = app.screen().span_style(size).unwrap().font_size.0;
+    app.press(size).unwrap();
     app.press("id:settings-editor >> text:Large").unwrap();
     app.wait_for_gone("id:settings-editor >> text:Large", GONE)
         .unwrap();
@@ -257,6 +303,31 @@ fn settings_history_can_cancel_confirmation() {
     app.press("id:settings-editor >> text:Cancel").unwrap();
     app.wait_for_gone(CONFIRM_HISTORY, GONE).unwrap();
     app.wait_for("text:Clear history").unwrap();
+}
+
+#[test]
+fn settings_advanced_opens_on_its_page() {
+    let Some(_home) = isolated!() else { return };
+    let app = open("settings-advanced", "role:tab[Advanced]");
+    assert!(selected(&app, "role:tab[Advanced]"));
+}
+
+#[test]
+fn settings_sports_opens_on_its_page() {
+    let Some(_home) = isolated!() else { return };
+    let app = open("settings-sports", "role:tab[Sports]");
+    assert!(selected(&app, "role:tab[Sports]"));
+}
+
+#[test]
+fn settings_play_bar_opens_on_playback() {
+    let Some(_home) = isolated!() else { return };
+    let app = open("settings-play-bar", "role:tab[Playback]");
+    assert!(selected(&app, "role:tab[Playback]"));
+}
+
+fn selected(app: &Headless, tab: &str) -> bool {
+    app.screen().accessibility_state(tab).unwrap().selected
 }
 
 #[test]
