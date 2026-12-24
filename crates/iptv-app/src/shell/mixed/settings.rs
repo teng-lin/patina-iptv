@@ -69,6 +69,21 @@ pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) {
     Sessions::bind(surface, model, Some(touch))
 }
 
+/// Whether this device offers a choice of layouts. `None` until its form is
+/// known, so the bundle loads no layout that a TV must not show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct LayoutsOffered(Option<bool>);
+
+/// Tells the bundle whether this device offers the layouts. Call once in the
+/// main window's root, after the device reports are set up: a bundle asks
+/// before that root mounts.
+pub(crate) fn follow_device() {
+    let offered = global::<LayoutsOffered>();
+    effect(move || {
+        offered.set(LayoutsOffered(crate::kit::scale::known_tv().map(|tv| !tv)));
+    });
+}
+
 #[derive(JsObject)]
 pub struct Command {
     pub surface: u32,
@@ -84,6 +99,12 @@ pub struct SettingsBridge;
 impl SettingsBridge {
     pub fn frame(surface: u32, _cx: &mut ModuleCx) -> Memo<Frame> {
         Sessions::<Model>::frame(surface)
+    }
+    /// Whether this device offers a choice of layouts: `null` until its
+    /// form is known, and `false` on a TV, which has the built-in layout only.
+    pub fn layouts_offered(_cx: &mut ModuleCx) -> Memo<Option<bool>> {
+        let offered = global::<LayoutsOffered>();
+        computed(move || offered.get().0)
     }
     pub fn send(command: Command, _cx: &mut ModuleCx) {
         command.dispatch(InputSource::Press);

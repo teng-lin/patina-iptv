@@ -897,11 +897,196 @@ fn switch_layout(app: &mut Headless, mut tap: impl FnMut(&mut Headless, &str)) {
     }));
 }
 
+/// Settings → General is drawn, and offers no Layout.
+#[track_caller]
+fn general_without_layout(app: &mut Headless) {
+    open_settings(app);
+    let panel = if crate::headless::mixed_settings_active() {
+        "id:tsx-settings"
+    } else {
+        "id:settings-content"
+    };
+    // The Layout row would stand right above this heading.
+    step(app.wait_for_within(&format!("{panel} >> text:Starting and leaving"), WAIT));
+    assert_eq!(
+        app.screen()
+            .count(&format!("{panel} >> text:Layout"))
+            .unwrap(),
+        0,
+        "a TV offers no Layout"
+    );
+}
+
+#[test]
+fn native_settings_on_a_tv_offer_no_layout() {
+    use nsh_core::platform::{Idiom, Os};
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("IPTV_TEST_DEVICE_SIGNALS", "1"),
+            ("PATINA_NATIVE_SETTINGS", "1"),
+        ],
+    ) else {
+        return;
+    };
+    let mut fixture = personalization::launch(
+        home,
+        Settings::new(),
+        |config| {
+            // Not the TSX application this fixture mounts when a bundle is set.
+            config.app = nsh_core::element::Root::of::<iptv_app::App>().into();
+            config.environment.idiom = Idiom::Tv;
+            config.environment.os = Os::Android;
+        },
+        |_| {},
+    );
+    general_without_layout(&mut fixture.app);
+}
+
+/// The device the saved layout is opened on.
+#[cfg(feature = "mixed-pilot")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Device {
+    Tv,
+    Tablet,
+    Desktop,
+}
+
+/// Makes the library once, for the launches of [`start_with_saved_layout`].
+#[cfg(feature = "mixed-pilot")]
+fn layout_library(here: &str, env: &[(&str, &str)]) -> Option<crate::isolated::Home> {
+    if !crate::headless::mixed_settings_active() {
+        return None;
+    }
+    let mut all = vec![("IPTV_TEST_DEVICE_SIGNALS", "1")];
+    all.extend_from_slice(env);
+    let home = crate::isolated::run_with_env(here, &all)?;
+    let mut settings = Settings::new();
+    settings.set("guide.autoplay", Value::Bool(false)).unwrap();
+    let fixture = personalization::launch(home, settings, |_| {}, |_| {});
+    let personalization::Fixture { home, app, .. } = fixture;
+    drop(app);
+    Some(home)
+}
+
+/// What the bundle keeps on this device, as a restored profile brings it.
+#[cfg(feature = "mixed-pilot")]
+fn saved_layout(id: &str) -> String {
+    format!(r#"{{"patina.guide-gallery.v1":"{id}"}}"#)
+}
+
+#[cfg(feature = "mixed-pilot")]
+fn start_with_saved_layout(storage: &std::path::Path, device: Device) -> Headless {
+    use nsh_core::platform::{Idiom, Os};
+    let mut config = nsh_engine::EngineConfig {
+        viewport: Size::new(px(1280.0), px(800.0)),
+        ..nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>())
+    };
+    assert!(crate::headless::mount_mixed_bundle(&mut config));
+    if device != Device::Desktop {
+        config.environment.os = Os::Android;
+        config.environment.idiom = if device == Device::Tv {
+            Idiom::Tv
+        } else {
+            Idiom::Pad
+        };
+    }
+    config.storage = Some(nsh_engine::FileStorage::open(storage) as _);
+    Headless::start_controlled(config).unwrap()
+}
+
+#[cfg(feature = "mixed-pilot")]
+fn wait_for_builtin(app: &mut Headless) {
+    step(app.wait_for_within(
+        "id:guide-row >> text:/Local A/ >> nth=0",
+        Duration::from_secs(20),
+    ));
+}
+
+#[cfg(feature = "mixed-pilot")]
+const CINEMA: &str = "id:cinema-top-navigation";
+#[cfg(feature = "mixed-pilot")]
+const UHF: &str = "id:uhf-home-primary";
+
+#[cfg(feature = "mixed-pilot")]
+fn no_other_layout(app: &Headless) {
+    for layout in [CINEMA, UHF] {
+        assert_eq!(app.screen().count(layout).unwrap(), 0, "{layout}");
+    }
+}
+
 #[cfg(feature = "mixed-pilot")]
 #[test]
-fn tv_remote_switches_the_layout() {
+fn a_tv_loads_the_builtin_layout_and_keeps_the_saved_one() {
+    fn here() {}
+    let Some(home) = layout_library(std::any::type_name_of_val(&here), &[]) else {
+        return;
+    };
+    let storage = home.path().join("bundle-storage");
+    std::fs::create_dir_all(&storage).unwrap();
+    let file = storage.join("storage.json");
+    for (id, shown) in [("cinema", CINEMA), ("uhf", UHF)] {
+        std::fs::write(&file, saved_layout(id)).unwrap();
+        let mut app = start_with_saved_layout(&storage, Device::Tv);
+        wait_for_builtin(&mut app);
+        no_other_layout(&app);
+        general_without_layout(&mut app);
+        no_other_layout(&app);
+        // Closing the app also ends its storage writes.
+        drop(app);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), saved_layout(id));
+
+        // The same saved choice still opens everywhere else.
+        for device in [Device::Tablet, Device::Desktop] {
+            let mut app = start_with_saved_layout(&storage, device);
+            step(app.wait_for_within(shown, Duration::from_secs(20)));
+            drop(app);
+        }
+    }
+}
+
+/// An Android TV box whose UI mode is not television is known as a TV only
+/// once its host reports, after the bundle has started.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn a_saved_layout_waits_for_android_to_report_its_form() {
+    fn here() {}
+    let Some(home) = layout_library(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_PLATFORM", "android")],
+    ) else {
+        return;
+    };
+    let storage = home.path().join("bundle-storage");
+    std::fs::create_dir_all(&storage).unwrap();
+    let file = storage.join("storage.json");
+    std::fs::write(&file, saved_layout("cinema")).unwrap();
+    for form in ["tv", "tablet"] {
+        let mut app = start_with_saved_layout(&storage, Device::Tablet);
+        wait_for_builtin(&mut app);
+        no_other_layout(&app);
+        device_signals::report(&mut app, form, false, form == "tv");
+        if form == "tv" {
+            general_without_layout(&mut app);
+            no_other_layout(&app);
+        } else {
+            step(app.wait_for_within(CINEMA, WAIT));
+        }
+        drop(app);
+        if form == "tv" {
+            assert_eq!(
+                std::fs::read_to_string(&file).unwrap(),
+                saved_layout("cinema")
+            );
+        }
+    }
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn a_tablet_switches_the_layout() {
     use nsh_core::platform::{Idiom, Os};
-    use nsh_tv::RemoteKey;
     fn here() {}
     if !crate::headless::mixed_settings_active() {
         return;
@@ -912,31 +1097,25 @@ fn tv_remote_switches_the_layout() {
     ) else {
         return;
     };
-    iptv_app::use_remote_key_phases();
-    let mut settings = Settings::new();
-    settings.set("guide.autoplay", Value::Bool(false)).unwrap();
     let mut fixture = personalization::launch(
         home,
-        settings,
+        Settings::new(),
         |config| {
-            config.environment.idiom = Idiom::Tv;
+            config.environment.idiom = Idiom::Pad;
             config.environment.os = Os::Android;
-            config.viewport = Size::new(px(960.0), px(540.0));
+            config.viewport = Size::new(px(1280.0), px(800.0));
         },
         |_| {},
     );
     let app = &mut fixture.app;
-    device_signals::report(app, "tv", false, true);
+    device_signals::report(app, "tablet", false, false);
     open_settings(app);
-    switch_layout(app, |app, key| {
-        step(app.remote_tap(match key {
-            "up" => RemoteKey::Up,
-            "down" => RemoteKey::Down,
-            "right" => RemoteKey::Right,
-            "ok" => RemoteKey::Ok,
-            other => panic!("unexpected key {other}"),
-        }));
-    });
+    layout_is(app, "Built-in");
+    for name in ["UHF", "Built-in"] {
+        step(app.press_settings_row("general.layout", "Layout", "button"));
+        step(app.press(&format!("id:tsx-settings >> role:option[{name}]")));
+        layout_is(app, name);
+    }
 }
 
 #[cfg(feature = "mixed-pilot")]
