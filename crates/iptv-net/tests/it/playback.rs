@@ -370,9 +370,15 @@ async fn media3_always_gets_a_clock_for_live_dash() {
         }
     }
     // Other players keep the manifest as it came.
-    let relay = PlaybackRelay::start_with_policy(&server.url("/unclocked.mpd"), &[], policy());
-    let body = reqwest::get(relay.unwrap().url()).await.unwrap();
-    assert!(!body.text().await.unwrap().contains("UTCTiming"));
+    let relay =
+        PlaybackRelay::start_with_policy(&server.url("/unclocked.mpd"), &[], policy()).unwrap();
+    let response = reqwest::get(relay.url()).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let body = response.text().await.unwrap();
+    assert!(
+        body.ends_with("<Period/></MPD>") && !body.contains("UTCTiming"),
+        "{body}"
+    );
 }
 
 #[tokio::test]

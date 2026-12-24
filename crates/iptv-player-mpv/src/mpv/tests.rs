@@ -2336,8 +2336,8 @@ mod handoff_tests;
 /// A DASH presentation encrypted with ClearKey plays its picture with the
 /// source's keys. The clip's key is the second of two, so the right one is
 /// picked by its id; the spare of a live stream gets the keys as well. A
-/// source that differs only in its keys opens again, and one without any
-/// leaves none behind.
+/// source that differs only in its keys opens again; one without any, or a
+/// stop, leaves none behind.
 #[test]
 fn a_clearkey_dash_stream_is_decrypted() {
     const ID: &str = "00112233445566778899aabbccddeeff";
@@ -2398,10 +2398,8 @@ fn a_clearkey_dash_stream_is_decrypted() {
     assert!(p.inner.create_render());
     // The wrong key never shows red, whatever becomes of this load.
     p.set("source", source(json!({ (ID): ID })));
-    p.set(
-        "source",
-        source(json!({ "00000000000000000000000000000001": ID, (ID): KEY })),
-    );
+    let right = json!({ "00000000000000000000000000000001": ID, (ID): KEY });
+    p.set("source", source(right.clone()));
     p.wait_state(Some(&gpu), "ready");
     p.wait_picture(&gpu, "red", red);
     p.wait(Some(&gpu), "the spare's options", |p| {
@@ -2412,5 +2410,14 @@ fn a_clearkey_dash_stream_is_decrypted() {
     p.wait(Some(&gpu), "options without the keys", |p| {
         p.prop(c"demuxer-lavf-o")
             .is_some_and(|o| !o.is_empty() && !o.contains("cenc_decryption_keys"))
+    });
+    p.set("source", source(right));
+    p.wait(Some(&gpu), "the keys again", |p| {
+        p.prop(c"demuxer-lavf-o").is_some_and(|o| o.contains(KEY))
+    });
+    p.set("source", Value::Null);
+    p.wait(Some(&gpu), "a stop without the keys", |p| {
+        p.prop(c"demuxer-lavf-o")
+            .is_some_and(|o| !o.contains("cenc_decryption_keys"))
     });
 }

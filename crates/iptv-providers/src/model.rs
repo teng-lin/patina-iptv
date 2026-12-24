@@ -165,7 +165,7 @@ pub struct Group {
 }
 
 /// How to obtain a playable URL for an item.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum StreamLocator {
     /// A ready URL (M3U, Xtream `direct_source`, Stalker static `cmd`) plus
     /// per-item request headers and player properties (`#KODIPROP`).
@@ -183,6 +183,40 @@ pub enum StreamLocator {
     Stalker { cmd: String, link: StalkerLinkFlags },
     /// Negotiate a fresh media stream using the source session.
     Emby { item_id: String },
+}
+
+/// Addresses, header values and properties hold logins and content keys:
+/// only their names show.
+impl fmt::Debug for StreamLocator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fn names(fields: &[(String, String)]) -> Vec<&str> {
+            fields.iter().map(|(name, _)| name.as_str()).collect()
+        }
+        match self {
+            Self::Url {
+                headers,
+                properties,
+                ..
+            } => f
+                .debug_struct("Url")
+                .field("headers", &names(headers))
+                .field("properties", &names(properties))
+                .finish_non_exhaustive(),
+            Self::Xtream {
+                stream_id,
+                container_extension,
+            } => f
+                .debug_struct("Xtream")
+                .field("stream_id", stream_id)
+                .field("container_extension", container_extension)
+                .finish(),
+            Self::Stalker { link, .. } => f
+                .debug_struct("Stalker")
+                .field("link", link)
+                .finish_non_exhaustive(),
+            Self::Emby { item_id } => f.debug_struct("Emby").field("item_id", item_id).finish(),
+        }
+    }
 }
 
 /// The two Stalker row flags that decide whether `create_link` is needed.

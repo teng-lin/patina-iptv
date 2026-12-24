@@ -348,4 +348,9 @@ fn a_clearkey_entry_keeps_its_property_whole() {
         clear_keys(properties).iter().collect::<Vec<_>>(),
         [(id, key)]
     );
+    let shown = format!("{:?}", pl.channels.items[0]);
+    assert!(shown.contains("inputstream.adaptive.drm"), "{shown}");
+    for secret in [id, key, "live.example.com"] {
+        assert!(!shown.contains(secret), "{shown}");
+    }
 }

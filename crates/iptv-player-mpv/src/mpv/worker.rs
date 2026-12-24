@@ -605,7 +605,9 @@ fn execute(mpv: &Mpv, cmd: Cmd, bridge: &mut Bridge, stats: &PlaybackStats) -> V
             );
             mpv.command(&["stop"]);
             bridge.retire_transport();
-            bridge.keys.clear();
+            if !std::mem::take(&mut bridge.keys).is_empty() {
+                mpv.set("demuxer-lavf-o", "");
+            }
             bridge.load(String::new(), false, None);
             Vec::new()
         }
