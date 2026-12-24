@@ -278,6 +278,8 @@ fn ready_app(
     startup::mark("settings loaded");
     // Establish host-report signals before eager feature bindings subscribe.
     let device_bridge = device_wiring::bridge();
+    #[cfg(feature = "mixed-screens")]
+    crate::mixed::follow_device();
     let ui = nsh_core::prelude::Owner::current();
     main_ui.set(Some(ui));
     cleanup(move || {
