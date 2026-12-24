@@ -6854,6 +6854,60 @@ fn back_journey(name: &str, shape: Option<(Idiom, f32, f32)>) {
     assert!(shows(app, &home_page));
 }
 
+/// A design that draws the sections itself never gets Patina's panel over it,
+/// whichever keys are pressed and however often. A remote still reaches them.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_no_key_opens_the_panel_over_a_design_with_its_own_sections() {
+    let Ok(prefix) = std::env::var("PATINA_TEST_HOME") else {
+        return;
+    };
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let home_page = format!("id:app-ui >> id:{prefix}-home-guide");
+    let guide_page = format!("id:app-ui >> id:{prefix}-home-open");
+    step(app.wait_for(&home_page));
+    for from_guide in [false, true] {
+        for keys in [
+            ["left"; 8].as_slice(),
+            &["g", "left", "left", "left", "left"],
+            &["left", "left", "left", "up", "up", "left", "left"],
+            &["left", "left", "left", "down", "left", "escape", "left"],
+        ] {
+            if from_guide && app.screen().matches(&home_page).unwrap() {
+                step(app.press(&home_page));
+                step(app.wait_for(&guide_page));
+            }
+            for (n, key) in keys.iter().enumerate() {
+                step(app.press_key(key));
+                app.settle();
+                assert!(
+                    bounds_width(app, "id:navigation-rail") < 1.0,
+                    "Patina's panel opened: {keys:?} at {n}, from TV Guide: {from_guide}"
+                );
+            }
+            for _ in 0..4 {
+                step(app.press_key("escape"));
+                app.settle();
+            }
+            step(app.wait_for(&home_page));
+        }
+    }
+    if std::env::var_os("PATINA_TEST_TOP_NAV").is_none() {
+        return;
+    }
+    // Left past the groups is the menu, and OK there opens a section.
+    step(app.press(&home_page));
+    step(app.wait_for(&guide_page));
+    step(app.press_key("g"));
+    for key in ["left", "left", "enter"] {
+        step(app.press_key(key));
+        app.settle();
+    }
+    step(app.wait_for("id:app-ui >> id:search-screen"));
+}
+
 /// Up opens the menu of a design's Home from any card, not only the first. Right
 /// returns to the same card, and Back does too.
 #[cfg(feature = "mixed-pilot")]

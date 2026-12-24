@@ -261,6 +261,7 @@ mod tests {
                 entries: VisibleEntries::new(0, [false; FIRST_GROUP]),
                 rail: &items.get_untracked(),
                 back_to_now: false,
+                menu: iptv_presentation::browse::SectionMenu::Patina,
             },
             &ListView::new(Rc::new(SyntheticSchedule), list),
             FocusStep::OpenRail(Some(RailItem::Settings)),

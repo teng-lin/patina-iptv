@@ -468,6 +468,7 @@ function guideSnapshot(
               live,
               focused,
               next,
+              airings,
               select,
               menu,
             }, index) =>
@@ -486,6 +487,12 @@ function guideSnapshot(
                 live,
                 focused,
                 favorite: focused && f.favorite,
+                airings: Object.freeze(airings.map(airing => Object.freeze({
+                  startOffsetMinutes: airing.startOffsetMinutes ?? undefined,
+                  endOffsetMinutes: airing.endOffsetMinutes ?? undefined,
+                  title: airing.title,
+                  timeSpan: airing.timeSpan,
+                }))),
                 select: action(send, select),
                 menu: action(send, menu),
                 next: Object.freeze({

@@ -29,6 +29,7 @@ type Installed = {
   corner?: boolean;
   shelf?: boolean;
   rail?: NonNullable<GuideOptions["sectionRail"]>;
+  topMenu?: boolean;
   directReturn?: boolean;
   theme?: Destination["theme"];
 };
@@ -265,6 +266,7 @@ function enabled() {
     .concat(guideCorner() ? ["guide-preview"] : [])
     .concat(guideBackdrop() && installed.shelf ? ["guide-shelf"] : [])
     .concat(guideRail() ? ["guide-rail"] : [])
+    .concat(guideBackdrop() && installed.topMenu ? ["guide-menu"] : [])
     .concat(installed.directReturn && views.guide ? ["guide-return-direct"] : [])
     .concat(channelCatalog ? ["channel-catalog"] : [])
     .concat(views.guide && installed.catalogs?.includes("media") ? ["media-catalog"] : [])
@@ -340,6 +342,7 @@ function readPackage(module: unknown): Installed {
     guideNavigation?: string;
     guideReturn?: string;
     sectionRail?: GuideOptions["sectionRail"];
+    sectionMenu?: GuideOptions["sectionMenu"];
     extensionTheme?: Destination["theme"];
     destinations?: Record<string, Destination>;
     channelDestinations?: Record<string, Destination>;
@@ -368,6 +371,7 @@ function readPackage(module: unknown): Installed {
     next.theme = item.extensionTheme;
     next.backdrop = item.guideLayout === "backdrop";
     if (next.mountedGuide && typeof item.sectionRail === "function") next.rail = item.sectionRail;
+    next.topMenu = item.sectionMenu === "top";
     next.corner = next.backdrop && item.guidePreview === "corner";
   }
   if (item?.api === 6) {

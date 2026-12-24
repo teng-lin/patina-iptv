@@ -94,6 +94,11 @@ type GuideRow = Lineup["rows"][number] & Interval &
    * Never bind commands, gestures or logos by this key. */
   Readonly<{ rowKey?: string }> &
   Readonly<{ next: Lineup["next"] & Interval }> &
+  /** Every known programme near the cursor, in order, with the row's own and
+   * `next` among them. It covers half an hour before the cursor to three hours
+   * after, so a timeline draws these: `next` alone leaves short programmes'
+   * rows empty. Missing from an older Patina. */
+  Readonly<{ airings?: readonly (Lineup["next"] & Interval)[] }> &
   Readonly<{ playing?: boolean; logo?: () => JSX.Element; select?: Command; menu?: Command }>;
 export type Guide = Omit<Lineup, "rows"> &
   Readonly<{
@@ -212,5 +217,11 @@ export type GuideOptions = Readonly<{
    * `guide.destinationFocus` in every layout. The Sports hub shows this rail in
    * place of the panel. A null return or an error restores Patina's panel. */
   sectionRail?: (rail: SectionRail) => JSX.Element | null;
+  /** For a backdrop guide that draws `guide.navigation` across its top. Patina
+   * then never opens its own panel over the guide, for any key, gesture or
+   * button. The keys go to that menu instead, so mark `guide.destinationFocus`
+   * in it. A guide with neither this nor `sectionRail` keeps Patina's panel,
+   * which is then the only way to the other sections. */
+  sectionMenu?: "top";
   guideReturn?: "direct";
 }>;

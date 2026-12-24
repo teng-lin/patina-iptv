@@ -5,15 +5,15 @@
       "id": "cinema",
       "title": "Cinema",
       "api": 5,
-      "commit": "59873605074a28db05176b128e6f8b410781c420",
-      "sha256": "1dab6b40392bb9f95b95534ca3bf828e0bc7a76a344c7b35f4490a95381f9fb9"
+      "commit": "7f3d37bb955ca31953d45a40fe84a59902ab2d67",
+      "sha256": "15f5b3f6abebed2eda8266c8ad8af6fe514851cb43f8f6f417e81dccec64af04"
     },
     {
       "id": "uhf",
       "title": "UHF",
       "api": 5,
-      "commit": "35d193b1291da9fef07d5b8eb6564e67e1cc1298",
-      "sha256": "f821f69910f54b147f5e066f61ada670e918a2f42e2ce3ec120272496ea59fcb"
+      "commit": "7f3d37bb955ca31953d45a40fe84a59902ab2d67",
+      "sha256": "23051209629a03165e157c73e4b74d8071abeeffbfd28e9ac542f062b661c47f"
     }
   ]
 }

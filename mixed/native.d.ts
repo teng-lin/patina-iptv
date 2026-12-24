@@ -640,6 +640,8 @@ export interface GuideLineupRow {
   startOffsetMinutes?: number | null;
   endOffsetMinutes?: number | null;
   next: GuideLineupNext;
+  /** Every known programme near the cursor, in order, with the row's own and `next`: from half an hour before it to three hours after. Empty outside a full-screen layout. */
+  airings: GuideLineupNext[];
   /** Plays the row or opens its details. On an `unavailable` row it asks for the PIN or says it is blocked. 0 outside a full-screen layout. */
   select: number;
   /** Focuses the row and opens its menu. */

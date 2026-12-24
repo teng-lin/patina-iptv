@@ -6,6 +6,7 @@
 //! pan-offset animations remain in Rust.
 
 use iptv_core::guide::Airing;
+use iptv_presentation::browse::SectionMenu;
 use iptv_presentation::guide::timeline::MARGIN;
 use iptv_presentation::guide::{PAST, Pane, STEP};
 use iptv_presentation::lists::{ALL, FAVORITES, RECENT};
@@ -420,7 +421,7 @@ impl Model {
             let (row, len) = (store.focus_channel(), store.list_len());
             // A guide that draws the rail itself has only the groups drawer.
             let pane = store.focus_pane();
-            let own_rail = crate::wiring::navigation::guide_rail();
+            let own_rail = crate::wiring::navigation::section_menu() != SectionMenu::Patina;
             let columns_open = (hooks.columns_shown)() && (!own_rail || pane == Pane::Groups);
             let playing = (hooks.has_active_playback)();
             let page = super::lineup::PAGE as isize;

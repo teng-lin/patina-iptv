@@ -928,8 +928,7 @@ function airCells(row, index, time, wide, theme) {
 		numberOfLines: 1,
 		textOverflow: "ellipsis"
 	};
-	const cell = (kind, part) => {
-		if (!part) return null;
+	const cell = ({ kind, part }) => {
 		const length = part.end - part.start;
 		const picked = () => kind === "current" && focused();
 		return (() => {
@@ -989,24 +988,32 @@ function airCells(row, index, time, wide, theme) {
 			const item = row();
 			if (!item) return null;
 			const title = item.state === "title";
-			const current = title ? scale().clip(item) : void 0;
-			const next = scale().clip(item.next, current?.end);
+			const parts = [];
+			const add = (kind, airing) => {
+				const part = scale().clip(airing, parts[parts.length - 1]?.part.end);
+				if (part) parts.push({
+					kind,
+					part
+				});
+			};
+			const airings = item.airings;
+			if (airings?.length) airings.forEach((airing, i) => add(title && airing.startOffsetMinutes === item.startOffsetMinutes ? "current" : airing.startOffsetMinutes === item.next.startOffsetMinutes ? "next" : "airing-" + i, airing));
+			else {
+				if (title) add("current", item);
+				add("next", item.next);
+			}
 			const untimed = title && item.startOffsetMinutes === void 0 && item.endOffsetMinutes === void 0 && item.title.trim();
-			return [
-				() => cell("current", current),
-				() => cell("next", next),
-				() => !current && !next ? (() => {
-					const __nsh_hv40 = element("text");
-					bindProp(__nsh_hv40, "style", () => ({
-						...text,
-						marginHorizontal: theme().gap,
-						fontSize: theme().bodySize,
-						color: theme().muted
-					}));
-					insert(__nsh_hv40, untimed || "Schedule unavailable");
-					return __nsh_hv40;
-				})() : null
-			];
+			return [() => parts.map(cell), () => !parts.length ? (() => {
+				const __nsh_hv40 = element("text");
+				bindProp(__nsh_hv40, "style", () => ({
+					...text,
+					marginHorizontal: theme().gap,
+					fontSize: theme().bodySize,
+					color: theme().muted
+				}));
+				insert(__nsh_hv40, untimed || "Schedule unavailable");
+				return __nsh_hv40;
+			})() : null];
 		});
 		return __nsh_hv39;
 	})();

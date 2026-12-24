@@ -1056,6 +1056,7 @@ mod tap_tests {
                 entries: VisibleEntries::all(ALL + 1),
                 rail: &[RailItem::Tv],
                 back_to_now: true,
+                menu: iptv_presentation::browse::SectionMenu::Patina,
             };
             let list = (store.hooks().list_view)();
             store.step_focus(&cols, &list, action);

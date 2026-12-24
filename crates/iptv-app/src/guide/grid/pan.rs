@@ -628,6 +628,7 @@ mod tests {
                     entries: VisibleEntries::all(0),
                     rail: &[RailItem::Tv],
                     back_to_now: true,
+                    menu: iptv_presentation::browse::SectionMenu::Patina,
                 };
                 let view = (store.hooks().list_view)();
                 assert_eq!(
@@ -669,6 +670,7 @@ mod tests {
                     entries: VisibleEntries::all(0),
                     rail: &[RailItem::Tv],
                     back_to_now: true,
+                    menu: iptv_presentation::browse::SectionMenu::Patina,
                 };
                 let view = (store.hooks().list_view)();
                 assert_eq!(

@@ -4,7 +4,7 @@
 //! the guide's light focus pill. Left from the groups lands on Search. The icons
 //! are our own simple line drawings.
 
-use iptv_presentation::browse::RailItem;
+use iptv_presentation::browse::{RailItem, SectionMenu};
 use iptv_presentation::guide::Pane;
 use nsh_core::prelude::*;
 
@@ -42,8 +42,7 @@ pub(crate) fn width(store: GuideStore) -> f32 {
         #[cfg(feature = "mixed-screens")]
         Pane::Groups if crate::wiring::navigation::guide_backdrop() => 0.0,
         Pane::Groups => RAIL_W,
-        #[cfg(feature = "mixed-screens")]
-        Pane::Rail if crate::wiring::navigation::guide_rail() => 0.0,
+        Pane::Rail if crate::wiring::navigation::section_menu() != SectionMenu::Patina => 0.0,
         Pane::Rail => RAIL_W + (RAIL_OPEN_W - RAIL_W) * crate::kit::scale::now(),
     }
 }

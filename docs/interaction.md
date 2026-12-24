@@ -1113,6 +1113,10 @@ press (`go_back` in `crates/iptv-app/src/shell/back.rs`). The main steps:
    Patina's rail never opens over it.
    Where that Home is a row of cards beside a menu, Up opens the menu and Right
    returns to the card.
+   One setting, `SectionMenu`, says who draws the sections: Patina's rail, or
+   the design at its side or top. Where the design does, no key, gesture or
+   button opens the rail over it. Left past the groups goes to the design's own
+   menu, and in one across the top Left and Right move, and Down returns.
 
 Long Back is covered under [Remote keys](#remote-keys); player windows have their
 own Escape rule ([Closing](#closing)).

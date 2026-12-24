@@ -129,12 +129,28 @@ pub fn rail_search(items: &[RailItem]) -> RailItem {
         .unwrap_or_else(|| rail_home(items))
 }
 
+/// Who draws the menu of sections (Search, Recordings, Settings and the rest).
+/// The one answer to whether Patina's rail may open: every key, gesture and
+/// button moves the focus to [`Pane::Rail`], and only [`SectionMenu::Patina`]
+/// gives that pane a panel. A guide that draws the menu marks the focus itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SectionMenu {
+    /// Patina's own rail beside the guide.
+    #[default]
+    Patina,
+    /// The guide's page, down its side.
+    Side,
+    /// The guide's page, across its top.
+    Top,
+}
+
 /// What the columns hold.
 #[derive(Clone, Copy, Debug)]
 pub struct Columns<'a> {
     /// Entries in the groups column ([`crate::lists::entry_count`]).
     pub entries: crate::lists::VisibleEntries,
     pub rail: &'a [RailItem],
+    pub menu: SectionMenu,
     /// Back on a past or future program returns to now before it goes
     /// to the groups (`guide.back_returns_to_now`).
     pub back_to_now: bool,
@@ -244,12 +260,24 @@ impl Focus {
             }
             (Pane::Groups, Move::Left) => {
                 self.pane = Pane::Rail;
-                self.rail = rail_search(cols.rail);
+                self.rail = match cols.menu {
+                    // Its sections lie on both sides of the guide's own.
+                    SectionMenu::Top => rail_home(cols.rail),
+                    _ => rail_search(cols.rail),
+                };
                 Outcome::Moved
             }
             (Pane::Groups, Move::Right) => self.enter_group(list),
-            (Pane::Rail, Move::Up | Move::Down) => {
-                let step = if m == Move::Up { -1 } else { 1 };
+            (Pane::Rail, Move::Up) if cols.menu == SectionMenu::Top => Outcome::None,
+            (Pane::Rail, Move::Down) if cols.menu == SectionMenu::Top => self.leave_menu(list),
+            (Pane::Rail, _)
+                if cols.menu == SectionMenu::Top || matches!(m, Move::Up | Move::Down) =>
+            {
+                let step = if matches!(m, Move::Up | Move::Left) {
+                    -1
+                } else {
+                    1
+                };
                 let to = rail_step(cols.rail, self.rail, step);
                 if to == self.rail {
                     return Outcome::None;
@@ -264,7 +292,7 @@ impl Focus {
                 self.pane = Pane::Groups;
                 Outcome::Moved
             }
-            (Pane::Rail, Move::Left) => Outcome::None,
+            (Pane::Rail, _) => Outcome::None,
         }
     }
 
@@ -277,6 +305,7 @@ impl Focus {
             Pane::Guide => Outcome::Watch,
             Pane::Groups => self.enter_group(list),
             Pane::Rail => match self.rail {
+                RailItem::Tv if cols.menu == SectionMenu::Top => self.leave_menu(list),
                 RailItem::Tv => {
                     self.pane = Pane::Groups;
                     Outcome::Moved
@@ -285,6 +314,16 @@ impl Focus {
                 _ => Outcome::None,
             },
         }
+    }
+
+    /// From a menu over the page back to the channels under it.
+    fn leave_menu(&mut self, list: &dyn Schedule) -> Outcome {
+        self.pane = if list.channel_count() > 0 {
+            Pane::Guide
+        } else {
+            Pane::Groups
+        };
+        Outcome::Moved
     }
 
     fn enter_group(&mut self, list: &dyn Schedule) -> Outcome {
