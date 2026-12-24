@@ -428,7 +428,12 @@ impl Model {
             // A game guide stays at its kickoff, and the time moves only while
             // the rows have the focus.
             let timed = len > 0 && facts.game_guide.is_none() && store.focus_pane() == Pane::Guide;
-            let (preview_width, preview_height) = (hooks.guide_header)().preview;
+            let (preview_x, preview_y, preview_width, preview_height) =
+                crate::wiring::navigation::tv_picture().unwrap_or_else(|| {
+                    let (width, height) = (hooks.guide_header)().preview;
+                    let top = self.ruler.top() + PREVIEW_MARGIN;
+                    (PREVIEW_MARGIN, top, width, height)
+                });
             let entries = (hooks.visible_entries)();
             let list_label = |entry| {
                 if !covered && facts.game_guide.is_none() && entries.position(entry).is_some() {
@@ -488,8 +493,8 @@ impl Model {
                 .to_owned(),
                 covered,
                 list_name: (hooks.list_name)(),
-                preview_x: PREVIEW_MARGIN,
-                preview_y: self.ruler.top() + PREVIEW_MARGIN,
+                preview_x,
+                preview_y,
                 preview_width,
                 preview_height,
                 playing,

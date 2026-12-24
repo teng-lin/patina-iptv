@@ -228,4 +228,8 @@ export type GuideOptions = Readonly<{
    * a scroll view and keep the focused one in sight. */
   guideRows?: "fill";
   guideReturn?: "direct";
+  /** For a backdrop guide with a page drawn for a TV. The corner picture then
+   * keeps clear of the edges some TVs cut off, right of the guide's own rail.
+   * `guide.preview` has the place. Other devices ignore this. */
+  guideTv?: "remote";
 }>;

@@ -32,6 +32,7 @@ type Installed = {
   topMenu?: boolean;
   fills?: boolean;
   directReturn?: boolean;
+  tv?: boolean;
   theme?: Destination["theme"];
 };
 let installed: Installed = { screens: {}, views: {}, extensions: [] };
@@ -269,6 +270,7 @@ function enabled() {
     .concat(guideRail() ? ["guide-rail"] : [])
     .concat(guideBackdrop() && installed.topMenu ? ["guide-menu"] : [])
     .concat(installed.fills && views.guide ? ["guide-rows"] : [])
+    .concat(guideBackdrop() && installed.tv ? ["guide-tv"] : [])
     .concat(installed.directReturn && views.guide ? ["guide-return-direct"] : [])
     .concat(channelCatalog ? ["channel-catalog"] : [])
     .concat(views.guide && installed.catalogs?.includes("media") ? ["media-catalog"] : [])
@@ -343,6 +345,7 @@ function readPackage(module: unknown): Installed {
     guidePreview?: string;
     guideNavigation?: string;
     guideReturn?: string;
+    guideTv?: string;
     sectionRail?: GuideOptions["sectionRail"];
     sectionMenu?: GuideOptions["sectionMenu"];
     guideRows?: GuideOptions["guideRows"];
@@ -371,6 +374,7 @@ function readPackage(module: unknown): Installed {
       .filter(d => d.source === "channels");
     next.shelf = item.guideNavigation === "shelf";
     next.directReturn = item.guideReturn === "direct";
+    next.tv = item.guideTv === "remote";
     next.theme = item.extensionTheme;
     next.backdrop = item.guideLayout === "backdrop";
     if (next.mountedGuide && typeof item.sectionRail === "function") next.rail = item.sectionRail;

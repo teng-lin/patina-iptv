@@ -238,6 +238,12 @@ pub(crate) fn preview_rect(owner: Owner) -> (f32, f32, f32, f32) {
         let size = crate::kit::viewport::size();
         return (0.0, 0.0, size.width.0, size.height.0);
     }
+    #[cfg(feature = "mixed-screens")]
+    if !crate::root::sports::visible(owner)
+        && let Some(picture) = crate::wiring::navigation::tv_picture()
+    {
+        return picture;
+    }
     let top = safe_area().top.0;
     let (_, w, h) = header_now();
     (

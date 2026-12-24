@@ -127,6 +127,34 @@ pub(crate) fn guide_fills() -> bool {
     crate::mixed::custom_surface("guide-rows")
 }
 
+/// Whether the guide has a page of its own for a TV.
+pub(crate) fn guide_tv() -> bool {
+    #[cfg(feature = "mixed-screens")]
+    if nsh_core::prelude::idiom() == nsh_core::platform::Idiom::Tv {
+        return guide_backdrop() && crate::mixed::custom_surface("guide-tv");
+    }
+    false
+}
+
+/// Where such a guide has its corner picture (x, y, width, height): inside the
+/// part every TV shows, right of the guide's own rail.
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn tv_picture() -> Option<(f32, f32, f32, f32)> {
+    if !(guide_tv() && guide_corner()) {
+        return None;
+    }
+    let window = crate::kit::viewport::size();
+    let across = window.width.0 / 960.0;
+    let left = if guide_rail() { 108.0 } else { 48.0 };
+    let width = (272.0 * across).round();
+    Some((
+        (left * across).round(),
+        (window.height.0 * 0.05).round(),
+        width,
+        (width * 9.0 / 16.0).round(),
+    ))
+}
+
 /// Who draws the menu of sections. Every other rule about Patina's rail over
 /// the guide follows from this one. The rail keeps the focus and the commands
 /// where the guide draws the menu, but takes no space.
