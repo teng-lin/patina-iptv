@@ -1,0 +1,24 @@
+{
+  "nsh": {
+    "version": "0.9.0",
+    "commit": "24aaed6cad66d4456cbaae5145694dd9c1aafae0",
+    "url": "https://github.com/longbridge/nsh/releases/download/v0.9.0/",
+    "web": ["nsh-web.tar.gz", "25b0b940799c221c70b54a1e4716808fce2d1c844f84216d46f3bdda8ecfb32f"],
+    "platforms": {
+      "linux-x64": ["nsh-linux-x86_64.tar.gz", "d6fd87bed647299bafbe81da9b1f5d65a035e4c8af420a237c285cbd632cd200", "88bbdf3b92e4a216c1b4ceb1a965e76c1e6eefd1fe20f56a1b0df4c632df53bf"],
+      "linux-arm64": ["nsh-linux-arm64.tar.gz", "5b9b3d87e7d710413bea63b3a50f16906da379d2f5180a9031a9e422ae5445a0", "c97a4d612ec2c2262b98bd43c324cd40d400c8501ad76c74593536ea5f702e4e"],
+      "darwin-arm64": ["nsh-macos-arm64.tar.gz", "eed54ce5bdcafee33fcc99d63203b5bfcae478cb805c72df35c8b65aa27a9913", "88c035e7c9a46fcd14d6c3bf03f4fda2e872c0ac51b5929893f3c3de9ee2f835"],
+      "darwin-x64": ["nsh-macos-x86_64.tar.gz", "e27d99b9fc0570549ad4589099aa2162baebabd48396e5487ceb6a462c3ee061", "911c9e695c11d414eafc113ea648c01a613b881066e581da7d36c0d5d6d5d2a7"]
+    }
+  },
+  "typescript": {
+    "version": "7.0.2",
+    "url": "https://registry.npmjs.org/@typescript/",
+    "platforms": {
+      "linux-x64": ["typescript-linux-x64/-/typescript-linux-x64-7.0.2.tgz", "7ecad6f67377e831856367ab062ef394f21506a611405bf8ac0ff039348637d3", "4f2de678286401759b3fb4475bafe35b8f32b4b3a07d92642bbf37eadc9b34a4"],
+      "linux-arm64": ["typescript-linux-arm64/-/typescript-linux-arm64-7.0.2.tgz", "c83d931ac9dd7549cde6e71246aa9d6a9812843023df3e277fe3b5dcf41dd0ea", "f86e8070c267b12d6c119bf567cb82d8b245e9d93da1864bc7c603cea10a8b2f"],
+      "darwin-arm64": ["typescript-darwin-arm64/-/typescript-darwin-arm64-7.0.2.tgz", "902e2fe1cf0799198ef902c6b8c310a450fef629a6baba41d45641ef75c04ebd", "a82f731365ad69d5c4c15f5e18fba4584bf3b7b839960172a76c3462b5114bf2"],
+      "darwin-x64": ["typescript-darwin-x64/-/typescript-darwin-x64-7.0.2.tgz", "eba158cb54050f723d5ff781438f33de5640054440bb4f2bd170cfe9bc2eb551", "76e4987d060ef8207875a53a73619ce665ff16fb2800c0d57a452e21c829bd7b"]
+    }
+  }
+}

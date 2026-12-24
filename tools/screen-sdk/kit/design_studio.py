@@ -67,10 +67,7 @@ def new_folder(path, write):
         raise
 
 
-def interview(args, ask):
-    answers = {key: getattr(args, key) or ask(prompt, choices)
-               for key, (prompt, choices) in QUESTIONS.items()}
-    folder = args.session.absolute()
+def create(folder, answers):
     files = render(answers)
 
     def save(path):
@@ -80,7 +77,18 @@ def interview(args, ask):
         (path / "brief.json").write_text(json.dumps(brief, indent=2) + "\n", encoding="utf-8")
 
     new_folder(folder, save)
-    first = "schedule" if answers["priority"] == "compare" else "details"
+
+
+def recommended(answers):
+    return "schedule" if answers["priority"] == "compare" else "details"
+
+
+def interview(args, ask):
+    answers = {key: getattr(args, key) or ask(prompt, choices)
+               for key, (prompt, choices) in QUESTIONS.items()}
+    folder = args.session.absolute()
+    create(folder, answers)
+    first = recommended(answers)
     print("Schedule compares current and next titles. Details adds a focused summary above fewer rows.")
     print(f"Try {first.title()} first. Keep North playing and find what follows doubles on Field 2.")
     for layout in sorted(LAYOUTS, key=lambda name: name != first):

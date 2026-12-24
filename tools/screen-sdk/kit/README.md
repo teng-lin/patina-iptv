@@ -3,6 +3,14 @@
 See [native CSS and Default components](STYLING.md) for styling and reuse.
 See [standalone Default](../examples/default/README.md) for the experimental API 7 desktop plugin.
 
+To make a guide with one command, run `python3 my_guide.py` here. It downloads
+the pinned tools for Linux or macOS, checks their SHA-256 against
+[`toolchain.json`](toolchain.json), asks four questions, shows each design in
+your browser with made-up channels and builds the one you choose. It needs only
+Python 3.10+ and Bash. No Rust, NSH checkout or environment variables. Run
+`python3 my_guide.py --help` for editing, packaging and trying a guide in a
+development build.
+
 Read the [viewer walkthrough for coding agents](starter/AGENTS.md) before designing a guide. The scaffold copies it into each new project.
 
 Try the [Patina design system](DESIGN.md). Run `python3 -B design.py components` here for the offline reference. After setting up the preview tools, run `python3 -B design.py preview --interactive` to try the [component gallery](gallery/README.md).
@@ -11,7 +19,9 @@ Use Python 3.10+, Bash, the NSH CLI built from `24aaed6cad66d4456cbaae5145694dd9
 
 See the [component recipes](RECIPES.md) and [guide playground](playground/README.md) after verifying the starter.
 
-Set these paths once in your shell. Both tools must already be available locally. Omit `NSH_TSC` if NSH already cached the compiler for your platform. The helper looks under `NSH_CACHE`, then the usual NSH cache for Linux or macOS. A missing compiler stops verification before NSH runs.
+After `python3 my_guide.py tools`, the commands below find both tools without
+the two exports. To use your own copies, set these paths once in your shell.
+Both tools must already be available locally. Omit `NSH_TSC` if NSH already cached the compiler for your platform. The helper looks under `NSH_CACHE`, then the usual NSH cache for Linux or macOS. A missing compiler stops verification before NSH runs.
 
 ```sh
 export KIT="/absolute/path/to/kit"

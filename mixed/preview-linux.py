@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Launch the embedded desktop pilot with a disposable profile and private session bus."""
+import argparse
 import os
 from pathlib import Path
 import runpy
@@ -22,8 +23,11 @@ gdbus wait --session --timeout 10 org.freedesktop.secrets
 
 
 def main():
-    if not BINARY.is_file():
-        raise SystemExit("Build with ./mixed/build-desktop.sh first")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--app", type=Path, default=BINARY, help="another desktop build to launch")
+    binary = parser.parse_args().app.absolute()
+    if not binary.is_file():
+        raise SystemExit(f"No app at {binary}. Build with ./mixed/build-desktop.sh first")
     if "PATINA_MPV_LIB" in os.environ:
         os.environ["IPTV_RS_MPV_LIB_DIR"] = os.environ["PATINA_MPV_LIB"]
     shots = runpy.run_path(str(ROOT / "tools/ui-shot.py"))
@@ -48,7 +52,7 @@ def main():
         print("Temporary Patina profile. Use synthetic playlists only. Closing removes changes.", flush=True)
         return subprocess.run(
             ["dbus-run-session", f"--config-file={config}", "--", "bash", "-c", START,
-             "patina-preview", str(BINARY)], env=env, cwd=home
+             "patina-preview", str(binary)], env=env, cwd=home
         ).returncode
 
 

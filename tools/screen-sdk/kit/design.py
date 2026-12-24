@@ -103,7 +103,9 @@ def main(argv=None):
         commands.add_parser(section, help="show " + section + " and examples")
     preview = commands.add_parser("preview", help="run gallery or trusted API 5 guide in NSH")
     preview.add_argument("entry", nargs="?", type=Path, default=ROOT / "gallery/Guide.tsx")
-    preview.add_argument("--interactive", action="store_true", help="open the NSH development host")
+    how = preview.add_mutually_exclusive_group()
+    how.add_argument("--interactive", action="store_true", help="open the NSH development host")
+    how.add_argument("--browser", action="store_true", help="open the guide in a web browser instead")
     commands.add_parser("interview", help="generate two personalized mockups and native previews")
     commands.add_parser("build", help="verify and package the viewer's chosen mockup")
     commands.add_parser("personalize", help="choose a guide preview with a short offline interview")
@@ -112,7 +114,7 @@ def main(argv=None):
     if args.command == "preview":
         return subprocess.call([
             sys.executable, "-B", ROOT / "playground/launch.py", args.entry.absolute(),
-            *(["--interactive"] if args.interactive else []),
+            *(["--interactive"] if args.interactive else ["--browser"] if args.browser else []),
         ])
     if args.command == "controls":
         print(inputs[args.mode] if args.mode else (ROOT / "CONTROLS.md").read_text(encoding="utf-8"))

@@ -4,10 +4,13 @@
 import argparse
 import os
 from pathlib import Path
+import select
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import webbrowser
 
 HERE = Path(__file__).resolve().parent
 KIT = HERE.parent
@@ -18,10 +21,87 @@ from offline import compiler, executable
 from verify import run
 
 
+READY = "open in a browser: "
+
+
+def restage(entry, project):
+    """Publish an edit in one step, so the preview never reads half a file."""
+    fresh = project / ".Plugin.next"
+    stage(entry, fresh)
+    os.replace(fresh, project / "Plugin.tsx")
+
+
+def stamps(entry):
+    files = (entry, entry.with_name("styles.css"))
+    return [(f.stat().st_mtime_ns, f.stat().st_size) if f.is_file() else None for f in files]
+
+
+def show_url(line):
+    url = line.split(READY, 1)[1].strip()
+    print(f"\nYour guide is at {url}", flush=True)
+    print("Press Size there for a TV-sized picture. Channels and programmes are made up.")
+    print("Edits you save appear by themselves. Press Enter here to close the preview.", flush=True)
+    # Without a desktop, webbrowser may start a text browser in this terminal.
+    if sys.platform == "darwin" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        webbrowser.open(url)
+
+
+def browser(cli, entry, project, env):
+    """Serve the guide to this computer's browser until Enter, Ctrl+C or the server ends."""
+    if not (Path(cli).parent.parent / "runtime/web/nsh.js").is_file():
+        # Otherwise NSH would download that runtime itself, without this kit's pin.
+        raise SystemExit("The browser preview needs the downloaded tools. Unset NSH_CLI and run my_guide.py tools.")
+    server = subprocess.Popen([cli, "dev", "App.tsx", "--target", "web", "--host", "127.0.0.1"],
+                              cwd=project, env=env, text=True, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def relay():
+        for line in server.stdout:
+            if READY in line:
+                show_url(line)
+            elif "connected" not in line:
+                print(line, end="", flush=True)
+
+    reader = threading.Thread(target=relay, daemon=True)
+    reader.start()
+    seen, typing = stamps(entry), True
+    try:
+        while server.poll() is None:
+            if typing:
+                if select.select([sys.stdin], [], [], 0.3)[0]:
+                    if sys.stdin.readline():
+                        return
+                    typing = False  # Started without a terminal. Serve until stopped.
+            else:
+                try:
+                    server.wait(0.3)
+                except subprocess.TimeoutExpired:
+                    pass
+            if stamps(entry) != seen:
+                seen = stamps(entry)
+                try:
+                    restage(entry, project)
+                except (OSError, ValueError) as error:
+                    print(f"That edit is not shown yet. {error}", flush=True)
+        reader.join(5)
+        raise SystemExit("The preview stopped. See the messages above.")
+    except KeyboardInterrupt:
+        print()
+    finally:
+        server.terminate()
+        try:
+            server.wait(10)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("entry", type=Path)
-    parser.add_argument("--interactive", action="store_true")
+    how = parser.add_mutually_exclusive_group()
+    how.add_argument("--interactive", action="store_true", help="open the NSH desktop window")
+    how.add_argument("--browser", action="store_true", help="open the guide in a web browser")
     args = parser.parse_args()
 
     entry = args.entry.expanduser()
@@ -70,7 +150,9 @@ def main():
         run("check", [cli, "check", "App.tsx", "--tsc", tsc], project, env)
         run("test", [cli, "test", "App.test.tsx"], project, env)
 
-        if args.interactive:
+        if args.browser:
+            browser(cli, entry.absolute(), project, env)
+        elif args.interactive:
             subprocess.run(
                 [cli, "dev", "App.tsx"],
                 cwd=project,
