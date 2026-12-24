@@ -1,4 +1,5 @@
-import { cleanup, effect, Scroll, Text, View, type JSX, type ScrollRef, type ViewRef } from "nsh";
+import { available, Gallery } from "./GuideGallery";
+import { windowSize, cleanup, effect, signal, Scroll, Text, View, type JSX, type ScrollRef, type ViewRef } from "nsh";
 
 import type { Frame, Item } from "./native";
 import { PATINA_THEME, SETTINGS_LAYOUT, valueColor } from "./settingsTheme";
@@ -308,6 +309,9 @@ export function SettingsPagesLayout(props: {
   probeSlot?: JSX.Element;
 }) {
   const { read, sender, probeSlot } = props;
+  const gallery = signal(false);
+  const narrow = () => read().surface === 0 && available() && windowSize().width < 540;
+  const shortGallery = () => gallery() && windowSize().height < 500;
   const closeLabel = () => read().closeLabel || "Close";
   let live = true;
   cleanup(() => { live = false; });
@@ -333,14 +337,24 @@ export function SettingsPagesLayout(props: {
           backgroundColor: read().panelBg,
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
-          <Text style={{ fontSize: 22 * read().textFactor, color: PATINA_THEME.brightText }}>
-            {read().title || "Settings"}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: narrow() ? 6 : 16 }}>
+          <Text style={{ flexShrink: 1, fontSize: 22 * read().textFactor, color: PATINA_THEME.brightText }}>
+            {narrow() && gallery() ? "" : read().title || "Settings"}
           </Text>
           <Text style={{ flex: 1, fontSize: 13 * read().textFactor, color: PATINA_THEME.secondaryText }}>
-            {read().hint || ""}
+            {narrow() ? "" : read().hint || ""}
           </Text>
           {probeSlot ?? null}
+          {() => read().surface === 0 && available() ?
+            <View testID="guide-plugins" accessible role="button"
+              accessibilityLabel={gallery() ? "Back to Settings" : "Plugins"}
+              onPress={() => gallery.set(!gallery())}
+              style={{paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6,
+                backgroundColor: PATINA_THEME.focusedCell}}>
+              <Text style={{fontSize: 15, color: PATINA_THEME.focusedText}}>
+                {gallery() ? (narrow() ? "Back" : "Back to Settings") : "Plugins"}
+              </Text>
+            </View> : null}
           <View
             testID="close"
             accessible
@@ -358,6 +372,7 @@ export function SettingsPagesLayout(props: {
           </View>
         </View>
 
+        {() => gallery() ? <Gallery /> :
         <View style={{ flex: 1, flexDirection: "row", gap: SETTINGS_LAYOUT.columnsGap }}>
           <Scroll
             ref={restoreScroll(() => scrollStateFor(read()).pagesY)}
@@ -372,9 +387,9 @@ export function SettingsPagesLayout(props: {
             </Each>
           </Scroll>
           {rowsFor(read(), sender)}
-        </View>
+        </View>}
 
-        <View
+        {() => shortGallery() ? null : <View
           style={{
             height: SETTINGS_LAYOUT.footerHeight * Math.max(1, read().textFactor),
             paddingHorizontal: 4,
@@ -382,9 +397,9 @@ export function SettingsPagesLayout(props: {
           }}
         >
           <Text testID="settings-help" style={{ fontSize: 15 * read().textFactor, color: PATINA_THEME.secondaryText }}>
-            {read().message}
+            {gallery() ? "Use Built-in to restore Patina at any time." : read().message}
           </Text>
-        </View>
+        </View>}
       </View>
     </View>
   );

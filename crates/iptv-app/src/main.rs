@@ -24,6 +24,21 @@ fn embedded_bundle() -> platform::Bundle {
     let bundle = platform::Bundle::source(
         include_str!(concat!(env!("OUT_DIR"), "/patina-ui.js")).to_owned(),
     );
+    #[cfg(all(
+        patina_embedded_ui,
+        patina_dev_reload,
+        not(patina_linux_release_host),
+        target_os = "linux",
+        feature = "mixed-screens",
+        not(feature = "provider-lab"),
+        debug_assertions
+    ))]
+    if gallery_enabled() {
+        return restrict_plugin(bundle).with_chunks([nsh_engine::Chunk::source(
+            "Plugin.js",
+            "export const api = 0; export const gallery = true;".to_owned(),
+        )]);
+    }
     #[cfg(all(debug_assertions, feature = "mixed-screens"))]
     if std::env::var("PATINA_TRUST_LOCAL_VIEW").as_deref() == Ok("1")
         && let Some(path) = std::env::var_os("PATINA_LOCAL_VIEW")
@@ -94,6 +109,21 @@ fn local_sports_view(path: std::ffi::OsString) -> Option<String> {
     (js.len() <= LIMIT as usize).then_some(js)
 }
 
+#[cfg(all(
+    patina_embedded_ui,
+    patina_dev_reload,
+    not(patina_linux_release_host),
+    target_os = "linux",
+    feature = "mixed-screens",
+    not(feature = "provider-lab"),
+    debug_assertions
+))]
+fn gallery_enabled() -> bool {
+    std::env::var("PATINA_GUIDE_GALLERY").as_deref() == Ok("1")
+        && std::env::var_os("PATINA_LOCAL_VIEW").is_none()
+        && std::env::var_os("PATINA_DEV_RELOAD_DIR").is_none()
+}
+
 /// Answers the shell's reload imports when `launch_view.py --dev-reload` asked
 /// for it. The new code runs under the same restricted policy as the startup view.
 #[cfg(all(
@@ -106,6 +136,11 @@ fn local_sports_view(path: std::ffi::OsString) -> Option<String> {
     debug_assertions
 ))]
 fn plugin_reloads() -> Option<platform::ChunkLoader> {
+    if gallery_enabled() {
+        return Some(platform::ChunkLoader::new(
+            iptv_app::plugin_reload::gallery_chunk,
+        ));
+    }
     let startup = local_sports_view(std::env::var_os("PATINA_LOCAL_VIEW")?)?;
     let reloads = iptv_app::plugin_reload::Reloads::from_environment(&startup)?;
     Some(platform::ChunkLoader::new(move |id, owner| {

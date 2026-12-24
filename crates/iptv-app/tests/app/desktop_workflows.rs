@@ -6300,6 +6300,17 @@ fn mixed_full_guide_routes_pointer_and_keeps_the_player() {
     assert!(!video_full_screen(app));
     assert_eq!(iptv_app::player_opens(0), playing);
     assert_eq!(iptv_app::tune_requests(0), tunes + 1);
+    if design == "news" {
+        // A full-page guide can hide every other way to get back to Settings.
+        for _ in 0..4 {
+            step(app.press_key("escape"));
+        }
+        step(app.wait_for("id:press-close"));
+        step(app.press("id:navigation-rail >> role:tab[Settings]"));
+        step(app.wait_for("id:settings-content"));
+        assert_eq!(iptv_app::player_opens(0), playing);
+        assert_eq!(iptv_app::tune_requests(0), tunes + 1);
+    }
 }
 
 #[cfg(feature = "mixed-pilot")]

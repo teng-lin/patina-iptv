@@ -44,6 +44,7 @@ MOBILE_SCREENS_TSX = (
     "FullViews.tsx",
     "CatalogServices.ts",
     "GuideServices.ts",
+    "GuideGallery.tsx",
     "PluginReload.ts",
     "ServiceSDK.ts",
     "WheelRows.ts",

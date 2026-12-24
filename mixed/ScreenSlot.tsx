@@ -77,6 +77,13 @@ export function destinations() {
   return installed.extensions;
 }
 
+// A destination-only package has no guide view to confirm its first draw.
+export function destinationResult(d: Destination, ok: boolean) {
+  if (!hooks || !installed.extensions.includes(d) || installed.views.guide) return;
+  if (ok) hooks.drawn();
+  else queueMicrotask(hooks.failed);
+}
+
 // Called inside fullView, which tracks even same-function reinstallations.
 export function guideMount() {
   const draw = installed.mountedGuide;
