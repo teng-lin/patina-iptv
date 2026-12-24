@@ -646,7 +646,9 @@ fn tv_remote_dpad_repeat_focus_choice_and_back_in_settings() {
     step(app.wait_for_gone("id:settings-content", WAIT));
 }
 
+#[cfg(feature = "mixed-pilot")]
 const UPDATES_REST: &str = "id:tsx-settings >> id:plain-ui-updates-check";
+#[cfg(feature = "mixed-pilot")]
 const UPDATES_FOCUSED: &str = "id:tsx-settings >> id:focused-ui-updates-check";
 
 /// Counts update requests and answers each with 404. Opens no socket.
