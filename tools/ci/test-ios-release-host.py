@@ -4,6 +4,7 @@ import importlib.util
 import json
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -211,6 +212,30 @@ class IosReleaseHostTests(unittest.TestCase):
             self.assertEqual(HOST.select_bundle("mixed-screens", cli, self.root, {}), build.return_value)
             check.assert_called_once_with(cli, self.root)
             build.assert_called_once_with(cli.resolve(), self.root, {})
+
+    def test_typecheck_stages_every_module_the_ios_screens_import(self):
+        def check(args, **kwargs):
+            entry = Path(args[2])
+            waiting, seen = [entry], set()
+            while waiting:
+                path = waiting.pop()
+                if path in seen:
+                    continue
+                seen.add(path)
+                for name in re.findall(r"""(?:from|import)\s*\(?\s*["'](\.[^"']*)["']""", path.read_text(encoding="utf-8")):
+                    module = path.parent / name
+                    files = [module, *(module.with_name(module.name + end) for end in (".ts", ".tsx", ".d.ts"))]
+                    found = next((file for file in files if file.is_file()), None)
+                    self.assertIsNotNone(found, f"{path.relative_to(entry.parents[1])} imports {name}")
+                    if found.suffix != ".json":
+                        waiting.append(found.resolve())
+            # The guide list the iOS bundle ships, not the desktop one.
+            self.assertIn(entry.parents[1].resolve() / "BundledGuides.ts", {path.resolve() for path in seen})
+            self.assertEqual((entry.parents[1] / "BundledGuides.ts").read_bytes(), (HOST.ROOT / "mixed/ios/BundledGuides.ts").read_bytes())
+
+        with mock.patch.object(HOST.subprocess, "run", side_effect=check) as run:
+            HOST.typecheck_ios_screens(self.root / "nsh", self.root)
+            run.assert_called_once()
 
     def test_previous_restore_failure_stops_before_install(self):
         with mock.patch.object(HOST.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "restore")):

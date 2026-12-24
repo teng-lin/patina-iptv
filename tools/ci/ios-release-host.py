@@ -415,6 +415,7 @@ def typecheck_ios_screens(nsh, staging):
     for path in (ROOT / "mixed").iterdir():
         if path.is_file() and path.suffix in (".ts", ".tsx", ".json"):
             shutil.copy2(path, stage / path.name)
+    shutil.copy2(ROOT / "mixed/ios/BundledGuides.ts", stage / "BundledGuides.ts")
     shutil.copy2(ROOT / "mixed/ios/Screens.tsx", stage / "ios/Screens.tsx")
     shutil.copy2(ROOT / "mixed/tsconfig.json", stage / "ios/tsconfig.json")
     subprocess.run([str(nsh), "check", str(stage / "ios/Screens.tsx")], cwd=ROOT, check=True, timeout=120)
