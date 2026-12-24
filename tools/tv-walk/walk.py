@@ -76,6 +76,7 @@ class Viewer:
         late = 0
         while True:
             wait = json.loads(self.dev.ask(f"still {QUIET} {LIMIT}"))
+            wait["video"] = [tuple(wait["video"])] if wait["video"] else []
             image = sight.screenshot(self.dev)
             nodes = replay.Screen(json.loads(self.dev.ask("tree"))).nodes
             # The picture and the tree are read one after the other: they must be of one screen.
@@ -110,6 +111,7 @@ class Viewer:
             focus.update(box=box, name=label or f"unlabelled item at {box}", style=style, id=item["id"] if item else "",
                          contrast=sight.contrast(image, box), unlabelled=not label,
                          unsaid=bool(item) and not (item["selected"] or item["focused"]),
+                         misplaced=item["b"] if item and item.get("misplaced") else None,
                          twins=[(i and (i["label"] or i["id"])) or f"an area at {b}" for _, i, b in same[1:]],
                          rail=bool(item) and rail(item))
             # An ID that only this item has names it whatever its label says: OK can turn "On" into "Off".

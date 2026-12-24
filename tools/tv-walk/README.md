@@ -96,7 +96,7 @@ not tried. "Not reached" is reported only by a walk that tried everything.
 | Back skips a level / lands elsewhere / needs several presses | OK, then Back, does not return to the item in one press; one more is allowed for the keyboard |
 | OK shows nothing | the picture did not change |
 | not reached | a control on the screen that no key moved the focus to |
-| focus not in the tree / no label | what a screen reader is told differs from what is drawn |
+| focus not in the tree / no label / wrong bounds in the tree | what a screen reader is told differs from what is drawn |
 | unsettled / key not heard | the evidence for this step is weak: look at it, press again |
 
 ## Where the focus comes from

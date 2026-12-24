@@ -54,7 +54,9 @@ def of_move(move):
             out.append(problem("outside the safe area", move, f"{name!r}: {sides}"))
     if to.get("unlabelled"):
         out.append(problem("no label", move, f"The focused item at {to['box']} has no node with a label in Android's tree"))
-    elif to.get("unsaid"):
+    if to.get("misplaced"):
+        out.append(problem("wrong bounds in the tree", move, f"{name!r} is drawn at {to['box']}, but the tree says {to['misplaced']}"))
+    if to.get("unsaid"):
         out.append(problem("focus not in the tree", move, f"{name!r} is drawn focused, but the tree marks neither focus nor selection on it"))
     return out
 

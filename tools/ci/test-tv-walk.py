@@ -47,6 +47,7 @@ class Moves(unittest.TestCase):
             ("outside the safe area", spot("b", box=[12, 200, 400, 280]), {}),
             ("focused item cut off", spot("b", box=[200, 988, 600, 1080]), {}),
             ("no label", spot("b", unlabelled=True), {}),
+            ("wrong bounds in the tree", spot("b", misplaced=[200, 200, 240, 280]), {}),
             ("focus not in the tree", spot("b", unsaid=True), {}),
             ("unsettled", spot("b"), dict(settled=False)),
             ("key not heard", spot("b"), dict(heard=False)),
@@ -136,6 +137,11 @@ class Pictures(unittest.TestCase):
         image = self.screen(self.ROWS[1]["b"])
         ImageDraw.Draw(image).rectangle([400, 0, 403, 1080], fill=(0x80, 0xB0, 0xD0))
         self.assertEqual(self.focused(image), ["row 1"])
+
+    def test_an_item_with_a_cut_off_box_keeps_its_name_and_says_so(self):
+        drawn = [1200, 600, 1600, 680]
+        (_, item, box), = sight.focused(self.screen(drawn), self.ROWS + [dict(id="", label="cut", b=[1200, 600, 1240, 680])])
+        self.assertEqual((item["label"], item["misplaced"], box), ("cut", True, drawn))
 
     def test_two_items_side_by_side_stay_two(self):
         left, right = [200, 600, 400, 680], [404, 600, 600, 680]  # as close as programs in the guide

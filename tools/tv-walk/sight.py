@@ -115,7 +115,11 @@ def focused(image, items):
             best = max((fit for fit, _ in fits), default=0)
             same_shape = [i for fit, i in fits if fit >= best - 0.05]
             item = max(same_shape, key=lambda i: (bool(i.get("selected") or i.get("focused")), bool(i.get("id")), bool(i.get("label"))), default=None)
-            out.append((style, item, item["b"] if item else area))
+            if not item:
+                # A program that scrolled in can have a cut-off box in the tree: its corner and height still name it.
+                near = [i for i in items if i["b"][2] > i["b"][0] and all(abs(area[n] - i["b"][n]) <= 4 for n in (0, 1, 3))]
+                item = next((dict(i, misplaced=True) for i in near if i["label"]), None)
+            out.append((style, item, item["b"] if item and not item.get("misplaced") else area))
     return out
 
 
@@ -130,7 +134,7 @@ def same(a, b, ignore=()):
     difference = ImageChops.difference(a, b).convert("L").point(lambda v: 255 if v > 10 else 0)
     draw = ImageDraw.Draw(difference)
     for box in ignore:
-        draw.rectangle(box, fill=0)
+        draw.rectangle(tuple(box), fill=0)
     return sum(difference.resize((192, 108), Image.Resampling.BOX).point(lambda v: 1 if v > 24 else 0).tobytes()) <= 1
 
 
