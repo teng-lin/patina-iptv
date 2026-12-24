@@ -112,17 +112,62 @@ impl Store {
         kind: Option<ContentKind>,
         limit: u32,
     ) -> Result<Vec<HistoryEntry>> {
+        self.recent_history(source, kind, limit, false)
+    }
+
+    /// Recent live channels and their retained play counts for sports hint ranking.
+    /// Filter before limiting and collect all counts in one statement.
+    pub fn recent_live_counts(&self, limit: u32) -> Result<Vec<(SourceId, ContentId, u32)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT h.source_id, h.item_id, COUNT(*)
+             FROM watch_history h
+             WHERE h.kind = 'live' AND NOT EXISTS (
+                 SELECT 1 FROM source_policy p WHERE p.source_id = h.source_id AND p.enabled = 0
+             )
+             GROUP BY h.source_id, h.item_id
+             ORDER BY MAX(h.watched_at) DESC, MAX(h.id) DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit], |row| {
+            Ok((
+                SourceId(row.get(0)?),
+                ContentId::from_stored(row.get::<_, String>(1)?),
+                row.get(2)?,
+            ))
+        })?;
+        rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
+    }
+
+    /// Most recent live channels across enabled sources, newest first.
+    pub fn recent_enabled_live_channels(&self, limit: u32) -> Result<Vec<HistoryEntry>> {
+        self.recent_history(None, Some(ContentKind::Live), limit, true)
+    }
+
+    fn recent_history(
+        &self,
+        source: Option<SourceId>,
+        kind: Option<ContentKind>,
+        limit: u32,
+        enabled_sources_only: bool,
+    ) -> Result<Vec<HistoryEntry>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT h.source_id, h.item_id, h.kind, h.watched_at, h.position_secs
              FROM watch_history h
              WHERE (?1 IS NULL OR h.source_id = ?1) AND (?2 IS NULL OR h.kind = ?2)
+               AND (?4 = 0 OR NOT EXISTS (
+                   SELECT 1 FROM source_policy p WHERE p.source_id = h.source_id AND p.enabled = 0
+               ))
                AND h.id = (SELECT h2.id FROM watch_history h2
                            WHERE h2.source_id = h.source_id AND h2.item_id = h.item_id
                            ORDER BY h2.watched_at DESC, h2.id DESC LIMIT 1)
              ORDER BY h.watched_at DESC, h.id DESC LIMIT ?3",
         )?;
         let rows = stmt.query_map(
-            params![source.map(|s| s.0), kind.map(ContentKind::slug), limit],
+            params![
+                source.map(|s| s.0),
+                kind.map(ContentKind::slug),
+                limit,
+                enabled_sources_only
+            ],
             |r| {
                 Ok((
                     r.get::<_, i64>(0)?,

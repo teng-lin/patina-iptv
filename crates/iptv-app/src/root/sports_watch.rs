@@ -1677,6 +1677,20 @@ fn answer_keys(ui: Owner, event: &EventKey) -> Vec<EventKey> {
     store.snapshot().links.keys_of(event)
 }
 
+/// Read the viewer's current answers once before expanding guide listings.
+/// Track even an empty answer so a first confirmation updates the panel.
+pub(crate) fn confirmed_channels(ui: Owner, event: &EventKey) -> Vec<Identity> {
+    let Some((watch, runtime)) = answer_runtime(ui) else {
+        return Vec::new();
+    };
+    watch.answers.get();
+    let now = crate::wiring::schedule_clock::now_in(&*runtime.schedule());
+    answer_keys(ui, event)
+        .iter()
+        .flat_map(|key| runtime.sports_confirmed_channels(key, now))
+        .collect()
+}
+
 /// Whether the viewer confirmed `event` on `channel` on this TV, and the
 /// answer still holds (tracked: it follows [`confirm`] and [`unconfirm`]).
 /// The game panel's "Confirmed by you" tag reads this.
@@ -2515,11 +2529,16 @@ mod tests {
                     }));
                 });
                 let until = now() + 3_600;
+                assert!(confirmed_channels(ui, &canonical).is_empty());
                 // Saved on the alias listing, read from the game and back.
                 confirm(ui, &alias, &channel, until);
                 confirm(ui, &other, &channel, until);
                 for asked in [&alias, &canonical] {
                     assert!(is_confirmed(ui, asked, &channel), "asked as {asked:?}");
+                    assert_eq!(
+                        confirmed_channels(ui, asked).as_slice(),
+                        std::slice::from_ref(&channel)
+                    );
                 }
                 unconfirm(ui, &canonical, &channel);
                 assert!(
@@ -2527,6 +2546,7 @@ mod tests {
                     "the alias answer is taken back"
                 );
                 assert!(!is_confirmed(ui, &canonical, &channel));
+                assert!(confirmed_channels(ui, &canonical).is_empty());
                 assert!(
                     is_confirmed(ui, &other, &channel),
                     "another game is untouched"

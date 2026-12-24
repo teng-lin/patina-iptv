@@ -1308,7 +1308,8 @@ impl SportsStore {
             self.spotlight_time.set(time);
             self.schedule_day.set(None);
             let events = self.group_events(&group);
-            let anchor = group_anchor(&group, &events, self.now.get_untracked());
+            let now = self.now.get_untracked();
+            let anchor = group_anchor(&group, &events, now);
             self.focus_group(
                 group,
                 &events,
@@ -1317,7 +1318,7 @@ impl SportsStore {
             );
             if crate::kit::layout::sports_custom() {
                 let rows = self.rows(&events, &[]);
-                if let Some((row, event)) = Self::unique_games(&rows).first() {
+                if let Some((row, event)) = Self::unique_games(&rows, now).first() {
                     self.focus.update(|f| f.select(row, event));
                 }
             }
@@ -1858,13 +1859,14 @@ impl SportsStore {
         let (events, absences) = (self.group_events(&focus.group), self.absences(&focus.group));
         let rows = self.rows(&events, &absences);
         if let Some(geometry) = crate::kit::layout::sports_geometry() {
-            let games = Self::unique_games(&rows);
+            let now = self.now.get_untracked();
+            let games = Self::unique_games(&rows, now);
             let current = games
                 .iter()
                 .position(|(_, event)| Some(&event.key) == focus.event.as_ref());
             let cells = geometry.cells(
                 games.iter().map(|(_, event)| *event),
-                self.now.get_untracked(),
+                now,
                 crate::kit::layout::sports_columns(),
             );
             match geometry.step(&cells, current, direction) {
@@ -2538,22 +2540,20 @@ impl SportsStore {
     /// verified feed that leads, if any, then the channels nobody verified in
     /// the hub's order (owner decision 2).
     pub(crate) fn lineup(self, key: &EventKey, now: i64) -> Vec<Choice> {
-        let candidates = self
-            .choices_for(key, ChoiceOrder::PANEL, None)
-            .into_iter()
-            .filter(|choice| {
-                sports::candidate(
-                    &choice.option,
-                    choice.in_schedule,
-                    choice.start_over,
-                    now,
-                    sports::Try::Now,
-                )
-            });
-        self.live_choice(key, now, None)
-            .into_iter()
-            .chain(candidates)
-            .collect()
+        // Resolve access and guide matches once for this lineup. The next
+        // request must check them again, even for the same snapshot.
+        let choices = self.choices_for(key, ChoiceOrder::PANEL, None);
+        let lead = self.live_choice(key, now, None, &choices);
+        let candidates = choices.into_iter().filter(|choice| {
+            sports::candidate(
+                &choice.option,
+                choice.in_schedule,
+                choice.start_over,
+                now,
+                sports::Try::Now,
+            )
+        });
+        lead.into_iter().chain(candidates).collect()
     }
 
     fn choices_for(self, key: &EventKey, order: ChoiceOrder, row: Option<&TeamKey>) -> Vec<Choice> {
@@ -2862,17 +2862,24 @@ impl SportsStore {
     fn preferred_live_choice(self, key: &EventKey) -> Option<Choice> {
         let focus = self.focus();
         let row = focus.row.as_ref().and_then(RowKey::team);
-        self.live_choice(key, self.now(), row)
+        let choices = self.choices_for(key, ChoiceOrder::PANEL, row);
+        self.live_choice(key, self.now(), row, &choices)
     }
 
     /// The verified feed of a live game that leads at `now`: the hub's order,
     /// which every picker follows. `row` is the team row asking.
-    fn live_choice(self, key: &EventKey, now: i64, row: Option<&TeamKey>) -> Option<Choice> {
+    fn live_choice(
+        self,
+        key: &EventKey,
+        now: i64,
+        row: Option<&TeamKey>,
+        choices: &[Choice],
+    ) -> Option<Choice> {
         let event = self.event(key)?;
-        let live =
-            |choice: &Choice| choice.in_schedule && choice.option.confirms_live(&event.key, now);
-        let mut ranked = self.choices_for(key, ChoiceOrder::PANEL, row);
-        ranked.retain(live);
+        let ranked: Vec<_> = choices
+            .iter()
+            .filter(|choice| choice.in_schedule && choice.option.confirms_live(&event.key, now))
+            .collect();
         let asks: Vec<bool> = ranked.iter().map(|c| self.asks_at(c, now)).collect();
         let mut ranked: Vec<Choice> = sports::contenders(&asks)
             .into_iter()

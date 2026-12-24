@@ -2752,3 +2752,37 @@ fn a_truncated_guide_read_keeps_the_known_channel_and_re_reads() {
     wait_open(app, opens);
     assert_live_plays(fixture, &["Local B"]);
 }
+
+/// The first channel has confirmed live evidence. Hold the second scan so
+/// the test cannot accidentally pass by waiting for all channels to finish.
+#[test]
+fn a_cold_truncated_scan_shows_the_live_channel_before_retry_finishes() {
+    fn here() {}
+    let Some(home) = slow_read_home(std::any::type_name_of_val(&here)) else {
+        return;
+    };
+    let server = streams();
+    // Content IDs depend on the generated stream URLs. Put live evidence
+    // on all three stations so the first row is deterministic in meaning.
+    let guide = two_live_games(crate::support::now(), true).replace(
+        "<title>Generated live</title><category>News</category>",
+        "<title>Northport vs Lake City</title><category>NBA</category><live/>",
+    );
+    let mut fixture = launch_prepared(home, &server, false, guide, |_, _| {}, |_| {});
+    let app = &mut fixture.app;
+    step(app.fast_forward(Duration::from_secs(120)));
+    let opens = iptv_app::player_opens(0);
+    let retry = iptv_app::hold_sports_read_after(1);
+    iptv_app::truncate_next_sports_reads(1);
+    open_rail_item(app, "Sports hub");
+    step(app.wait_outside("the retry is parked", WAIT, || {
+        retry.wait_entered(Duration::ZERO)
+    }));
+    step(
+        app.wait_until("the first scan names the live channel", WAIT, |screen| {
+            watch_state(screen).is_some_and(|state| state.starts_with("Local "))
+        }),
+    );
+    assert_eq!(iptv_app::player_opens(0), opens);
+    drop(retry);
+}

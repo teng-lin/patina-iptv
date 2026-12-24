@@ -1,6 +1,6 @@
 //! ESPN broadcaster metadata can suggest local channels without creating airing proof.
 use super::{SportsOption, SportsSnapshot, automatic, directory, fixtures};
-use crate::inspection::SportsChannel;
+use crate::inspection::{ChannelRef, SportsChannel};
 use crate::sports::{TeamFeed, local};
 use iptv_core::live::Identity;
 use iptv_core::sports::mappings::{Binding, Item, Priority, Target, priority as mapping_priority};
@@ -22,7 +22,6 @@ enum Matchup {
     Names([String; 2]),
 }
 
-#[derive(PartialEq, Eq)]
 pub(in crate::sports) struct Game {
     identity: FixtureRef,
     key: EventKey,
@@ -30,6 +29,7 @@ pub(in crate::sports) struct Game {
     teams: Option<Pair>,
     team_names: Option<[String; 2]>,
     upcoming_or_live: bool,
+    live: bool,
     offers: Vec<BroadcastOffer>,
 }
 
@@ -61,8 +61,32 @@ impl Game {
             teams,
             team_names,
             upcoming_or_live: record.event.status != EventStatus::Final && interval.end() > now,
+            live: record.event.status == EventStatus::Live
+                || (record.event.status == EventStatus::Scheduled && interval.contains(now)),
             offers: record.broadcasts.clone(),
         })
+    }
+
+    /// Whether hints built for `self` still describe `current`. `live` only
+    /// orders reads, so a game that starts during a read keeps its hints.
+    fn same_publication(&self, current: &Self) -> bool {
+        let Self {
+            identity,
+            key,
+            interval,
+            teams,
+            team_names,
+            upcoming_or_live,
+            live: _,
+            offers,
+        } = self;
+        *identity == current.identity
+            && *key == current.key
+            && *interval == current.interval
+            && *teams == current.teams
+            && *team_names == current.team_names
+            && *upcoming_or_live == current.upcoming_or_live
+            && *offers == current.offers
     }
 }
 
@@ -350,52 +374,66 @@ pub(in crate::sports) fn active_targets(games: &[Game]) -> std::collections::Has
     targets
 }
 
+// These ranks only order automatic evidence reads. Preferences and explicit
+// mappings still take precedence. Never use a broadcaster hint as proof.
+const LIVE_STATION: u8 = 0;
+const LIVE_LEAGUE: u8 = 1;
+const UPCOMING_LEAGUE: u8 = 2;
+const UPCOMING_HINT: u8 = 3;
+const SPORTS_GROUP: u8 = 4;
+const UNRELATED: u8 = 5;
+
 pub(in crate::sports) fn scan_priority(
     games: &[Game],
 ) -> impl FnMut(Option<&str>, Option<&str>, Option<&str>) -> u8 + use<> {
-    let mut leagues = BTreeSet::new();
-    let mut stations = BTreeSet::new();
-    for game in games.iter().filter(|game| game.upcoming_or_live) {
-        leagues.insert(game.identity.league.clone());
-        for offer in &game.offers {
-            stations.extend(Offer::new(offer).keys);
+    let mut leagues = BTreeMap::new();
+    let mut stations = BTreeMap::new();
+    // Insert live hints last so a shared station keeps its best rank.
+    for live in [false, true] {
+        for game in games
+            .iter()
+            .filter(|g| g.upcoming_or_live && g.live == live)
+        {
+            leagues.insert(
+                game.identity.league.clone(),
+                if live { LIVE_LEAGUE } else { UPCOMING_LEAGUE },
+            );
+            for offer in &game.offers {
+                for key in Offer::new(offer).keys {
+                    stations.insert(key, if live { LIVE_STATION } else { UPCOMING_HINT });
+                }
+            }
         }
     }
     let mut groups = BTreeMap::<String, u8>::new();
     move |group, station, epg_id| {
-        if epg_id
-            .and_then(|id| id.rsplit_once('.'))
-            .is_some_and(|(_, league)| leagues.contains(&league.to_ascii_lowercase()))
-        {
-            return 0;
-        }
         let group = group.unwrap_or_default();
         let rank = groups.get(group).copied().unwrap_or_else(|| {
             let rank = match group_league(group) {
-                Some(key) if leagues.contains(key) => 0,
-                Some(_) => 2,
-                None => {
-                    let words = iptv_search::tokens(group);
-                    if words.iter().any(|word| leagues.contains(word)) {
-                        1
-                    } else if words
-                        .iter()
-                        .any(|word| matches!(word.as_str(), "sports" | "sport"))
-                    {
-                        2
-                    } else {
-                        3
-                    }
-                }
+                Some(key) => leagues.get(key).copied().unwrap_or(SPORTS_GROUP),
+                None => iptv_search::tokens(group)
+                    .iter()
+                    .map(|word| match leagues.get(word) {
+                        Some(&LIVE_LEAGUE) => LIVE_LEAGUE,
+                        Some(_) => UPCOMING_HINT,
+                        None if matches!(word.as_str(), "sports" | "sport") => SPORTS_GROUP,
+                        None => UNRELATED,
+                    })
+                    .min()
+                    .unwrap_or(UNRELATED),
             };
             groups.insert(group.to_owned(), rank);
             rank
         });
-        if rank != 0
-            && !stations.is_empty()
-            && station.is_some_and(|name| stations.contains(&Label::new(name).station.name))
+        let league = epg_id
+            .and_then(|id| id.rsplit_once('.'))
+            .and_then(|(_, key)| leagues.get(&key.to_ascii_lowercase()));
+        let rank = rank.min(league.copied().unwrap_or(UNRELATED));
+        if !stations.is_empty()
+            && let Some(name) = station
+            && let Some(&hint) = stations.get(&Label::new(name).station.name)
         {
-            return 1;
+            return rank.min(hint);
         }
         rank
     }
@@ -606,15 +644,59 @@ pub(in crate::sports) fn collect<'a>(
     )
 }
 
+#[cfg(test)]
 pub(in crate::sports) fn collect_with_feeds<'a>(
     games: Vec<Game>,
     guide_window: Interval,
     rows: &[SportsChannel],
     choices: impl IntoIterator<Item = &'a SportsOption>,
     preferred: &BTreeMap<TeamKey, Identity>,
-    rules: &BTreeMap<crate::inspection::ChannelRef, Vec<Binding>>,
+    rules: &BTreeMap<ChannelRef, Vec<Binding>>,
     feeds: &mut Vec<TeamFeed>,
 ) -> Vec<Suggestions> {
+    let viewer = Viewer {
+        preferred,
+        rules,
+        plays: &BTreeMap::new(),
+    };
+    collect_for_viewer(games, guide_window, rows, choices, viewer, feeds)
+}
+
+/// What the viewer chose or watched. It orders matched channels only: it never
+/// adds a candidate or changes how sure the app is of one.
+#[derive(Clone, Copy)]
+pub(in crate::sports) struct Viewer<'a> {
+    pub preferred: &'a BTreeMap<TeamKey, Identity>,
+    pub rules: &'a BTreeMap<ChannelRef, Vec<Binding>>,
+    /// Live plays by channel. Channels outside the authorized read are ignored.
+    pub plays: &'a BTreeMap<ChannelRef, u32>,
+}
+
+/// The value most of the viewer's channels carry. Unlabeled channels count
+/// against it, so one labeled channel cannot speak for the rest.
+fn usual(values: &[Option<&'static str>]) -> Option<&'static str> {
+    values.iter().copied().flatten().find(|value| {
+        2 * values
+            .iter()
+            .filter(|other| **other == Some(*value))
+            .count()
+            > values.len()
+    })
+}
+
+pub(in crate::sports) fn collect_for_viewer<'a>(
+    games: Vec<Game>,
+    guide_window: Interval,
+    rows: &[SportsChannel],
+    choices: impl IntoIterator<Item = &'a SportsOption>,
+    viewer: Viewer<'_>,
+    feeds: &mut Vec<TeamFeed>,
+) -> Vec<Suggestions> {
+    let Viewer {
+        preferred,
+        rules,
+        plays,
+    } = viewer;
     let mut mapped = std::collections::HashMap::<&Identity, Vec<&TeamKey>>::new();
     for (team, channel) in preferred {
         mapped.entry(channel).or_default().push(team);
@@ -706,7 +788,7 @@ pub(in crate::sports) fn collect_with_feeds<'a>(
                     row.group_name.as_deref(),
                     row.station_name.as_deref(),
                     row.epg_id.as_deref(),
-                ) < 3
+                ) < UNRELATED
                 || listed.contains(&identity)
             {
                 feeds.push(TeamFeed {
@@ -734,6 +816,24 @@ pub(in crate::sports) fn collect_with_feeds<'a>(
             .or_default()
             .push(choice);
     }
+
+    let played = |index: usize| plays.get(&channels[index].row.key).copied().unwrap_or(0);
+    let watched: Vec<_> = channels
+        .iter()
+        .enumerate()
+        .filter(|(index, channel)| {
+            let key = &channel.row.key;
+            played(*index) > 0
+                || preferred.values().any(|saved| {
+                    saved.source == key.source.0
+                        && saved.incarnation == channel.row.source_incarnation
+                        && saved.channel == key.content.as_str()
+                })
+        })
+        .map(|(_, channel)| &channel.label.station)
+        .collect();
+    let usual_language = usual(&watched.iter().map(|s| s.language).collect::<Vec<_>>());
+    let usual_country = usual(&watched.iter().map(|s| s.country).collect::<Vec<_>>());
 
     let mut remaining = MAX_SUGGESTIONS;
     let mut output = Vec::new();
@@ -834,6 +934,7 @@ pub(in crate::sports) fn collect_with_feeds<'a>(
         }
         let mut ranked: Vec<_> = matches.into_iter().collect();
         ranked.sort_unstable_by_key(|&(index, rank)| {
+            let station = &channels[index].label.station;
             let preferred = game
                 .teams
                 .iter()
@@ -846,6 +947,11 @@ pub(in crate::sports) fn collect_with_feeds<'a>(
                     Some(Priority::Fallback) => 2,
                     _ => 3,
                 },
+                // A channel named for this game is evidence. Habit comes after it.
+                !rank.matchup,
+                Reverse(played(index)),
+                usual_language.is_none() || station.language != usual_language,
+                usual_country.is_none() || station.country != usual_country,
                 Reverse(rank),
                 &channels[index].row.key,
             )
@@ -942,7 +1048,11 @@ pub(in crate::sports) fn current(
         .collect();
     suggestions
         .into_iter()
-        .filter(|set| current.get(&set.game.identity) == Some(&set.game))
+        .filter(|set| {
+            current
+                .get(&set.game.identity)
+                .is_some_and(|game| set.game.same_publication(game))
+        })
         .flat_map(|set| {
             let ambiguous = set.options.iter().any(|option| option.named_slot)
                 && current.values().any(|other| {

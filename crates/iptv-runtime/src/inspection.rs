@@ -12,6 +12,7 @@ use iptv_import::CancelToken;
 pub use iptv_library::inspection::*;
 pub(crate) use probe::Vault;
 use std::{
+    collections::BTreeMap,
     future::{Future, poll_fn},
     pin::pin,
     task::Poll,
@@ -158,6 +159,20 @@ where
         let _guard = guard;
         task.await.map_err(|_| InspectionError::OwnerClosed)?
     }
+}
+
+/// How many recently watched channels can order a game's hints.
+const RECENT_CHANNELS: u32 = 64;
+
+/// Play counts of the channels watched most recently, across enabled sources.
+pub(crate) fn recent_sports_plays(
+    store: &iptv_store_sqlite::Store,
+) -> iptv_store_sqlite::Result<BTreeMap<ChannelRef, u32>> {
+    Ok(store
+        .recent_live_counts(RECENT_CHANNELS)?
+        .into_iter()
+        .map(|(source, content, count)| (ChannelRef { source, content }, count))
+        .collect())
 }
 
 pub(crate) fn sports_observation_key(parts: impl IntoIterator<Item = impl AsRef<[u8]>>) -> String {
@@ -576,4 +591,52 @@ fn unseal(cursor: Option<Cursor>, owner: &str) -> InspectionResult<Option<Cursor
             Ok(c)
         })
         .transpose()
+}
+
+#[cfg(test)]
+mod recent_sports_plays_tests {
+    use super::*;
+    use iptv_providers::{ContentId, model::ContentKind};
+    use iptv_providers::{
+        SecretUrl,
+        model::{M3uSourceConfig, Source, SourceConfig},
+    };
+    use iptv_store_sqlite::Store;
+
+    fn playlist(name: &str) -> Source {
+        Source {
+            name: name.into(),
+            config: SourceConfig::M3u(M3uSourceConfig {
+                location: SecretUrl::new("https://example.invalid/generated.m3u"),
+                user_agent: None,
+                referrer: None,
+                origin: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn recent_plays_count_live_channels_per_source() {
+        let mut store = Store::open_in_memory().unwrap();
+        let one = store.add_source(&playlist("Generated one")).unwrap();
+        let two = store.add_source(&playlist("Generated two")).unwrap();
+        let id = ContentId::from_stored("generated");
+        for (source, at) in [(one, 1), (one, 2), (two, 3)] {
+            store
+                .record_watch(source, &id, ContentKind::Live, at, None)
+                .unwrap();
+        }
+        let movie = ContentId::from_stored("generated-movie");
+        store
+            .record_watch(two, &movie, ContentKind::Movie, 4, None)
+            .unwrap();
+        let key = |source| ChannelRef {
+            source,
+            content: id.clone(),
+        };
+        assert_eq!(
+            recent_sports_plays(&store).unwrap(),
+            [(key(one), 2), (key(two), 1)].into()
+        );
+    }
 }

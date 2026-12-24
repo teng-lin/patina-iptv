@@ -3427,6 +3427,32 @@ fn a_failed_saved_club_stays_focused_with_retry_in_mixed_today() {
 }
 
 #[test]
+fn spotlight_orders_games_by_the_live_badge_then_kickoff() {
+    let games = [
+        event("next", 600, EventStatus::Scheduled),
+        event("unreported", 0, EventStatus::Unknown),
+        event("reported", -300, EventStatus::Live),
+        event("started", -600, EventStatus::Scheduled),
+        event("finished", -900, EventStatus::Final),
+    ];
+    let rows = iptv_presentation::sports::rows(&games);
+    let order = |now| {
+        SportsStore::unique_games(&rows, now)
+            .into_iter()
+            .map(|(_, game)| game.key.0.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        order(NOW),
+        ["started", "reported", "unreported", "next", "finished"]
+    );
+    assert_eq!(
+        order(NOW - 1),
+        ["started", "reported", "next", "finished", "unreported"]
+    );
+}
+
+#[test]
 fn spotlight_plays_verified_asks_for_candidates_and_falls_back_to_the_guide() {
     for expected in [Some("Verified"), Some("Favorite"), None] {
         let played = Rc::new(RefCell::new(Vec::new()));
@@ -3979,6 +4005,46 @@ fn a_channel_the_viewer_confirmed_leads_the_lineup_over_play_counts() {
                 ..Snapshot::default()
             }));
             assert_eq!(store.lineup(&live.key, NOW), [confirmed, played]);
+        },
+    );
+}
+
+#[test]
+fn reopening_a_lineup_checks_current_access_once_per_channel() {
+    let allowed = Rc::new(Cell::new(true));
+    let checks = Rc::new(Cell::new(0));
+    with_store(
+        Hooks {
+            channel_available: Rc::new({
+                let allowed = Rc::clone(&allowed);
+                let checks = Rc::clone(&checks);
+                move |_| {
+                    checks.set(checks.get() + 1);
+                    Some(allowed.get())
+                }
+            }),
+            ..Hooks::default()
+        },
+        |store| {
+            let live = event("generated-reentry", -600, EventStatus::Live);
+            let feed = choice(&live, "Generated Local");
+            store.publish(Some(Snapshot {
+                events: vec![live.clone()],
+                options: vec![feed.clone()],
+                ..Snapshot::default()
+            }));
+            for access in [true, false, true] {
+                store.close();
+                allowed.set(access);
+                store.show(true);
+                checks.set(0);
+                let lineup = store.lineup(&live.key, NOW);
+                assert_eq!(checks.get(), 1);
+                assert_eq!(lineup, if access { vec![feed.clone()] } else { vec![] });
+            }
+            assert!(store.lineup(&live.key, feed.option.airing.end()).is_empty());
+            store.publish(None);
+            assert!(store.lineup(&live.key, NOW).is_empty());
         },
     );
 }

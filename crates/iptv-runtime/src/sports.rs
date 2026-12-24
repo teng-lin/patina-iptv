@@ -17,10 +17,12 @@ use mappings::FeedPlan;
 mod matching_corpus_tests;
 pub(crate) mod reminders;
 mod retrieval;
+mod reuse;
 
 use crate::inspection::{
     ChannelRef, InspectionControl, InspectionError, InspectionResult, Query, SourceScope,
-    SportsDismissal, SportsPreference, TimeWindow, authorized_query, recheck_sports_airing,
+    SportsDismissal, SportsPreference, TimeWindow, authorized_query, recent_sports_plays,
+    recheck_sports_airing,
 };
 use crate::{Error, Runtime};
 use fixture_links::broadcasters;
@@ -759,13 +761,16 @@ fn project_guide<E>(
             );
         }
     }
-    let hints = broadcasters::collect_with_feeds(
+    let hints = broadcasters::collect_for_viewer(
         broadcasts,
         window,
         &channels,
         snapshot.options.iter().chain(&paused_choices),
-        &plan.preferred,
-        &plan.channels,
+        broadcasters::Viewer {
+            preferred: &plan.preferred,
+            rules: &plan.channels,
+            plays: &plan.plays,
+        },
         &mut snapshot.team_feeds,
     );
     Ok((snapshot, hints))
@@ -843,6 +848,7 @@ impl Runtime {
                 // Many guide rows repeat a title and category across time slots.
                 let last_listing = RefCell::new(None::<(String, String, bool)>);
                 let preferred = store.sports_browse_preferences()?.team_channels;
+                let plays = recent_sports_plays(store)?;
                 let rules = store.sports_mappings()?;
                 let index = mappings::Index::new(&rules);
                 let mut channels = BTreeMap::new();
@@ -850,6 +856,12 @@ impl Runtime {
                     .values()
                     .map(|id| (id.source, id.incarnation.as_str(), id.channel.as_str()))
                     .collect();
+                let approvals = if include_fixtures {
+                    store.sports_fixture_approvals()?
+                } else {
+                    Vec::new()
+                };
+                let saved_live = reuse::live_channels(&approvals, &initial, window, now);
                 let active = broadcasters::active_targets(&broadcasts);
                 let mut priority = broadcasters::scan_priority(&broadcasts);
                 // Unread editions can make a match ambiguous. Scanned rows go
@@ -894,14 +906,17 @@ impl Runtime {
                             if !bindings.is_empty() {
                                 channels.insert(key.clone(), bindings);
                             }
-                            if priority_ids.contains(&(
-                                key.source.0,
-                                incarnation,
-                                key.content.as_str(),
-                            )) {
+                            let channel = (key.source.0, incarnation, key.content.as_str());
+                            if priority_ids.contains(&channel) {
                                 0
+                            } else if let Some(rank) = manual {
+                                rank
+                            } else if saved_live.contains(&channel) {
+                                // Viewer choices occupy 0..=4. Read prior live matches
+                                // before generic broadcaster hints, even on cold open.
+                                5
                             } else {
-                                manual.unwrap_or_else(|| priority(group, station, epg_id) + 5)
+                                priority(group, station, epg_id) + 6
                             }
                         },
                         || {
@@ -957,6 +972,7 @@ impl Runtime {
                     &FeedPlan {
                         preferred,
                         channels,
+                        plays,
                     },
                     |dismissal| store.sports_dismissed(dismissal),
                 )?;
@@ -1004,9 +1020,7 @@ impl Runtime {
                         entry.insert(count);
                     }
                 }
-                if include_fixtures {
-                    snapshot.fixture_approvals = store.sports_fixture_approvals()?;
-                }
+                snapshot.fixture_approvals = approvals;
                 snapshot.reminder_projections = store.sports_reminder_projections()?;
                 Ok(Ok((snapshot, hints)))
             },
@@ -1106,12 +1120,7 @@ impl Runtime {
                 }
                 // Consent or observations can change during the owner write.
                 observed = observe_fixtures(&fixtures, window, now);
-                if !ledger_authorization.policy_current()
-                    || ledger_authorization
-                        .epoch
-                        .load(std::sync::atomic::Ordering::SeqCst)
-                        != ledger_authorization.at
-                {
+                if !ledger_authorization.content_access_current() {
                     return Err(InspectionError::PermissionDenied);
                 }
             }

@@ -279,7 +279,7 @@ impl FavoritesRepo {
                 }
             }
             let recent = store
-                .recent(None, Some(ContentKind::Live), RECENT_LIMIT as u32)?
+                .recent_enabled_live_channels(RECENT_LIMIT as u32)?
                 .into_iter()
                 .map(|row| (row.source_id, row.item_id.as_str().to_owned()))
                 .collect();

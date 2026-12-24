@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use futures_util::{StreamExt, stream};
+use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
 use iptv_core::sports::leagues::Schedule;
 use iptv_core::sports::reminders::Reminder;
 use iptv_core::sports::{EventKey, EventStatus, Interval, LeagueKey, WatchOption};
@@ -19,7 +19,7 @@ use iptv_presentation::search::{SportsHit, SportsWatch};
 use iptv_presentation::sports::channel_row::{self, Press};
 use iptv_presentation::sports::{GroupKey, Panel, Scores};
 use iptv_runtime::inspection::InspectionControl;
-use iptv_runtime::sports::fixtures::{FixtureConsent, FixtureError, FixtureScope};
+use iptv_runtime::sports::fixtures::{FixtureConsent, FixtureError, FixtureScope, FixtureWindow};
 use iptv_runtime::sports::{ReminderTime, SportsOption, SportsSnapshot};
 use iptv_settings::{Value, keys::SPORTS_ESPN_FIXTURES};
 use nsh_core::prelude::*;
@@ -791,7 +791,6 @@ pub(crate) fn install(
         }),
         confirmed_guide_channels: Rc::new(move |event| {
             let runtime = &guide_runtime_for_answers;
-            let schedule = runtime.schedule();
             index.with(|snapshot| {
                 let Some(snapshot) = snapshot.as_ref() else {
                     return Vec::new();
@@ -802,19 +801,18 @@ pub(crate) fn install(
                 }) else {
                     return Vec::new();
                 };
+                let confirmed = crate::root::sports_watch::confirmed_channels(ui, &event.key);
+                if confirmed.is_empty() {
+                    return Vec::new();
+                }
+                let schedule = runtime.schedule();
                 let mut candidates = snapshot.sports_guide_options(event, window);
+                candidates.retain(|candidate| confirmed.contains(&candidate.option.channel));
                 candidates.sort_by_key(|candidate| !candidate.option.airing.contains(now));
                 candidates
                     .into_iter()
                     .map(|candidate| candidate.option)
                     .filter_map(|option| {
-                        if !crate::root::sports_watch::is_confirmed(
-                            ui,
-                            &option.event,
-                            &option.channel,
-                        ) {
-                            return None;
-                        }
                         let row = runtime.sports_guide_channel(&option, &*schedule)?;
                         if !schedule.channel_usable(row) {
                             return None;
@@ -1284,12 +1282,13 @@ pub(crate) fn install(
                 follow_revision,
             )
         });
-        if initial_stale.is_empty()
-            && !warm_saved_fixtures
+        // A league may still need its schedule even when the channel matches
+        // are current. Keep those matches while fetching the missing fixtures.
+        let reuse_matches = !warm_saved_fixtures
             && index.get_untracked().is_some()
             && cached_key.is_some()
-            && last_good_query.with(|saved| *saved == cached_key)
-        {
+            && last_good_query.with(|saved| *saved == cached_key);
+        if reuse_matches && initial_stale.is_empty() {
             #[cfg(feature = "test-support")]
             pl_fixture_probe::record_fixture_fetch_plan(browse_fixtures, fixture_enabled, &[]);
             untracked(|| {
@@ -1335,7 +1334,7 @@ pub(crate) fn install(
         };
         untracked(|| {
             store.set_time(now, today, window);
-            store.querying(requests.clone(), true);
+            store.querying(requests.clone(), !reuse_matches || store.exploring());
         });
         let runtime = Rc::clone(&runtime);
         crate::wiring::tasks::spawn_in_app(async move {
@@ -1394,9 +1393,20 @@ pub(crate) fn install(
                 };
                 let known = untracked(|| !store.snapshot().options.is_empty());
                 let keep = slow && !last && known;
-                if slow && !last && !known {
-                    // No options yet: stay on "reading" until the re-read
-                    // answers, rather than saying "Not on your channels".
+                // On a cold open, show verified live channels from the first
+                // partial scan while the retry fills in the rest. An empty or
+                // speculative answer must not look like a completed search.
+                let partial_live = slow
+                    && !last
+                    && !known
+                    && result.as_ref().is_ok_and(|snapshot| {
+                        !snapshot.guide_read_failed()
+                            && snapshot.options.iter().any(|choice| {
+                                let option = &choice.option;
+                                option.confirms_live(&option.event, now)
+                            })
+                    });
+                if slow && !last && !known && !partial_live {
                     return true;
                 }
                 let cache_this = match &result {
@@ -1458,7 +1468,7 @@ pub(crate) fn install(
                         }
                         store.querying(
                             requests.clone(),
-                            !requests.pending.is_empty() && store.exploring(),
+                            partial_live || (!requests.pending.is_empty() && store.exploring()),
                         );
                         if is_active {
                             refresh_search();
@@ -1475,13 +1485,12 @@ pub(crate) fn install(
                 slow
             };
 
-            // Publish local and cached discovery first. The request below is
-            // optional, and cache policy handles coalescing and freshness.
+            // Restore public fixtures before deciding which requests are still needed.
             runtime.restore_sports_fixtures(&windows, now).await;
             if token.is_canceled() || !ui.is_live() {
                 return;
             }
-            let refresh_windows: Vec<_> = windows
+            let mut refresh_windows: Vec<_> = windows
                 .into_iter()
                 .filter(|w| runtime.sports_fixture_needs_refresh(w, now))
                 .collect();
@@ -1497,36 +1506,79 @@ pub(crate) fn install(
                 let result = runtime.query_sports(window, now, control()).await;
                 publish(result, requests, last, dispatched_key)
             };
-            let mut slow = run_read(&requests, false).await;
-            if slow && !token.is_canceled() {
-                // Re-read in the background; the options stay meanwhile.
+            // Restoring saved fixtures can change the matching inputs. Check
+            // again after the await before skipping the local guide scan.
+            let reuse = reuse_matches && current_query_key() == cached_key;
+            let refresh = |window: FixtureWindow| {
+                let league = window.league().clone();
+                let fetch = runtime.refresh_sports_fixtures(window, now);
+                async move { (league, fetch.await.err()) }
+            };
+            let mut in_flight = FuturesUnordered::new();
+            // Start one targeted fetch alongside a cold guide read. Leave the
+            // other slot for live leagues discovered by that read. Poll just
+            // once to start the worker without waiting for the provider.
+            // Keep the guide-first handoff on later reads, including expiry.
+            if browse_fixtures
+                && !reuse
+                && !refresh_windows.is_empty()
+                && last_good_query.with(|key| key.is_none())
+            {
+                let snapshot = untracked(|| store.snapshot());
+                if snapshot.fixture_events.is_empty()
+                    && (refresh_windows.len() == 1
+                        || follows_league(&snapshot, refresh_windows[0].league()))
+                {
+                    in_flight.push(refresh(refresh_windows.remove(0)));
+                    if let Some(Some((league, error))) = in_flight.next().now_or_never() {
+                        // Even an immediate answer is covered by the scan below.
+                        finish_refresh(&mut requests, league, error, &snapshot);
+                    }
+                }
+            }
+            if reuse {
+                ui.run(|| {
+                    store.querying(
+                        requests.clone(),
+                        !requests.pending.is_empty() && store.exploring(),
+                    );
+                });
+            } else if run_read(&requests, false).await && !token.is_canceled() {
                 run_read(&requests, true).await;
             }
             if token.is_canceled() || !ui.is_live() {
                 return;
             }
-            let mut refreshes = stream::iter(refresh_windows)
-                .map(|fixture_window| {
-                    let league = fixture_window.league().clone();
-                    let refresh = runtime.refresh_sports_fixtures(fixture_window, now);
-                    async move { (league, refresh.await) }
-                })
-                .buffer_unordered(2)
-                .take_until(token.canceled());
-            while let Some((league, result)) = refreshes.next().await {
+            if refresh_windows.len() > 1 {
+                prioritize_refreshes(&mut refresh_windows, &untracked(|| store.snapshot()), now);
+            }
+            let mut remaining = refresh_windows.into_iter();
+            while !token.is_canceled() && ui.is_live() {
+                while in_flight.len() < 2 {
+                    let Some(window) = remaining.next() else {
+                        break;
+                    };
+                    in_flight.push(refresh(window));
+                }
+                // One scan covers both answers if they're already available.
+                // Never wait for a slower sibling to publish the first match.
+                let Some(answers) = in_flight
+                    .by_ref()
+                    .take_until(token.canceled())
+                    .ready_chunks(2)
+                    .next()
+                    .await
+                else {
+                    break;
+                };
                 if token.is_canceled() || !ui.is_live() {
                     break;
                 }
-                requests.pending.remove(&league);
-                let changed = match &result {
-                    Ok(_) => true,
-                    Err(error) => {
-                        if *error != FixtureError::Canceled {
-                            requests.failed.insert(league);
-                        }
-                        *error == FixtureError::Unsupported
-                    }
-                };
+                let snapshot = untracked(|| store.snapshot());
+                let mut changed = false;
+                for (league, error) in answers {
+                    changed |= finish_refresh(&mut requests, league, error, &snapshot);
+                }
                 if !changed {
                     ui.run(|| {
                         store.querying(
@@ -1536,14 +1588,73 @@ pub(crate) fn install(
                     });
                     continue;
                 }
-                slow = run_read(&requests, false).await;
-                if slow && !token.is_canceled() {
+                if run_read(&requests, false).await && !token.is_canceled() {
                     run_read(&requests, true).await;
                 }
             }
         });
     });
     Some(store)
+}
+
+fn follows_league(snapshot: &Snapshot, league: &LeagueKey) -> bool {
+    snapshot.follows.leagues.contains(league)
+        || snapshot
+            .follows
+            .teams
+            .iter()
+            .any(|team| team.league() == Some(league.0.as_str()))
+}
+
+fn prioritize_refreshes(windows: &mut [FixtureWindow], snapshot: &Snapshot, now: i64) {
+    let mut live = BTreeSet::new();
+    let mut live_clubs = BTreeSet::new();
+    for event in &snapshot.events {
+        if iptv_presentation::sports::live_now(event.status, event.interval, now) {
+            live.insert(&event.league);
+            if event
+                .participants
+                .iter()
+                .any(|team| snapshot.follows.teams.contains(&team.key))
+            {
+                live_clubs.insert(&event.league);
+            }
+        }
+    }
+    // Keep runtime order for ties and for all leagues without live games.
+    windows.sort_by_key(|window| {
+        let league = window.league();
+        let playing = live.contains(league);
+        (
+            !playing,
+            !live_clubs.contains(league),
+            playing && !follows_league(snapshot, league),
+        )
+    });
+}
+
+/// Whether this completion can change guide matching, including lost coverage.
+fn finish_refresh(
+    requests: &mut FixtureRequests,
+    league: LeagueKey,
+    error: Option<FixtureError>,
+    snapshot: &Snapshot,
+) -> bool {
+    requests.pending.remove(&league);
+    match error {
+        None => true,
+        Some(FixtureError::Canceled) => false,
+        Some(error) => {
+            // A failed poll can end live proof grace even when coverage
+            // was already Stale at dispatch. Recheck affected matches.
+            let changed = error == FixtureError::Unsupported
+                || snapshot.events.iter().any(|event| {
+                    event.league == league && snapshot.fresh_fixture_events.contains(&event.key)
+                });
+            requests.failed.insert(league);
+            changed
+        }
+    }
 }
 
 /// Cache key for the last complete Sports hub snapshot.
@@ -2115,6 +2226,47 @@ mod one_game_tests {
     use iptv_core::sports::EventKey;
     use iptv_core::sports::identity::EventLinks;
     use iptv_core::sports::reminders::ReminderKey;
+
+    #[test]
+    fn live_saved_club_precedes_other_live_leagues_and_ties_stay_stable() {
+        use iptv_core::sports::{Event, Team, TeamKey};
+
+        let slot = Interval::new(100, 200).unwrap();
+        let mut snapshot = Snapshot::default();
+        snapshot.follows.teams.insert(TeamKey("club:red".into()));
+        snapshot.follows.leagues.insert(LeagueKey("saved".into()));
+        snapshot.follows.leagues.insert(LeagueKey("final".into()));
+        let mut windows = Vec::new();
+        for name in ["first", "final", "second", "saved", "club"] {
+            let league = LeagueKey(name.into());
+            windows.push(FixtureWindow::new(league.clone(), slot).unwrap());
+            snapshot.events.push(Event {
+                key: EventKey(name.into()),
+                league,
+                participants: vec![Team {
+                    key: TeamKey(format!("{name}:red")),
+                    name: "Red".into(),
+                    initials: "R".into(),
+                    short_name: None,
+                }],
+                interval: Some(slot),
+                status: if name == "final" {
+                    EventStatus::Final
+                } else {
+                    EventStatus::Scheduled
+                },
+                scores: None,
+            });
+        }
+        prioritize_refreshes(&mut windows, &snapshot, 100);
+        assert_eq!(
+            windows
+                .iter()
+                .map(|w| w.league().0.as_str())
+                .collect::<Vec<_>>(),
+            ["club", "saved", "first", "second", "final"]
+        );
+    }
 
     fn reminder(key: &str, event: &str) -> Reminder {
         Reminder {

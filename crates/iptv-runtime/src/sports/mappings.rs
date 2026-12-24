@@ -7,6 +7,8 @@ use iptv_core::sports::mappings::{Binding, Entry, Item, Priority, Subject, Targe
 pub(super) struct FeedPlan {
     pub preferred: BTreeMap<TeamKey, Identity>,
     pub channels: BTreeMap<ChannelRef, Vec<Binding>>,
+    /// Live plays of recently watched channels. They order hints only.
+    pub plays: BTreeMap<ChannelRef, u32>,
 }
 
 pub(super) fn scan_rank(bindings: &[Binding], active: &HashSet<Target>) -> Option<u8> {
