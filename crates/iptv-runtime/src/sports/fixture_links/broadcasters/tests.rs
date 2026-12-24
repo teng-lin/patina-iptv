@@ -4,6 +4,7 @@ use iptv_core::sports::{Event, LeagueKey, Team};
 use iptv_library::SourceId;
 use iptv_providers::ContentId;
 
+#[cfg(test)]
 #[path = "bench_tests.rs"]
 mod bench;
 
@@ -802,6 +803,7 @@ fn a_live_game_and_a_later_one_in_the_same_league_keep_their_own_channels() {
     );
 }
 
+#[cfg(test)]
 #[path = "slot_tests.rs"]
 mod slot_tests;
 
