@@ -1,6 +1,6 @@
 # Bundled guides
 
-Every build on every platform embeds Cinema and UHF beside the built-in
+Every desktop and Android build embeds Cinema and UHF beside the built-in
 guide, as deferred modules of the UI bundle
 ([`BundledGuides.ts`](../BundledGuides.ts)). The
 viewer chooses one under **Settings → Guides**. `guides.json` pins each
