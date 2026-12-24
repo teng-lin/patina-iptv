@@ -772,12 +772,13 @@ keys KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN \
 keys KEYCODE_DPAD_CENTER
 expect 'iptv settings: open' 10
 pause 1
-# The pages: Up clamps at General, Down is Playlists, Right enters its rows
-# on the one playlist; Menu opens that playlist's actions.
+# The pages: Up ends at General, or on the Guides button above it, which Left
+# leaves for the pages. Down is Playlists, Right enters its rows on the one
+# playlist; Menu opens that playlist's actions.
 keys KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP \
   KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP \
   KEYCODE_DPAD_UP KEYCODE_DPAD_UP
-keys KEYCODE_DPAD_DOWN KEYCODE_DPAD_RIGHT KEYCODE_MENU
+keys KEYCODE_DPAD_LEFT KEYCODE_DPAD_DOWN KEYCODE_DPAD_RIGHT KEYCODE_MENU
 expect "iptv playlists: Actions \\{[^}]*\\} of $source_id([^0-9]|$)" 10
 pause 1
 # The context menu starts on Rename, then Delete, then Refresh now.
