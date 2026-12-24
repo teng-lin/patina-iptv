@@ -397,6 +397,9 @@ fn the_left_panel_of_movies_is_the_one_beside_live_tv() {
     let (_server, _) = seed_discovery(&home);
     let mut app = Headless::start_controlled(engine(nsh_core::platform::Idiom::Desktop)).unwrap();
     step(app.wait_for("id:guide-row >> text:Generated live"));
+    // The guide starts with its columns open only if it was restored once with
+    // no channels, which depends on how soon the first playlist is read.
+    step(app.open_guide_groups());
     step(app.wait_for("id:navigation-rail >> role:tab[Movies]"));
     // Past the groups, the panel opens on Search. Movies is two or three down.
     let movies = "id:navigation-rail >> role:tab[Movies]";
