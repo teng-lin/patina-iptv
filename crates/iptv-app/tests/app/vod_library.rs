@@ -316,7 +316,8 @@ fn deleting_a_playlist_stops_only_its_own_movie() {
     let Some(home) = isolated!() else { return };
     let (_server, _) = seed_discovery(&home);
     let idiom = nsh_core::platform::Idiom::Desktop;
-    let mut app = Headless::start_controlled(engine(idiom)).unwrap();
+    let mut app =
+        Headless::start_controlled(crate::headless::settings_config(engine(idiom))).unwrap();
     crate::browse_fixture::open_rail_item(&mut app, "Continue watching");
     step(app.press("text:/^Generated Aurora · Film · Generated beta/"));
     step(app.press("text:Resume"));
@@ -2501,7 +2502,10 @@ fn refreshing_the_catalog_keeps_focus_on_the_vod_rail_item() {
         )
         .unwrap();
     drop(store);
-    let mut app = Headless::start_controlled(engine(nsh_core::platform::Idiom::Desktop)).unwrap();
+    let mut app = Headless::start_controlled(crate::headless::settings_config(engine(
+        nsh_core::platform::Idiom::Desktop,
+    )))
+    .unwrap();
     step(app.wait_for_within("text:Generated live", IMPORT));
     step(app.open_guide_groups());
     step(app.wait_for("id:navigation-rail >> label:Recently added"));
@@ -2752,7 +2756,10 @@ fn the_empty_state_covers_every_playlist_the_catalog_reads() {
     store.set_active_source(local).unwrap();
     store.set_all_playlists(false).unwrap();
     drop(store);
-    let mut app = Headless::start_controlled(engine(nsh_core::platform::Idiom::Desktop)).unwrap();
+    let mut app = Headless::start_controlled(crate::headless::settings_config(engine(
+        nsh_core::platform::Idiom::Desktop,
+    )))
+    .unwrap();
     step(app.wait_for_within("text:/^Generated local live/", Duration::from_secs(20)));
     // The M3U playlist alone on screen, from its Settings → Playlists row.
     step(app.open_playlist_actions("Generated file playlist"));

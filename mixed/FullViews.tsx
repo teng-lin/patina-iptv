@@ -1,7 +1,7 @@
 import { guideServices, type CatalogSources } from "./GuideServices";
 import { wheelRows } from "./WheelRows";
 import { computed, nativeModule, untracked, windowSize } from "nsh";
-import { action, fullView, mountedLibrary, palette, slotSender, guideBackdrop, guideMount } from "./ScreenSlot";
+import { action, fullView, mountedLibrary, palette, slotSender, guideBackdrop, guideCorner, guideMount } from "./ScreenSlot";
 import type { Browse, Command, Control, Detail, Guide, Recordings } from "./ViewSDK";
 import type {
   GuideHeaderFrame,
@@ -371,7 +371,8 @@ function guideSnapshot(
         keys.set(rowKey, (keys.get(rowKey) ?? 0) + 1);
     }
   }
-  const backdrop = guideBackdrop() ? windowSize() : undefined;
+  const backdrop = guideBackdrop();
+  const plane = backdrop && !guideCorner() ? windowSize() : undefined;
   const control = controls(send);
   // Rail action zero is valid. Keep its own mount and revision, and also
   // retire these shortcuts when the rendering guide slot goes away.
@@ -426,10 +427,10 @@ function guideSnapshot(
         columnsOpen: g.columnsOpen,
         columnsWidth: backdrop ? 0 : g.columnsWidth,
         preview: Object.freeze({
-          x: backdrop ? 0 : g.previewX,
-          y: backdrop ? 0 : g.previewY,
-          width: backdrop?.width ?? g.previewWidth,
-          height: backdrop?.height ?? g.previewHeight,
+          x: plane ? 0 : g.previewX,
+          y: plane ? 0 : g.previewY,
+          width: plane?.width ?? g.previewWidth,
+          height: plane?.height ?? g.previewHeight,
           playing: g.playing,
           focused: g.previewFocused,
           open: action(send, g.openPlayer),

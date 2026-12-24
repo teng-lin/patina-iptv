@@ -398,7 +398,14 @@ pub(crate) fn layout_rect(owner: Owner, surface: usize) -> (f32, f32, f32, f32) 
         return (0.0, 0.0, 0.0, 0.0);
     }
     let w = crate::kit::viewport::size();
-    if crate::root::chrome::mode(owner) != ViewMode::Guide {
+    let mode = crate::root::chrome::mode(owner);
+    // Laid over the video, a page that paints around the corner still needs
+    // the picture inside it.
+    #[cfg(feature = "mixed-screens")]
+    let corner = mode == ViewMode::Overlay && crate::wiring::navigation::guide_corner();
+    #[cfg(not(feature = "mixed-screens"))]
+    let corner = false;
+    if mode != ViewMode::Guide && !corner {
         crate::root::channels_list::preview_rect(owner, w.width.0, w.height.0)
             .unwrap_or((0.0, 0.0, w.width.0, w.height.0))
     } else {

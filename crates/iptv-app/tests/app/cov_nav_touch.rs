@@ -134,7 +134,7 @@ fn pointer_and_touch_drive_search_the_channel_list_and_multiview() {
         viewport: Size::new(px(1280.0), px(720.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
-    let mut app = Headless::start_controlled(config).unwrap();
+    let mut app = Headless::start_controlled(crate::headless::settings_config(config)).unwrap();
     app.on_pick(move |_| {
         vec![PickedFile::new(
             "synthetic.m3u",
