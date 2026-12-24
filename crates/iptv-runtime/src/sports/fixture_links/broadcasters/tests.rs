@@ -807,11 +807,7 @@ fn a_live_game_and_a_later_one_in_the_same_league_keep_their_own_channels() {
 #[path = "slot_tests.rs"]
 mod slot_tests;
 
-#[test]
-fn reviewed_hints_require_the_whole_fixture_and_never_bypass_viewer_controls() {
-    use iptv_core::resolver::Resolver;
-    use iptv_core::sports::mappings::Subject;
-
+fn nba_schedule() -> fixtures::Observations {
     let mut game = fixture("sample", 1_600);
     game.identity.league = "nba".into();
     game.identity.sport = "basketball".into();
@@ -819,7 +815,7 @@ fn reviewed_hints_require_the_whole_fixture_and_never_bypass_viewer_controls() {
     game.event.participants[0].key = TeamKey("nba:atl".into());
     game.event.participants[1].key = TeamKey("nba:bos".into());
     game.broadcasts.clear();
-    let schedule = fixtures::Observations::collect([(
+    fixtures::Observations::collect([(
         game.event.league.clone(),
         fixtures::FixtureSnapshot {
             records: vec![game],
@@ -827,7 +823,15 @@ fn reviewed_hints_require_the_whole_fixture_and_never_bypass_viewer_controls() {
             covered_interval: None,
             observed_at: Some(1_000),
         },
-    )]);
+    )])
+}
+
+#[test]
+fn reviewed_hints_require_the_whole_fixture_and_never_bypass_viewer_controls() {
+    use iptv_core::resolver::Resolver;
+    use iptv_core::sports::mappings::Subject;
+
+    let schedule = nba_schedule();
     let row = grouped("a", "Team feeds", "Local A");
     let one = std::slice::from_ref(&row);
     let resolve = |rows: &[SportsChannel], expires: i64, ignored: bool| {
@@ -891,6 +895,171 @@ fn reviewed_hints_require_the_whole_fixture_and_never_bypass_viewer_controls() {
             to: 2_000,
         });
     assert!(resolve(&[conflicting], 8_800, false).is_empty());
+}
+
+/// One reviewed rule matches the same group and station on two playlists.
+/// Returns the playlists offered for the game, all of them only Possible.
+fn duplicate_label_offers(
+    rows: &[SportsChannel],
+    preferred: &BTreeMap<TeamKey, Identity>,
+    rules: &BTreeMap<ChannelRef, Vec<Binding>>,
+) -> Vec<i64> {
+    let resolver = iptv_core::resolver::Resolver::parse(
+        br#"{"version":1,"rules":[{"kind":"sport","scope":"nba","group":"Team feeds","channel":"Local A","target":"nba:atl","expires":8800}]}"#,
+    )
+    .unwrap();
+    let schedule = nba_schedule();
+    let hints = collect_for_viewer(
+        games(&schedule, 1_000),
+        guide_window(),
+        rows,
+        &[],
+        Viewer {
+            resolver: &resolver,
+            preferred,
+            rules,
+            plays: &BTreeMap::new(),
+        },
+        &mut Vec::new(),
+    );
+    let mut sources: Vec<_> = current(hints, &schedule, 1_000)
+        .into_iter()
+        .map(|choice| {
+            assert_eq!(choice.option.status, WatchStatus::Possible);
+            assert!(choice.proof().is_err());
+            choice.option.channel.source
+        })
+        .collect();
+    sources.sort_unstable();
+    sources
+}
+
+fn duplicate_label_rows() -> [SportsChannel; 2] {
+    let first = grouped("a", "Team feeds", "Local A");
+    let mut second = grouped("other", "Team feeds", "Local A");
+    second.key.source = SourceId(2);
+    // Without evidence on either row, neither playlist is offered.
+    let rows = [first, second];
+    assert!(duplicate_label_offers(&rows, &BTreeMap::new(), &BTreeMap::new()).is_empty());
+    rows
+}
+
+fn atlanta_binding(row: &SportsChannel, priority: Priority) -> BTreeMap<ChannelRef, Vec<Binding>> {
+    BTreeMap::from([(
+        row.key.clone(),
+        vec![Binding {
+            subject: iptv_core::sports::mappings::Subject {
+                source: row.key.source.0,
+                incarnation: row.source_incarnation.clone(),
+                item: Item::Channel(row.key.content.to_string()),
+            },
+            target: Target::Team(TeamKey("nba:atl".into())),
+            priority,
+        }],
+    )])
+}
+
+#[test]
+fn a_saved_preference_leaves_one_duplicate_label_for_the_reviewed_rule() {
+    let rows = duplicate_label_rows();
+    for saved in &rows {
+        let identity = Identity {
+            source: saved.key.source.0,
+            incarnation: saved.source_incarnation.clone(),
+            channel: saved.key.content.to_string(),
+        };
+        let preferred = BTreeMap::from([(TeamKey("nba:atl".into()), identity)]);
+        assert_eq!(
+            duplicate_label_offers(&rows, &preferred, &BTreeMap::new()),
+            [1, 2]
+        );
+    }
+}
+
+#[test]
+fn a_saved_binding_leaves_one_duplicate_label_for_the_reviewed_rule() {
+    let rows = duplicate_label_rows();
+    for saved in &rows {
+        for priority in [Priority::Preferred, Priority::Fallback] {
+            let rules = atlanta_binding(saved, priority);
+            assert_eq!(
+                duplicate_label_offers(&rows, &BTreeMap::new(), &rules),
+                [1, 2]
+            );
+        }
+    }
+}
+
+#[test]
+fn a_detected_team_leaves_one_duplicate_label_for_the_reviewed_rule() {
+    for detected in 0..2 {
+        let mut rows = duplicate_label_rows();
+        rows[detected].epg_id = Some("AtlantaHawks.NBA".into());
+        assert_eq!(
+            duplicate_label_offers(&rows, &BTreeMap::new(), &BTreeMap::new()),
+            [1, 2]
+        );
+    }
+}
+
+#[test]
+fn ignoring_one_duplicate_label_offers_only_the_other() {
+    let rows = duplicate_label_rows();
+    for (ignored, other) in [(&rows[0], 2), (&rows[1], 1)] {
+        let rules = atlanta_binding(ignored, Priority::Ignore);
+        assert_eq!(
+            duplicate_label_offers(&rows, &BTreeMap::new(), &rules),
+            [other]
+        );
+    }
+}
+
+#[test]
+fn numbered_pass_slots_never_become_permanent_team_suggestions() {
+    let schedule = nba_schedule();
+    let offers = |station: &str, reviewed: bool| {
+        let row = grouped("a", "NBA LP", station);
+        let json = format!(
+            r#"{{"version":1,"rules":[{{"kind":"sport","scope":"nba","group":"NBA LP","channel":"{station}","target":"nba:atl"}}]}}"#
+        );
+        let (resolver, rules) = if reviewed {
+            let resolver = iptv_core::resolver::Resolver::parse(json.as_bytes()).unwrap();
+            (resolver, BTreeMap::new())
+        } else {
+            (
+                Default::default(),
+                atlanta_binding(&row, Priority::Preferred),
+            )
+        };
+        let hints = collect_for_viewer(
+            games(&schedule, 1_000),
+            guide_window(),
+            std::slice::from_ref(&row),
+            &[],
+            Viewer {
+                resolver: &resolver,
+                preferred: &BTreeMap::new(),
+                rules: &rules,
+                plays: &BTreeMap::new(),
+            },
+            &mut Vec::new(),
+        );
+        current(hints, &schedule, 1_000).len()
+    };
+    for reviewed in [true, false] {
+        for station in ["NBA LP Local", "NBA Team Feeds Local"] {
+            assert_eq!(offers(station, reviewed), 1, "{station} {reviewed}");
+        }
+        for station in [
+            "NBA League Pass 3",
+            "NBA LP 3",
+            "LP 03",
+            "US | NBA LP 3 HD",
+            "NBA Team Feeds 3",
+        ] {
+            assert_eq!(offers(station, reviewed), 0, "{station} {reviewed}");
+        }
+    }
 }
 
 #[cfg(feature = "native")]
