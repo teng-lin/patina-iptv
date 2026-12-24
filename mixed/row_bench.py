@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -65,9 +66,9 @@ def differences(native, slot):
     return found
 
 
-def run(binary, js, rows, arm, out, extra=None):
+def run(binary, js, rows, arm, out, now):
     env = {**os.environ, "PATINA_MIXED_BUNDLE": str(js), "PATINA_LAB_SLOTS": "1", "PATINA_ROW_BENCH": str(out),
-           "PATINA_ROW_BENCH_ROWS": rows, "PATINA_GUIDE_ROW_ARM": arm, **(extra or {})}
+           "PATINA_ROW_BENCH_ROWS": rows, "PATINA_GUIDE_ROW_ARM": arm, "PATINA_ROW_BENCH_NOW": str(now)}
     out.unlink(missing_ok=True)
     done = subprocess.run([str(binary), "--exact", TEST], env=env, cwd=ROOT, capture_output=True, text=True)
     if done.returncode or not out.exists():
@@ -104,9 +105,10 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     arms = {arm: bundle(args.cli, out / arm, args.rows, arm == "slot") for arm in ("native", "slot")}
     reports = {arm: [] for arm in arms}
+    now = int(time.time())
     for turn in range(args.rounds):
         for arm in (list(arms) if turn % 2 == 0 else list(arms)[::-1]):
-            report, log = run(args.binary, arms[arm], args.rows, arm, out / f"{arm}-{turn}.json")
+            report, log = run(args.binary, arms[arm], args.rows, arm, out / f"{arm}-{turn}.json", now)
             if report is None:
                 raise SystemExit(f"{arm} round {turn} failed\n{log[-6000:]}")
             reports[arm].append(report)

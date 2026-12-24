@@ -7,7 +7,7 @@
 //! row a press, no key, wheel or right-click tunes, and a click tunes once.
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use iptv_providers::SecretUrl;
 use iptv_providers::model::{M3uSourceConfig, Source, SourceConfig};
@@ -26,6 +26,7 @@ const WARM: usize = 40;
 const PRESSES: usize = 200;
 const RIGHTS: usize = 8;
 const WHEELS: usize = 60;
+const GUIDE: &str = "native-guide-host";
 
 #[derive(Clone, Default)]
 struct Mounted {
@@ -58,7 +59,9 @@ impl Timer<'_> {
     }
 }
 
-/// Every painted text in a list: its copy and box, and the box around it.
+/// Every text of a list that shows: its copy, style and box. In the guide
+/// also the box around it, which is the program's cell in both arms; a list
+/// row's text has a wrapper of its own in one arm only.
 fn painted(app: &Headless, within: &str) -> Vec<String> {
     let nodes = app.screen().layout_nodes();
     let by_id: BTreeMap<_, _> = nodes.iter().map(|n| (n.id, n)).collect();
@@ -71,7 +74,15 @@ fn painted(app: &Headless, within: &str) -> Vec<String> {
             let around = up?.bounds;
             while let Some(node) = up {
                 if node.test_id.as_deref() == Some(within) {
-                    return Some(format!("{:?} {:?} in {around:?}", text.text, n.bounds));
+                    let (top, bottom) =
+                        (n.bounds.origin.y, n.bounds.origin.y + n.bounds.size.height);
+                    let list = node.bounds;
+                    let shows = bottom > list.origin.y && top < list.origin.y + list.size.height;
+                    let mut line = format!("{:?} {:?}", text.text, n.bounds);
+                    if within == GUIDE {
+                        line.push_str(&format!(" in {around:?}"));
+                    }
+                    return shows.then_some(line);
                 }
                 up = by_id.get(&node.parent);
             }
@@ -146,6 +157,7 @@ fn launch(home: &crate::isolated::Home, now: i64) -> (Headless, Counting, Record
         viewport: Size::new(px(1280.0), px(720.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
+    config.clock = nsh_core::time::Clock::manual(UNIX_EPOCH + Duration::from_secs(now as u64));
     config.environment.os = nsh_core::platform::Os::Linux;
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     assert!(crate::headless::mount_mixed_bundle(&mut config));
@@ -174,17 +186,14 @@ fn one_arm_of_the_row_benchmark_moves_focus_and_tunes_only_on_a_click() {
     let Some(home) = isolated!() else { return };
     let list = std::env::var("PATINA_ROW_BENCH_ROWS").is_ok_and(|rows| rows == "list");
     let stray = std::env::var_os("PATINA_ROW_BENCH_STRAY").is_some();
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
+    // One time for every arm and round, so that they show the same minutes.
+    let now: i64 = std::env::var("PATINA_ROW_BENCH_NOW")
+        .expect("the time all arms run at, in Unix seconds")
+        .parse()
+        .unwrap();
     let (mut app, counts, mounted) = launch(&home, now);
     let app = &mut app;
-    let within = if list {
-        "channel-list"
-    } else {
-        "native-guide-host"
-    };
+    let within = if list { "channel-list" } else { GUIDE };
     step(app.open_guide_groups());
     step(app.press_key("right"));
     if list {

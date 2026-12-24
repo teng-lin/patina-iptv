@@ -15,6 +15,7 @@ use crate::kit::i18n::tr;
 use crate::kit::list_rows::Mark;
 use crate::kit::scale::Scale;
 use crate::kit::setup_view;
+#[cfg(any(test, not(patina_embedded_ui)))]
 use crate::kit::ui_kit::icons::{self, Icon};
 use crate::kit::ui_kit::{self, ERROR};
 use crate::kit::wizard_words as words;
