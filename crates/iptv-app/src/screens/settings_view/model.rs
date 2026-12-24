@@ -26,6 +26,8 @@ pub(super) enum Action {
     Hold(SettingsRowView),
     Close,
     #[cfg(feature = "mixed-screens")]
+    Guides,
+    #[cfg(feature = "mixed-screens")]
     Editor(contract::Edit),
 }
 
@@ -56,6 +58,8 @@ impl Model {
             Action::Row(row, control) => self.store.press_row(&row, control),
             Action::Hold(row) => self.store.hold_row(&row),
             Action::Close => self.store.close(),
+            #[cfg(feature = "mixed-screens")]
+            Action::Guides => self.store.press_guides(),
             #[cfg(feature = "mixed-screens")]
             Action::Editor(edit) => edit.apply(self.store),
         }

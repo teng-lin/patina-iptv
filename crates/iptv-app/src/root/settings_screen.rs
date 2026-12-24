@@ -150,7 +150,10 @@ pub(crate) fn close(owner: Owner) {
 }
 
 pub(crate) fn back(owner: Owner) -> bool {
-    store(owner).is_some_and(|s| s.back())
+    store(owner).is_some_and(|s| {
+        s.key(iptv_nav::Action::Back);
+        true
+    })
 }
 
 pub(crate) fn key(owner: Owner, action: iptv_nav::Action) -> bool {
