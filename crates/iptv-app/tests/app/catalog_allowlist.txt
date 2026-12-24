@@ -747,3 +747,5 @@ iptv-runtime/src/sports/finder/names.rs	 AL AK AZ AR CA CO CT DE DC FL GA HI ID 
 # Fixture source and region names of the test-only finder benchmark.
 iptv-runtime/src/sports/finder/benchmark.rs	Lineup
 iptv-runtime/src/sports/finder/benchmark.rs	National
+# A bundled layout's own name, the same in every language.
+iptv-app/src/kit/layout/choice.rs	Cinema

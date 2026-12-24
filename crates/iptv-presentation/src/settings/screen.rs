@@ -32,11 +32,6 @@
 //! UI updates ([`Screen::set_updates`]): a renderer may show one control
 //! below both panes. Down past the last page or row reaches it, Up goes back
 //! where the focus came from, Left or Back goes to the pages, OK presses it.
-//!
-//! Guides ([`Screen::set_guides`]): a renderer may show one control above both
-//! panes. Up past the first page or row reaches it and OK opens its list. The
-//! renderer moves the list's focus by [`Screen::guides_keys`]. Back closes the
-//! list first.
 
 pub use iptv_settings::validate::grid;
 
@@ -85,8 +80,7 @@ pub enum Status {
 /// One part of a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
-    /// An opt-in debug command supplied by the app outside the persisted catalog.
-    #[cfg(debug_assertions)]
+    /// A command the app supplies outside the persisted catalog, if it offers it.
     LocalCommand(&'static Command),
     /// A catalog section's rows.
     Section(Section),
@@ -250,7 +244,6 @@ fn rows_with(page: &Page, ctx: &Ctx, playlists: &[PlaylistRow]) -> Vec<Row> {
     let mut rows = Vec::new();
     for part in page.parts {
         let section = match part {
-            #[cfg(debug_assertions)]
             Part::LocalCommand(command) => {
                 if ctx.offered(command.key) {
                     rows.push(Row::Command(command));
@@ -380,8 +373,6 @@ pub enum Pane {
     Rows,
     /// The renderer's UI update control, below the pages and rows.
     Updates,
-    /// The renderer's Guides control, above the pages and rows.
-    Guides,
 }
 
 /// An open editor or dialog.
@@ -484,14 +475,6 @@ pub struct Screen {
     updates: bool,
     /// The pane Up returns to from [`Pane::Updates`].
     above_updates: Pane,
-    /// Whether the renderer shows a Guides control.
-    guides: bool,
-    /// Whether that control's list is open while it has the focus.
-    guides_open: bool,
-    /// The keys pressed since the list opened.
-    guides_keys: String,
-    /// The pane Down returns to from [`Pane::Guides`].
-    below_guides: Pane,
 }
 
 fn moved(at: usize, by: isize, len: usize) -> usize {
@@ -514,10 +497,6 @@ impl Screen {
             playlists: Vec::new(),
             updates: false,
             above_updates: Pane::Pages,
-            guides: false,
-            guides_open: false,
-            guides_keys: String::new(),
-            below_guides: Pane::Pages,
         }
     }
 
@@ -655,39 +634,6 @@ impl Screen {
         }
     }
 
-    /// Whether the renderer shows its Guides control. Without it the focus
-    /// cannot go there, and its list closes.
-    pub fn set_guides(&mut self, shown: bool) {
-        self.guides = shown;
-        if !shown && self.pane == Pane::Guides {
-            self.pane = Pane::Pages;
-        }
-    }
-
-    /// Whether the guide list covers the pages and rows. It closes when the
-    /// focus goes anywhere else.
-    pub fn guides_open(&self) -> bool {
-        self.guides_open && self.pane == Pane::Guides
-    }
-
-    /// The keys the open list got, oldest first: `u`, `d`, `l`, `r` and `o`
-    /// for OK. A renderer that misses a frame still sees every one.
-    pub fn guides_keys(&self) -> &str {
-        &self.guides_keys
-    }
-
-    /// OK or a tap on the Guides control opens its list, or closes it.
-    pub fn press_guides(&mut self) {
-        if self.guides && self.editor.is_none() {
-            let open = !self.guides_open();
-            if self.pane != Pane::Guides {
-                self.enter_guides();
-            }
-            self.guides_open = open;
-            self.guides_keys.clear();
-        }
-    }
-
     pub fn editor(&self) -> Option<&Editor> {
         self.editor.as_ref()
     }
@@ -711,7 +657,6 @@ impl Screen {
             Pane::Pages => self.pages_key(key, ctx),
             Pane::Rows => self.rows_key(key, ctx),
             Pane::Updates => self.updates_key(key, ctx),
-            Pane::Guides => self.guides_key(key, ctx),
         }
     }
 
@@ -737,46 +682,7 @@ impl Screen {
         Effect::None
     }
 
-    fn enter_guides(&mut self) {
-        self.below_guides = if self.pane == Pane::Rows {
-            Pane::Rows
-        } else {
-            Pane::Pages
-        };
-        self.pane = Pane::Guides;
-        self.guides_open = false;
-        self.playlist_control = PlaylistControl::Visibility;
-    }
-
-    fn guides_key(&mut self, key: Key, ctx: &Ctx) -> Effect {
-        match key {
-            Key::Back if self.guides_open => self.guides_open = false,
-            _ if self.guides_open => self.guides_keys.extend(match key {
-                Key::Up | Key::PageUp => Some('u'),
-                Key::Down | Key::PageDown => Some('d'),
-                Key::Left => Some('l'),
-                Key::Right => Some('r'),
-                Key::Ok => Some('o'),
-                Key::Menu | Key::Back => None,
-            }),
-            Key::Ok => self.press_guides(),
-            Key::Down | Key::PageDown => {
-                self.pane = Pane::Pages;
-                if self.below_guides == Pane::Rows {
-                    self.enter_rows(ctx);
-                }
-            }
-            Key::Left | Key::Back => self.pane = Pane::Pages,
-            Key::Up | Key::PageUp | Key::Right | Key::Menu => {}
-        }
-        Effect::None
-    }
-
     fn pages_key(&mut self, key: Key, ctx: &Ctx) -> Effect {
-        if key == Key::Up && self.guides && self.page == 0 {
-            self.enter_guides();
-            return Effect::None;
-        }
         if key == Key::Down && self.updates && self.page + 1 >= self.pages.len() {
             self.enter_updates();
             return Effect::None;
@@ -843,7 +749,6 @@ impl Screen {
         let step = |by: isize| Some(keys[moved(at, by, keys.len())]);
         use PlaylistControl::{Delete, More, Visibility};
         match (key, self.focused_playlist_control()) {
-            (Key::Up, _) if self.guides && at == 0 => self.enter_guides(),
             (Key::Up, _) => self.set_focus(step(-1)),
             (Key::Down, _) if self.updates && at + 1 >= keys.len() => self.enter_updates(),
             (Key::Down, _) => self.set_focus(step(1)),
@@ -1034,7 +939,6 @@ impl Screen {
     }
 
     /// Reuse the normal keyboard and tap editor for an app-owned command.
-    #[cfg(debug_assertions)]
     pub fn open_local_choice(&mut self, setting: &'static Setting, selected: usize) {
         if self.focus_id() == Some(RowId::Key(setting.key))
             && setting

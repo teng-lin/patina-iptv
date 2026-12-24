@@ -32,7 +32,7 @@ import { chooserSlot } from "./Chooser";
 import { sportsChrome, sportsPreviewChrome, sportsRailChrome } from "./Sports";
 import { updatesFor } from "./Updates";
 import { uiUpdatesAvailable } from "./UiUpdates";
-import { available as galleryAvailable } from "./GuideGallery";
+import { followLayoutChoice, layoutInUse, layoutNotice } from "./GuideGallery";
 import { renderWizard } from "./Wizard";
 import { organizationChrome } from "./Organization";
 import { favoritesChrome } from "./Favorites";
@@ -169,6 +169,7 @@ const [
 // The closed JS window keeps NSH from synthesizing another main window.
 // Patina owns the actual main window, secondary windows and native surfaces.
 mount(() => {
+  followLayoutChoice(main);
   const selectedScreens = screenSelection();
   const [org, orgPeer, orgPeer2, orgPeer3] = [organizationMain, organizationPeer, organizationPeer2, organizationPeer3].map((read) => organizationChrome(read, OrganizationPilot));
   const sendGuideHeader = (command: GuideHeaderCommand) => GuideHeaderPilot.send(command);
@@ -325,7 +326,8 @@ mount(() => {
         peerRail2={<DesktopRail frame={peerRail2} selection={selectedScreens} guide={guideHeaderPeer2} />}
         peerRail3={<DesktopRail frame={peerRail3} selection={selectedScreens} guide={guideHeaderPeer3} />}
         supportsUiUpdates={uiUpdatesAvailable()}
-        supportsGuides={galleryAvailable()}
+        layout={layoutInUse()}
+        layoutNotice={layoutNotice()}
         renderSettings={settingsRenderer([main, peer, peer2, peer3])}
       />
     </>

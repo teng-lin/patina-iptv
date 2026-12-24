@@ -184,25 +184,21 @@ fn header(
         .flex_row()
         .items_center()
         .gap(move || size.px(16.0))
+        .child(when(
+            move || kit.back_controls(),
+            move || {
+                ui_kit::corner_page_back(size, move || {
+                    touch.notify();
+                    model.apply(Action::Close);
+                })
+            },
+        ))
         .child(ui_kit::title(size, move || tr("Settings")))
         .child(
             ui_kit::caption(size, move || store.hint(kit.keys_shown()))
                 .flex_1()
                 .number_of_lines(1),
         )
-        .child(when(
-            move || kit.back_controls(),
-            move || {
-                ui_kit::button_kit(
-                    kit,
-                    touch,
-                    size,
-                    move || tr("Close"),
-                    || false,
-                    move || model.apply(Action::Close),
-                )
-            },
-        ))
 }
 
 fn pages(model: Model, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {

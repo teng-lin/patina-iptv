@@ -63,9 +63,9 @@ def shown(ui):
     return [name for _, _, names in ui.request(op="dump")["tree"] for name in names]
 
 
-def row(entry, action):
-    details = "Restore the original Patina interface" if entry == BUILT_IN else "Included with the app"
-    return f"{entry} · {details} · {action}"
+def row(entry):
+    """Settings > General > Layout. A note about the last choice may follow."""
+    return f"Layout · {entry}*"
 
 
 def refreshed(ui):
@@ -87,22 +87,26 @@ def settle(ui):
     base.wait_until(still, "a still guide")
 
 
-def open_guides(ui, active):
+def open_settings(ui, active):
     ui.ui("wait", base.CHANNEL + "*") if active == BUILT_IN else ui.ui("wait", DRAWN[active] + "*")
     settle(ui)
     ui.ui("press", "Settings")
-    ui.ui("press", "Guides")
+    ui.ui("wait", row(active))
+
+
+def choose(ui, before, after):
+    ui.ui("press", row(before))
     for entry in (BUILT_IN, CINEMA, UHF):
-        ui.ui("wait", row(entry, "Active" if entry == active else "Apply"))
+        ui.ui("wait", entry)
+    ui.ui("press", after)
 
 
 def switch(before, after):
     def actions(ui):
-        open_guides(ui, before)
+        open_settings(ui, before)
         if after != before:
-            ui.ui("press", row(after, "Apply"))
-            ui.ui("wait", row(after, "Active"))
-            ui.ui("press", "Back to Settings")
+            choose(ui, before, after)
+            ui.ui("wait", row(after))
             ui.ui("press", "Close*")
             ui.ui("wait", DRAWN.get(after, base.CHANNEL) + "*")
         names = shown(ui)
@@ -115,19 +119,17 @@ def switch(before, after):
 def not_offered(ui):
     ui.ui("wait", base.CHANNEL + "*")
     ui.ui("press", "Settings")
-    ui.ui("press", "Appearance")
-    ui.ui("wait", "Accent color · Amber")
-    if "Guides" in shown(ui):
-        raise RuntimeError("Settings offers guides without the embedded offer")
+    ui.ui("wait", "Play the last channel on start*")
+    if any(name.startswith("Layout · ") for name in shown(ui)):
+        raise RuntimeError("Settings offers layouts without the embedded offer")
 
 
 def refused(status):
     """The damaged guide is chosen. Built-in must stay or come back."""
     def actions(ui):
-        open_guides(ui, BUILT_IN)
-        ui.ui("press", row(CINEMA, "Apply"))
-        ui.ui("wait", status)
-        ui.ui("wait", row(BUILT_IN, "Active"))
+        open_settings(ui, BUILT_IN)
+        choose(ui, BUILT_IN, CINEMA)
+        ui.ui("wait", f"Layout · {BUILT_IN} · {status}")
     return actions
 
 
@@ -159,8 +161,8 @@ def stored(home):
 
 def paused(ui):
     """After two launches that never drew, Built-in starts and stays usable."""
-    open_guides(ui, BUILT_IN)
-    ui.ui("wait", "Cinema startup paused. Choose Apply to try again.")
+    open_settings(ui, BUILT_IN)
+    ui.ui("wait", f"Layout · {BUILT_IN} · Cinema did not open twice, so it is paused. Choose it to try again.")
 
 
 def main():
@@ -194,8 +196,8 @@ def main():
         target = work / "Applications/Patina.app"
         target.parent.mkdir()
         session = base.Session(driver, home, profile, target, logs)
-        failed_start = "Could not start Cinema. The current guide stays."
-        failed_draw = "Guide could not display. Previous guide restored."
+        failed_start = "Could not start Cinema. The current layout stays."
+        failed_draw = "Could not show Cinema. The previous layout is back."
         phases = (
             ("not-offered", "absent", not_offered),
             ("choose-cinema", None, switch(BUILT_IN, CINEMA)),

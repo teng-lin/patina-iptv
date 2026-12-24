@@ -467,7 +467,7 @@ fn the_guide_uses_independent_favorite_and_provider_group_orders() {
     step(app.wait_for("id:reorder-handle-0"));
     step(app.wait_for("id:organization-row-0 >> text:Local B"));
     // Custom positions are only activated by saving the editor.
-    step(app.press("id:organization-screen >> text:Close"));
+    step(app.press("id:organization-screen >> role:button[Close]"));
     step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
     menu(app, "/^Channel order:/");
     step(app.wait_for("text:✓ Playlist order"));

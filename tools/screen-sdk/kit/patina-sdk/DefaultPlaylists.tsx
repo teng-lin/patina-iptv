@@ -1,5 +1,5 @@
-import { Scroll, Text, View, type JSX, type ViewRef } from "nsh";
-import { PATINA_THEME, SETTINGS_LAYOUT } from "./DefaultTheme";
+import { Image, Scroll, Text, View, type JSX, type ViewRef } from "nsh";
+import { BACK_BUTTON_STYLE, BACK_ICON, BACK_ICON_STYLE, PATINA_THEME, SETTINGS_LAYOUT } from "./DefaultTheme";
 
 export interface DefaultPlaylistsAction {
   testID: string;
@@ -103,21 +103,9 @@ export function DefaultPlaylistsHeader(panel: DefaultPlaylistsHeaderProps) {
           accessibilityState={{ disabled: headerDisabled }}
           disabled={headerDisabled}
           onPress={panel.onClose}
-          style={{
-            backgroundColor: "#1B2631",
-            paddingVertical: 8,
-            paddingHorizontal: 12,
-            borderRadius: SETTINGS_LAYOUT.rowRadius,
-          }}
+          style={headerDisabled ? { ...BACK_BUTTON_STYLE, opacity: 0.5 } : BACK_BUTTON_STYLE}
         >
-          <Text
-            style={{
-              fontSize: 15,
-              color: headerDisabled ? PATINA_THEME.disabledText : PATINA_THEME.listText,
-            }}
-          >
-            {panel.closeLabel}
-          </Text>
+          <Image src={BACK_ICON} style={BACK_ICON_STYLE} />
         </View>
         <Text
           testID="playlists-pilot-title"

@@ -18,6 +18,8 @@ use crate::{device_signals, personalization};
 use iptv_settings::{Settings, Value};
 use nsh_core::Size;
 use nsh_core::prelude::px;
+#[cfg(feature = "mixed-pilot")]
+use nsh_core::{Bounds, Points};
 use personalization::step;
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -136,7 +138,7 @@ fn editor_keys(app: &mut Headless, edit: &str, title: &str) -> Vec<String> {
         }
         step(app.press(key()));
     }
-    step(app.press("id:remote-editor-screen >> text:Close"));
+    step(app.press("id:remote-editor-screen >> role:button[Close]"));
     step(app.wait_for_gone("id:remote-editor-screen", WAIT));
     seen
 }
@@ -294,7 +296,7 @@ fn a_d_pad_shows_remote_settings_with_every_key() {
     }
     assert!(shows(app, ADVANCED));
 
-    let close = "id:remote-editor-screen >> text:Close";
+    let close = "id:remote-editor-screen >> label:Close";
     let key = "id:remote-Key";
     let reset = "id:remote-Reset";
     let question = "id:remote-editor-screen >> text:Restore all defaults?";
@@ -367,7 +369,7 @@ fn a_desktop_keeps_keyboard_settings_and_puts_zapping_in_advanced() {
     step(app.press("text:Edit keyboard shortcuts"));
     step(app.wait_for_within("text:Keyboard shortcuts", WAIT));
     assert!(!shows(app, "id:remote-Press"), "no hold on a desktop");
-    step(app.press("id:remote-editor-screen >> text:Close"));
+    step(app.press("id:remote-editor-screen >> role:button[Close]"));
     step(app.wait_for_gone("id:remote-editor-screen", WAIT));
     let keys = editor_keys(app, "Edit keyboard shortcuts", "Keyboard shortcuts");
     assert!(keys.contains(&"Key: Menu (M)".to_owned()), "{keys:?}");
@@ -842,51 +844,62 @@ fn desktop_keys_reach_and_run_the_ui_update_check() {
     });
 }
 
-/// Opens the guide list from the pages with keys alone, switches to both
-/// bundled guides and back, then leaves with Back.
 #[cfg(feature = "mixed-pilot")]
-fn switch_bundled_guides(app: &mut Headless, mut tap: impl FnMut(&mut Headless, &str)) {
-    const FOCUSED: &str = "id:tsx-settings >> id:focused-guides";
-    step(app.wait_for_within("id:tsx-settings >> id:plain-guides", WAIT));
-    tap(app, "up");
-    step(app.wait_for_within(FOCUSED, WAIT));
-    tap(app, "down");
-    step(app.wait_for_within("id:tsx-settings >> id:plain-guides", WAIT));
-    tap(app, "up");
-    tap(app, "ok");
-    step(app.wait_for_within("id:gallery-builtin >> text:Active", WAIT));
+const LAYOUT_ROW: &str = "id:tsx-settings >> id:row-general.layout";
 
-    // The list opens on Cinema, the first guide that is not in use.
-    tap(app, "ok");
-    step(app.wait_for_within("id:gallery-cinema >> text:Active", WAIT));
-    // The focus moved to Built-in, two rows above UHF without Cinema's.
-    tap(app, "down");
-    tap(app, "ok");
-    step(app.wait_for_within("id:gallery-uhf >> text:Active", WAIT));
-    step(app.back());
-    step(app.wait_for_gone("id:guide-gallery", WAIT));
+/// Waits for the Layout row to name the layout in use.
+#[cfg(feature = "mixed-pilot")]
+fn layout_is(app: &mut Headless, name: &str) {
+    step(app.wait_for_within(&format!("{LAYOUT_ROW} >> text:{name}"), WAIT));
+}
+
+/// Finds General → Layout with keys alone, switches to both other layouts and
+/// back, then leaves with Back.
+#[cfg(feature = "mixed-pilot")]
+fn switch_layout(app: &mut Headless, mut tap: impl FnMut(&mut Headless, &str)) {
+    let editor = crate::headless::settings_editor_selector();
+    layout_is(app, "Built-in");
+    tap(app, "right");
+    // OK on the row opens its choices. Down passes only General's rows.
+    let on_row = |app: &Headless| {
+        shows(
+            app,
+            "text:Choose how Patina looks. Your channels and settings stay the same.",
+        )
+    };
+    for _ in 0..60 {
+        if on_row(app) {
+            break;
+        }
+        tap(app, "down");
+        app.settle();
+    }
+    assert!(on_row(app), "the keys reach the Layout row");
+    for (from, key, to) in [
+        ("Built-in", "down", "Cinema"),
+        ("Cinema", "down", "UHF"),
+        ("UHF", "up", "Cinema"),
+        ("Cinema", "up", "Built-in"),
+    ] {
+        tap(app, "ok");
+        step(app.wait_for_within(&format!("{editor} >> text:✓  {from}"), WAIT));
+        tap(app, key);
+        tap(app, "ok");
+        step(app.wait_for_gone(editor, WAIT));
+        layout_is(app, to);
+    }
     assert!(
-        shows(app, "id:settings-content"),
-        "Back closes only the list"
+        !shows(app, "id:guide-plugins"),
+        "no separate button is left"
     );
-    step(app.wait_for_within(FOCUSED, WAIT));
-
-    // Reopened, the list still knows the choice. Built-in is above Cinema.
-    tap(app, "ok");
-    step(app.wait_for_within("id:gallery-uhf >> text:Active", WAIT));
-    tap(app, "up");
-    tap(app, "ok");
-    step(app.wait_for_within("id:gallery-builtin >> text:Active", WAIT));
-    step(app.back());
-    step(app.wait_for_gone("id:guide-gallery", WAIT));
-    tap(app, "down");
-    step(app.back());
-    step(app.wait_for_gone("id:settings-content", WAIT));
+    step(app.back_until("Settings closed", 2, |s| {
+        !s.matches("id:settings-content").unwrap()
+    }));
 }
 
 #[cfg(feature = "mixed-pilot")]
 #[test]
-fn tv_remote_switches_the_bundled_guides() {
+fn tv_remote_switches_the_layout() {
     use nsh_core::platform::{Idiom, Os};
     use nsh_tv::RemoteKey;
     fn here() {}
@@ -915,10 +928,11 @@ fn tv_remote_switches_the_bundled_guides() {
     let app = &mut fixture.app;
     device_signals::report(app, "tv", false, true);
     open_settings(app);
-    switch_bundled_guides(app, |app, key| {
+    switch_layout(app, |app, key| {
         step(app.remote_tap(match key {
             "up" => RemoteKey::Up,
             "down" => RemoteKey::Down,
+            "right" => RemoteKey::Right,
             "ok" => RemoteKey::Ok,
             other => panic!("unexpected key {other}"),
         }));
@@ -927,7 +941,7 @@ fn tv_remote_switches_the_bundled_guides() {
 
 #[cfg(feature = "mixed-pilot")]
 #[test]
-fn desktop_keys_switch_the_bundled_guides() {
+fn desktop_keys_and_pointer_switch_the_layout() {
     fn here() {}
     if !crate::headless::mixed_settings_active() {
         return;
@@ -947,7 +961,44 @@ fn desktop_keys_switch_the_bundled_guides() {
     let app = &mut fixture.app;
     device_signals::report(app, "desktop", true, false);
     open_settings(app);
-    switch_bundled_guides(app, |app, key| {
+    switch_layout(app, |app, key| {
         step(app.press_key(if key == "ok" { "enter" } else { key }));
     });
+
+    // The same row and choices by pointer or finger, and the arrow out.
+    open_settings(app);
+    // Above the first group's heading, so it does not read as part of a group.
+    let row = bounds(app, "id:tsx-settings >> id:row-general.layout");
+    let heading = bounds(app, "id:tsx-settings >> text:Starting and leaving");
+    assert!(row.origin.y.0 < heading.origin.y.0, "{row:?} {heading:?}");
+    for name in ["UHF", "Built-in"] {
+        step(app.press_settings_row("general.layout", "Layout", "button"));
+        step(app.press(&format!("id:tsx-settings >> role:option[{name}]")));
+        layout_is(app, name);
+    }
+    settings_close_is_the_corner_arrow(app);
+}
+
+#[cfg(feature = "mixed-pilot")]
+fn bounds(app: &Headless, id: &str) -> Bounds<Points> {
+    app.screen().layout(id).unwrap().unwrap().bounds
+}
+
+/// Settings has one way out by pointer: an arrow at the panel's top left.
+#[cfg(feature = "mixed-pilot")]
+fn settings_close_is_the_corner_arrow(app: &mut Headless) {
+    let panel = bounds(app, "id:settings-content");
+    let arrow = bounds(app, "id:tsx-settings >> id:close");
+    assert_eq!(
+        (
+            (arrow.origin.x - panel.origin.x).0,
+            (arrow.origin.y - panel.origin.y).0,
+            arrow.size.width.0,
+            arrow.size.height.0,
+        ),
+        (20.0, 16.0, 48.0, 48.0)
+    );
+    assert!(!shows(app, "id:settings-content >> text:Close"));
+    step(app.press("id:settings-content >> role:button[Close]"));
+    step(app.wait_for_gone("id:settings-content", WAIT));
 }

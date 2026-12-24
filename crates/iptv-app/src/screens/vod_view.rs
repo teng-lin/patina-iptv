@@ -624,26 +624,19 @@ fn detail_screen(
         .bg(move || rgb(kit.with_theme(|t| t.background.window)))
         .test_id("vod-screen")
         .accessibility_elements_hidden(covered)
-        .child(detail_content(size))
         .child(when(
             move || kit.back_controls(),
             move || {
-                view()
-                    .absolute()
-                    .top(move || size.px(24.0))
-                    .right(move || size.px(30.0))
-                    .child(ui_kit::button_kit(
-                        kit,
-                        touch,
-                        size,
-                        tr("Close"),
-                        || false,
-                        move || {
-                            store.back();
-                        },
-                    ))
+                ui_kit::corner_page_back(size, move || {
+                    touch.notify();
+                    store.back();
+                })
+                .mt(move || size.px(16.0))
+                .mb(move || size.px(8.0))
+                .ml(move || size.px(20.0 - 30.0))
             },
         ))
+        .child(detail_content(size))
         .child(ui_kit::body(size, move || {
             format_status(store.chrome().status)
         }))

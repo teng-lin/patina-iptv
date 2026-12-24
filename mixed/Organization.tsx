@@ -1,6 +1,7 @@
-import { cleanup, computed, effect, List, Scroll, signal, Text, View, type ListRef } from "nsh";
+import { cleanup, computed, effect, Image, List, Scroll, signal, Text, View, type ListRef } from "nsh";
 import { Input } from "nsh/base";
 import type { OrganizationCommand, OrganizationControl, OrganizationFrame, OrganizationPilotModule } from "./native";
+import { BACK_BUTTON_STYLE, BACK_ICON, BACK_ICON_STYLE } from "./DefaultTheme";
 import { PATINA_THEME } from "./settingsTheme";
 import { presentation } from "./Presentation";
 import { EDITOR_FONT, EditorButton } from "./EditorButton";
@@ -27,6 +28,16 @@ function buttonSlot(frame: OrganizationFrame, item: OrganizationControl, api: Or
     onPress={() => api.send({ ...stamp })} />;
 }
 
+function arrowSlot(frame: OrganizationFrame, item: OrganizationControl, api: OrganizationPilotModule) {
+  const stamp = command(frame, item.action);
+  const { label, action } = item;
+  return () => <View testID="organization-close" accessible role="button" accessibilityLabel={label}
+    accessibilityState={{ disabled: action === 0 }} style={BACK_BUTTON_STYLE}
+    onPress={() => { if (action) api.send({ ...stamp }); }}>
+    <Image src={BACK_ICON} style={BACK_ICON_STYLE} />
+  </View>;
+}
+
 function header(frame: OrganizationFrame, api: OrganizationPilotModule) {
   if (!frame.mount || frame.placement === "modal") return null;
   return presentation().DefaultOrganizationHeader({
@@ -42,7 +53,7 @@ function header(frame: OrganizationFrame, api: OrganizationPilotModule) {
     titleSize: frame.titleSize,
     buttonSize: frame.buttonSize,
     captionSize: frame.captionSize,
-    renderClose: frame.close ? buttonSlot(frame, frame.close, api, "organization-close") : undefined,
+    renderClose: frame.close ? arrowSlot(frame, frame.close, api) : undefined,
   });
 }
 

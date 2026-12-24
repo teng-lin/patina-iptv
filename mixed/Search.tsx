@@ -11,8 +11,11 @@ function bindChoice(frame: SearchHeaderFrame, choice: SearchChoice, send: Send):
   return { label, selected, focused, onPress: () => send({ surface, mount, revision, action }) };
 }
 
-export function SearchTitle(frame: SearchHeaderFrame) {
-  return presentation().DefaultSearchTitle({ text: frame.title, fontSize: frame.titleTextSize });
+export function SearchTitle(frame: SearchHeaderFrame, send: Send) {
+  return presentation().DefaultSearchTitle({
+    text: frame.title, fontSize: frame.titleTextSize,
+    close: frame.mount && frame.close ? bindChoice(frame, frame.close, send) : undefined,
+  });
 }
 
 export function SearchHint(frame: SearchHeaderFrame) {
@@ -28,7 +31,6 @@ export function SearchControls(frame: SearchHeaderFrame, send: Send) {
   return presentation().DefaultSearchControls({
     scale: frame.scale, buttonTextSize: frame.buttonTextSize,
     clear: bindChoice(frame, frame.clear, send),
-    close: frame.close ? bindChoice(frame, frame.close, send) : undefined,
   });
 }
 
@@ -43,7 +45,7 @@ export function SearchResultsChrome(frame: SearchHeaderFrame, send: Send) {
 
 export function searchChromeRenderers(send: Send) {
   return {
-    title: (frame: SearchHeaderFrame) => <View testID="tsx-search-title">{SearchTitle(frame)}</View>,
+    title: (frame: SearchHeaderFrame) => <View testID="tsx-search-title">{SearchTitle(frame, send)}</View>,
     controls: (frame: SearchHeaderFrame) => <View>{SearchControls(frame, send)}</View>,
     hint: (frame: SearchHeaderFrame) => <View testID="tsx-search-hint">{SearchHint(frame)}</View>,
     history: (frame: SearchHeaderFrame) => <View testID="tsx-search-history">{SearchHistoryHeading(frame)}</View>,

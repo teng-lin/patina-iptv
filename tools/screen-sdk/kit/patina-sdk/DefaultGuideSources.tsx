@@ -1,5 +1,5 @@
-import { Scroll, Text, View, type JSX, type TextStyle, type ViewRef } from "nsh";
-import { PATINA_THEME } from "./DefaultTheme";
+import { Image, Scroll, Text, View, type JSX, type TextStyle, type ViewRef } from "nsh";
+import { BACK_BUTTON_STYLE, BACK_ICON, BACK_ICON_STYLE, backRowOffset, PATINA_THEME } from "./DefaultTheme";
 
 type RenderText = (style: TextStyle) => JSX.Element;
 
@@ -34,13 +34,10 @@ export interface DefaultGuideSourcesModalProps {
 export function DefaultGuideSourcesHeader(panel: DefaultGuideSourcesHeaderProps) {
   return (
     <View testID="guide-sources-pilot-header" style={{ gap: 10 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-        {panel.renderTitle({
-          flex: 1,
-          fontSize: 24,
-          fontWeight: "600",
-          color: PATINA_THEME.brightText,
-        })}
+      <View style={{
+        flexDirection: "row", alignItems: "center", gap: 12,
+        ...(panel.onClose && panel.closeLabel ? backRowOffset() : {}),
+      }}>
         {panel.onClose && panel.closeLabel ? (
           <View
             testID="guide-sources-close"
@@ -48,26 +45,17 @@ export function DefaultGuideSourcesHeader(panel: DefaultGuideSourcesHeaderProps)
             role="button"
             accessibilityLabel={panel.closeLabel}
             onPress={panel.onClose}
-            style={{
-              minHeight: 48,
-              paddingHorizontal: 18,
-              alignItems: "center",
-              justifyContent: "center",
-              borderRadius: 6,
-              backgroundColor: PATINA_THEME.restingBg,
-            }}
+            style={BACK_BUTTON_STYLE}
           >
-            <Text
-              style={{
-                fontSize: 16,
-                fontWeight: "500",
-                color: PATINA_THEME.listText,
-              }}
-            >
-              {panel.closeLabel}
-            </Text>
+            <Image src={BACK_ICON} style={BACK_ICON_STYLE} />
           </View>
         ) : null}
+        {panel.renderTitle({
+          flex: 1,
+          fontSize: 24,
+          fontWeight: "600",
+          color: PATINA_THEME.brightText,
+        })}
       </View>
 
       {panel.hint ? (

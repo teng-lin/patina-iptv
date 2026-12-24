@@ -36,6 +36,7 @@ class PluginPageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             app = Path(tmp, "mixed")
             shutil.copytree(MIXED / FIXTURE, app / FIXTURE, ignore=shutil.ignore_patterns(".nsh"))
+            shutil.copytree(MIXED / "guides", app / "guides")
             for source in MIXED.glob("*.ts*"):
                 shutil.copy2(source, app)
             # ComposedApp.tsx uses the SDK as a plugin author does.

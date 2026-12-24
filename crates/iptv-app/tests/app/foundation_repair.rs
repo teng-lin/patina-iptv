@@ -326,7 +326,7 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
         t.wait("id:parental-layer >> text:Save your recovery code", 20);
         t.press("id:parental-layer >> text:I saved the code");
         t.wait("id:settings-screen", 5);
-        t.press("id:settings-screen >> text:Close");
+        t.press("id:settings-screen >> role:button[Close]");
         t.gone("id:settings-screen", 5);
     }
     if protected {

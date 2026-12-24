@@ -157,18 +157,10 @@ enum Part {
 #[cfg(feature = "mixed-screens")]
 #[derive(PartialEq)]
 enum PartSlice {
-    Title(u32, u32, String, u32),
+    Title(u32, u32, u32, String, u32, Option<model::SearchChoice>),
     Hint(u32, u32, String, u32),
     History(u32, u32, String, u32),
-    Controls(
-        u32,
-        u32,
-        u32,
-        u32,
-        u32,
-        Option<model::SearchChoice>,
-        Option<model::SearchChoice>,
-    ),
+    Controls(u32, u32, u32, u32, u32, Option<model::SearchChoice>),
     Results {
         surface: u32,
         mount: u32,
@@ -261,7 +253,7 @@ impl Chrome {
                 Part::Results => (renderers.results, "results"),
             };
             // Memoize per-part frame equality so typing a query does not re-render
-            // unrelated chrome fragments (title, hint, history) in JS.
+            // unrelated chrome fragments (hint, history) in JS.
             let part_ready = computed(move || {
                 frame.with(|f| {
                     if f.mount == 0 {
@@ -271,8 +263,11 @@ impl Chrome {
                         Part::Title => PartSlice::Title(
                             f.surface,
                             f.mount,
+                            // The arrow beside the title sends a stamped command.
+                            f.revision,
                             f.title.clone(),
                             f.title_text_size.to_bits(),
+                            f.close.clone(),
                         ),
                         Part::Hint => PartSlice::Hint(
                             f.surface,
@@ -293,7 +288,6 @@ impl Chrome {
                             f.scale.to_bits(),
                             f.button_text_size.to_bits(),
                             f.clear.clone(),
-                            f.close.clone(),
                         ),
                         Part::Results => PartSlice::Results {
                             surface: f.surface,
@@ -515,19 +509,6 @@ fn native_controls(
             || false,
             move || store.apply(SearchAction::Clear),
         ))
-        .child(when(
-            move || kit.back_controls(),
-            move || {
-                ui_kit::button_kit(
-                    kit,
-                    touch,
-                    size,
-                    move || tr("Close"),
-                    || false,
-                    move || store.close(),
-                )
-            },
-        ))
 }
 
 fn query_label(store: SearchStore) -> &'static str {
@@ -669,11 +650,34 @@ fn header(
         })
         .items_center()
         .gap(move || size.px(12.0))
-        .child(view().row_start(1).col_start(1).min_w(px(0.0)).child(
-            chrome.place(Part::Title, move || {
-                ui_kit::title(size, move || title(store))
-            }),
-        ))
+        .mt(move || ui_kit::corner_offset(kit, size, 16.0 - ui_kit::MARGIN_Y))
+        .child(
+            view()
+                .row_start(1)
+                .col_start(1)
+                .min_w(px(0.0))
+                // Only the arrow moves into the page's side padding, not the field.
+                .ml(move || {
+                    let side = if compact() { 16.0 } else { ui_kit::MARGIN_X };
+                    ui_kit::corner_offset(kit, size, 20.0 - side)
+                })
+                .child(chrome.place(Part::Title, move || {
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(move || size.px(12.0))
+                        .child(when(
+                            move || kit.back_controls(),
+                            move || {
+                                ui_kit::corner_page_back(size, move || {
+                                    touch.notify();
+                                    store.close();
+                                })
+                            },
+                        ))
+                        .child(ui_kit::title(size, move || title(store)))
+                })),
+        )
         .child(
             view()
                 .row_start(move || if compact() { 2_i16 } else { 1 })

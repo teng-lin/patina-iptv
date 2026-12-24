@@ -29,11 +29,35 @@ const canCheck = signal(false);
 const active = signal(builtin.id);
 const busy = signal("");
 const status = signal("");
+/** What last happened to a choice, for the host to put into words. */
+const notice = signal("");
+const say = (text: string, code = "") => { status.set(text); notice.set(code); };
 let request = 0;
 let change: (entry: Entry, action?: Action, startup?: boolean) => Promise<false | void>;
+/** The developer gallery or the News switch, behind the Plugins button. */
+export const galleryShown = () => available() && !bundled();
 export const available = () => entries().length > 0 || newsAvailable();
-/** Every guide on offer ships inside the app. */
-export const bundled = () => entries().length > 0 && entries().every(e => e.bundled);
+/** Every guide on offer ships inside the app. Settings then shows them as its
+ * Layout row. The gallery below serves only the developer and News builds. */
+const bundled = () => entries().length > 0 && entries().every(e => e.bundled);
+
+/** The layout in use, while the host may offer a choice. */
+export const layoutInUse = () => bundled() ? active() : undefined;
+export const layoutNotice = () => notice();
+
+/** Applies each new pick from the host's Layout row. Mount it at the root,
+ * because a Settings editor replaces the pages. */
+export function followLayoutChoice(read: () => Readonly<{ layoutRequest: number; layoutChoice: string }>) {
+  let seen = 0;
+  effect(() => {
+    const { layoutRequest, layoutChoice } = read();
+    // The latest pick waits for the one in progress. A closed Settings sends 0.
+    if (!bundled() || busy() || !layoutRequest || layoutRequest === seen) return;
+    seen = layoutRequest;
+    const entry = [builtin, ...entries()].find(e => e.id === layoutChoice);
+    if (entry) untracked(() => { void change(entry); });
+  });
+}
 
 // Desktop imports are host commands. Bundled guides use static imports only.
 // The host owns the catalog, network, integrity checks and private cache.
@@ -76,7 +100,7 @@ export async function startGallery(load: Load, install: Install) {
       // A later draw can fail before the first draw's queued save runs.
       if (!owner || owner === revision) return Storage.setItem(key, id);
     }).catch(() => {
-      if (write === pending) status.set("Could not save this choice for next time.");
+      if (write === pending) say("Could not save this choice for next time.", "unsaved");
     });
     write = pending;
   };
@@ -106,7 +130,7 @@ export async function startGallery(load: Load, install: Install) {
         apply(original, original);
       }
       remember(restorable(confirmed));
-      status.set("Guide could not display. Previous guide restored.");
+      say("Guide could not display. Previous guide restored.", "failed:" + choice.id);
       if (!busy()) void finish();
     };
     const previous = rollback;
@@ -150,26 +174,33 @@ export async function startGallery(load: Load, install: Install) {
       try {
         await rollBack(entry);
         if (confirmed.id === entry.id) remember(restorable(confirmed));
-        status.set(entry.title + " update failed. Previous version restored.");
+        say(entry.title + " update failed. Previous version restored.");
       } catch {
-        status.set(entry.title + " update failed. Could not restore the previous file.");
+        say(entry.title + " update failed. Could not restore the previous file.");
       }
     }
     busy.set("");
   }
   change = async (entry, action = "apply", startup = false): Promise<false | void> => {
     if (busy() || (entry !== builtin && !entries().includes(entry))) return false;
-    if (action === "apply" && active() === entry.id) return false;
+    if (action === "apply" && active() === entry.id) {
+      // Keeping the layout on screen also ends the wait for a paused one.
+      if (notice().startsWith("paused:")) {
+        remember(entry.id);
+        say("");
+      }
+      return false;
+    }
     if (action === "check") {
       if (!canCheck() || entry !== builtin) return false;
       busy.set("check");
-      status.set("Checking for updates…");
+      say("Checking for updates…");
       try {
         const checked = visible(await command("check") as Index);
         entries.set(checked);
-        status.set(checked.some(e => e.updateAvailable) ? "Updates available." : "No updates available.");
+        say(checked.some(e => e.updateAvailable) ? "Updates available." : "No updates available.");
       } catch {
-        status.set("Could not check for updates. Try again.");
+        say("Could not check for updates. Try again.");
       } finally {
         await finish();
       }
@@ -179,10 +210,10 @@ export async function startGallery(load: Load, install: Install) {
     if (action === "update" && !entry.updateAvailable) return false;
     if (action === "rollback" && !entry.rollbackAvailable) return false;
     busy.set(entry.id);
-    status.set(action === "rollback" ? "Restoring previous version…" :
+    say(action === "rollback" ? "Restoring previous version…" :
       action === "remove" ? "Removing guide…" :
       action === "update" ? "Updating guide…" :
-      entry.installed ? "Applying guide…" : "Downloading and verifying guide…");
+      entry.installed ? "Applying guide…" : "Downloading and verifying guide…", "busy:" + entry.id);
     let loaded = false;
     try {
       if (action === "remove") {
@@ -196,13 +227,13 @@ export async function startGallery(load: Load, install: Install) {
           remember(original.id);
         }
         mark(entry, {installed:false, installedVersion:undefined, rollbackAvailable:false, updateAvailable:false});
-        status.set(entry.title + " removed.");
+        say(entry.title + " removed.");
         return;
       }
       const restoring = startup && !entry.bundled;
       if (entry.bundled) {
         if (startup && !await countStart(entry)) {
-          status.set(entry.title + " startup paused. Choose Apply to try again.");
+          say(entry.title + " startup paused. Choose Apply to try again.", "paused:" + entry.id);
           return;
         }
         counted = true;
@@ -215,7 +246,7 @@ export async function startGallery(load: Load, install: Install) {
         await command(entry.id, entry.installed);
       loaded = true;
       if (restoring && (module as {paused?: boolean})?.paused === true) {
-        status.set(entry.title + " startup paused. Choose Apply to try again.");
+        say(entry.title + " startup paused. Choose Apply to try again.", "paused:" + entry.id);
         return;
       }
       if (action === "update") {
@@ -227,7 +258,7 @@ export async function startGallery(load: Load, install: Install) {
         remember(original.id);
       if (entry !== builtin && (module as {api?: number})?.api !== 5) throw Error("Invalid guide");
       if (replacing && active() !== entry.id) {
-        status.set(entry.title + (action === "update" ? " updated." : " rolled back."));
+        say(entry.title + (action === "update" ? " updated." : " rolled back."));
         return;
       }
       const choice = entry === builtin ? original :
@@ -235,7 +266,7 @@ export async function startGallery(load: Load, install: Install) {
       const fallback = action === "rollback" && confirmed.id === entry.id ? original : confirmed;
       if (!apply(choice, fallback, restoring)) return;
       if (!entry.installed) mark(entry, {installed:true, installedVersion:entry.version});
-      status.set(entry.title + " is active. Close Settings to view it.");
+      say(entry.title + " is active. Close Settings to view it.");
     } catch {
       // A failed import can follow successful publication. Check the local
       // pins before deciding whether to undo an update.
@@ -245,11 +276,10 @@ export async function startGallery(load: Load, install: Install) {
       } else if (!loaded && action === "apply" && entry.installed && !entry.bundled) {
         mark(entry, {installed:false, updateAvailable:false, installedVersion:undefined});
       }
-      status.set(action === "remove" ? "Could not remove the guide. Try again." :
+      say(action === "remove" ? "Could not remove the guide. Try again." :
         action === "rollback" ? "Could not roll back the guide. Try again." :
         action === "update" ? "Could not update the guide. Try again." :
-        entry.bundled ? "Could not start " + entry.title + ". The current guide stays." :
-        "Could not load the verified guide. Check your connection and try again.");
+        "Could not load the verified guide. Check your connection and try again.", "unavailable:" + entry.id);
     } finally {
       await finish();
     }
@@ -261,16 +291,11 @@ export async function startGallery(load: Load, install: Install) {
   if (restore) await change(restore, "apply", true);
 }
 
-// A host that captures keys hands them over in `keys`. Elsewhere they arrive
-// at the focused view.
-export function Gallery(host: { keys?: () => string }) {
+export function Gallery() {
   const focus = signal("");
   type Preview = { entry: Entry; action: Action; activeId: string };
   const preview = signal<Preview | null>(null);
   const nodes = new Map<string, ViewRef>();
-  const presses = new Map<string, () => void>();
-  // The highlight cannot wait for the focus event. The next key may be here.
-  const go = (id: string) => { focus.set(id); nodes.get(id)?.focus(); };
   const actions = (entry: Entry): Action[] => entry === builtin || !entry.installed || entry.bundled
     ? ["apply"] : entry.updateAvailable ? ["apply", "update", "remove"] :
       entry.rollbackAvailable ? ["apply", "rollback", "remove"] : ["apply", "remove"];
@@ -284,22 +309,9 @@ export function Gallery(host: { keys?: () => string }) {
   effect(() => {
     const current = active();
     if (current !== previous && !busy() && focus() === current) {
-      go(previous);
+      nodes.get(previous)?.focus();
     }
     previous = current;
-  });
-  let seen = 0;
-  effect(() => {
-    const keys = host.keys?.() ?? "";
-    // The rows of a list that just opened are not mounted yet.
-    if (keys.length > seen) queueMicrotask(() => untracked(() => {
-      while (live && seen < keys.length) {
-        const pressed = keys[seen++]!;
-        const direction = ({u:"ArrowUp", d:"ArrowDown", l:"ArrowLeft", r:"ArrowRight"} as Record<string, string>)[pressed];
-        if (direction || !focus()) move(direction ?? "");
-        else presses.get(focus())?.();
-      }
-    }));
   });
   function move(direction: string) {
     const rows = [builtin, ...entries()].map(e => actions(e)
@@ -309,20 +321,19 @@ export function Gallery(host: { keys?: () => string }) {
     if (canCheck()) rows.unshift(["check"]);
     if (preview()) rows.splice(0, rows.length, ["cancel", "confirm"]);
     const row = rows.findIndex(ids => ids.includes(focus()));
-    // Without a focus the first key only shows where it is.
-    if (row < 0) return go(rows[0]![0]!);
+    if (row < 0) return;
     const ids = rows[row]!;
     const next = direction === "ArrowUp" ? rows[row - 1]?.[0] :
       direction === "ArrowDown" ? rows[row + 1]?.[0] :
       ids[ids.indexOf(focus()) + (direction === "ArrowLeft" ? -1 : 1)];
-    if (next) go(next);
+    if (next) nodes.get(next)?.focus();
   }
   function choose(entry: Entry, action: Action) {
     if (busy()) return;
-    if (action === "check" || (action === "apply" && entry.installed)) void run(entry, action);
+    if (action === "check" || (action === "apply" && entry.installed)) void press(entry, action);
     else preview.set({entry, action, activeId:active()});
   }
-  async function run(entry: Entry, action: Action) {
+  async function press(entry: Entry, action: Action) {
     const before = focus();
     const previousGuide = active();
     if (await change(entry, action) === false) return;
@@ -331,7 +342,7 @@ export function Gallery(host: { keys?: () => string }) {
     if (!live || (focus() && focus() !== before)) return;
     const target = action === "check" ? key(entry,action) : entry.id !== active() ? entry.id :
       entry === builtin ? (entries().find(e => e.id === previousGuide) ?? entries()[0])?.id : builtin.id;
-    if (target) go(target);
+    if (target) nodes.get(target)?.focus();
   }
   const installedVersion = (entry: Entry) =>
     entry.installedVersion || (entry.updateAvailable ? "previous build" : "current build");
@@ -340,7 +351,6 @@ export function Gallery(host: { keys?: () => string }) {
     const main = action === "apply";
     const selected = () => main && active() === entry.id;
     const focused = () => focus() === id;
-    const press = () => { if (!selected() && !busy()) choose(entry, action); };
     const label = () => action === "check" ? "Check for updates" :
       action === "rollback" ? "Roll back" : action === "remove" ? "Remove" : action === "update" ? "Update" :
       selected() ? "Active" : busy() === entry.id ? "Working…" :
@@ -353,10 +363,9 @@ export function Gallery(host: { keys?: () => string }) {
       ref={node => {
         if (!node) return;
         nodes.set(id, node);
-        presses.set(id, press);
         if (initial && main && !selected()) {
           initial = false;
-          go(id);
+          node.focus();
         }
       }}
       focusable={!selected()} onFocus={() => focus.set(id)}
@@ -364,7 +373,7 @@ export function Gallery(host: { keys?: () => string }) {
       accessibilityLabel={action === "check" ? label() : main ? entry.title + " · " + details + " · " + label() :
         label() + " " + entry.title + (action === "remove" && active() === entry.id ? " and restore Built-in" : "")}
       accessibilityState={{selected:selected(), busy:busy() === (action === "check" ? "check" : entry.id)}}
-      disabled={selected() || !!busy()} onPress={press}
+      disabled={selected() || !!busy()} onPress={() => choose(entry, action)}
       style={{flex:main ? 1 : undefined, minHeight:48, justifyContent:"center", gap:2,
         paddingHorizontal:10, paddingVertical:6, borderRadius:8,
         backgroundColor:focused() ? colors.focusedCell : colors.restingBg}}>
@@ -396,24 +405,22 @@ export function Gallery(host: { keys?: () => string }) {
         (action === "update" ? entry.version || "current build" : entry.previousVersion || "previous build") + "?";
     function option(id: string, title: string) {
       const focused = () => focus() === id;
-      const press = () => {
-        if (preview() !== item) return;
-        preview.set(null);
-        if (id === "cancel") go(key(entry, action));
-        else if (activeId === active() && entries().includes(entry)) void run(entry,action);
-        else status.set("The guide changed. Review your choice again.");
-      };
       return <View accessible role="button" testID={"gallery-" + id}
         ref={node => {
           if (!node) return;
           nodes.set(id,node);
-          presses.set(id,press);
-          if (id === "cancel") go(id);
+          if (id === "cancel") node.focus();
         }}
         focusable onFocus={() => focus.set(id)}
         onBlur={() => { if (focused()) focus.set(""); }}
         accessibilityLabel={title + " · " + message}
-        onPress={press}
+        onPress={() => {
+          if (preview() !== item) return;
+          preview.set(null);
+          if (id === "cancel") nodes.get(key(entry, action))?.focus();
+          else if (activeId === active() && entries().includes(entry)) void press(entry,action);
+          else status.set("The guide changed. Review your choice again.");
+        }}
         style={{flex:1,minHeight:48,borderRadius:8,justifyContent:"center",alignItems:"center",
           backgroundColor:focused() ? colors.focusedCell : colors.restingBg}}>
         <Text style={{fontSize:16,fontWeight:"600",color:focused() ? colors.focusedText :
@@ -448,10 +455,9 @@ export function Gallery(host: { keys?: () => string }) {
       ref={node => {
         if (!node) return;
         nodes.set(id,node);
-        presses.set(id,toggleNews);
         if (initial && !entries().length) {
           initial = false;
-          go(id);
+          node.focus();
         }
       }}
       onFocus={() => focus.set(id)} onBlur={() => { if (focused()) focus.set(""); }}
@@ -468,7 +474,7 @@ export function Gallery(host: { keys?: () => string }) {
   function list() {
     return <View style={{flex:1,gap:10}}>
       <Text style={{fontSize:14,color:colors.secondaryText}}>
-        {status() || (bundled() ? "Choose the guide Patina shows." : "Choose a verified Patina guide.")}
+        {status() || "Choose a verified Patina guide."}
       </Text>
       {row(builtin)}
       <Scroll style={{flex:1,minHeight:0}} contentStyle={{gap:6}}>
@@ -477,7 +483,7 @@ export function Gallery(host: { keys?: () => string }) {
     </View>;
   }
   const compact = () => windowSize().height < 500 && windowSize().width >= 700;
-  const warning = () => bundled() ? null : <Text style={{fontSize:13,color:colors.secondaryText}}>
+  const warning = () => <Text style={{fontSize:13,color:colors.secondaryText}}>
     Trusted plugins run with app access.
   </Text>;
   function preferences() {
@@ -493,7 +499,7 @@ export function Gallery(host: { keys?: () => string }) {
     captureKeys={["left","right","up","down"]}
     onKeyDown={e => { if (e.key.startsWith("Arrow")) move(e.key); }}>
     <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",justifyContent:"space-between"}}>
-      <Text style={{fontSize:20,fontWeight:"700",color:colors.brightText}}>{bundled() ? "Guides" : entries().length ? "Guide plugins" : "Rail settings"}</Text>
+      <Text style={{fontSize:20,fontWeight:"700",color:colors.brightText}}>{entries().length ? "Guide plugins" : "Rail settings"}</Text>
       {() => entries().length && compact() ? warning() : null}
       {() => canCheck() && !preview() ? button(builtin,"check") : null}
     </View>

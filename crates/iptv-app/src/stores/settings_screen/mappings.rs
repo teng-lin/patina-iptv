@@ -629,7 +629,7 @@ mod tests {
             host.poll_tasks(); // save
             host.poll_tasks(); // refreshed catalog
             assert!(!store.rows_view().iter().any(|r| r.title == "Basketball"));
-            store.key(iptv_nav::Action::Back);
+            store.back();
             assert!(store.rows_view().iter().any(|r| r.title == "City TV"));
         });
         owner.dispose();
