@@ -19,9 +19,9 @@ use iptv_core::vod::{
     Card, Category, Details, DiscoveryQuery, Episode, Key, Kind, Playing, Query, Shelf, Sort,
 };
 use iptv_nav::Action;
+use iptv_presentation::browse::RailItem;
 use iptv_presentation::vod::{
-    BackOutcome, CatalogGroup, Control, Destination, EmptyAction, Gap, Operation, Screen,
-    SourceVod, VodState,
+    BackOutcome, CatalogGroup, Control, EmptyAction, Gap, Operation, Screen, SourceVod, VodState,
 };
 use iptv_runtime::model::SourceId;
 use iptv_runtime::model::{VodListPage as ListPage, VodListQuery as ListQuery};
@@ -106,8 +106,8 @@ pub(crate) struct VodChrome {
     pub(crate) one_pane: bool,
     pub(crate) shows_navigation: bool,
     pub(crate) shows_categories: bool,
-    pub(crate) destination: Destination,
-    pub(crate) destinations: Vec<Destination>,
+    pub(crate) destination: RailItem,
+    pub(crate) destinations: Vec<RailItem>,
     pub(crate) can_retry: bool,
     pub(crate) error: Option<VodMessage>,
     pub(crate) notice: Option<VodMessage>,
@@ -263,16 +263,13 @@ pub(crate) struct VodHooks {
     pub(crate) where_watched: Rc<dyn Fn(&Key) -> Watched>,
     pub(crate) play_vod: Rc<dyn Fn(Playing, PlaySource, bool)>,
     pub(crate) stop_playback: Rc<dyn Fn()>,
-    pub(crate) open_sports: Rc<dyn Fn()>,
-    /// Live TV chosen in this browser's rail: the Sports hub, when this was
-    /// opened over it, goes too (#1231).
-    pub(crate) open_live: Rc<dyn Fn()>,
-    pub(crate) sports_offered: Rc<dyn Fn() -> bool>,
-    pub(crate) open_recordings: Rc<dyn Fn()>,
+    /// The items of Patina's panel, as beside Live TV.
+    pub(crate) rail_items: Rc<dyn Fn() -> Vec<RailItem>>,
+    /// Opens another page chosen in the panel, once this one closed.
+    pub(crate) open_destination: Rc<dyn Fn(RailItem)>,
     pub(crate) open_add_playlist: Rc<dyn Fn()>,
     pub(crate) open_playlist_on_demand: Rc<dyn Fn(SourceId)>,
     pub(crate) source_vods: Rc<dyn Fn(Kind) -> Vec<SourceVod>>,
-    pub(crate) navigation_offered: Rc<dyn Fn() -> (bool, bool)>,
     /// Whether an installed page draws this whole library. It shows neither
     /// the category pane nor the rail, so Back must not stop at them.
     pub(crate) full_page: Rc<dyn Fn(Kind) -> bool>,
@@ -295,14 +292,15 @@ impl Default for VodHooks {
             where_watched: Rc::new(|_| Watched::Elsewhere),
             play_vod: Rc::new(|_, _, _| {}),
             stop_playback: Rc::new(|| {}),
-            open_sports: Rc::new(|| {}),
-            open_live: Rc::new(|| {}),
-            sports_offered: Rc::new(|| false),
-            open_recordings: Rc::new(|| {}),
+            rail_items: Rc::new(|| {
+                iptv_presentation::browse::rail_items(
+                    iptv_presentation::browse::VodAvailability::default(),
+                )
+            }),
+            open_destination: Rc::new(|_| {}),
             open_add_playlist: Rc::new(|| {}),
             open_playlist_on_demand: Rc::new(|_| {}),
             source_vods: Rc::new(|_| Vec::new()),
-            navigation_offered: Rc::new(|| (true, false)),
             full_page: Rc::new(|_| false),
         }
     }
@@ -823,16 +821,12 @@ impl VodStore {
         // 1. Empty-state VodState tracker.
         self.bind_library(&deps);
 
-        // 2. Offered navigation destinations.
-        let nav_offered = Rc::clone(&deps.hooks.navigation_offered);
-        let sports_offered = Rc::clone(&deps.hooks.sports_offered);
-        let offered = computed(move || (nav_offered(), sports_offered()));
+        // 2. The panel's items.
+        let rail_items = Rc::clone(&deps.hooks.rail_items);
+        let items = computed(move || rail_items());
         effect(move || {
-            let ((catalogs, recordings), sports) = offered.get();
-            self.screen.update(|screen| {
-                screen.set_navigation(catalogs, recordings);
-                screen.set_sports_navigation(sports);
-            });
+            let items = items.get();
+            self.screen.update(|screen| screen.set_destinations(items));
         });
 
         // 3. Debounced focused-card preview fetch (only while browser is open without details).
@@ -1038,7 +1032,7 @@ impl VodStore {
         self.reload(false);
     }
 
-    pub(crate) fn choose_destination(self, destination: Destination) {
+    pub(crate) fn choose_destination(self, destination: RailItem) {
         self.screen.update(|s| s.destination = destination);
         self.activate_navigation();
     }
@@ -1047,36 +1041,22 @@ impl VodStore {
         let Some(deps) = self.deps() else {
             return;
         };
-        match self.screen.with_untracked(|s| s.destination) {
-            Destination::Live => {
-                self.close();
-                (deps.hooks.open_live)();
-            }
-            Destination::Sports => {
-                if (deps.hooks.sports_offered)() {
+        let item = self.screen.with_untracked(|s| s.destination);
+        let kind = match item {
+            RailItem::Movies => Kind::Movie,
+            RailItem::Shows => Kind::Series,
+            _ => {
+                if untracked(|| (deps.hooks.rail_items)()).contains(&item) {
                     self.close();
-                    (deps.hooks.open_sports)();
+                    (deps.hooks.open_destination)(item);
                 }
+                return;
             }
-            Destination::Movies | Destination::Shows => {
-                let kind = if self
-                    .screen
-                    .with_untracked(|s| s.destination == Destination::Shows)
-                {
-                    Kind::Series
-                } else {
-                    Kind::Movie
-                };
-                if self.screen.with_untracked(|s| s.query.kind == kind) {
-                    self.screen.update(|s| s.open_categories());
-                } else {
-                    self.open(kind);
-                }
-            }
-            Destination::Recordings => {
-                self.close();
-                (deps.hooks.open_recordings)();
-            }
+        };
+        if self.screen.with_untracked(|s| s.query.kind == kind) {
+            self.screen.update(|s| s.open_categories());
+        } else {
+            self.open(kind);
         }
     }
 

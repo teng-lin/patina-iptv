@@ -1,7 +1,8 @@
 import { guideServices, type CatalogSources } from "./GuideServices";
 import { wheelRows } from "./WheelRows";
 import { computed, nativeModule, untracked, windowSize } from "nsh";
-import { action, fullView, mountedLibrary, palette, slotSender, guideBackdrop, guideCorner, guideMount } from "./ScreenSlot";
+import { destinationItems, openPage } from "./Destinations";
+import { action, fullView, mountedLibrary, palette, slotSender, guideBackdrop, guideCorner, guideMount, guideRail } from "./ScreenSlot";
 import type { Browse, Command, Control, Detail, Guide, Recordings } from "./ViewSDK";
 import type {
   GuideHeaderFrame,
@@ -42,7 +43,11 @@ function browseSnapshot(f: VodBrowseFrame, send: Send): Browse {
     theme: palette,
     close: control(f.closeLabel, f.closeAction),
     tabs: Object.freeze(
-      f.tabs.map((t) => control(t.label, t.action, t.focused, t.selected)),
+      f.rail.rows
+        .filter((row) => row.section)
+        .map((row) =>
+          control(row.label, row.action, row.focused, row.selected),
+        ),
     ),
     tools: Object.freeze(
       f.tools.map((t) => control(t.label, t.action, t.focused)),
@@ -331,7 +336,7 @@ export function liveView(
         const current = () => mount.current() && !snapshot.covered && untracked(projection) === snapshot;
         const snapshot: Guide = guideSnapshot(f, action => {
           if (current()) dispatch(f, action);
-        }, rail?.(), press && (command => { if (current()) press(command); }), mountedLogo, route(), services());
+        }, rail?.(), press && (command => { if (current()) press(command); }), mountedLogo, route(), services(), (id, from) => { if (current()) openPage(id, from); });
         return snapshot;
       });
       const read = () => mount.current() ? projection() : retired;
@@ -360,6 +365,7 @@ function guideSnapshot(
   mountedLogo?: Guide["mountedLogo"],
   route?: Command,
   services?: Guide["services"],
+  page: typeof openPage = openPage,
 ): Guide {
   const g = f.full;
   // Never derive identity from display text, actions or array position.
@@ -382,15 +388,19 @@ function guideSnapshot(
           surface: rail.surface, mount: rail.mount, version: rail.version, action,
         })
       : undefined;
+  // The panel's page rows, last so that a focus index still names its section.
+  const pages = navigate && rail && guideRail() ? destinationItems(rail.surface) : [];
   return Object.freeze({
         kind: "guide",
         mountedLogo, services,
         compact: g.timeline,
         toggleLayout: g.covered ? undefined : action(send, g.switchPage),
         navigation: navigate && rail ? Object.freeze(rail.rows.map(
-          ({ label, icon, selected, action }) =>
-            Object.freeze({ label, icon, selected, run: () => navigate(action) }),
-        )) : undefined,
+          ({ label, icon, selected, bottom, action }) =>
+            Object.freeze({ label, icon, selected, bottom, run: () => navigate(action) }),
+        ).concat(pages.map(({ id, label, icon }) =>
+          Object.freeze({ label, icon, selected: false, bottom: false, run: () => page(id, rail) }),
+        ))) : undefined,
         theme: palette,
         keys: f.lineupKeys,
         time: f.lineupTime || f.rulerDateTime,
@@ -462,6 +472,7 @@ function guideSnapshot(
               live,
               focused,
               next,
+              airings,
               select,
               menu,
             }, index) =>
@@ -480,6 +491,12 @@ function guideSnapshot(
                 live,
                 focused,
                 favorite: focused && f.favorite,
+                airings: Object.freeze(airings.map(airing => Object.freeze({
+                  startOffsetMinutes: airing.startOffsetMinutes ?? undefined,
+                  endOffsetMinutes: airing.endOffsetMinutes ?? undefined,
+                  title: airing.title,
+                  timeSpan: airing.timeSpan,
+                }))),
                 select: action(send, select),
                 menu: action(send, menu),
                 next: Object.freeze({

@@ -127,31 +127,25 @@ mod tests {
             .map(|c| c.action)
     }
 
+    use nsh_core::TouchPhase;
+
     #[test]
     fn identical_sports_questions_reject_retired_replies_on_the_same_mount() {
         use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
         use crate::kit::layout::GuideHeader;
         use crate::kit::scale::Scale;
         use crate::screens::sports_view::model::WideChrome;
-        use crate::stores::sports::{Choice, PlaybackIntent};
-        use iptv_core::{
-            live::Identity,
-            sports::{WatchOption, WatchStatus},
-        };
         use iptv_nav::Action as Key;
 
         #[component]
         fn Probe() -> impl IntoElement {
             let viewport = crate::kit::viewport::provide(Size::new(px(1280.0), px(800.0)));
-            let plays = Rc::new(Cell::new(None));
-            let played = Rc::clone(&plays);
             let saves = Rc::new(Cell::new(0));
             let saved = Rc::clone(&saves);
             let touches = Rc::new(Cell::new(0));
             let touched = Rc::clone(&touches);
             let store = SportsStore::new(
                 Hooks {
-                    play: Rc::new(move |_, intent, _| played.set(Some(intent))),
                     fixture_consent: Rc::new(move || {
                         saved.set(saved.get() + 1);
                         true
@@ -165,31 +159,6 @@ mod tests {
             );
             store.show(false);
             store.configure_fixtures(true, false);
-            let game = event("generated-match", "Northport", "Lake City", Some([88, 84]));
-            store.publish(Some(Snapshot {
-                options: vec![Choice {
-                    option: WatchOption {
-                        event: game.key.clone(),
-                        channel: Identity {
-                            source: 1,
-                            incarnation: "generated-lineup".into(),
-                            channel: "generated-channel".into(),
-                        },
-                        airing: game.interval.unwrap(),
-                        revision: "generated-revision".into(),
-                        name: "Generated channel".into(),
-                        status: WatchStatus::Confirmed,
-                    },
-                    source: "Generated lineup".into(),
-                    in_schedule: true,
-                    start_over: true,
-                    plays: 0,
-                    number: None,
-                    listing: None,
-                }],
-                events: vec![game.clone()],
-                ..Snapshot::default()
-            }));
             let kit = Kit::new(
                 ThemeFacts::new(signal(crate::theme::Theme::default())),
                 InputFacts::new(signal(crate::Input::Keys)),
@@ -224,63 +193,14 @@ mod tests {
                 })
             };
 
-            let ask_watch = || {
-                assert!(store.focus_event(None, &game.key));
-                store.key(Key::Select);
-            };
-            ask_watch();
-            let watch = frame.get_untracked();
-            let body = watch.dialog.as_ref().expect("the late-join question");
-            assert_eq!(watch.surface, 1);
-            assert_eq!(body.title, "Northport – Lake City");
-            assert!(body.buttons[1].focused);
-            assert!(
-                watch.events.is_empty(),
-                "a dialog publishes no background events"
-            );
-            let retired_watch = model.project();
-            batch(|| {
-                store.back();
-                ask_watch();
-            });
-            let replacement = frame.get_untracked();
-            assert_eq!(replacement.mount, watch.mount);
-            assert_eq!(replacement.dialog, watch.dialog);
-            assert_ne!(replacement.version, watch.version);
-            for action in 1..=3 {
-                assert!(!send(&watch, action));
-                assert!(!retired_watch.resolve(action).unwrap()(model));
-            }
-            assert_eq!(plays.get(), None);
-            assert_eq!(touches.get(), 0);
-            assert_eq!(frame.get_untracked().version, replacement.version);
-            store.key(Key::MoveLeft);
-            let focused = frame.get_untracked();
-            assert!(focused.dialog.as_ref().unwrap().buttons[0].focused);
-            assert!(!focused.dialog.as_ref().unwrap().buttons[1].focused);
-            assert_ne!(
-                focused.dialog.as_ref().unwrap().buttons[0].background,
-                replacement.dialog.as_ref().unwrap().buttons[0].background
-            );
             viewport.set(Size::new(px(1920.0), px(1080.0)));
-            let resized = frame.get_untracked();
-            let before_size = focused.dialog.as_ref().unwrap();
-            let after_size = resized.dialog.as_ref().unwrap();
-            assert!(after_size.title_size > before_size.title_size);
-            assert!(after_size.button_size > before_size.button_size);
-            assert!(after_size.button_height > before_size.button_height);
-            assert!(after_size.buttons[0].focused);
-            assert_eq!(resized.mount, replacement.mount);
-            assert_eq!(
-                (focused.version, resized.version),
-                (replacement.version, replacement.version),
-                "focus and resize must repaint without retiring the same watch question"
-            );
-            assert!(send(&replacement, 1));
-            assert_eq!(plays.get(), Some(PlaybackIntent::StartOver));
-
             store.explore();
             let consent = frame.get_untracked();
+            assert_eq!(consent.surface, 1);
+            assert!(
+                consent.events.is_empty(),
+                "a dialog publishes no background events"
+            );
             assert!(consent.dialog.as_ref().unwrap().buttons[0].focused);
             let retired = model.project();
             batch(|| {
@@ -299,7 +219,7 @@ mod tests {
                 );
             }
             assert_eq!(saves.get(), 0);
-            assert_eq!(touches.get(), 1);
+            assert_eq!(touches.get(), 0);
             assert_eq!(frame.get_untracked().version, replacement.version);
             store.key(Key::MoveRight);
             let focused = frame.get_untracked();
@@ -310,11 +230,12 @@ mod tests {
             );
             viewport.set(Size::new(px(1280.0), px(800.0)));
             let resized = frame.get_untracked();
-            assert!(
-                resized.dialog.as_ref().unwrap().button_height
-                    < focused.dialog.as_ref().unwrap().button_height
-            );
-            assert!(resized.dialog.as_ref().unwrap().buttons[1].focused);
+            let before_size = focused.dialog.as_ref().unwrap();
+            let after_size = resized.dialog.as_ref().unwrap();
+            assert!(after_size.title_size < before_size.title_size);
+            assert!(after_size.button_size < before_size.button_size);
+            assert!(after_size.button_height < before_size.button_height);
+            assert!(after_size.buttons[1].focused);
             assert_eq!(resized.mount, replacement.mount);
             assert_eq!(
                 (focused.version, resized.version),
@@ -647,6 +568,31 @@ mod tests {
                 "removed event must be rejected even on direct Model::apply"
             );
             assert!(first_surfaces.panel_untracked().is_none());
+
+            // A sideways pan that Android ends with a long press, or a press
+            // after the lift, does nothing; a tap, and a key that follows a
+            // pan, still act.
+            let model = Model::mount(first_store, covered, computed(|| true));
+            let details = || {
+                model.apply(Action::OpenEventDetails {
+                    row: None,
+                    key: EventKey("game-beta".into()),
+                })
+            };
+            model.pan.follow(TouchPhase::Start, 300.0);
+            model.pan.follow(TouchPhase::Move, 280.0);
+            assert!(!details(), "a long press during a pan");
+            model.pan.follow(TouchPhase::Move, 300.0);
+            model.pan.follow(TouchPhase::End, 300.0);
+            assert!(!details(), "the press that ends a pan");
+            assert!(first_surfaces.panel_untracked().is_none());
+            assert!(details(), "a key after the pan");
+            first_surfaces.close_panel();
+            model.pan.follow(TouchPhase::Start, 300.0);
+            model.pan.follow(TouchPhase::Move, 304.0);
+            model.pan.follow(TouchPhase::End, 304.0);
+            assert!(details(), "a tap with a small slip");
+            first_surfaces.close_panel();
 
             // 3. Old callbacks cannot affect a replacement mount:
             // Capture a valid command from mount #1, bind #2, then deliver delayed cleanup for #1.

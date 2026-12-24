@@ -144,6 +144,8 @@ struct Viewport {
     grid_width: Signal<f32>,
     team_width: Memo<Points>,
     follow_now: Stored<bool>,
+    /// The touch on the screen, or the last one, panned ([`Viewport::took`]).
+    panned: Stored<bool>,
 }
 
 impl Viewport {
@@ -168,7 +170,16 @@ impl Viewport {
             grid_width,
             team_width,
             follow_now: stored(false),
+            panned: stored(false),
         }
+    }
+
+    /// Whether a press or a long press on the grid is the end of a pan and
+    /// no choice, as in the guide (`Pan::took`): Android does not cancel the
+    /// presses inside the view that takes a pan. A keyboard's or a screen
+    /// reader's press has no clicks and stays one.
+    fn took(self, press: &PressEvent) -> bool {
+        press.clicks != 0 && self.panned.with(|panned| *panned)
     }
 
     fn scale(self) -> f32 {
@@ -750,8 +761,16 @@ fn team_row(
         team_column
             .role(AccessibilityRole::Button)
             .label(move || label.with(|label| label.clone()))
-            .on_press(select_team)
-            .on_long_press(team_options)
+            .on_press(move |press: &PressEvent| {
+                if !viewport.took(press) {
+                    select_team();
+                }
+            })
+            .on_long_press(move |press: &PressEvent| {
+                if !viewport.took(press) {
+                    team_options();
+                }
+            })
             .on_context_menu(move |_: &nsh_core::ContextMenuEvent| team_options())
     } else {
         team_column
@@ -780,27 +799,31 @@ fn team_row(
                         (index, cell, chip_edges),
                     )
                 }))
-                .child(
-                    row.absence
-                        .map(|absence| absence_cell(store, kit, touch, size, selected, absence)),
-                )
+                .child(row.absence.map(|absence| {
+                    absence_cell(store, kit, touch, size, (viewport, selected), absence)
+                }))
                 .child(has_chips.then(|| {
                     let [before, after] = chips;
                     let end = |event: Option<Event>, after: bool| match event {
-                        Some(event) => {
-                            edge_chip(store, kit, touch, size, chip_row.clone(), event, after)
-                                .style_when(
-                                    move || touch_targets,
-                                    |style| {
-                                        style
-                                            .max_w(move || {
-                                                px((viewport.width.get() / 2.0 - size.of(4.0))
-                                                    .max(0.0))
-                                            })
-                                            .overflow_hidden()
-                                    },
-                                )
-                        }
+                        Some(event) => edge_chip(
+                            store,
+                            kit,
+                            touch,
+                            (viewport, size),
+                            chip_row.clone(),
+                            event,
+                            after,
+                        )
+                        .style_when(
+                            move || touch_targets,
+                            |style| {
+                                style
+                                    .max_w(move || {
+                                        px((viewport.width.get() / 2.0 - size.of(4.0)).max(0.0))
+                                    })
+                                    .overflow_hidden()
+                            },
+                        ),
                         None => view(),
                     };
                     view()
@@ -873,7 +896,7 @@ fn absence_cell(
     kit: Kit,
     touch: TouchHook,
     size: Scale,
-    row_selected: Memo<bool>,
+    (viewport, row_selected): (Viewport, Memo<bool>),
     absence: Absence,
 ) -> View {
     let test_id = match absence.reason {
@@ -929,7 +952,10 @@ fn absence_cell(
                 rgba(0)
             }
         })
-        .on_press(move || {
+        .on_press(move |press: &PressEvent| {
+            if viewport.took(press) {
+                return;
+            }
             touch.notify();
             let row = absence.with(|absence| absence.row_key());
             store.activate_team(&row);
@@ -958,7 +984,11 @@ fn absence_cell(
         .child(primary)
         .child(when(
             move || cup().is_some(),
-            move || cup_line(store, touch, size, absence, cup_selected),
+            move || {
+                cup_line(store, touch, size, absence, cup_selected, move |press| {
+                    viewport.took(press)
+                })
+            },
         ))
 }
 
@@ -988,6 +1018,8 @@ pub(super) fn cup_line(
     size: Scale,
     absence: Stored<Absence>,
     selected: impl Fn() -> bool + Copy + 'static,
+    // Whether the press is the end of a pan of the grid around the line.
+    panned: impl Fn(&PressEvent) -> bool + 'static,
 ) -> View {
     let line = computed(move || absence.with(|absence| store.absence_text(absence).cup));
     let cup = move || {
@@ -1036,7 +1068,10 @@ pub(super) fn cup_line(
             disabled: !available(),
             ..Default::default()
         })
-        .on_press(move || {
+        .on_press(move |press: &PressEvent| {
+            if panned(press) {
+                return;
+            }
             touch.notify();
             absence.with(|absence| store.play_cup(absence));
         })
@@ -1103,7 +1138,7 @@ fn edge_chip(
     store: SportsStore,
     kit: Kit,
     touch: TouchHook,
-    size: Scale,
+    (viewport, size): (Viewport, Scale),
     row: RowKey,
     event: Event,
     after: bool,
@@ -1157,7 +1192,10 @@ fn edge_chip(
         .justify_center()
         .rounded(move || size.px(look::CELL_RADIUS))
         .bg(move || rgba(colors.get().0))
-        .on_press(move || {
+        .on_press(move |press: &PressEvent| {
+            if viewport.took(press) {
+                return;
+            }
             touch.notify();
             if store.focus_event(Some(&row), &key) {
                 store.control(SportsControl::Next(key.clone()));
@@ -1377,8 +1415,19 @@ fn game(
                 store.focus_event(Some(&hover_row), &hover_key);
             }
         })
-        .on_press(press)
-        .on_long_press(options.clone())
+        .on_press(move |event: &PressEvent| {
+            if !viewport.took(event) {
+                press();
+            }
+        })
+        .on_long_press({
+            let options = options.clone();
+            move |press: &PressEvent| {
+                if !viewport.took(press) {
+                    options();
+                }
+            }
+        })
         .accessibility_actions(move || {
             vec![nsh_core::AccessibilityActionDef {
                 name: "longpress".into(),
@@ -1510,11 +1559,19 @@ fn clip_cell(left: f32, right: f32, width: f32, gap: f32) -> (f32, f32) {
 
 fn drag(body: View, viewport: Viewport, touch: TouchHook) -> View {
     let at = stored(0.0_f32);
-    body.claim_touches(TouchClaim::on_pan(PanActivation::horizontal(
+    body.on_touch(move |event: &nsh_core::TouchEvent| {
+        // Only a new touch ends the last one's hold on presses: Android
+        // presses after the lift, and a second finger is the same touch.
+        if event.phase == nsh_core::TouchPhase::Start && event.points.len() == 1 {
+            viewport.panned.with(|panned| *panned = false);
+        }
+    })
+    .claim_touches(TouchClaim::on_pan(PanActivation::horizontal(
         px(DRAG_SLOP),
         px(DRAG_SLOP),
     )))
     .on_responder_grant(move |_: &ResponderEvent| {
+        viewport.panned.with(|panned| *panned = true);
         touch.notify();
         viewport.follow_now.replace(false);
         at.with(|at| *at = viewport.offset.get_untracked());
@@ -1663,6 +1720,7 @@ mod tests {
                 grid_width: signal(0.0),
                 team_width: computed(|| px(0.0)),
                 follow_now: nsh_core::prelude::stored(false),
+                panned: nsh_core::prelude::stored(false),
             };
             let midpoint = viewport.width.get() / 2.0;
             assert_eq!(

@@ -1,6 +1,7 @@
 use super::session::{Panel, Sessions, Stamp};
-use crate::guide::rail::{ActionState, Model, RailFrame};
+use crate::guide::rail::{ActionState, Model};
 use crate::kit::facts::TouchHook;
+use crate::kit::navigation_rail::RailFrame;
 use nsh_core::prelude::*;
 
 #[derive(JsObject)]
@@ -64,9 +65,15 @@ struct Request {
 struct Dialog(Signal<Option<Request>>);
 
 fn eligible(stamp: Stamp) -> bool {
-    Sessions::<Actions>::frame(stamp.surface).get() == Some(stamp)
-        && Sessions::<Actions>::inspect(stamp.surface as usize, ActionState::can_press)
-            == Some(true)
+    if Sessions::<Actions>::frame(stamp.surface).get() != Some(stamp) {
+        return false;
+    }
+    // A guide that draws the rail itself offers pages with no native rail open.
+    if crate::wiring::navigation::guide_rail() {
+        return Sessions::<Actions>::inspect(stamp.surface as usize, ActionState::can_navigate)
+            == Some(true);
+    }
+    Sessions::<Actions>::inspect(stamp.surface as usize, ActionState::can_press) == Some(true)
         && Sessions::<Model>::frame(stamp.surface).with(|frame| frame.expanded)
 }
 
@@ -255,6 +262,7 @@ mod tests {
                 entries: VisibleEntries::new(0, [false; FIRST_GROUP]),
                 rail: &items.get_untracked(),
                 back_to_now: false,
+                menu: iptv_presentation::browse::SectionMenu::Patina,
             },
             &ListView::new(Rc::new(SyntheticSchedule), list),
             FocusStep::OpenRail(Some(RailItem::Settings)),
