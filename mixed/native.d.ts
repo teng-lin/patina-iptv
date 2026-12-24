@@ -534,12 +534,9 @@ export interface GuideFullFrame {
   notAtRoot: number;
   /** Whether the guide moves the focus, and not the app. */
   controlsActive: boolean;
-  /** Which visit `controlKeys` belongs to. */
+  /** Which visit `control_keys` belongs to. */
   controlEntry: number;
-  /**
-   * The keys of this visit, oldest first: `u`, `d`, `l` and `r`, `o` for OK,
-   * `m` for Menu, `b` for Back, `g` out of the groups, `c` a chosen group.
-   */
+  /** The keys of this visit, oldest first: `u`, `d`, `l` and `r`, `o` for OK, `m` for Menu, `b` for Back, `g` out of the groups, `c` a chosen group. */
   controlKeys: string;
   rowUp: number;
   rowDown: number;
@@ -650,7 +647,7 @@ export interface GuideLineupRow {
   endOffsetMinutes?: number | null;
   next: GuideLineupNext;
   /** Every known programme near the cursor, in order, with the row's own and `next`: from half an hour before it to three hours after. Empty outside a full-screen layout. */
-  airings: GuideLineupNext[];
+  airings: (GuideLineupNext)[];
   /** Plays the row or opens its details. On an `unavailable` row it asks for the PIN or says it is blocked. 0 outside a full-screen layout. */
   select: number;
   /** Focuses the row and opens its menu. */

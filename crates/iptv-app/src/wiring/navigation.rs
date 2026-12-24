@@ -112,6 +112,12 @@ pub(crate) fn guide_backdrop() -> bool {
     crate::mixed::custom_surface("guide-backdrop")
 }
 
+/// Whether the active guide moves the focus itself for a television's remote.
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn guide_controls() -> bool {
+    crate::mixed::custom_surface("guide-controls")
+}
+
 /// Whether that guide keeps the video in the ordinary preview corner and
 /// paints the rest of the page itself.
 #[cfg(feature = "mixed-screens")]

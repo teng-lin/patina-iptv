@@ -3,7 +3,9 @@ use nsh_core::prelude::Owner;
 
 use super::{Action, Move, Pane, RemoteKey, ViewMode};
 #[cfg(feature = "mixed-screens")]
-use crate::stores::guide::{ControlStep, GuideCommand, RemotePlace, Shelf};
+use crate::guide::remote::Place as RemotePlace;
+#[cfg(feature = "mixed-screens")]
+use crate::stores::guide::{FullStep, GuideCommand, Shelf};
 #[cfg(feature = "mixed-screens")]
 use iptv_presentation::{
     browse::RailItem,
@@ -159,7 +161,7 @@ fn remote_action(ui: Owner, action: Action) -> bool {
     let Some(store) = crate::root::guide::store(ui) else {
         return false;
     };
-    let Some(place) = nsh_core::prelude::untracked(|| store.remote_place()) else {
+    let Some(place) = nsh_core::prelude::untracked(|| crate::guide::remote::place(store)) else {
         return false;
     };
     let (step, consumed) = remote_step(place, action);
@@ -167,7 +169,7 @@ fn remote_action(ui: Owner, action: Action) -> bool {
         if place.pane == Pane::Groups && consumed {
             store.command(GuideCommand::CloseColumns { clear_hint: true });
         }
-        store.command(GuideCommand::Controls(step));
+        store.command(GuideCommand::Full(step));
     }
     consumed
 }
@@ -176,8 +178,8 @@ fn remote_action(ui: Owner, action: Action) -> bool {
 /// draws, then the groups, then the guide's menu. Returns whether the action
 /// ends here.
 #[cfg(feature = "mixed-screens")]
-fn remote_step(place: RemotePlace, action: Action) -> (Option<ControlStep>, bool) {
-    let key = |key| (Some(ControlStep::Key(key)), true);
+fn remote_step(place: RemotePlace, action: Action) -> (Option<FullStep>, bool) {
+    let key = |key| (Some(FullStep::Key(key)), true);
     match (place.pane, action) {
         (Pane::Guide, action) if place.own() => match action {
             Action::MoveUp => key('u'),
@@ -196,10 +198,10 @@ fn remote_step(place: RemotePlace, action: Action) -> (Option<ControlStep>, bool
         (Pane::Groups, Action::MoveLeft) => key('g'),
         // A chosen group goes on in its channels.
         (Pane::Groups, Action::Select | Action::MoveRight) if place.home => {
-            (Some(ControlStep::Key('c')), false)
+            (Some(FullStep::Key('c')), false)
         }
         (Pane::Groups, Action::Select | Action::MoveRight) if place.active => {
-            (Some(ControlStep::Leave), false)
+            (Some(FullStep::Leave), false)
         }
         _ => (None, false),
     }
@@ -374,7 +376,7 @@ mod tests {
 
     #[test]
     fn left_goes_out_from_the_programmes_and_every_other_key_stays() {
-        let key = |key| (Some(ControlStep::Key(key)), true);
+        let key = |key| (Some(FullStep::Key(key)), true);
         let rows = place(Pane::Guide);
         assert_eq!(remote_step(rows, Action::MoveLeft), key('l'));
         // Something earlier can still be replayed.
@@ -415,7 +417,7 @@ mod tests {
                 (Action::ShowMenu, 'm'),
             ] {
                 let got = remote_step(place, action);
-                assert_eq!(got, (Some(ControlStep::Key(key)), true), "{action:?}");
+                assert_eq!(got, (Some(FullStep::Key(key)), true), "{action:?}");
             }
             assert_eq!(remote_step(place, Action::OpenSearch), (None, false));
             assert_eq!(remote_step(place, Action::ToggleFavorite), (None, false));
@@ -431,7 +433,7 @@ mod tests {
     #[test]
     fn the_groups_lie_between_the_menu_and_the_channels() {
         let groups = place(Pane::Groups);
-        let menu = (Some(ControlStep::Key('g')), true);
+        let menu = (Some(FullStep::Key('g')), true);
         assert_eq!(remote_step(groups, Action::MoveLeft), menu);
         assert_eq!(remote_step(groups, Action::MoveDown), (None, false));
         assert_eq!(remote_step(groups, Action::Select), (None, false));
@@ -444,9 +446,9 @@ mod tests {
             ..groups
         };
         for action in [Action::Select, Action::MoveRight] {
-            let leave = (Some(ControlStep::Leave), false);
+            let leave = (Some(FullStep::Leave), false);
             assert_eq!(remote_step(from_name, action), leave);
-            let chosen = (Some(ControlStep::Key('c')), false);
+            let chosen = (Some(FullStep::Key('c')), false);
             assert_eq!(remote_step(home, action), chosen);
         }
     }

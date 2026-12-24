@@ -280,7 +280,7 @@ pub(crate) fn group_column(
                     )
                     .child(when(
                         // A remote has no way to it, and closes the groups with Back.
-                        || !crate::mixed::custom_surface("guide-controls"),
+                        || !crate::wiring::navigation::guide_controls(),
                         move || {
                             view()
                                 .role(AccessibilityRole::Button)

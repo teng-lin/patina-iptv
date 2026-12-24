@@ -13,6 +13,8 @@ use nsh_core::prelude::*;
 use nsh_core::element::{SignalEquals, signal_with};
 
 use super::Focused;
+#[cfg(feature = "mixed-screens")]
+use crate::stores::guide::FullStep;
 use crate::stores::guide::{GuideCommand, GuideStore};
 
 mod lineup;
@@ -452,7 +454,7 @@ impl Model {
                 if !(self.store.hooks().guide_order_open)() {
                     if self.ruler.away.get_untracked() {
                         self.ruler.trigger_to_now();
-                    } else if untracked(|| self.store.remote_before_now()) {
+                    } else if untracked(|| crate::guide::remote::before_now(self.store)) {
                         self.store.command(GuideCommand::JumpToNow);
                     }
                 }
@@ -551,15 +553,13 @@ impl Model {
                     return;
                 }
                 // The other page opens on its channels.
-                store.command(GuideCommand::Controls(
-                    crate::stores::guide::ControlStep::Leave,
-                ));
+                store.command(GuideCommand::Full(FullStep::Leave));
                 if !show {
                     store.command(GuideCommand::CloseColumns { clear_hint: true });
                     store.command(GuideCommand::JumpToNow);
                 }
                 if store.facts().shelf.is_none() {
-                    store.command(GuideCommand::TimelinePage(show));
+                    store.command(GuideCommand::Full(FullStep::Timeline(show)));
                 } else {
                     store.command(GuideCommand::Shelf(Some(if show {
                         Shelf::Timeline
@@ -591,12 +591,8 @@ impl Model {
             Action::CloseColumns => {
                 store.command(GuideCommand::CloseColumns { clear_hint: true });
             }
-            Action::LeaveControls => store.command(GuideCommand::Controls(
-                crate::stores::guide::ControlStep::Leave,
-            )),
-            Action::ControlsRoot(root) => store.command(GuideCommand::Controls(
-                crate::stores::guide::ControlStep::Root(root),
-            )),
+            Action::LeaveControls => store.command(GuideCommand::Full(FullStep::Leave)),
+            Action::ControlsRoot(root) => store.command(GuideCommand::Full(FullStep::Root(root))),
             Action::Rows(delta) => self.look(GuideCommand::Page { delta }),
             Action::Minutes(minutes) => self.look(GuideCommand::StepTime {
                 minutes,

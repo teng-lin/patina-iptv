@@ -67,6 +67,8 @@ pub struct GuideFullFrame {
     pub preview_width: f32,
     pub preview_height: f32,
     pub playing: bool,
+    /// The playing channel's name, which no row may carry. Empty while it is refused.
+    pub playing_name: String,
     pub preview_focused: bool,
     /// The native rail or groups are open over the left edge.
     pub columns_open: bool,
@@ -168,11 +170,11 @@ impl Model {
         if frame.visible {
             frame.lineup_keys = self.keys_shown.get() && self.store.focus_pane() == Pane::Guide;
             if frame.full.active {
-                let controls = self.store.controls();
+                let controls = self.store.facts().controls;
                 frame.full.controls_active =
-                    self.store.remote_place().is_some_and(|place| place.own());
+                    crate::guide::remote::place(self.store).is_some_and(|place| place.own());
                 frame.lineup_keys &= !frame.full.controls_active;
-                if let Some((x, y, width, height)) = self.store.remote_corner() {
+                if let Some((x, y, width, height)) = crate::guide::remote::corner(self.store) {
                     frame.full.preview_x = x;
                     frame.full.preview_y = y;
                     frame.full.preview_width = width;
@@ -338,7 +340,7 @@ impl Model {
         let ruler_date_time = super::super::ruler_label(&*catalog, shown, now);
         let guide_order_open = (hooks.guide_order_open)();
         let (ruler_now_label, ruler_now) = if !guide_order_open
-            && (self.ruler.away.get() || store.remote_before_now())
+            && (self.ruler.away.get() || crate::guide::remote::before_now(store))
             && !covered
         {
             (tr("Now").to_owned(), register(Action::ToNow))
@@ -416,7 +418,12 @@ impl Model {
         }
         let mut wheel_origin = None;
         let full = if full {
-            let playing_channel = (hooks.playing_channel)()
+            let playing_index = (hooks.playing_channel)();
+            let playing_name = playing_index
+                .filter(|&index| (hooks.parental_allows)(index))
+                .map(|index| (hooks.channel_label)(catalog.channel_name(index)))
+                .unwrap_or_default();
+            let playing_channel = playing_index
                 .and_then(|index| catalog.channel_key(index))
                 .map(super::ChannelTarget::Key);
             for (row, target) in lineup.rows.iter_mut().zip(lineup.targets) {
@@ -516,6 +523,7 @@ impl Model {
                 preview_width,
                 preview_height,
                 playing,
+                playing_name,
                 preview_focused: false,
                 columns_open,
                 columns_width: crate::guide::rail::width(store)
@@ -525,18 +533,18 @@ impl Model {
                 open_rail: offer(true, Action::OpenRail),
                 close_columns: offer(columns_open, Action::CloseColumns),
                 leave_controls: offer(
-                    crate::mixed::custom_surface("guide-controls"),
+                    crate::wiring::navigation::guide_controls(),
                     Action::LeaveControls,
                 ),
                 at_root: offer(
-                    crate::mixed::custom_surface("guide-controls"),
+                    crate::wiring::navigation::guide_controls(),
                     Action::ControlsRoot(true),
                 ),
                 not_at_root: offer(
-                    crate::mixed::custom_surface("guide-controls"),
+                    crate::wiring::navigation::guide_controls(),
                     Action::ControlsRoot(false),
                 ),
-                remote: crate::mixed::custom_surface("guide-controls"),
+                remote: crate::wiring::navigation::guide_controls(),
                 controls_active: false,
                 control_entry: 0,
                 control_keys: String::new(),

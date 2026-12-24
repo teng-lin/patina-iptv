@@ -150,6 +150,8 @@ export type Guide = Omit<Lineup, "rows"> &
       width: number;
       height: number;
       playing: boolean;
+      /** The playing channel's name, also when no row is that channel. */
+      channel: string;
       focused: boolean;
       open?: Command;
     }>;

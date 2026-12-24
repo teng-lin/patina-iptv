@@ -237,7 +237,7 @@ pub(crate) fn preview_rect(owner: Owner) -> (f32, f32, f32, f32) {
     {
         let size = crate::kit::viewport::size();
         return store(owner)
-            .and_then(|store| store.remote_corner())
+            .and_then(crate::guide::remote::corner)
             .unwrap_or((0.0, 0.0, size.width.0, size.height.0));
     }
     let top = safe_area().top.0;

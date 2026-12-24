@@ -405,7 +405,7 @@ pub(crate) fn layout_rect(owner: Owner, surface: usize) -> (f32, f32, f32, f32) 
     let corner = mode == ViewMode::Overlay
         && (crate::wiring::navigation::guide_corner()
             || crate::root::guide::store(owner)
-                .and_then(|store| store.remote_corner())
+                .and_then(crate::guide::remote::corner)
                 .is_some());
     #[cfg(not(feature = "mixed-screens"))]
     let corner = false;

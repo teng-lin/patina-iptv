@@ -18,6 +18,7 @@ guide/guide_clock.rs	root::guide::GuideCommand
 guide/guide_clock.rs	root::guide::command
 guide/guide_clock.rs	root::guide::focus_now
 guide/header.rs	stores::guide::GuideStore
+guide/header/model.rs	stores::guide::FullStep
 guide/header/model.rs	stores::guide::GuideCommand
 guide/header/model.rs	stores::guide::GuideStore
 guide/header/model.rs	stores::guide::Shelf
@@ -80,6 +81,7 @@ guide/panels.rs	stores::guide::GuideCommand
 guide/panels.rs	stores::guide::GuideStore
 guide/rail.rs	stores::guide::GuideCommand
 guide/rail.rs	stores::guide::GuideStore
+guide/remote.rs	stores::guide::GuideStore
 library_ui/backup.rs	stores::backup::BackupStore
 library_ui/backup.rs	stores::backup::RestoreChoice
 library_ui/backup/model.rs	stores::backup::BackupHooks
@@ -993,6 +995,7 @@ root/player.rs	root::cast::store
 root/player.rs	root::channels_list::preview_rect
 root/player.rs	root::chrome::mode
 root/player.rs	root::guide::preview_rect
+root/player.rs	root::guide::store
 root/player.rs	root::media::delay_ms
 root/player.rs	root::media::is_local_muted
 root/player.rs	root::media::player_on
@@ -1142,6 +1145,7 @@ root/sports.rs	root::sports_watch::watch
 root/sports.rs	root::sports_watch::watch_club_listing
 root/sports.rs	root::sports_watch::watch_guide_listing
 root/sports.rs	root::sports_watch::watch_possible
+root/sports.rs	stores::guide::FullStep
 root/sports.rs	stores::guide::GuideCommand
 root/sports.rs	stores::guide::Shelf
 root/sports.rs	stores::sports::Choice
@@ -1517,6 +1521,7 @@ shell/app.rs	stores::device_sync::LiveDeviceSyncPort
 shell/app.rs	stores::device_sync::SyncPhase
 shell/app.rs	stores::epg_sources::EpgSourcesHooks
 shell/app.rs	stores::epg_sources::EpgSourcesStore
+shell/app.rs	stores::guide::FullStep
 shell/app.rs	stores::guide::GuideCommand
 shell/app.rs	stores::guide::Shelf
 shell/app.rs	stores::guide_assign::GuideAssignStore
@@ -1593,6 +1598,7 @@ shell/back.rs	root::sports_watch::hide
 shell/back.rs	root::updates::back
 shell/back.rs	root::updates::dismiss_notice
 shell/back.rs	root::vod::return_from_player
+shell/back.rs	stores::guide::FullStep
 shell/back.rs	stores::guide::GuideCommand
 shell/back.rs	stores::guide::Shelf
 shell/back.rs	stores::window::WindowSet
@@ -1691,6 +1697,7 @@ shell/input/guide_actions.rs	root::player::surface
 shell/input/guide_actions.rs	root::recordings::current
 shell/input/guide_actions.rs	root::search::open
 shell/input/guide_actions.rs	root::shared::library_shown_untracked
+shell/input/guide_actions.rs	stores::guide::FullStep
 shell/input/guide_actions.rs	stores::guide::GuideCommand
 shell/input/guide_actions.rs	stores::guide::Shelf
 shell/input/guide_actions.rs	stores::window::WindowSet

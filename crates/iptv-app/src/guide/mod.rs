@@ -12,6 +12,8 @@ pub(crate) mod missing_favorites;
 pub(crate) mod numbers;
 pub(crate) mod panels;
 pub(crate) mod rail;
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod remote;
 
 pub use iptv_core::guide::{
     Airing, CHANNELS, DAY, GROUPS, GroupName, HISTORY, HORIZON, HOUR, Listing, Program,

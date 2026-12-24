@@ -2058,24 +2058,37 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
             // returns to the page the viewer came from.
             let kept = !active && crate::mixed::custom_surface("guide-controls");
             if (!active && !kept) || shelf {
-                guide_store.command(crate::stores::guide::GuideCommand::TimelinePage(false));
+                guide_store.command(crate::stores::guide::GuideCommand::Full(
+                    crate::stores::guide::FullStep::Timeline(false),
+                ));
             }
             guide_store.command(crate::stores::guide::GuideCommand::Shelf(
                 shelf.then_some(crate::stores::guide::Shelf::Home),
             ));
-            guide_store.command(crate::stores::guide::GuideCommand::Controls(
-                crate::stores::guide::ControlStep::Leave,
+            guide_store.command(crate::stores::guide::GuideCommand::Full(
+                crate::stores::guide::FullStep::Leave,
             ));
         });
-        let entering = computed(move || {
+        let shown = computed(move || {
             full.get()
                 && crate::wiring::navigation::guide_backdrop()
-                && guide_store.list_len() > 0
                 && !hidden()
                 && !crate::wiring::navigation::any_overlay_open(ui)
         });
+        let entry = computed(move || {
+            let loaded = (guide_store.hooks().catalog)().channel_count() > 0;
+            crate::guide::remote::Entry {
+                group: (shown.get() && loaded).then(|| guide_store.list_entry()),
+                listed: guide_store.list_len() > 0,
+            }
+        });
+        let last = stored(crate::guide::remote::Entry::default());
         effect(move || {
-            if entering.get() {
+            let now = entry.get();
+            if now.follows(
+                last.replace(now),
+                crate::wiring::navigation::guide_controls(),
+            ) {
                 guide_store
                     .command(crate::stores::guide::GuideCommand::CloseColumns { clear_hint: true });
             }

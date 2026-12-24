@@ -245,7 +245,7 @@ const retired: Guide = Object.freeze({
   channel: "", title: "", description: "", timeSpan: "", source: "", emptyMessage: "",
   emptyAction: inert, menu: inert, now: inert, groups: inert,
   state: "empty", covered: true, columnsOpen: false, columnsWidth: 0,
-  preview: Object.freeze({ x: 0, y: 0, width: 0, height: 0, playing: false, focused: false }),
+  preview: Object.freeze({ x: 0, y: 0, width: 0, height: 0, playing: false, channel: "", focused: false }),
 });
 
 // The one command that may outlive an offer: open TV Guide, or leave it.
@@ -432,6 +432,7 @@ function guideSnapshot(
           width: plane?.width ?? g.previewWidth,
           height: plane?.height ?? g.previewHeight,
           playing: g.playing,
+          channel: g.playingName,
           focused: g.previewFocused,
           open: action(send, g.openPlayer),
         }),
