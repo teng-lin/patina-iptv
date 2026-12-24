@@ -3984,6 +3984,46 @@ fn a_channel_the_viewer_confirmed_leads_the_lineup_over_play_counts() {
 }
 
 #[test]
+fn reopening_a_lineup_checks_current_access_once_per_channel() {
+    let allowed = Rc::new(Cell::new(true));
+    let checks = Rc::new(Cell::new(0));
+    with_store(
+        Hooks {
+            channel_available: Rc::new({
+                let allowed = Rc::clone(&allowed);
+                let checks = Rc::clone(&checks);
+                move |_| {
+                    checks.set(checks.get() + 1);
+                    Some(allowed.get())
+                }
+            }),
+            ..Hooks::default()
+        },
+        |store| {
+            let live = event("generated-reentry", -600, EventStatus::Live);
+            let feed = choice(&live, "Generated Local");
+            store.publish(Some(Snapshot {
+                events: vec![live.clone()],
+                options: vec![feed.clone()],
+                ..Snapshot::default()
+            }));
+            for access in [true, false, true] {
+                store.close();
+                allowed.set(access);
+                store.show(true);
+                checks.set(0);
+                let lineup = store.lineup(&live.key, NOW);
+                assert_eq!(checks.get(), 1);
+                assert_eq!(lineup, if access { vec![feed.clone()] } else { vec![] });
+            }
+            assert!(store.lineup(&live.key, feed.option.airing.end()).is_empty());
+            store.publish(None);
+            assert!(store.lineup(&live.key, NOW).is_empty());
+        },
+    );
+}
+
+#[test]
 fn the_lineup_leaves_out_a_channel_that_is_not_available() {
     with_store(
         Hooks {

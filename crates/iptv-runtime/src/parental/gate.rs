@@ -168,6 +168,11 @@ pub(crate) fn policy_settings(settings: &iptv_settings::Settings) -> Policy {
     }
 }
 
+/// Whether any content is unlocked now. Settings grants do not reveal content.
+pub(crate) fn holds_content_grant(access: &Access, now: u64) -> bool {
+    access.all_content_granted(now) || access.content_grants().next().is_some()
+}
+
 /// Native command gate. Resolve membership from storage for every direct-ID
 /// command; callers cannot omit or spoof the item's category.
 #[derive(Clone)]
@@ -200,6 +205,16 @@ impl Snapshot {
             && (grants.is_empty()
                 || (self.epoch.load(Ordering::SeqCst) == self.at
                     && grants.iter().all(|grant| allows(grant, now))))
+    }
+
+    /// Whether an answer read under this snapshot still has the same content
+    /// access. Leaving a channel cannot revoke a grant that was never held.
+    pub(crate) fn content_access_current(&self) -> bool {
+        // Time zero counts a timed grant even after it lapses: the answer may
+        // have been read while it was open.
+        self.policy_current()
+            && (self.epoch.load(Ordering::SeqCst) == self.at
+                || !holds_content_grant(&self.access, 0))
     }
 
     pub(crate) fn policy_current(&self) -> bool {

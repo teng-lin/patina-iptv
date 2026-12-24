@@ -48,7 +48,6 @@ impl State {
         self.epoch.fetch_add(1, Ordering::SeqCst);
         self.settings_epoch.fetch_add(1, Ordering::SeqCst);
         self.access.lock();
-        self.access_revision = self.access_revision.wrapping_add(1);
         self.transferred_groups = None;
     }
 
@@ -622,11 +621,21 @@ impl Runtime {
         drop(state);
         self.end_locked_sync();
     }
+    /// Identifies the content access an authorized read would have now.
+    ///
+    /// The lock epoch also retires pending PIN checks when nothing is unlocked,
+    /// so it counts only while a content grant is held. A read that straddles an
+    /// epoch change loses its grants, which makes its answer differ only then.
     pub fn parental_access_revision(&self) -> (u64, u64, u64) {
         let mut state = self.parental.borrow_mut();
         apply_policy(&mut state, policy(self));
+        let granted_epoch = if gate::holds_content_grant(&state.access, now_ms()) {
+            state.epoch.load(Ordering::SeqCst).wrapping_add(1)
+        } else {
+            0
+        };
         (
-            state.epoch.load(Ordering::SeqCst),
+            granted_epoch,
             state.policy_revision.load(Ordering::SeqCst),
             state.access_revision,
         )
@@ -902,6 +911,129 @@ mod tests {
         drop(state);
         owner.parental_release_recording_grant(&departing);
         assert!(owner.parental.borrow().access.granted(&departing, now_ms()));
+    }
+
+    #[test]
+    fn leaving_content_without_a_grant_keeps_the_access_revision() {
+        for window in [
+            UnlockWindow::EveryTime,
+            UnlockWindow::Minutes(10),
+            UnlockWindow::UntilRestart,
+            UnlockWindow::UntilUnblockedChannel,
+        ] {
+            let (_directory, owner) = owner_with_window(window);
+            let channel = Target::live(1, "generated-channel");
+            let revision = owner.parental_access_revision();
+            let epoch = || owner.parental.borrow().epoch.load(Ordering::SeqCst);
+            let before = epoch();
+            owner.parental_content_left(&channel);
+            assert!(epoch() > before, "pending PIN checks are still retired");
+            owner.parental_end_transfer(&channel);
+            owner.parental_content_closed();
+            owner.parental_backgrounded();
+            owner.parental_unblocked_channel_played();
+            owner.parental_lock();
+            assert_eq!(owner.parental_access_revision(), revision, "{window:?}");
+            assert!(owner.drain_services());
+        }
+    }
+
+    #[test]
+    fn a_held_grant_moves_the_access_revision_on_every_epoch_change() {
+        let (_directory, owner) = owner_with_window(UnlockWindow::EveryTime);
+        let channel = Target::live(1, "generated-channel");
+        let mut seen = vec![owner.parental_access_revision()];
+        let mut moved = |step: &str| {
+            let revision = owner.parental_access_revision();
+            assert!(!seen.contains(&revision), "{step} reused a revision");
+            seen.push(revision);
+        };
+        let grant = || {
+            let verified = {
+                let state = owner.parental.borrow();
+                VerifiedGrant::new(
+                    channel.clone(),
+                    state.epoch.load(Ordering::SeqCst),
+                    state.settings_epoch.load(Ordering::SeqCst),
+                    state.policy_revision.load(Ordering::SeqCst),
+                )
+            };
+            owner.parental_grant(verified).unwrap();
+        };
+        grant();
+        moved("the grant");
+        // A read that straddles this loses the grant it still holds here.
+        owner.parental_content_left(&Target::live(1, "generated-unrelated"));
+        moved("leaving another channel");
+        owner.parental_content_left(&channel);
+        moved("leaving the unlocked channel");
+        grant();
+        moved("a second grant");
+        owner.parental_lock();
+        moved("the lock");
+        owner
+            .parental
+            .borrow()
+            .policy_revision
+            .fetch_add(1, Ordering::SeqCst);
+        moved("a block change");
+        assert!(owner.drain_services());
+    }
+
+    #[test]
+    fn a_lapsed_timed_grant_leaves_the_revision_but_not_the_answers_read_under_it() {
+        let (_directory, owner) = owner_with_window(UnlockWindow::Minutes(10));
+        let channel = Target::live(1, "generated-channel");
+        let unlock_at = |at| {
+            owner
+                .parental
+                .borrow_mut()
+                .access
+                .unlock(channel.clone(), at)
+        };
+        unlock_at(now_ms());
+        let open = owner.parental_access_revision();
+        unlock_at(now_ms().saturating_sub(600_001));
+        assert_ne!(owner.parental_access_revision(), open);
+        let answer = owner.parental_snapshot();
+        assert!(answer.content_access_current());
+        owner.parental_content_left(&channel);
+        assert!(!answer.content_access_current());
+        assert!(owner.drain_services());
+    }
+
+    fn owner_with_window(window: UnlockWindow) -> (tempfile::TempDir, Rc<Runtime>) {
+        use iptv_settings::{Value, keys};
+
+        let directory = tempfile::tempdir().unwrap();
+        let owner = Rc::new(Runtime::new(crate::Ports::new(
+            directory.path().to_owned(),
+            |_| Ok(iptv_store_sqlite::DatabaseKey::from_bytes([0x31; 32])),
+        )));
+        owner.bind_tasks(drop, |_| Box::pin(std::future::pending()));
+        owner.start_services();
+        owner.load_settings();
+        {
+            let mut state = owner.parental.borrow_mut();
+            state.ready = true;
+            state.has_pin = true;
+            state.access.unlock(Target::settings(), now_ms());
+        }
+        let choice = match window {
+            UnlockWindow::EveryTime => "every_time",
+            UnlockWindow::Minutes(_) => "min_10",
+            UnlockWindow::UntilRestart => "until_restart",
+            UnlockWindow::UntilUnblockedChannel => "until_unblocked_channel",
+        };
+        owner
+            .set_setting(
+                keys::PARENTAL_UNLOCK_WINDOW.as_str(),
+                Value::Enum(choice.into()),
+            )
+            .unwrap();
+        owner.parental_access_revision();
+        assert_eq!(owner.parental.borrow().access.policy.window, window);
+        (directory, owner)
     }
 
     #[test]

@@ -1118,6 +1118,7 @@ root/sports.rs	root::sports_watch::From
 root/sports.rs	root::sports_watch::Next
 root/sports.rs	root::sports_watch::abandon
 root/sports.rs	root::sports_watch::abandon_unstarted
+root/sports.rs	root::sports_watch::confirmed_channels
 root/sports.rs	root::sports_watch::details_event
 root/sports.rs	root::sports_watch::game_panel_hides_results
 root/sports.rs	root::sports_watch::hub_owns_video

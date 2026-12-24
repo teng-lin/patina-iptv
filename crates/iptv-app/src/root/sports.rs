@@ -791,7 +791,6 @@ pub(crate) fn install(
         }),
         confirmed_guide_channels: Rc::new(move |event| {
             let runtime = &guide_runtime_for_answers;
-            let schedule = runtime.schedule();
             index.with(|snapshot| {
                 let Some(snapshot) = snapshot.as_ref() else {
                     return Vec::new();
@@ -802,19 +801,18 @@ pub(crate) fn install(
                 }) else {
                     return Vec::new();
                 };
+                let confirmed = crate::root::sports_watch::confirmed_channels(ui, &event.key);
+                if confirmed.is_empty() {
+                    return Vec::new();
+                }
+                let schedule = runtime.schedule();
                 let mut candidates = snapshot.sports_guide_options(event, window);
+                candidates.retain(|candidate| confirmed.contains(&candidate.option.channel));
                 candidates.sort_by_key(|candidate| !candidate.option.airing.contains(now));
                 candidates
                     .into_iter()
                     .map(|candidate| candidate.option)
                     .filter_map(|option| {
-                        if !crate::root::sports_watch::is_confirmed(
-                            ui,
-                            &option.event,
-                            &option.channel,
-                        ) {
-                            return None;
-                        }
                         let row = runtime.sports_guide_channel(&option, &*schedule)?;
                         if !schedule.channel_usable(row) {
                             return None;

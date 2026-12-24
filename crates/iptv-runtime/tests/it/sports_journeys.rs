@@ -3332,3 +3332,132 @@ fn a_rescheduled_fixture_only_gets_the_new_guide_listing() {
         },
     );
 }
+
+/// A zap that lands between the guide scan and the approval write keeps the
+/// scan's answer, unless the answer was read while content was unlocked.
+#[test]
+fn a_zap_before_the_approval_write_discards_only_answers_read_with_a_grant() {
+    without_query_deadline(
+        "a_zap_before_the_approval_write_discards_only_answers_read_with_a_grant",
+        || {
+            for unlocked in [false, true] {
+                zap_before_the_approval_write(unlocked);
+            }
+        },
+    );
+}
+
+fn zap_before_the_approval_write(unlocked: bool) {
+    use iptv_core::parental::{Pin, Target};
+    use iptv_runtime::sports::fixtures::{
+        FixtureConsent, FixtureCoverage, FixtureWindow, SyntheticProvider, parse_scoreboard,
+    };
+    use std::future::{Future, poll_fn};
+    use std::pin::Pin as Pinned;
+
+    let mut app = App::new();
+    let window = Interval::new(NOW, NOW + 2 * HOUR).unwrap();
+    app.publish(
+        &[(ARENA[0], NOW, Some(window.end()), FIRST)],
+        [MatchKind::TvgId; 2],
+        NOW,
+    );
+    block_on(app.owner.parental_refresh()).unwrap();
+    if unlocked {
+        let pin = || Pin::parse("2468").unwrap();
+        block_on(app.owner.parental_change_pin(None, pin())).unwrap();
+        app.owner
+            .set_setting("parental.live_enabled", iptv_settings::Value::Bool(true))
+            .unwrap();
+        block_on(
+            app.owner
+                .parental_authorize(Target::live(app.source.0, ARENA[0]), pin()),
+        )
+        .unwrap();
+    }
+
+    let scope = FixtureWindow::new(LeagueKey("nba".into()), window).unwrap();
+    let date = chrono::DateTime::<chrono::Utc>::from_timestamp(NOW, 0)
+        .unwrap()
+        .to_rfc3339();
+    let scoreboard = serde_json::json!({
+        "events": [{
+            "id": "generated-game",
+            "date": date,
+            "status": {"type": {"state": "in"}},
+            "competitions": [{
+                "id": "generated-game",
+                "competitors": [
+                    {"homeAway": "away", "team": {"id": "generated-away", "displayName": "Northport"}},
+                    {"homeAway": "home", "team": {"id": "generated-home", "displayName": "Lake City"}}
+                ]
+            }]
+        }]
+    });
+    let mut batch = parse_scoreboard(scoreboard.to_string().as_bytes(), &scope).unwrap();
+    for record in &mut batch.records {
+        record.identity.provider = "espn".into();
+    }
+    app.owner
+        .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+            batch.records,
+            FixtureCoverage::Partial,
+        ))));
+    app.owner
+        .set_sports_fixture_consent(FixtureConsent::OptedIn);
+    app.owner.set_sports_fixtures_visible(true);
+    let now = NOW + 60;
+    block_on(app.owner.refresh_sports_fixtures(scope, now)).unwrap();
+    // The runtime stamps approvals with wall time, which the fixture's own store,
+    // fixed at NOW, would leave out.
+    let saved = || {
+        Store::open_encrypted(
+            app.directory.path().join("iptv.sqlite"),
+            &DatabaseKey::from_bytes(KEY),
+        )
+        .unwrap()
+        .sports_fixture_approvals()
+        .unwrap()
+        .len()
+    };
+    assert_eq!(saved(), 0);
+
+    // Park the finished scan. A thread waits for the gate, so the acknowledgment
+    // wakes this executor instead of being polled for.
+    let gate = app.owner.host_handle().hold_sports_read_after(0).unwrap();
+    let (parked, mut arrival) = tokio::sync::oneshot::channel();
+    let watcher = std::thread::spawn(move || {
+        assert!(gate.wait_entered(iptv_net::testing::scaled_duration(
+            std::time::Duration::from_secs(30)
+        )));
+        parked.send(gate).ok().unwrap();
+    });
+    let mut read = std::pin::pin!(app.owner.query_sports(
+        window,
+        now,
+        InspectionControl::default()
+    ));
+    let gate = block_on(poll_fn(|cx| {
+        assert!(read.as_mut().poll(cx).is_pending(), "the read is parked");
+        Pinned::new(&mut arrival).poll(cx)
+    }))
+    .unwrap();
+    watcher.join().unwrap();
+
+    app.owner
+        .parental_content_left(&Target::live(app.source.0, "generated-unrelated"));
+    drop(gate);
+    let answer = block_on(read);
+    // Either way the approval write ran, so the check after it was reached.
+    assert_eq!(saved(), 1);
+    if unlocked {
+        assert_eq!(answer, Err(InspectionError::PermissionDenied));
+    } else {
+        let snapshot = answer.unwrap();
+        assert!(!snapshot.guide_read_failed());
+        assert!(snapshot.options.iter().any(|choice| {
+            choice.option.status == WatchStatus::Confirmed
+                && choice.option.channel.channel == ARENA[0]
+        }));
+    }
+}

@@ -1120,12 +1120,7 @@ impl Runtime {
                 }
                 // Consent or observations can change during the owner write.
                 observed = observe_fixtures(&fixtures, window, now);
-                if !ledger_authorization.policy_current()
-                    || ledger_authorization
-                        .epoch
-                        .load(std::sync::atomic::Ordering::SeqCst)
-                        != ledger_authorization.at
-                {
+                if !ledger_authorization.content_access_current() {
                     return Err(InspectionError::PermissionDenied);
                 }
             }
