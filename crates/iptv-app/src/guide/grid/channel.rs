@@ -12,7 +12,6 @@ use crate::kit::guide_appearance::{
 };
 use crate::kit::i18n::trf;
 use crate::kit::presentation::{DisplayRow, finish, paint};
-use crate::kit::scale::Scale;
 use crate::kit::ui_kit::icons::{self, Icon};
 use crate::stores::guide::{GuideCommand, GuideStore};
 use crate::theme::BRIGHT_TEXT;
