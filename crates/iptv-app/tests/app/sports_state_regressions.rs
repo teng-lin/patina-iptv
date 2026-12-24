@@ -358,7 +358,6 @@ fn relaunch_with_watched_channels_then_show_scores(
     step(app.wait_for("role:button[Hide scores]"));
     select(&mut app);
     wait_open(&mut app, before);
-    step(app.press("id:sports-preview"));
     step(app.wait_for_gone("id:sports-screen", WAIT));
     let sports_channel = sports_channel.expect("the renamed sports channel");
     step(
@@ -850,7 +849,6 @@ fn check_replay_recovery(home: crate::isolated::Home, scenario: ReplayRecovery) 
         let before = iptv_app::player_opens(0);
         select(app);
         wait_open(app, before);
-        step(app.press("id:sports-preview"));
         step(app.wait_for_gone("id:sports-screen", WAIT));
         step(app.press_key("enter"));
         step(app.wait_for("id:play-bar-details"));
@@ -1122,7 +1120,6 @@ fn only_the_last_game_to_start_enters_history_and_announces_once() {
     step(app.press("id:sports-game >> text:Northport – Lake City >> nth=0"));
     step(app.run_for(DELAY));
     wait_open(app, opens);
-    step(app.press("id:sports-preview"));
     wait_text(app, "player-banner-game", CURRENT_GAME);
     let tokens = record_tokens(app);
     open_live_games(app);
@@ -1455,6 +1452,7 @@ fn reauthorize_during_switch(home: crate::isolated::Home, cancel: bool) {
     select(app);
     let preview = ready_live_source(app, &source, None, &server.url("/b.m3u8"));
     let opens = iptv_app::player_opens(0);
+    crate::sports_ui::back_to_the_hub(app);
 
     // Local B still owns the native surface while the hub delays the Local C tune.
     step(app.press("id:sports-timeline >> role:cell[/^Red Valley – Summit/] >> nth=0"));
@@ -1473,7 +1471,6 @@ fn reauthorize_during_switch(home: crate::isolated::Home, cancel: bool) {
     let expected = if cancel { "/b.m3u8" } else { "/c.m3u8" };
     ready_live_source(app, &source, Some(preview), &server.url(expected));
     if !cancel {
-        step(app.press("id:sports-preview"));
         wait_text(app, "player-banner-game", OTHER_GAME);
     }
     assert_eq!(iptv_app::player_opens(0), opens + 1);
@@ -1514,7 +1511,7 @@ fn reauthorizing_an_ordinary_channel_cannot_displace_a_game_in_preparation() {
     }));
     assert_eq!(iptv_app::main_tune_requests(), requests + 1);
     ready_live_source(app, &source, Some(ordinary), &server.url("/b.m3u8"));
-    step(app.press("id:sports-preview"));
+    step(app.wait_for_gone("id:sports-screen", WAIT));
     wait_text(app, "player-banner-game", CURRENT_GAME);
     assert_eq!(iptv_app::player_opens(0), opens + 1);
 }
@@ -2277,6 +2274,7 @@ fn add_to_multiview_is_hidden_while_a_main_tune_is_pending() {
     });
     let token = game["token"].as_u64().unwrap();
     let after_first = iptv_app::player_opens(0);
+    crate::sports_ui::back_to_the_hub(app);
 
     // Hold a main Sports reopen so slot 0 is owned by a pending main request.
     let held = iptv_runtime::boundary_delay::hold_next("sports_verification", "revalidate");
@@ -2462,9 +2460,6 @@ fn back_restores_a_guide_channel_promoted_before_ready() {
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     step(app.press_key("enter"));
-    let watch_live = "id:sports-start-over >> role:button[Watch live]";
-    step(app.wait_for(watch_live));
-    step(app.press(watch_live));
     step(app.run_for(DELAY));
     let game = server.url("/b.m3u8");
     let published = source.wait(app, "Local B published before Ready", WAIT, |s| {

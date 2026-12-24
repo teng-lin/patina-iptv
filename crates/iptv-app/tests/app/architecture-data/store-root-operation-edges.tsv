@@ -1386,7 +1386,6 @@ screens/sports_view/agenda.rs	stores::sports::Pane
 screens/sports_view/agenda.rs	stores::sports::SportsStore
 screens/sports_view/dialog.rs	stores::sports::ConsentOpening
 screens/sports_view/dialog.rs	stores::sports::Pane
-screens/sports_view/dialog.rs	stores::sports::PlaybackIntent
 screens/sports_view/dialog.rs	stores::sports::SportsStore
 screens/sports_view/model.rs	stores::sports::GroupSelection
 screens/sports_view/model.rs	stores::sports::Pane

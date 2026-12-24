@@ -317,13 +317,11 @@ fn a_sports_replay_keeps_channel_scores_out_of_playback_labels() {
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     let before = iptv_app::player_opens(0);
-    step(app.press_key("enter"));
-    let start = "id:sports-start-over >> role:button[Start from beginning]";
-    step(app.wait_for(start));
-    step(app.press(start));
+    crate::sports_ui::play_from_the_start(app);
     step(app.run_for(DELAY));
-    step(app.wait_for_gone("id:sports-screen", WAIT));
     wait_open(app, before);
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    step(app.press_key("i"));
     assert_replay_hides_channel_score(app);
 }
 
@@ -461,7 +459,6 @@ fn check_replay_privacy(home: Home, guide: String, game: &str, replay: &str) {
     step(app.press_key("enter"));
     step(app.run_for(DELAY));
     wait_open(app, live_opens);
-    step(app.press("id:sports-preview"));
     step(app.wait_for_gone("id:sports-screen", WAIT));
     step(app.wait_for("id:player-banner >> text:/Local B 2:1/"));
     step(app.press_key("i"));
@@ -487,13 +484,13 @@ fn an_ordinary_guide_replay_returns_to_the_guide_after_the_same_sports_replay() 
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     let before = iptv_app::player_opens(0);
-    step(app.press_key("enter"));
-    step(app.press("id:sports-start-over >> role:button[Start from beginning]"));
+    crate::sports_ui::play_from_the_start(app);
     step(app.run_for(DELAY));
     wait_open(app, before);
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    step(app.press_key("i"));
     step(app.wait_for("id:player-card >> text:Northport vs Lake City"));
-    step(app.back());
-    step(app.back());
+    crate::sports_ui::back_to_the_hub(app);
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     crate::sports_ui::leave_the_hub(app);
 
@@ -577,8 +574,6 @@ fn the_sports_hub_asks_the_host_for_landscape_only_while_it_is_open() {
     let opens = iptv_app::player_opens(0);
     select(app);
     wait_open(app, opens);
-    step(app.wait_for("id:sports-preview >> text:Preview · OK for full screen"));
-    select(app);
     step(app.wait_for_gone("id:sports-screen", WAIT));
     wait_text(app, "player-banner-game", CURRENT_GAME);
     requested(
@@ -674,6 +669,8 @@ fn portrait_tap_plays_a_game_and_more_options_leaves_the_preview_in_place() {
     step(app.run_for(DELAY));
     wait_open(app, before);
     assert_eq!(iptv_app::main_tune_requests(), requests + 1);
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::back_to_the_hub(app);
     assert!(app.screen().accessibility_state(game).unwrap().selected);
     assert_eq!(crate::vod_library::player(app), surface);
 
@@ -724,7 +721,7 @@ fn library_search_returns_to_live_tv_after_opening_a_sports_result() {
 }
 
 #[test]
-fn watching_a_verified_airing_previews_then_promotes_and_back_restores_the_game() {
+fn watching_a_verified_airing_fills_the_screen_and_back_restores_the_game() {
     fn here() {}
     let Some(home) = crate::isolated::run_with_env(
         std::any::type_name_of_val(&here),
@@ -757,31 +754,23 @@ fn watching_a_verified_airing_previews_then_promotes_and_back_restores_the_game(
     let source = crate::tv_shared_controls::record_players(app);
     let game_url = server.url("/b.m3u8");
     select(app);
-    source.wait(
-        app,
-        "the first OK publishes the preview",
-        WAIT,
-        |lifetime| lifetime.sources.last() == Some(&game_url),
-    );
-    assert!(has_text(app.screen(), "sports-focused-event", CURRENT_GAME));
+    source.wait(app, "the first OK publishes the game", WAIT, |lifetime| {
+        lifetime.sources.last() == Some(&game_url)
+    });
     wait_open(app, ordinary);
     let sports = iptv_app::player_opens(0);
     assert_eq!(iptv_app::main_tune_requests(), requests + 1);
-    assert!(has_text(app.screen(), "sports-focused-event", CURRENT_GAME));
     assert_eq!(crate::vod_library::player(app), surface);
-
-    step(app.wait_for("id:sports-preview >> text:Preview · OK for full screen"));
-    assert!(!app.screen().matches("id:sports-start-over").unwrap());
-
-    select(app);
     step(app.wait_for_gone("id:sports-screen", WAIT));
     wait_text(app, "player-banner-game", CURRENT_GAME);
     assert_eq!(iptv_app::player_opens(0), sports);
     // Back dismisses the standard playing panel before returning to browse.
-    step(app.back());
-    assert!(!app.screen().matches("id:sports-screen").unwrap());
-    step(app.back());
+    crate::sports_ui::back_to_the_hub(app);
     wait_text(app, "sports-focused-event", CURRENT_GAME);
+    step(app.wait_for("id:sports-preview >> text:Preview · OK for full screen"));
+    // OK on the game in the preview fills the screen without a new start.
+    select(app);
+    step(app.wait_for_gone("id:sports-screen", WAIT));
     assert_eq!(iptv_app::player_opens(0), sports);
     assert_eq!(crate::vod_library::player(app), surface);
     assert_live_plays(fixture, &["Local B", "Local A"]);
@@ -815,6 +804,7 @@ fn college_football_shows_the_short_header_and_full_screen_preview_hint() {
     let opens = iptv_app::player_opens(0);
     select(app);
     wait_open(app, opens);
+    crate::sports_ui::back_to_the_hub(app);
     step(app.wait_for("id:sports-preview >> text:Preview · OK for full screen"));
 }
 
@@ -950,7 +940,8 @@ fn a_new_sports_watch_replaces_pending_preparation_without_reopening_the_prior_c
     wait_open(app, opens);
     assert_eq!(iptv_app::main_tune_requests(), requests + 1);
     assert_eq!(iptv_app::player_opens(0), opens + 1);
-    assert!(has_text(app.screen(), "sports-focused-event", CURRENT_GAME));
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    wait_text(app, "player-banner-game", CURRENT_GAME);
 }
 
 #[test]
@@ -1051,7 +1042,7 @@ fn a_committed_guide_change_rejects_a_prepared_sports_stream() {
 }
 
 #[test]
-fn first_ok_on_a_live_game_with_catchup_requires_an_explicit_viewing_choice() {
+fn first_ok_on_a_live_game_with_catchup_plays_it_live_without_a_question() {
     fn here() {}
     let Some(home) = crate::isolated::run_with_env(
         std::any::type_name_of_val(&here),
@@ -1067,20 +1058,11 @@ fn first_ok_on_a_live_game_with_catchup_requires_an_explicit_viewing_choice() {
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     select(app);
-    wait_text(app, "sports-details-title", CURRENT_GAME);
-    let heading = app
-        .screen()
-        .layout_nodes()
-        .into_iter()
-        .find(|node| node.test_id.as_deref() == Some("sports-details-title"))
-        .unwrap();
-    assert_eq!(heading.text.unwrap().text.max_lines, 4);
-    step(app.wait_for("id:sports-start-over >> role:button[Start from beginning]"));
-    assert_eq!(iptv_app::main_tune_requests(), requests);
-    assert_eq!(iptv_app::player_opens(0), opens);
-    step(app.back());
-    step(app.wait_for_gone("id:sports-start-over", WAIT));
-    assert!(has_text(app.screen(), "sports-focused-event", CURRENT_GAME));
+    wait_open(app, opens);
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    assert!(!app.screen().matches("id:sports-start-over").unwrap());
+    assert_eq!(iptv_app::main_tune_requests(), requests + 1);
+    wait_text(app, "player-banner-game", CURRENT_GAME);
 }
 
 #[test]
@@ -1116,31 +1098,10 @@ fn play_late_join_choice(test: &str, replay: bool) {
 
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
-    step(app.press_key("enter"));
     let phase = if replay { "independent" } else { "live" };
     let preparation = iptv_runtime::boundary_delay::hold_next("source_preparation", phase);
-    let choices = if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
-        "id:sports-dialog >> id:tsx-confirmation >> id:sports-start-over"
-    } else {
-        "id:sports-start-over"
-    };
-    let watch_live = format!("{choices} >> role:button[Watch live]");
-    let replay_button = format!("{choices} >> role:button[Start from beginning]");
-    step(app.wait_for(&watch_live));
-    assert!(
-        app.screen()
-            .accessibility_state(&watch_live)
-            .unwrap()
-            .selected
-    );
     if replay {
-        step(app.press_key("left"));
-        step(app.wait_until("replay choice is selected", WAIT, |screen| {
-            screen
-                .accessibility_state(&replay_button)
-                .is_ok_and(|button| button.selected)
-        }));
-        step(app.press(&replay_button));
+        crate::sports_ui::play_from_the_start(app);
     } else {
         step(app.press_key("enter"));
     }
@@ -1150,7 +1111,7 @@ fn play_late_join_choice(test: &str, replay: bool) {
             preparation.is_entered()
         }),
     );
-    assert!(app.screen().matches("id:sports-screen").unwrap());
+    assert!(!app.screen().matches("id:sports-start-over").unwrap());
     assert_eq!(iptv_app::player_opens(0), opens);
     preparation.release();
     let published = source.wait(app, "selected feed reaches the player", WAIT, |lifetime| {
@@ -1162,7 +1123,11 @@ fn play_late_join_choice(test: &str, replay: bool) {
     } else {
         assert_eq!(published.sources[0], live_url);
     }
-    // Publication fills the window. Only Ready adds the playing panel.
+    // A press fills the window at publication, before Ready adds the playing
+    // panel. The menu's replay fills it at Ready, without the panel.
+    if replay {
+        wait_open(app, opens);
+    }
     step(
         app.wait_until("the loading player fills the window", WAIT, |screen| {
             !screen.matches("id:sports-screen").unwrap()
@@ -1175,8 +1140,8 @@ fn play_late_join_choice(test: &str, replay: bool) {
     assert!(!app.screen().matches("id:player-banner").unwrap());
     assert!(!app.screen().matches("id:player-card").unwrap());
     assert!(!app.screen().matches("id:player-card-kickoff").unwrap());
-    wait_open(app, opens);
     if replay {
+        step(app.press_key("i"));
         step(app.wait_for("id:player-card >> text:Northport vs Lake City"));
         step(app.wait_for("id:player-card >> text:/^Start time · /"));
         let title = app
@@ -1187,13 +1152,12 @@ fn play_late_join_choice(test: &str, replay: bool) {
             .expect("the replay title");
         assert_eq!(title.text.expect("title text").text.max_lines, 2);
     } else {
+        wait_open(app, opens);
         wait_text(app, "player-banner-game", CURRENT_GAME);
     }
     assert_eq!(crate::vod_library::player(app), player);
 
-    step(app.back());
-    assert!(!app.screen().matches("id:sports-screen").unwrap());
-    step(app.back());
+    crate::sports_ui::back_to_the_hub(app);
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     step(app.wait_for("id:sports-preview >> text:Preview · OK for full screen"));
     assert_eq!(iptv_app::player_opens(0), opens + 1);
@@ -1269,9 +1233,7 @@ fn watch_live_promotes_a_verified_preview_after_reopening_sports() {
     select(app);
     wait_open(app, before);
     assert!(!app.screen().matches("id:sports-start-over").unwrap());
-    // The first five minutes go through preview. Promote it, then return
-    // to the hub without restarting the verified feed.
-    select(app);
+    // Return to the hub without restarting the verified feed.
     step(app.wait_for_gone("id:sports-screen", WAIT));
     let opens = iptv_app::player_opens(0);
     step(app.back());
@@ -1381,25 +1343,13 @@ fn watch_live_can_restart_after_canceling_preparation_and_reopening_sports() {
     assert!(!app.screen().matches(warning).unwrap());
     step(app.back());
     step(app.wait_for_gone(local_b, WAIT));
-    let watch_live = |app: &mut Headless| {
-        step(app.press_key("enter"));
-        step(app.wait_for("id:sports-start-over >> role:button[Watch from kick-off]"));
-        let watch_live = "id:sports-start-over >> role:button[Watch live]";
-        assert!(
-            app.screen()
-                .accessibility_state(watch_live)
-                .unwrap()
-                .selected
-        );
-        select(app);
-    };
 
     // Reopen the hub while the canceled tune's preparation is still in flight.
     // Its completion must leave the fixture available for a fresh choice.
     let preparation = iptv_app::hold_source_preparation();
     let finished =
         iptv_app::watch_playback_continuation(0, iptv_app::PlaybackContinuation::LivePreparation);
-    watch_live(app);
+    select(app);
     step(
         app.wait_outside("the fixture's first tune is preparing", WAIT, || {
             preparation.wait_entered(Duration::ZERO)
@@ -1417,7 +1367,7 @@ fn watch_live_can_restart_after_canceling_preparation_and_reopening_sports() {
 
     // Watch live fills the screen; Back returns to the hub, where the game
     // keeps playing in the preview.
-    watch_live(app);
+    select(app);
     wait_open(app, before);
     wait_text(app, "player-banner-game", MATCH);
     let opens = iptv_app::player_opens(0);
@@ -2484,7 +2434,6 @@ fn record_verified_game(test: &str, fullscreen: bool, guide_at_write: GuideAtWri
         wait_text(app, "sports-focused-event", CURRENT_GAME);
         select(app);
         wait_open(app, before);
-        step(app.press("id:sports-preview"));
         step(app.wait_for_gone("id:sports-screen", WAIT));
         step(app.press_key("i"));
         wait_text(app, "player-card-game", "Live · On your channels");
@@ -2625,7 +2574,7 @@ fn hold_ok_and_menu_open_the_game_panel_and_its_channel_row_watches_full_screen(
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
 
-    // Hold OK on a live game opens its panel instead of previewing it.
+    // Hold OK on a live game opens its panel instead of playing it.
     let before = iptv_app::player_opens(0);
     let requests = iptv_app::main_tune_requests();
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
@@ -2636,7 +2585,7 @@ fn hold_ok_and_menu_open_the_game_panel_and_its_channel_row_watches_full_screen(
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Up));
     wait_text(app, "menu-title", CURRENT_GAME);
     step(app.wait_for("id:menu-hint >> text:OK to watch full screen"));
-    assert_eq!(iptv_app::player_opens(0), before, "a hold never previews");
+    assert_eq!(iptv_app::player_opens(0), before, "a hold never plays");
     step(app.press_key("escape"));
     step(app.wait_for_gone("id:menu-title", WAIT));
 
