@@ -1682,8 +1682,9 @@ fn record_button_shows_the_playing_channel_and_actual_stop_before_start() {
         if hour < 12 { "AM" } else { "PM" }
     );
     let expected = format!("Record → {clock}");
-    step(app.wait_for("id:play-bar-record >> id:bar-record-end"));
-    step(app.wait_for(&format!("id:play-bar-record >> text:{expected}")));
+    // The button stays an icon; only its description names the stop time.
+    step(app.wait_for("id:play-bar-record"));
+    assert!(!app.screen().matches("id:play-bar-record >> text:/./").unwrap());
     assert_eq!(
         app.screen()
             .accessibility_description("id:play-bar-record")
@@ -1707,7 +1708,6 @@ fn record_button_shows_the_playing_channel_and_actual_stop_before_start() {
     assert_eq!(job.request.end, end);
     assert_eq!(iptv_app::player_opens(0), opens);
     step(app.wait_for("label:Stop recording"));
-    assert!(!app.screen().matches("id:bar-record-end").unwrap());
     assert_eq!(
         app.screen()
             .accessibility_description("id:play-bar-record")
@@ -1750,7 +1750,6 @@ fn record_button_omits_the_stop_time_even_after_a_viewing_unlock() {
     step(app.press("label:Video"));
     step(app.wait_for("id:play-bar-record"));
     step(app.wait_for("id:play-bar-layer >> label:Record"));
-    assert!(!app.screen().matches("id:bar-record-end").unwrap());
     assert_eq!(
         app.screen()
             .accessibility_description("id:play-bar-record")
