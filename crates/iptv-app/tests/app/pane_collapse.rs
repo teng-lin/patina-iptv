@@ -133,6 +133,35 @@ fn header_fits(app: &Headless, (w, h): (f32, f32)) {
     );
 }
 
+/// The preview's square black corners stay covered while nothing plays, as
+/// they are over a playing channel.
+#[test]
+fn the_preview_keeps_its_rounded_corners_while_nothing_plays() {
+    let Some(home) = isolated!() else { return };
+    let (mut fixture, _lifetime) = preview_fixture_with(home, |settings| {
+        settings.set("guide.autoplay", Value::Bool(false)).unwrap();
+    });
+    let app = &mut fixture.app;
+    step(app.wait_for("text:Nothing playing"));
+    assert!(!iptv_app::player_has_source(0));
+    let ring = |app: &Headless| {
+        app.screen()
+            .view_style("id:guide-preview-ring")
+            .unwrap()
+            .expect("the ring over the preview")
+            .opacity
+    };
+    assert_eq!(ring(app), 1.0, "nothing playing");
+
+    step(app.press_key("enter"));
+    step(app.run_until(
+        "a channel plays in the preview",
+        Duration::from_secs(5),
+        |_| iptv_app::player_has_source(0),
+    ));
+    assert_eq!(ring(app), 1.0, "a channel in the preview");
+}
+
 #[test]
 fn resizing_the_guide_keeps_the_focused_channel_and_the_playing_preview() {
     let Some(home) = isolated!() else { return };

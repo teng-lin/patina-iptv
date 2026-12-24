@@ -179,10 +179,12 @@ fn preview(store: GuideStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
         }))
 }
 
-/// Rounds the video's corners: a ring of the window color whose inner edge
-/// is the preview's rounded rectangle (guide mode only).
+/// Rounds the corners of the video layer, and of the black it leaves while
+/// nothing plays: a ring of the window color whose inner edge is the
+/// preview's rounded rectangle (guide mode only).
 fn preview_ring(store: GuideStore, kit: Kit) -> impl IntoElement {
     view()
+        .test_id("guide-preview-ring")
         .absolute()
         .left(px(PREVIEW_MARGIN - RING))
         .top(px(PREVIEW_MARGIN - RING))
@@ -192,9 +194,11 @@ fn preview_ring(store: GuideStore, kit: Kit) -> impl IntoElement {
         .rounded(px(PREVIEW_RADIUS + RING))
         .border_color(move || rgb(kit.with_theme(|t| t.background.window)))
         .opacity(move || {
-            let shown =
-                (store.hooks().mode)() == ViewMode::Guide && (store.hooks().has_active_playback)();
-            if shown { 1.0_f32 } else { 0.0 }
+            if (store.hooks().mode)() == ViewMode::Guide {
+                1.0_f32
+            } else {
+                0.0
+            }
         })
         .pointer_events(PointerEvents::None)
 }
