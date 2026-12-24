@@ -27,11 +27,6 @@ function Preview() {
       {DefaultMediaBrowse({ ...style, part: "heading", text: "Movies", onPress: press("movies") })}
       {DefaultMediaBrowse({ ...style, part: "source", sourceFocused: true, sourceLabel: "Local", onPress: press("local") })}
       {DefaultMediaBrowse({ ...style, part: "tools", tools: [tool], renderCatalog: () => <Text>Catalog</Text> })}
-      <View style={{ height: 160 }}>
-        {DefaultMediaBrowse({ ...style, part: "navigation", navWidth: 160, navExpanded: true,
-          showClose: true, closeLabel: "Close", closeIcon: "", onClose: press("close"), panelBg: "#222222",
-          tabs: [{ ...tool, id: "shows", label: "Shows", selected: true, onPress: press("shows") }] })}
-      </View>
     </View>
   );
 }

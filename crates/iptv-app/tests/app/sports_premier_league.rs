@@ -23,8 +23,6 @@ use crate::{
 const MAIN: &str = "Thornwick United – Calderby Rovers";
 const CANDIDATE: &str = "Dunmoor Forest – Northaven City";
 const FINISHED: &str = "Abbotsleigh – Kestrel Park Rangers";
-const WATCH_LIVE: &str = "id:sports-start-over >> role:button[Watch live]";
-const WATCH_REPLAY: &str = "id:sports-start-over >> role:button[Watch from kick-off]";
 
 fn isolated(test: &str, scenario: PremierLeagueScenario) -> Option<Home> {
     crate::isolated::run_with_env(
@@ -294,7 +292,7 @@ fn assert_next_title(test: &str, title: &str, visible: bool) {
 }
 
 #[test]
-fn premier_league_live_question_defaults_to_live_and_keeps_replay_one_left_away() {
+fn premier_league_live_game_replays_from_kickoff_through_its_menu() {
     fn here() {}
     let scenario = PremierLeagueScenario::Matchday;
     let Some(home) = isolated(std::any::type_name_of_val(&here), scenario) else {
@@ -304,30 +302,15 @@ fn premier_league_live_question_defaults_to_live_and_keeps_replay_one_left_away(
     let app = &mut fixture.app;
     let sources = crate::tv_shared_controls::record_players(app);
     open_hub(app, MAIN);
-    wait_text(app, "sports-ok-hint", "OK: watch live or from kick-off");
+    wait_text(app, "sports-ok-hint", "OK: full screen");
     league_agenda(app);
     step(app.wait_for(
         "id:sports-agenda-events >> role:button[Riverhall Borough – Barrowfen Mariners]",
     ));
 
     let before = iptv_app::player_opens(0);
-    choose_game(app, MAIN);
-    step(app.wait_for(WATCH_LIVE));
-    assert!(
-        app.screen()
-            .accessibility_state(WATCH_LIVE)
-            .unwrap()
-            .selected
-    );
-    step(app.press_key("left"));
-    assert!(
-        app.screen()
-            .accessibility_state(WATCH_REPLAY)
-            .unwrap()
-            .selected
-    );
-    step(app.press_key("enter"));
-    step(app.wait_for_gone("id:sports-start-over", WAIT));
+    step(app.long_press(&format!("id:sports-agenda-events >> role:button[{MAIN}]")));
+    step(app.press("id:menu-panel >> role:menuitem[/^Watch from kick-off/]"));
     step(app.run_for(Duration::from_secs(1)));
     wait_open(app, before);
     step(app.wait_for_gone("id:sports-screen", WAIT));
@@ -398,7 +381,7 @@ fn premier_league_replay_after_kickoff_labels_the_programme_start() {
 }
 
 #[test]
-fn premier_league_first_ten_minutes_and_no_archive_both_preview_first() {
+fn premier_league_first_ten_minutes_and_no_archive_both_fill_the_screen() {
     fn here() {}
     let scenario = PremierLeagueScenario::Playing;
     let Some(home) = isolated(std::any::type_name_of_val(&here), scenario) else {
@@ -417,12 +400,8 @@ fn premier_league_first_ten_minutes_and_no_archive_both_preview_first() {
     choose_game(app, game);
     step(app.run_for(DELAY));
     wait_open(app, before);
-    assert!(app.screen().matches("id:sports-screen").unwrap());
-    assert!(!app.screen().matches("id:sports-start-over").unwrap());
-    choose_game(app, game);
     step(app.wait_for_gone("id:sports-screen", WAIT));
-    step(app.back());
-    step(app.back());
+    crate::sports_ui::back_to_the_hub(app);
     step(app.wait_for("id:sports-agenda-events"));
 
     league_agenda(app);
@@ -433,8 +412,7 @@ fn premier_league_first_ten_minutes_and_no_archive_both_preview_first() {
     )));
     step(app.run_for(DELAY));
     wait_open(app, before);
-    assert!(app.screen().matches("id:sports-screen").unwrap());
-    assert!(!app.screen().matches("id:sports-start-over").unwrap());
+    step(app.wait_for_gone("id:sports-screen", WAIT));
 }
 
 #[test]
@@ -452,8 +430,7 @@ fn premier_league_candidates_explain_the_guess_and_exhaust_into_the_guide() {
         "id:sports-agenda-events >> text:Not sure which channel · 2 might be showing it",
     ));
     let before = iptv_app::player_opens(0);
-    choose_game(app, CANDIDATE);
-    wait_panel_title(app, CANDIDATE);
+    open_panel(app, CANDIDATE);
     step(app.wait_for("id:menu-panel >> text:Not sure which channel. These might be showing it"));
     assert_eq!(iptv_app::player_opens(0), before);
     let candidate = "id:menu-panel >> role:menuitem[/^Harbor Sports/]";
@@ -841,7 +818,7 @@ fn premier_league_yes_confirms_the_channel_until_its_panel_answer_is_forgotten()
     step(app.wait_for(
         "id:sports-agenda-events >> text:Not sure which channel · 2 might be showing it",
     ));
-    choose_game(app, CANDIDATE);
+    open_panel(app, CANDIDATE);
     let before = iptv_app::player_opens(0);
     step(app.press("id:menu-panel >> role:menuitem[/^Harbor Sports/]"));
     wait_open(app, before);

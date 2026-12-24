@@ -291,7 +291,12 @@ fn mount_vod(state: State, tasks: FixtureTasks, kit: Kit, touch: TouchHook) -> i
         port,
         tasks,
         VodHooks {
-            sports_offered: Rc::new(move || matches!(state, State::VodSports)),
+            rail_items: Rc::new(move || {
+                iptv_presentation::browse::rail_items_with_sports(
+                    iptv_presentation::browse::VodAvailability::default(),
+                    matches!(state, State::VodSports),
+                )
+            }),
             source_vods: Rc::new(move |_| {
                 vec![SourceVod {
                     source: 1,

@@ -209,7 +209,7 @@ fn saved_club_starts_fetching_in_live_tv_and_opens_focused() {
     wait_text(app, "sports-focused-event", THORNWICK);
     wait_selected(app, CLUB_GAME);
     wait_text(app, "sports-event-time", "Live · Kick-off 7:30 AM");
-    wait_hub_hint(app, "OK: watch live or from kick-off");
+    wait_hub_hint(app, "OK: full screen");
 }
 
 #[test]
@@ -362,15 +362,19 @@ fn matchday_order_and_hints_follow_the_focused_cell() {
     assert!(row("Saltmarsh Town") < row("Abbotsleigh"));
     assert!(!has_text(screen, "sports-team-name", "West Halden United"));
 
+    // Two channels may be showing it: OK plays the likelier one.
     focus_down_to(app, "Dunmoor Forest – Northaven City");
-    wait_hub_hint(app, "OK: see the channels");
+    wait_hub_hint(app, "OK: full screen");
+    let guesses = "Not sure which channel · 2 might be showing it";
+    wait_text(app, "sports-watch-state", guesses);
 
     focus_down_to(app, "Eastmere Athletic – Wrenfield Wanderers");
-    wait_hub_hint(app, "OK: preview · OK again: full screen");
+    wait_hub_hint(app, "OK: full screen");
     let before = iptv_app::player_opens(0);
     step(app.press_key("enter"));
     step(app.run_for(DELAY));
     wait_open(app, before);
+    crate::sports_ui::back_to_the_hub(app);
     wait_hub_hint(app, "OK: full screen");
     step(app.wait_for("id:sports-preview >> text:Preview · OK for full screen"));
 
@@ -405,7 +409,7 @@ fn update_guide_changes_watch_evidence_without_moving_the_saved_club() {
     release_premier_league_fixtures(true);
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", THORNWICK);
-    wait_hub_hint(app, "OK: watch live or from kick-off");
+    wait_hub_hint(app, "OK: full screen");
     wait_selected(app, CLUB_GAME);
 
     let mut contents = std::fs::read_to_string(&guide).unwrap();
@@ -422,7 +426,9 @@ fn update_guide_changes_watch_evidence_without_moving_the_saved_club() {
     }
     std::fs::write(guide, contents).unwrap();
     step(app.press("id:sports-screen >> role:button[Update guide]"));
-    wait_hub_hint(app, "OK: see the channels");
+    let guess = "Not sure which channel · 1 might be showing it";
+    wait_text(app, "sports-watch-state", guess);
+    wait_hub_hint(app, "OK: full screen");
     wait_text(app, "sports-focused-event", THORNWICK);
     wait_selected(app, CLUB_GAME);
 }
@@ -493,7 +499,7 @@ fn touch_hub_hides_remote_hints_and_keeps_the_preview_label_visible_in_portrait(
     let app = &mut fixture.app;
     release_premier_league_fixtures(true);
     open_rail_item(app, "Sports hub");
-    wait_hub_hint(app, "OK: watch live or from kick-off");
+    wait_hub_hint(app, "OK: full screen");
     step(app.set_environment("touch and 130% text", |env| {
         env.idiom = Idiom::Pad;
         env.font_scale = 1.3;
@@ -505,6 +511,7 @@ fn touch_hub_hides_remote_hints_and_keeps_the_preview_label_visible_in_portrait(
     step(app.press_key("enter"));
     step(app.run_for(DELAY));
     wait_open(app, before);
+    crate::sports_ui::back_to_the_hub(app);
     step(app.set_viewport(Size::new(px(390.0), px(740.0))));
     step(app.wait_for("id:sports-agenda >> id:sports-preview >> text:Current preview"));
     let screen = app.screen();
@@ -569,7 +576,7 @@ fn portrait_today_leads_with_the_saved_live_match_and_restores_its_full_row() {
     let other = "Dunmoor Forest – Northaven City";
     let other_card = format!("id:sports-agenda-events >> role:button[{other}]");
     step(app.wait_for(&other_card));
-    step(app.press(&other_card));
+    step(app.long_press(&other_card));
     wait_panel_title(app, other);
     step(app.back());
     step(app.wait_for_gone("id:menu-title", WAIT));
@@ -785,11 +792,8 @@ fn slow_guide_read_with_fixtures_keeps_match_playable() {
         "first slow guide read with fixtures should keep the matched channel"
     );
     // SearchIndex must also keep the backing SportsOption so OK still plays it.
-    // This match has catch-up and hidden scores, so OK opens the Start Over
-    // chooser; choosing Watch live starts playback.
     let opens = iptv_app::player_opens(0);
     step(app.press_key("enter"));
-    step(app.press("role:button[Watch live]"));
     step(app.run_for(DELAY));
     wait_open(app, opens);
     drop(re_read);

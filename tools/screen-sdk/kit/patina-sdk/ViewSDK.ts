@@ -94,6 +94,11 @@ type GuideRow = Lineup["rows"][number] & Interval &
    * Never bind commands, gestures or logos by this key. */
   Readonly<{ rowKey?: string }> &
   Readonly<{ next: Lineup["next"] & Interval }> &
+  /** Every known programme near the cursor, in order, with the row's own and
+   * `next` among them. It covers half an hour before the cursor to three hours
+   * after, so a timeline draws these: `next` alone leaves short programmes'
+   * rows empty. Missing from an older Patina. */
+  Readonly<{ airings?: readonly (Lineup["next"] & Interval)[] }> &
   Readonly<{ playing?: boolean; logo?: () => JSX.Element; select?: Command; menu?: Command }>;
 export type Guide = Omit<Lineup, "rows"> &
   Readonly<{
@@ -110,6 +115,8 @@ export type Guide = Omit<Lineup, "rows"> &
       label: string;
       icon: string | ImageAsset;
       selected: boolean;
+      /** Stands at the bottom of Patina's own panel. */
+      bottom?: boolean;
       run: Command;
     }>[];
     timeline?: boolean;
@@ -119,6 +126,7 @@ export type Guide = Omit<Lineup, "rows"> &
     pageRoute?: Command;
     home?: Command;
     addPlaylist?: Control;
+    /** One more than the index in `navigation` that has the focus. */
     destinationFocus?: number;
     listFocus?: boolean;
     channel: string;
@@ -168,11 +176,30 @@ export type Views = Readonly<{
   guide?: (frame: Guide) => JSX.Element | null;
 }>;
 
+/** The sections of Patina's navigation panel, for a rail drawn by the package.
+ * Label every item for screen readers. Call `run` only from the drawn frame. */
+export type SectionRail = Readonly<{
+  width: number;
+  items: readonly Readonly<{
+    label: string;
+    icon: string | ImageAsset;
+    selected: boolean;
+    focused: boolean;
+    /** Stands at the bottom of Patina's own panel. */
+    bottom: boolean;
+    run: Command;
+  }>[];
+}>;
+
 /** Optional module exports. The host ignores these without a full Guide.
  * "backdrop" gives the guide the entire video plane, with explicit tuning.
  * "corner" keeps the picture of a backdrop guide in the preview rectangle, as
  * the Sports hub has it. Leave guide.preview clear and paint the rest. A host
  * without it still reports the whole window there.
+ * A backdrop guide has its own Home and draws `guide.navigation` on it. Back
+ * then belongs to the host, and is the same from every section: it closes the
+ * section or drawer onto the guide, goes from TV Guide to Home, and ends
+ * there on every device. It never opens Patina's own panel.
  * "direct" returns from unobstructed live playback to the Guide without
  * consuming a Back press for a passive banner or leaving OS fullscreen.
  * Interactive controls and protective dialogs still take precedence.
@@ -185,5 +212,20 @@ export type GuideOptions = Readonly<{
   guideLayout?: "backdrop";
   guidePreview?: "corner";
   guideNavigation?: "shelf";
+  /** For a backdrop guide with a mounted view. Patina then never lays its own
+   * panel over Live TV: the page draws `guide.navigation` and marks
+   * `guide.destinationFocus` in every layout. The Sports hub shows this rail in
+   * place of the panel. A null return or an error restores Patina's panel. */
+  sectionRail?: (rail: SectionRail) => JSX.Element | null;
+  /** For a backdrop guide that draws `guide.navigation` across its top. Patina
+   * then never opens its own panel over the guide, for any key, gesture or
+   * button. The keys go to that menu instead, so mark `guide.destinationFocus`
+   * in it. A guide with neither this nor `sectionRail` keeps Patina's panel,
+   * which is then the only way to the other sections. */
+  sectionMenu?: "top";
+  /** `guide.rows` holds nine channels. With `"fill"` it holds enough to reach the
+   * bottom of the window, up to 32, for rows at least 56 points tall. Put them in
+   * a scroll view and keep the focused one in sight. */
+  guideRows?: "fill";
   guideReturn?: "direct";
 }>;

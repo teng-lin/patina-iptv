@@ -6,7 +6,7 @@ use super::{Action, Move, Pane, RemoteKey, ViewMode};
 use crate::stores::guide::Shelf;
 #[cfg(feature = "mixed-screens")]
 use iptv_presentation::{
-    browse::RailItem,
+    browse::{RailItem, SectionMenu},
     lists::{ALL, FAVORITES, VisibleEntries},
 };
 
@@ -43,11 +43,12 @@ pub(super) fn apply(ui: Owner, key: RemoteKey, action: Action) {
         Action::ShowMenu => crate::root::menu::open(ui),
         Action::MoveUp => mv(Move::Up),
         Action::MoveDown => mv(Move::Down),
-        // The backdrop group picker is a modal drawer. Left dismisses it
-        // like Back, without opening the native guide's destination rail.
+        // The backdrop group picker is a modal drawer. Left dismisses it like
+        // Back where Patina's rail would open. A design's own menu gets the keys.
         #[cfg(feature = "mixed-screens")]
         Action::MoveLeft
-            if crate::root::guide::focus_pane(ui) == Pane::Groups
+            if crate::wiring::navigation::section_menu() == SectionMenu::Patina
+                && crate::root::guide::focus_pane(ui) == Pane::Groups
                 && crate::root::chrome::mode(ui) != ViewMode::Fullscreen
                 && crate::root::player::surface(ui)
                     .is_some_and(crate::mixed::group_browser::installed) =>
@@ -173,6 +174,8 @@ fn shelf_action(ui: Owner, action: Action) -> bool {
             Action::MoveLeft if store.focus_untracked().channel == 0 => {
                 set(Shelf::Destination(RailItem::Tv))
             }
+            // The menu from any card. The channels move with Left and Right.
+            Action::MoveUp => set(Shelf::Destination(RailItem::Tv)),
             Action::MoveLeft => crate::guide::lists::navigate(ui, Move::Up),
             Action::MoveRight => crate::guide::lists::navigate(ui, Move::Down),
             Action::ShowGuide => set(Shelf::Timeline),

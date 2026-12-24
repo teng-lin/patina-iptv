@@ -13,7 +13,7 @@ use iptv_core::vod::{Key, Kind, Sort};
 #[cfg(feature = "mixed-screens")]
 use iptv_presentation::browse::RailItem;
 #[cfg(feature = "mixed-screens")]
-use iptv_presentation::vod::{CatalogGroup, Control, Destination, EmptyAction};
+use iptv_presentation::vod::{CatalogGroup, Control, EmptyAction};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
@@ -21,6 +21,7 @@ use nsh_core::prelude::*;
 use crate::kit::facts::{Kit, TouchHook};
 #[cfg(feature = "mixed-screens")]
 use crate::kit::i18n::tr;
+use crate::kit::navigation_rail::{self, RailFrame};
 use crate::kit::{fonts, scale::Scale, ui_kit};
 #[cfg(feature = "mixed-screens")]
 use crate::stores::vod::{VodCatalogView, VodStore};
@@ -36,58 +37,9 @@ pub(crate) const ACTION_CYCLE_SOURCE: u32 = 3;
 pub(crate) const ACTION_SEARCH: u32 = 4;
 #[cfg(feature = "mixed-screens")]
 pub(crate) const ACTION_SORT: u32 = 5;
+/// The panel's items ([`navigation_rail::ITEMS`]) take the commands from here.
 #[cfg(feature = "mixed-screens")]
-pub(crate) const ACTION_DEST_LIVE: u32 = 10;
-#[cfg(feature = "mixed-screens")]
-pub(crate) const ACTION_DEST_SPORTS: u32 = 11;
-#[cfg(feature = "mixed-screens")]
-pub(crate) const ACTION_DEST_MOVIES: u32 = 12;
-#[cfg(feature = "mixed-screens")]
-pub(crate) const ACTION_DEST_SHOWS: u32 = 13;
-#[cfg(feature = "mixed-screens")]
-pub(crate) const ACTION_DEST_RECORDINGS: u32 = 14;
-
-#[cfg(feature = "mixed-screens")]
-const DESTINATIONS: [(Destination, RailItem, u32); 5] = [
-    (Destination::Live, RailItem::Tv, ACTION_DEST_LIVE),
-    (Destination::Sports, RailItem::Sports, ACTION_DEST_SPORTS),
-    (Destination::Movies, RailItem::Movies, ACTION_DEST_MOVIES),
-    (Destination::Shows, RailItem::Shows, ACTION_DEST_SHOWS),
-    (
-        Destination::Recordings,
-        RailItem::Recordings,
-        ACTION_DEST_RECORDINGS,
-    ),
-];
-
-#[cfg(feature = "mixed-screens")]
-fn dest_label(destination: Destination) -> &'static str {
-    match destination {
-        Destination::Live => tr("Live TV"),
-        Destination::Sports => tr("Sports"),
-        Destination::Movies => tr("Movies"),
-        Destination::Shows => tr("Shows"),
-        Destination::Recordings => tr("Recordings"),
-    }
-}
-
-#[cfg(feature = "mixed-screens")]
-fn dest_id(destination: Destination) -> &'static str {
-    match destination {
-        Destination::Live => "vod-nav-live",
-        Destination::Sports => "vod-nav-sports",
-        Destination::Movies => "vod-nav-movies",
-        Destination::Shows => "vod-nav-shows",
-        Destination::Recordings => "vod-nav-recordings",
-    }
-}
-
-#[cfg(feature = "mixed-screens")]
-fn dest_for_action(action: u32) -> Option<Destination> {
-    DESTINATIONS
-        .iter()
-        .find_map(|&(d, _, code)| (code == action).then_some(d))
-}
+pub(crate) const ACTION_RAIL: u32 = 10;
 
 #[cfg(feature = "mixed-screens")]
 fn all_label(kind: Kind) -> &'static str {
@@ -112,6 +64,7 @@ fn sort_label(sort: Sort) -> String {
     )
 }
 
+/// A page of [`VodBrowseFrame::rail`] as earlier screens read it.
 #[derive(Clone, Debug, PartialEq, JsObject)]
 pub struct VodBrowseTab {
     pub id: String,
@@ -120,6 +73,32 @@ pub struct VodBrowseTab {
     pub selected: bool,
     pub focused: bool,
     pub action: u32,
+}
+
+#[cfg(feature = "mixed-screens")]
+fn earlier_tabs(rail: &RailFrame) -> Vec<VodBrowseTab> {
+    rail.rows
+        .iter()
+        .filter_map(|row| {
+            let index = row.action.checked_sub(ACTION_RAIL)?;
+            let id = match navigation_rail::ITEMS.get(index as usize)? {
+                RailItem::Tv => "vod-nav-live",
+                RailItem::Sports => "vod-nav-sports",
+                RailItem::Movies => "vod-nav-movies",
+                RailItem::Shows => "vod-nav-shows",
+                RailItem::Recordings => "vod-nav-recordings",
+                _ => return None,
+            };
+            Some(VodBrowseTab {
+                id: id.to_owned(),
+                label: row.label.clone(),
+                icon: row.icon.clone(),
+                selected: row.selected,
+                focused: row.focused,
+                action: row.action,
+            })
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, JsObject)]
@@ -166,9 +145,12 @@ pub struct VodBrowseFrame {
     pub close_label: String,
     pub close_icon: ImageSrc,
     pub close_action: u32,
+    /// `rail.expanded`. It stays for the rollback bundle, which reads it.
     pub nav_expanded: bool,
     pub nav_width: f32,
+    /// The pages of `rail`. They stay for the rollback bundle, which reads them.
     pub tabs: Vec<VodBrowseTab>,
+    pub rail: RailFrame,
     pub tools: Vec<VodBrowseTool>,
     pub catalog: Vec<VodBrowseCard>,
     pub catalog_offset: u32,
@@ -224,8 +206,9 @@ impl Default for VodBrowseFrame {
             close_icon: ui_kit::back_chevron(),
             close_action: 0,
             nav_expanded: false,
-            nav_width: 70.0,
+            nav_width: navigation_rail::RAIL_W,
             tabs: Vec::new(),
+            rail: RailFrame::default(),
             tools: Vec::new(),
             catalog: Vec::new(),
             catalog_offset: 0,
@@ -343,7 +326,7 @@ pub(crate) struct BrowseProjection {
     shows_navigation: bool,
     shows_categories: bool,
     back_controls: bool,
-    destinations: Vec<Destination>,
+    destinations: Vec<RailItem>,
     sort: Sort,
     source_id: Option<i64>,
     source_ids: Vec<i64>,
@@ -518,22 +501,6 @@ impl BrowseModel {
             .source_name
             .clone()
             .unwrap_or_else(|| tr("All playlists").to_owned());
-        let tabs = DESTINATIONS
-            .iter()
-            .filter(|(dest, _, _)| p.destinations.contains(dest))
-            .map(|&(dest, item, code)| VodBrowseTab {
-                id: dest_id(dest).to_owned(),
-                label: dest_label(dest).to_owned(),
-                icon: ui_kit::icons::rail(item),
-                selected: match dest {
-                    Destination::Movies => p.kind == Kind::Movie,
-                    Destination::Shows => p.kind == Kind::Series,
-                    _ => false,
-                },
-                focused: false,
-                action: code,
-            })
-            .collect();
         let tools = vec![
             VodBrowseTool {
                 id: "vod-tool-search".to_owned(),
@@ -562,11 +529,8 @@ impl BrowseModel {
             scale,
             action: ACTION_OPEN_CATEGORIES,
             source_action: ACTION_CYCLE_SOURCE,
-            show_close: p.back_controls,
             close_label: tr("Close").to_owned(),
             close_action: ACTION_CLOSE,
-            nav_width: 70.0 * scale,
-            tabs,
             tools,
             catalog: p.catalog.iter().map(|entry| entry.card.clone()).collect(),
             catalog_offset: p.catalog.first().map_or(0, |entry| entry.index as u32),
@@ -635,7 +599,21 @@ impl BrowseModel {
         }
         let expanded = chrome.control == Control::Navigation && !chrome.one_pane;
         frame.nav_expanded = expanded;
-        frame.nav_width = self.size.of(if expanded { 275.0 } else { 70.0 });
+        frame.nav_width = navigation_rail::width(expanded);
+        frame.show_close = self.kit.back_controls();
+        frame.rail = RailFrame::of(
+            self.kit,
+            self.size,
+            &chrome.destinations,
+            expanded,
+            super::browser::rail_item_height(self.store, self.kit),
+            |item| super::browser::rail_focused(self.store, self.kit, item),
+            |item| super::browser::rail_selected(self.store, item),
+        );
+        for row in &mut frame.rail.rows {
+            row.action += ACTION_RAIL;
+        }
+        frame.tabs = earlier_tabs(&frame.rail);
         frame.panel_bg = format!("#{:06X}", self.kit.with_theme(|t| t.background.panel));
         frame.source_focused = chrome.control == Control::Source;
         // Appending off-page results need not retire unrelated commands.
@@ -646,10 +624,6 @@ impl BrowseModel {
         });
         for card in &mut frame.catalog {
             card.focused = chrome.control == Control::Catalog && Some(card.action) == focused;
-        }
-        for tab in &mut frame.tabs {
-            tab.focused = chrome.control == Control::Navigation
-                && dest_for_action(tab.action) == Some(chrome.destination);
         }
         for tool in &mut frame.tools {
             tool.focused = (tool.action == ACTION_SEARCH && chrome.control == Control::Search)
@@ -778,7 +752,7 @@ enum BrowseAction {
     Page(iptv_nav::Action),
     Select { index: usize, key: Key },
     Close,
-    Destination(Destination),
+    Destination(RailItem),
     OpenCategories,
     CycleSource,
     Search,
@@ -814,7 +788,7 @@ impl BrowseProjection {
                 }
             }
             code => {
-                let dest = dest_for_action(code)?;
+                let dest = *navigation_rail::ITEMS.get(code.checked_sub(ACTION_RAIL)? as usize)?;
                 if !self.shows_navigation || !self.destinations.contains(&dest) {
                     return None;
                 }

@@ -236,7 +236,10 @@ fn lineup_of(
             &(hooks.list_view)(),
             place.get(),
             if full.get() {
-                lineup::Extent::Page
+                lineup::Extent::Page(lineup::page_rows(
+                    crate::wiring::navigation::guide_fills()
+                        .then(|| crate::kit::viewport::size().height.0),
+                ))
             } else {
                 lineup::Extent::Beside(store.visible_rows())
             },
