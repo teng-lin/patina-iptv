@@ -410,10 +410,7 @@ export interface Frame {
   guidesFocused: boolean;
   /** The guide list covers the pages and rows. */
   guidesOpen: boolean;
-  /**
-   * The keys pressed since the list opened, oldest first: `u`, `d`, `l`,
-   * `r` and `o` for OK.
-   */
+  /** The keys pressed since the list opened, oldest first: `u`, `d`, `l`, `r` and `o` for OK. */
   guidesKeys: string;
 }
 
