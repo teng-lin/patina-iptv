@@ -21,7 +21,7 @@ pub(crate) fn bind_media_catalog(surface: usize, ui: Owner, open: impl Fn() -> b
         super::ports::LiveTaskPort,
         media_catalog::Window {
             wanted: Rc::new(move || super::mixed::custom_surface("media-catalog") && open()),
-            library: Rc::new(move || shared.library_version()),
+            lineup: Rc::new(move || (shared.data_version(), shared.library_version())),
             settings: Rc::new(move || shared.settings_version()),
             recordings: Rc::new(move || {
                 recordings

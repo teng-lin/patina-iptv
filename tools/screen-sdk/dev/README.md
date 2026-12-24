@@ -46,3 +46,17 @@ with a pinned Linux mpv runtime, a separate synthetic profile, and
 `--dev-reload` only for trusted API 5 development. Approve each digest
 separately. Keep the private directory while using the host. Remove only
 the printed workspace when finished. Failed stages are cleaned automatically.
+
+## When the main engine stops
+
+Each Linux engine that uses the development loader owns a token in its
+mount sink. Queued imports and worker threads hold weak references. When
+the sink drops, pending imports stop at their next poll (normally within
+250 ms). Shutdown does not join the loader. A file read already in progress
+can finish, and the loader discards a result if it sees the engine has gone.
+
+Only one live engine can use a reload session at a time. If the host replaces
+the engine using the same loader, the new engine starts at import 1 with
+the startup digest. It can pick up the latest approved record still in the
+directory. Closing the session directory also ends pending imports.
+Replacing a view inside the same engine does not stop that engine's timers.

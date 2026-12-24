@@ -1,23 +1,30 @@
 diff -ru a/crates/nsh-platform-linux/src/app.rs b/crates/nsh-platform-linux/src/app.rs
 --- a/crates/nsh-platform-linux/src/app.rs
 +++ b/crates/nsh-platform-linux/src/app.rs
-@@ -20,6 +20,28 @@
+@@ -19,6 +19,34 @@
+     image::{AssetBase, AssetReader},
      surface::Surface,
  };
-
++
++type LoadChunk = dyn Fn(&str, &std::sync::Weak<()>) -> Result<String, String> + Send + Sync;
++
 +/// Supplies a chunk's JS source by its id ([`AppOptions::chunk_loader`]). The
 +/// id is a plain `<stem>.js`, and the source runs under the bundle's policy.
 +#[derive(Clone)]
-+pub struct ChunkLoader(Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>);
++pub struct ChunkLoader(Arc<LoadChunk>);
 +
 +impl ChunkLoader {
 +    /// Create a loader for chunks missing from the startup bundle.
-+    pub fn new(load: impl Fn(&str) -> Result<String, String> + Send + Sync + 'static) -> Self {
++    /// The second argument identifies the requesting engine. A waiting loader
++    /// must stop when its strong count reaches zero. Never retain a strong token.
++    pub fn new(
++        load: impl Fn(&str, &std::sync::Weak<()>) -> Result<String, String> + Send + Sync + 'static,
++    ) -> Self {
 +        Self(Arc::new(load))
 +    }
 +
-+    pub(crate) fn load(&self, id: &str) -> Result<String, String> {
-+        (self.0)(id)
++    pub(crate) fn load(&self, id: &str, owner: &std::sync::Weak<()>) -> Result<String, String> {
++        (self.0)(id, owner)
 +    }
 +}
 +
@@ -26,11 +33,10 @@ diff -ru a/crates/nsh-platform-linux/src/app.rs b/crates/nsh-platform-linux/src/
 +        f.write_str("ChunkLoader")
 +    }
 +}
-+
+
  static UI_SETS: RwLock<Option<Vec<nsh_core::element::Registry>>> = RwLock::new(None);
 
- /// Sets the UI sets every engine serves (default: `nsh/base`'s core part, enough for a Rust app; hosts that run JS pass all of `nsh/base`, `nsh_base::registry()`); an app
-@@ -126,6 +147,11 @@
+@@ -126,6 +154,11 @@
  /// Options of an [`AppView`] and [`run_app`].
  #[derive(Debug, Clone)]
  pub struct AppOptions {
@@ -42,7 +48,7 @@ diff -ru a/crates/nsh-platform-linux/src/app.rs b/crates/nsh-platform-linux/src/
      /// Log per-commit timings.
      pub trace: bool,
      /// Logs the performance monitor's readings once a second (`nsh::fps`:
-@@ -215,6 +241,7 @@
+@@ -215,6 +248,7 @@
  impl Default for AppOptions {
      fn default() -> Self {
          AppOptions {
@@ -50,7 +56,7 @@ diff -ru a/crates/nsh-platform-linux/src/app.rs b/crates/nsh-platform-linux/src/
              trace: false,
              fps: false,
              asset_base: None,
-@@ -297,6 +324,7 @@
+@@ -297,6 +331,7 @@
      fn new_inner(options: AppOptions, defer_install: bool) -> Rc<AppView> {
          let surface = Surface::new(initial_environment());
          surface.appearance.set(options.appearance);
@@ -90,34 +96,36 @@ diff -ru a/crates/nsh-platform-linux/src/surface.rs b/crates/nsh-platform-linux/
      HotUpdateFailed,
 +    /// The app imports a chunk its bundle does not hold
 +    /// ([`MountSink::load_chunk`]).
-+    LoadChunk(String),
++    LoadChunk(String, std::sync::Weak<()>),
      /// A function the app runs on the main thread
      /// ([`MountSink::run_on_main_thread`]), after the batches before it.
      Run(MainThreadTask),
-@@ -112,6 +117,8 @@
+@@ -112,6 +117,9 @@
  struct Sink {
      key: u64,
      tx: Sender<Message>,
-+    /// The surface has a [`crate::ChunkLoader`].
-+    loads_chunks: bool,
++    /// Only this engine's sink holds the strong token. Queued messages and
++    /// detached loaders must not extend the lifetime of the engine.
++    chunk_owner: Option<Arc<()>>,
      /// A wake-up is on its way: no need for another.
      pending: Arc<AtomicBool>,
  }
-@@ -148,6 +155,13 @@
-         self.send(Message::HotUpdateFailed);
-     }
+@@ -146,6 +154,14 @@
 
-+    fn load_chunk(&self, id: &str) -> bool {
-+        if self.loads_chunks {
-+            self.send(Message::LoadChunk(id.to_owned()));
-+        }
-+        self.loads_chunks
+     fn hot_update_failed(&self) {
+         self.send(Message::HotUpdateFailed);
 +    }
 +
-     fn run_on_main_thread(&self, task: MainThreadTask) {
-         self.send(Message::Run(task));
++    fn load_chunk(&self, id: &str) -> bool {
++        let Some(owner) = &self.chunk_owner else {
++            return false;
++        };
++        self.send(Message::LoadChunk(id.to_owned(), Arc::downgrade(owner)));
++        true
      }
-@@ -193,6 +207,9 @@
+
+     fn run_on_main_thread(&self, task: MainThreadTask) {
+@@ -193,6 +209,9 @@
      pub(crate) file_drop: crate::file_drop::State,
      engine: RefCell<Option<Engine>>,
      control: RefCell<Option<EngineControl>>,
@@ -127,7 +135,7 @@ diff -ru a/crates/nsh-platform-linux/src/surface.rs b/crates/nsh-platform-linux/
      /// URLs the app was opened with before its engine started
      /// ([`Surface::open_url`]).
      pending_links: RefCell<Vec<String>>,
-@@ -343,6 +360,7 @@
+@@ -343,6 +362,7 @@
              file_drop: Default::default(),
              engine: RefCell::new(None),
              control: RefCell::new(None),
@@ -135,21 +143,28 @@ diff -ru a/crates/nsh-platform-linux/src/surface.rs b/crates/nsh-platform-linux/
              pending_links: RefCell::default(),
              rx: RefCell::new(None),
              pending: RefCell::new(Arc::new(AtomicBool::new(false))),
-@@ -518,6 +536,7 @@
+@@ -518,6 +538,7 @@
          let sink = Sink {
              key: self.key,
              tx,
-+            loads_chunks: self.chunk_loader.borrow().is_some(),
++            chunk_owner: self.chunk_loader.borrow().as_ref().map(|_| Arc::new(())),
              pending: pending.clone(),
          };
          *self.rx.borrow_mut() = Some(rx);
-@@ -743,6 +762,27 @@
-         }
-     }
-
+@@ -740,6 +761,36 @@
+         self.drain_messages();
+         if let (Some(started), Some(fps)) = (started, &*self.fps.borrow()) {
+             fps.drained(started.elapsed());
++        }
++    }
++
 +    /// Runs the chunk loader off the main thread. The answer goes to the
 +    /// engine that asked: a later one has another control.
-+    fn load_chunk(&self, id: String) {
++    fn load_chunk(&self, id: String, owner: std::sync::Weak<()>) {
++        // A previous message in the same drain may have replaced the engine.
++        if owner.strong_count() == 0 {
++            return;
++        }
 +        let Some(control) = self.control.borrow().clone() else {
 +            return;
 +        };
@@ -159,23 +174,33 @@ diff -ru a/crates/nsh-platform-linux/src/surface.rs b/crates/nsh-platform-linux/
 +        let failed = (control.clone(), id.clone());
 +        let spawned = std::thread::Builder::new()
 +            .name("nsh-chunk".to_owned())
-+            .spawn(move || match loader.load(&id) {
-+                Ok(code) => control.chunk_loaded(Chunk::source(id, code)),
-+                Err(message) => control.chunk_failed(id, message),
++            .spawn(move || {
++                let result = loader.load(&id, &owner);
++                if owner.strong_count() != 0 {
++                    match result {
++                        Ok(code) => control.chunk_loaded(Chunk::source(id, code)),
++                        Err(message) => control.chunk_failed(id, message),
++                    }
++                }
 +            });
 +        if let Err(error) = spawned {
 +            failed.0.chunk_failed(failed.1, error.to_string());
-+        }
-+    }
-+
-     fn drain_messages(self: &Rc<Self>) {
-         self.pending.borrow().store(false, Ordering::Release);
-         let messages: Vec<Message> = match &*self.rx.borrow() {
-@@ -772,6 +812,7 @@
+         }
+     }
+
+@@ -772,6 +823,7 @@
                          f();
                      }
                  }
-+                Message::LoadChunk(id) => self.load_chunk(id),
++                Message::LoadChunk(id, owner) => self.load_chunk(id, owner),
                  // A module's main-thread function: this surface is current
                  // while it runs (`crate::native_view`, `crate::presenting_window`).
                  Message::Run(task) => {
+@@ -1373,6 +1425,7 @@
+             let sink = Sink {
+                 key: surface.key,
+                 tx,
++                chunk_owner: None,
+                 pending,
+             };
+             // A source at the frame clock's paint priority that is ready at

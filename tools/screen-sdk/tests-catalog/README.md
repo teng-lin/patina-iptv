@@ -1,6 +1,6 @@
 # Independent channel catalog test
 
-This private Linux fixture exercises the existing desktop app test. The API 5 plugin closes the startup columns and browses Sport through the public service. The trusted Lab probe saves a real next-page command and challenges the native pilot with stale and unknown commands. Only the main Guide gets the probe. Keep both outputs out of desktop packages.
+This private Linux fixture exercises the existing desktop app test. After the stored guide is adopted, the test presses Start. The API 5 plugin then closes the startup columns and browses Sport through the public service. The trusted Lab probe saves a real next-page command and challenges the native pilot with stale and unknown commands. Only the main Guide gets the probe. Keep both outputs out of desktop packages.
 
 ## Stage the pair
 

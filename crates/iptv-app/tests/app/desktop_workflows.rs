@@ -488,7 +488,10 @@ fn start_with_store(
     });
     let initial = std::env::var("PATINA_TEST_VIEW").map_or_else(
         |_| format!("id:guide-ui >> text:{}", channel(1)),
-        |view| format!("id:{view}-guide-0 >> text:/^Desk 01/"),
+        |view| match view.as_str() {
+            "news" => "id:trial-row-0 >> text:/^Desk 01/".to_owned(),
+            _ => format!("id:{view}-guide-0 >> text:/^Desk 01/"),
+        },
     );
     step(app.wait_for_within(&initial, Duration::from_secs(20)));
     #[cfg(feature = "mixed-pilot")]
@@ -6239,14 +6242,30 @@ fn mixed_full_guide_routes_pointer_and_keeps_the_player() {
     let Some(home) = isolated!() else { return };
     let mut fixture = start_without_recordings(home);
     let app = &mut fixture.app;
-    let row = format!("id:{design}-guide-0");
+    let row = if design == "news" {
+        "id:trial-select-0".to_owned()
+    } else {
+        format!("id:{design}-guide-0")
+    };
     step(app.wait_for(&row));
     step(app.wait_for("id:guide-full-layer"));
     let opens = iptv_app::player_opens(0);
     let tunes = iptv_app::tune_requests(0);
-    click(app, &format!("id:{design}-guide-groups"));
-    step(app.wait_for("id:guide-groups >> text:Generated news"));
-    step(app.press("id:guide-groups >> text:Generated news"));
+    if design == "news" {
+        // Pressroom plays directly from the visible list and has no Groups button.
+        step(
+            app.wait_outside("stored guide adopted", Duration::from_secs(20), || {
+                iptv_app::startup::marked("guide window shown")
+            }),
+        );
+        if app.screen().matches("id:press-close").unwrap() {
+            click(app, "id:press-close");
+        }
+    } else {
+        click(app, &format!("id:{design}-guide-groups"));
+        step(app.wait_for("id:guide-groups >> text:Generated news"));
+        step(app.press("id:guide-groups >> text:Generated news"));
+    }
     step(app.wait_for(&row));
     assert_eq!(iptv_app::tune_requests(0), tunes);
     step(app.press(&row));
@@ -6551,6 +6570,10 @@ fn mixed_catalog_pages_reject_unknown_and_stale_grants_without_moving_guide() {
             iptv_app::startup::marked("guide window shown")
         }),
     );
+    // The preliminary schedule can already have painted identical groups.
+    // Only this post-adoption press lets the mounted view publish its page.
+    step(app.wait_for("id:catalog-start"));
+    step(app.press("id:catalog-start"));
     let tunes = iptv_app::tune_requests(0);
     let opens = iptv_app::player_opens(0);
     let check = |app: &mut Headless, expected: &str| {

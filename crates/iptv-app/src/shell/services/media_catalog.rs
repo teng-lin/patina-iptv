@@ -41,6 +41,8 @@ pub(crate) trait MediaPort {
     fn listed(&self, target: &Target) -> bool;
     /// Changes with every block, policy change, grant and lock.
     fn access_revision(&self) -> (u64, u64, u64);
+    /// Reads the groups and blocks of all content again.
+    fn refresh(&self) -> BoxFuture<Result<(), ()>>;
     /// Playlists in use. Empty when they cannot be read.
     fn playlists(&self) -> Vec<Playlist>;
     /// The catalog from its top, holding at least `at_least` titles if it has
@@ -50,6 +52,8 @@ pub(crate) trait MediaPort {
     fn pause(&self) -> BoxFuture<()>;
 }
 
+/// The data and library versions.
+type Lineup = (u64, u64);
 type PlayMedia = Rc<dyn Fn(Media, Box<dyn Fn() -> bool>)>;
 
 /// Tracked facts of the window that hosts the service.
@@ -57,8 +61,9 @@ type PlayMedia = Rc<dyn Fn(Media, Box<dyn Fn() -> bool>)>;
 pub(crate) struct Window {
     /// A mounted plugin asked for the service and nothing protective covers it.
     pub(crate) wanted: Rc<dyn Fn() -> bool>,
-    /// Moves when a playlist or its catalog changes.
-    pub(crate) library: Rc<dyn Fn() -> u64>,
+    /// Moves when a playlist or its catalog changes, as in the channel catalog.
+    /// An import moves its two parts one after the other.
+    pub(crate) lineup: Rc<dyn Fn() -> Lineup>,
     /// Moves when a setting changes, such as a playlist's use.
     pub(crate) settings: Rc<dyn Fn() -> u64>,
     /// The recordings library, or `None` where there is none.
@@ -161,7 +166,7 @@ struct Row {
 /// What a read answered for. Another one is due when any of it moves.
 #[derive(Clone, Debug, PartialEq)]
 struct Need {
-    library: u64,
+    lineup: Option<Lineup>,
     playlists: Vec<Playlist>,
     at_least: u32,
 }
@@ -169,6 +174,9 @@ struct Need {
 #[derive(Clone, PartialEq)]
 struct Shelf {
     rows: Vec<(Card, String)>,
+    /// The lineup the rows were read from. Under another one a title may have
+    /// gone or moved to a blocked category, so none of them is listed.
+    lineup: Option<Lineup>,
     more: bool,
     failed: bool,
     at_least: u32,
@@ -179,6 +187,7 @@ impl Default for Shelf {
     fn default() -> Self {
         Self {
             rows: Vec::new(),
+            lineup: None,
             more: false,
             failed: false,
             at_least: PAGE,
@@ -202,6 +211,12 @@ pub(crate) struct Model {
     playlists: Signal<Vec<Playlist>>,
     access: Signal<(u64, u64, u64)>,
     reading: Signal<bool>,
+    /// The lineup whose groups and blocks have been read since it arrived. A
+    /// recording is judged by its channel, and the channel of a blocked group
+    /// counts as allowed until then. Titles need no such wait: the read that
+    /// brings them also reads their groups and blocks.
+    checked: Signal<Option<Lineup>>,
+    checking: Signal<bool>,
     /// Times a library opened: a read that spans one may have been canceled.
     opened: Stored<u64>,
     /// Counts each time the service is asked for or let go. The access watch
@@ -254,6 +269,8 @@ impl Model {
             playlists: signal(Vec::new()),
             access: signal((0, 0, 0)),
             reading: signal(false),
+            checked: signal(None),
+            checking: signal(false),
             opened: stored(0),
             grant: stored(0),
         };
@@ -285,7 +302,7 @@ impl Model {
             let Some(deps) = self.deps().filter(|_| wanted.get()) else {
                 return;
             };
-            (deps.window.library)();
+            (deps.window.lineup)();
             (deps.window.settings)();
             let now = untracked(|| deps.port.playlists());
             if self.playlists.with_untracked(|p| *p != now) {
@@ -300,6 +317,11 @@ impl Model {
             if wanted.get() {
                 untracked(|| self.look_at_access());
                 self.keep_watch(current);
+            }
+        });
+        effect(move || {
+            if wanted.get() && !self.checking.get() && !self.lineup_checked() {
+                untracked(|| self.check());
             }
         });
         effect(move || {
@@ -324,10 +346,46 @@ impl Model {
 
     fn need(self, kind: Kind) -> Need {
         Need {
-            library: self.deps().map_or(0, |d| (d.window.library)()),
+            lineup: self.lineup(),
             playlists: self.playlists.get(),
             at_least: self.shelf(kind).with(|s| s.at_least),
         }
+    }
+
+    fn lineup(self) -> Option<Lineup> {
+        self.deps().map(|d| (d.window.lineup)())
+    }
+
+    fn lineup_checked(self) -> bool {
+        let now = self.lineup();
+        now.is_some() && self.checked.get() == now
+    }
+
+    fn check(self) {
+        let (Some(deps), Some(lineup)) = (self.deps(), self.lineup()) else {
+            return;
+        };
+        self.checking.set(true);
+        let port = Rc::clone(&deps.port);
+        deps.tasks.spawn(Box::pin(async move {
+            let read = port.refresh().await;
+            if !self.owner.is_live() {
+                return;
+            }
+            if read.is_err() {
+                // List no recordings, and read again after a while.
+                port.pause().await;
+                if self.owner.is_live() {
+                    self.checking.set(false);
+                }
+                return;
+            }
+            batch(|| {
+                self.look_at_access();
+                self.checked.set(Some(lineup));
+                self.checking.set(false);
+            });
+        }));
     }
 
     fn look_at_access(self) {
@@ -405,13 +463,19 @@ impl Model {
 
     fn section(self, kind: Kind, out: &mut Projection) -> MediaSection {
         let playlists = self.playlists.get();
-        let settled = self.shelf(kind).with(|s| s.answered.clone()) == Some(self.need(kind));
+        let need = self.need(kind);
+        let settled = self
+            .shelf(kind)
+            .with(|s| s.answered.as_ref() == Some(&need));
         let Some(deps) = self.deps() else {
             return MediaSection::default();
         };
         self.shelf(kind).with(|s| {
             let mut items = Vec::new();
-            for (card, incarnation) in &s.rows {
+            // More titles of the same lineup keep the first ones in place, also
+            // when that read fails.
+            let fresh = s.lineup.is_some() && s.lineup == need.lineup;
+            for (card, incarnation) in s.rows.iter().filter(|_| fresh) {
                 let current = playlists
                     .iter()
                     .any(|(id, now)| *id == card.key.source && now == incarnation);
@@ -456,6 +520,7 @@ impl Model {
         let playlists = self.playlists.get();
         let Some((deps, jobs)) = self
             .deps()
+            .filter(|_| self.lineup_checked())
             .and_then(|d| (d.window.recordings)().map(|jobs| (d, jobs)))
         else {
             return MediaRecordings {
@@ -543,6 +608,7 @@ impl Shelf {
                     Some((card, incarnation.clone()))
                 })
                 .collect();
+            self.lineup = need.lineup;
             self.more = more;
         }
         self.answered = Some(need);

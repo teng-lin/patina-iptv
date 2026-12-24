@@ -1,4 +1,4 @@
-import { effect, Text, View } from "nsh";
+import { effect, signal, Text, View } from "nsh";
 import type { Guide } from "./ViewSDK";
 
 export const api = 5;
@@ -13,9 +13,11 @@ function button(id: string, run?: () => void) {
 }
 
 export function mountedGuide(read: () => Guide) {
-  // The desktop opens the Guide columns during startup. Let the host
-  // dismiss them before checking the catalog, just as a viewer would.
+  // Rust presses Start after the full stored schedule has been adopted.
+  // Until then, leave the columns alone and never mount catalog-page.
+  const started = signal(false);
   effect(() => {
+    if (!started()) return;
     const guide = read();
     if (guide.state === "ready" && guide.columnsOpen && !guide.covered && guide.closeColumns)
       queueMicrotask(guide.closeColumns);
@@ -26,6 +28,11 @@ export function mountedGuide(read: () => Guide) {
         <Text>{() => read().channel + " / " + read().groups.label}</Text>
       </View>
       {() => {
+        if (!started()) return (
+          <View style={{ alignSelf: "flex-end", width: 160 }}>
+            {button("start", () => started.set(true))}
+          </View>
+        );
         const page = read().services?.channels();
         if (!page) return <Text>Catalog unavailable</Text>;
         const { group, groups, rows, next, previous, back } = page;

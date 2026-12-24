@@ -26,7 +26,9 @@ The shared app tests find controls by a prefix, such as `atlas-guide-0` for the 
 | a `<prefix>-top-navigation` bar | `"PATINA_TEST_TOP_NAV": "1"` | Cinema |
 | labelled buttons inside `<prefix>-guide` | `"PATINA_TEST_HOME": "<prefix>"` | UHF |
 
-A design with none of these stays unproven in those tests. The reason names the control the test looked for.
+The bundled News example uses `"PATINA_TEST_VIEW": "news"`. Its pointer journey follows `trial-row-0` and activates `trial-select-0` directly. It has no Groups button.
+
+A design with none of the supported navigation paths stays unproven in the corresponding tests. The reason names the control the test looked for.
 
 Add `"sdk": "patina-sdk"` if the source imports it. Without `source`, the synthetic journeys stay unproven. The output folder gets `report.md`, `results.json` and one log for each run. Exit status 1 means a claim failed, 2 means the run was refused.
 

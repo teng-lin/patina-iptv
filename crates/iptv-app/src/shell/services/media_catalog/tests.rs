@@ -17,6 +17,11 @@ type PendingPlayback = (Media, Box<dyn Fn() -> bool>);
 struct Host {
     blocked: RefCell<BTreeSet<Target>>,
     revision: Cell<u64>,
+    /// Blocks that the app learns of with its next read of them.
+    stored: RefCell<BTreeSet<Target>>,
+    hold: Cell<bool>,
+    broken: Cell<bool>,
+    refreshes: Cell<u32>,
     playlists: RefCell<Vec<Playlist>>,
     playlist_reads: Cell<u32>,
     reads: RefCell<Vec<(Kind, u32, Reply)>>,
@@ -95,6 +100,21 @@ impl MediaPort for Port {
     fn access_revision(&self) -> (u64, u64, u64) {
         (0, self.0.revision.get(), 0)
     }
+    fn refresh(&self) -> BoxFuture<Result<(), ()>> {
+        let host = Rc::clone(&self.0);
+        host.refreshes.set(host.refreshes.get() + 1);
+        let found = host.stored.borrow().clone();
+        Box::pin(std::future::poll_fn(move |_| {
+            if host.hold.get() {
+                return Poll::Pending;
+            }
+            if host.broken.get() {
+                return Poll::Ready(Err(()));
+            }
+            found.iter().for_each(|target| host.block(target.clone()));
+            Poll::Ready(Ok(()))
+        }))
+    }
     fn playlists(&self) -> Vec<Playlist> {
         self.0.playlist_reads.set(self.0.playlist_reads.get() + 1);
         self.0.playlists.borrow().clone()
@@ -129,6 +149,7 @@ struct Fixture {
     host: Rc<Host>,
     wanted: Signal<bool>,
     library: Signal<u64>,
+    data: Signal<u64>,
     settings: Signal<u64>,
     jobs: Signal<Option<Vec<Job>>>,
     open: Signal<bool>,
@@ -187,6 +208,7 @@ impl Fixture {
                 host,
                 wanted: signal(true),
                 library: signal(0),
+                data: signal(0),
                 settings: signal(0),
                 jobs: signal(Some(vec![])),
                 open: signal(false),
@@ -199,9 +221,10 @@ impl Fixture {
     }
 
     fn install(&self) {
-        let (wanted, library, settings, jobs, open) = (
+        let (wanted, library, data, settings, jobs, open) = (
             self.wanted,
             self.library,
+            self.data,
             self.settings,
             self.jobs,
             self.open,
@@ -214,7 +237,7 @@ impl Fixture {
             Tasks(Rc::clone(&self.host)),
             Window {
                 wanted: Rc::new(move || wanted.get()),
-                library: Rc::new(move || library.get()),
+                lineup: Rc::new(move || (data.get(), library.get())),
                 settings: Rc::new(move || settings.get()),
                 recordings: Rc::new(move || jobs.get()),
                 privacy: Rc::new(move || {
@@ -280,12 +303,15 @@ fn nothing_is_read_or_watched_without_a_consumer() {
         f.host.settle();
         // The read asked for while wanted never started, and none follows.
         let playlists = f.host.playlist_reads.get();
+        let refreshes = f.host.refreshes.get();
         let tasks = f.host.tasks.borrow().len();
         f.library.set(1);
+        f.data.set(1);
         f.settings.set(1);
         f.host.settle();
         assert!(f.host.reads.borrow().is_empty());
         assert_eq!(f.host.playlist_reads.get(), playlists);
+        assert_eq!(f.host.refreshes.get(), refreshes);
         assert_eq!(f.host.tasks.borrow().len(), tasks);
         assert_eq!(frame(), MediaCatalogFrame::default());
         f.host.second();
@@ -394,6 +420,115 @@ fn a_blocked_title_is_left_out_and_a_new_block_removes_it() {
     });
 }
 
+fn recorded() -> Vec<String> {
+    let items = frame().recordings.items;
+    items.into_iter().map(|r| r.title).collect()
+}
+
+/// An import moves a channel to a blocked group. Its recordings are judged by
+/// that channel, and the app learns of the group only with its next read.
+#[test]
+fn recordings_wait_for_the_blocks_of_a_new_lineup() {
+    run(|| {
+        let f = Fixture::loaded(vec![movie("1", "Film")], false, vec![]);
+        f.jobs
+            .set(Some(vec![job(1, 1, "c", "Match"), job(2, 1, "d", "News")]));
+        let before = frame();
+        assert_eq!(recorded(), ["Match", "News"]);
+
+        for moved in [f.library, f.data] {
+            f.host.hold.set(true);
+            f.host.stored.borrow_mut().insert(Target::live(1, "c"));
+            moved.update(|v| *v += 1);
+            f.host.settle();
+            let gap = frame();
+            assert_eq!(gap.recordings, unavailable());
+            assert!(gap.visible && gap.mount == before.mount, "the grant stays");
+            send(&before, before.recordings.items[1].resume);
+            assert!(f.host.played.borrow().is_empty());
+
+            f.host.hold.set(false);
+            f.host.settle();
+            assert_eq!(recorded(), ["News"]);
+        }
+    });
+}
+
+fn unavailable() -> MediaRecordings {
+    MediaRecordings {
+        state: "unavailable".into(),
+        items: vec![],
+    }
+}
+
+#[test]
+fn recordings_stay_out_until_a_failed_read_of_blocks_succeeds() {
+    run(|| {
+        let f = Fixture::loaded(vec![], false, vec![]);
+        f.jobs.set(Some(vec![job(1, 1, "c", "Match")]));
+        f.host.broken.set(true);
+        f.data.set(1);
+        f.host.settle();
+        let reads = f.host.refreshes.get();
+        f.host.settle();
+        assert_eq!(f.host.refreshes.get(), reads, "not before the wait ends");
+        assert_eq!(frame().recordings, unavailable());
+        f.host.broken.set(false);
+        f.host.second();
+        assert_eq!(f.host.refreshes.get(), reads + 1);
+        assert_eq!(recorded(), ["Match"]);
+    });
+}
+
+#[test]
+fn a_lineup_that_arrives_during_a_read_of_blocks_needs_its_own() {
+    run(|| {
+        let f = Fixture::loaded(vec![], false, vec![]);
+        f.jobs
+            .set(Some(vec![job(1, 1, "c", "Match"), job(2, 1, "d", "News")]));
+        f.host.hold.set(true);
+        f.data.set(1);
+        f.host.settle();
+        f.host.stored.borrow_mut().insert(Target::live(1, "c"));
+        f.data.set(2);
+        let reads = f.host.refreshes.get();
+        // Never both, however the reads fall: the first knew no block.
+        let shown = signal(false);
+        let _watch = f.root.run(|| {
+            effect(move || {
+                let now = Sessions::<Model>::frame(0).get();
+                if now.recordings.items.iter().any(|r| r.title == "Match") {
+                    shown.set(true);
+                }
+            })
+        });
+        f.host.hold.set(false);
+        f.host.settle();
+        assert_eq!(f.host.refreshes.get(), reads + 1);
+        assert_eq!(recorded(), ["News"]);
+        assert!(!shown.get_untracked());
+    });
+}
+
+/// The view goes while its window stays, during the read or the wait after it.
+#[test]
+fn a_view_that_left_drops_a_late_read_of_blocks() {
+    for broken in [false, true] {
+        run(|| {
+            let f = Fixture::loaded(vec![], false, vec![]);
+            f.host.hold.set(!broken);
+            f.host.broken.set(broken);
+            f.data.set(1);
+            f.host.settle();
+            let reads = f.host.refreshes.get();
+            f.root.dispose();
+            f.host.hold.set(false);
+            f.host.second();
+            assert_eq!(f.host.refreshes.get(), reads);
+        });
+    }
+}
+
 #[test]
 fn a_recording_of_a_missing_playlist_is_left_out() {
     run(|| {
@@ -426,11 +561,14 @@ fn an_open_library_is_never_canceled_and_its_cancel_is_no_failure() {
         assert_eq!(frame().movies.state, "loading", "not a failure");
         assert_eq!(frame().movies.retry, 0);
         let tasks = f.host.tasks.borrow().len();
+        let refreshes = f.host.refreshes.get();
         f.library.set(1);
         f.settings.set(1);
         f.host.settle();
         assert_eq!(f.host.asked().len(), 1, "nothing starts beside it");
-        assert_eq!(f.host.tasks.borrow().len(), tasks, "nothing even queues");
+        // Only the read of blocks queues. It cancels no catalog read.
+        assert_eq!(f.host.refreshes.get(), refreshes + 1);
+        assert_eq!(f.host.tasks.borrow().len(), tasks + 1);
 
         // Back reports the library closed, then cancels what is running.
         f.open.set(false);
@@ -474,7 +612,7 @@ fn any_window_with_its_library_open_holds_reads_until_it_goes() {
 }
 
 #[test]
-fn a_failed_read_waits_for_retry_and_keeps_its_titles() {
+fn a_failed_read_of_a_new_library_lists_nothing_and_waits_for_retry() {
     run(|| {
         let f = Fixture::loaded(vec![movie("1", "Film")], false, vec![]);
         f.library.set(1);
@@ -483,7 +621,8 @@ fn a_failed_read_waits_for_retry_and_keeps_its_titles() {
         f.host.settle();
         let failed = frame().movies;
         assert_eq!(failed.state, "unavailable");
-        assert_eq!(titles(&failed), ["Film"]);
+        assert!(failed.items.is_empty());
+        assert_eq!(failed.more, 0);
         // The shows read followed. No other movies read did.
         let asked = f.host.asked().len();
         assert_eq!(asked, 4);
@@ -494,6 +633,85 @@ fn a_failed_read_waits_for_retry_and_keeps_its_titles() {
         f.host.settle();
         assert_eq!(f.host.asked()[asked], (Kind::Movie, PAGE));
         assert_eq!(frame().movies.state, "loading");
+        assert!(frame().movies.items.is_empty());
+        f.host.reply(asked, vec![movie("1", "Film")], false);
+        assert_eq!(titles(&frame().movies), ["Film"]);
+    });
+}
+
+/// An import publishes its schedule first and its library later. A title it
+/// moved to a blocked category, or dropped, must not come back in between.
+#[test]
+fn titles_of_an_older_lineup_are_never_listed() {
+    run(|| {
+        let f = Fixture::loaded(
+            vec![movie("1", "Moved"), movie("2", "Film")],
+            false,
+            vec![card(1, Kind::Series, "s", "Show")],
+        );
+        let before = frame();
+        send(&before, before.movies.items[0].resume);
+        let current = f.host.played.borrow_mut().pop().expect("played").1;
+        assert!(current());
+
+        for (moved, at) in [(f.data, 2), (f.library, 4)] {
+            moved.update(|v| *v += 1);
+            for section in [frame().movies, frame().shows] {
+                assert_eq!(
+                    (section.state.as_str(), section.items.len()),
+                    ("loading", 0)
+                );
+            }
+            assert!(!current(), "a start on an old title ends");
+            send(&before, before.movies.items[1].resume);
+            assert!(f.host.played.borrow().is_empty());
+            // The blocks of everything were read. The titles were not.
+            f.host.settle();
+            assert!(frame().movies.items.is_empty() && frame().shows.items.is_empty());
+
+            // Each section returns with its own read.
+            f.host.block(Target::vod(&key(1, Kind::Movie, "1")));
+            f.host
+                .reply(at, vec![movie("1", "Moved"), movie("2", "Film")], false);
+            assert_eq!(titles(&frame().movies), ["Film"]);
+            assert!(frame().shows.items.is_empty());
+            f.host
+                .reply(at + 1, vec![card(1, Kind::Series, "s", "Show")], false);
+            assert_eq!(titles(&frame().shows), ["Show"]);
+        }
+    });
+}
+
+/// More titles of the same library, with the first ones shown throughout. A
+/// new library is then read to the same depth.
+#[test]
+fn the_first_titles_stay_while_more_are_read_or_that_fails() {
+    run(|| {
+        let f = Fixture::loaded(vec![movie("1", "First")], true, vec![]);
+        send(&frame(), frame().movies.more);
+        f.host.settle();
+        assert_eq!(frame().movies.state, "loading");
+        assert_eq!(titles(&frame().movies), ["First"]);
+        f.host.cancel();
+        f.host.settle();
+        let failed = frame().movies;
+        assert_eq!(failed.state, "unavailable");
+        assert_eq!(titles(&failed), ["First"]);
+        send(&frame(), failed.items[0].resume);
+        assert_eq!(f.host.played.borrow().len(), 1);
+        send(&frame(), failed.retry);
+        f.host.settle();
+        assert_eq!(titles(&frame().movies), ["First"]);
+        let both = || vec![movie("1", "First"), movie("2", "Second")];
+        f.host.reply(3, both(), false);
+        assert_eq!(titles(&frame().movies), ["First", "Second"]);
+
+        f.library.set(1);
+        f.host.settle();
+        assert!(frame().movies.items.is_empty());
+        assert_eq!(f.host.asked()[4], (Kind::Movie, PAGE * 2));
+        f.host.reply(4, both(), false);
+        assert_eq!(titles(&frame().movies), ["First", "Second"]);
     });
 }
 

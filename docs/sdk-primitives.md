@@ -202,7 +202,7 @@ the grant is in [GuideServices](../mixed/GuideServices.ts).
 | --- | --- | --- |
 | Live TV | The guide frame | [Nine rows](../crates/iptv-app/src/guide/header/model/lineup.rs) around the selection |
 | Channels | [Catalog service](../crates/iptv-app/src/shell/services/catalog.rs) | 24 entries a page. No search, logos or channel IDs. Hidden and locked channels are left out. |
-| Movies, shows, recordings | [Media service](../crates/iptv-app/src/shell/services/media_catalog.rs) | Movies and shows load 80 at a time, up to 800 each. No search or artwork. Locked titles are left out. Shows cannot be played from it. |
+| Movies, shows, recordings | [Media service](../crates/iptv-app/src/shell/services/media_catalog.rs) | Movies and shows load 80 at a time, up to 800 each. No search or artwork. Locked titles are left out. Shows cannot be played from it. Recordings require a channel in the current guide from the same source. |
 | Playback | [`tune`, `preview`, `record`, `resume`](../crates/iptv-app/src/shell/services/playback_service.rs) | Checked again when pressed. No playback of a URL. |
 | Network and audio | The [provider experiment](../tools/screen-sdk/README.md#provider-transport-experiment-on-linux) | Linux debug builds, one approved origin |
 | `Storage` | Available [without a grant][storage] | Shared with Patina's own UI. Prefix your keys. |

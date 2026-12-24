@@ -108,7 +108,9 @@ fn local_sports_view(path: std::ffi::OsString) -> Option<String> {
 fn plugin_reloads() -> Option<platform::ChunkLoader> {
     let startup = local_sports_view(std::env::var_os("PATINA_LOCAL_VIEW")?)?;
     let reloads = iptv_app::plugin_reload::Reloads::from_environment(&startup)?;
-    Some(platform::ChunkLoader::new(move |id| reloads.load(id)))
+    Some(platform::ChunkLoader::new(move |id, owner| {
+        reloads.load(id, owner)
+    }))
 }
 
 #[cfg(all(

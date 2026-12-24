@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, Weak};
 use std::time::Duration;
 
 const MAX_PLUGIN: usize = 5 * 1024 * 1024; // Same limit as the startup view.
@@ -20,10 +20,12 @@ type Stamp = (u64, u64, i64, i64);
 
 pub struct Reloads {
     folder: PathBuf,
+    startup: String,
     state: Mutex<State>,
 }
 
 struct State {
+    owner: Weak<()>,
     next: u32,
     digest: String,
     seen: Option<Stamp>,
@@ -71,11 +73,14 @@ impl Reloads {
             eprintln!("plugin reload: off, the session folder is not valid");
             return None;
         }
+        let startup = digest(startup.as_bytes());
         Some(Self {
             folder,
+            startup: startup.clone(),
             state: Mutex::new(State {
+                owner: Weak::new(),
                 next: 1,
-                digest: digest(startup.as_bytes()),
+                digest: startup,
                 seen: None,
             }),
         })
@@ -84,7 +89,9 @@ impl Reloads {
     /// Answers the shell's import of `PluginReload-<n>.js`, in order, once a
     /// new approved build arrives. Waits until then, so call it off the main
     /// thread. An error ends reloading and keeps the current view.
-    pub fn load(&self, id: &str) -> Result<String, String> {
+    /// The engine sink owns the only strong reference. Its disappearance
+    /// cancels a pending import even while the launcher's folder survives.
+    pub fn load(&self, id: &str, owner: &Weak<()>) -> Result<String, String> {
         let closed = || Err("reload session closed".to_owned());
         loop {
             // The lock is not held while sleeping.
@@ -92,6 +99,18 @@ impl Reloads {
                 let Ok(mut state) = self.state.lock() else {
                     return closed();
                 };
+                if owner.strong_count() == 0 {
+                    return closed();
+                }
+                if !state.owner.ptr_eq(owner) {
+                    if state.owner.strong_count() != 0 {
+                        return Err("another engine owns the session".to_owned());
+                    }
+                    state.owner = owner.clone();
+                    state.next = 1;
+                    state.digest.clone_from(&self.startup);
+                    state.seen = None;
+                }
                 if id != format!("PluginReload-{}.js", state.next) {
                     return Err("not a reload".to_owned());
                 }
@@ -270,15 +289,40 @@ mod tests {
     }
 
     #[test]
+    fn a_stopped_engine_cannot_consume_the_next_engines_record() {
+        use std::sync::Arc;
+
+        let session = session();
+        let first = Arc::new(());
+        let old = Arc::downgrade(&first);
+        let next = Arc::new(());
+        let new = Arc::downgrade(&next);
+        let load = |id, owner| session.reloads.load(id, owner);
+
+        session.submit(&record("B"), 0o400);
+        assert_eq!(load("PluginReload-1.js", &old), Ok("B".into()));
+        session.submit(&record("C"), 0o400);
+        assert!(load("PluginReload-1.js", &new).is_err());
+        drop(first);
+        assert!(load("PluginReload-2.js", &old).is_err());
+        assert_eq!(load("PluginReload-1.js", &new), Ok("C".into()));
+    }
+
+    #[test]
     fn only_the_next_import_is_answered_and_a_closed_session_ends_it() {
         let session = session();
         session.submit(&record("B"), 0o400);
-        assert!(session.reloads.load("Plugin.js").is_err());
-        assert!(session.reloads.load("PluginReload-2.js").is_err());
-        assert_eq!(session.reloads.load("PluginReload-1.js"), Ok("B".into()));
-        assert!(session.reloads.load("PluginReload-1.js").is_err());
+        let sink = std::sync::Arc::new(());
+        let owner = std::sync::Arc::downgrade(&sink);
+        assert!(session.reloads.load("Plugin.js", &owner).is_err());
+        assert!(session.reloads.load("PluginReload-2.js", &owner).is_err());
+        assert_eq!(
+            session.reloads.load("PluginReload-1.js", &owner),
+            Ok("B".into())
+        );
+        assert!(session.reloads.load("PluginReload-1.js", &owner).is_err());
         let Session { folder, reloads } = session;
         folder.close().unwrap();
-        assert!(reloads.load("PluginReload-2.js").is_err());
+        assert!(reloads.load("PluginReload-2.js", &owner).is_err());
     }
 }
