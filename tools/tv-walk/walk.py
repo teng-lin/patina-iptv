@@ -27,6 +27,7 @@ import sight  # noqa: E402
 AVD = "tvwalk"
 QUIET, LIMIT = 400, 12000  # ms without a change, and the longest wait for them
 OPENING = "the start"
+TWO = ("does not reverse", "Back lands elsewhere", "Back skips a level")  # problems it takes two presses to see
 
 
 def rail(n):
@@ -61,6 +62,7 @@ class Viewer:
         self.out = Path(args.out)
         self.out.mkdir(parents=True, exist_ok=True)
         self.steps, self.names, self.last = [], {}, None
+        self.edges = {}  # item: {key: the item it last went to}
 
     def start(self):
         self.dev.stop()
@@ -110,7 +112,9 @@ class Viewer:
                          unsaid=bool(item) and not (item["selected"] or item["focused"]),
                          twins=[(i and (i["label"] or i["id"])) or f"an area at {b}" for _, i, b in same[1:]],
                          rail=bool(item) and rail(item))
-            focus["key"] = "|".join((front, focus["id"], focus["name"], item["hint"] if item else ""))
+            # An ID that only this item has names it whatever its label says: OK can turn "On" into "Off".
+            focus["key"] = f"{front}|{focus['id']}" if item and sum(n["id"] == item["id"] for n in items) == 1 else \
+                "|".join((front, focus["id"], focus["name"], item["hint"] if item else ""))
         self.names[focus["key"]] = focus["name"]
         seen = dict(image=image, nodes=nodes, items=items, focus=focus, lit=lit, package=package, wait=wait)
         self.last = seen
@@ -131,10 +135,12 @@ class Viewer:
         shot = self.out / f"{n:03d}-{key.lower()}.jpg"
         after["image"].resize((1280, 720)).save(shot, quality=85)
         move = dict(n=n, key=key, why=why, heard=heard or left, settled=after["wait"]["settled"], ms=after["wait"]["ms"], late=after["wait"]["late"], left_app=left,
-                    to=after["focus"], from_name=before["focus"]["name"], from_screen=before["focus"]["screen"], shot=shot.name,
+                    to=after["focus"], from_name=before["focus"]["name"], from_screen=before["focus"]["screen"], from_box=before["focus"].get("box"), shot=shot.name,
                     size=after["image"].size, nothing=sight.same(before["image"], after["image"], after["wait"]["video"]))
         move["from"] = before["focus"]["key"]
         self.steps.append(move)
+        if move["from"] != move["to"]["key"] and not left:
+            self.edges.setdefault(move["from"], {})[key] = move["to"]["key"]
         print(f"{n:4d} {key:<5} {before['focus']['name'][:34]!r} -> {move['to']['name'][:44]!r} [{move['to']['screen']}] {move['ms']} ms"
               + (f" changed late {move['late']}x" if move["late"] else "") + ("" if move["settled"] else " UNSETTLED") + (" LEFT THE APP" if left else ""), flush=True)
         return move
@@ -159,7 +165,7 @@ def walk(viewer, name, minutes):
     viewer.go(keys)
     home, screen = viewer.last["focus"]["key"], viewer.last["focus"]["screen"]
     end = time.monotonic() + minutes * 60
-    edges, tried, order, seen, kinds, skipped = {}, {}, [], {}, {}, set()
+    edges, tried, order, seen, kinds, skipped = viewer.edges, {}, [], {}, {}, set()
 
     def note():
         """Takes in the items of the screen in front, and the focused one as a place to try keys from."""
@@ -170,7 +176,8 @@ def walk(viewer, name, minutes):
         for item in view["items"]:
             label = item["label"]
             if item["click"] and label and inside(item) and rail(item) == bool(focus.get("rail")):
-                key = "|".join((screen, item["id"], label, item["hint"]))
+                alone = item["id"] and sum(n["id"] == item["id"] for n in view["items"]) == 1
+                key = f"{screen}|{item['id']}" if alone else "|".join((screen, item["id"], label, item["hint"]))
                 seen.setdefault(key, dict(key=key, name=label, step=len(viewer.steps)))
         key = focus["key"]
         if key in tried or key in skipped:
@@ -188,8 +195,6 @@ def walk(viewer, name, minutes):
 
     def step(key, why):
         move = viewer.press(key, why)
-        if move["from"] != move["to"]["key"] and not move["left_app"]:
-            edges.setdefault(move["from"], {})[key] = move["to"]["key"]
         note()
         return move
 
@@ -229,6 +234,8 @@ def walk(viewer, name, minutes):
             if key in graph.ARROWS and move["to"]["key"] != item:
                 answer = step(graph.ARROWS[key], "does it reverse?")
                 move["reverse"] = dict(to=answer["to"]["key"], n=answer["n"])
+            elif key == "OK" and move["to"]["key"] != item and move["from_screen"] == move["to"]["screen"] and move["from_box"] == move["to"].get("box"):
+                pass  # the same place under a new name: OK switched a setting, so there is nothing to go Back from
             elif key == "OK" and move["to"]["key"] != item:
                 trail = dict(opened=move["to"]["screen"] + ": " + move["to"]["name"], presses=0, left_app=False, keyboard=move["to"]["keyboard"])
                 while trail["presses"] < 3:
@@ -272,12 +279,14 @@ def report(out, result):
             sheets.append(name)
 
     flagged, by_step = [], {m["n"]: m for m in result["moves"]}
-    for p in problems:  # one tile per problem, not per press: the picture right after the key that showed it
-        m = by_step.get(p["step"])
-        if m:
-            answer = by_step.get((m.get("reverse") or m.get("returns") or {}).get("n")) if p["kind"] in ("does not reverse", "Back lands elsewhere", "Back skips a level") else None
-            for one in [m] + [answer] * bool(answer):
-                flagged.append((out / one["shot"], one["to"].get("box"), f"{one['n']}. {one['key']} -> {one['to']['name']}", [p["kind"], p["text"]]))
+    for n in sorted({p["step"] for p in problems}):
+        m, here = by_step.get(n), [p for p in problems if p["step"] == n]
+        if not m:
+            continue
+        # A move that did not come back shows in the picture after the answer to it.
+        answer = by_step.get((m.get("reverse") or m.get("returns") or {}).get("n")) if any(p["kind"] in TWO for p in here) else None
+        for one in [m] + [answer] * bool(answer):
+            flagged.append((out / one["shot"], one["to"].get("box"), f"{one['n']}. {one['key']} -> {one['to']['name']}", [f"{p['kind']}: {p['text']}" for p in here]))
     add("problems", flagged)
     add("steps", tiles(result["moves"], out, problems))
     kinds = {}

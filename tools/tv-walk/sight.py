@@ -3,8 +3,9 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 # How Patina draws a focused item: theme.rs FOCUSED_CELL, and the filled card or tab of the Sports hub.
 STYLES = {"pale": (0xC8, 0xDD, 0xEB), "blue": (0x28, 0x55, 0x75)}
-FILLED = 0.45   # of an item in the focus colour; the rest is its text and pictures
+FITS = 0.6  # how well a filled area and an item's bounds must agree
 GRID = 12
+LINE = 6  # the widest line that can cross an item
 
 
 def screenshot(device):
@@ -20,17 +21,9 @@ def mask(image, colour):
     return ImageChops.darker(ImageChops.darker(near[0], near[1]), near[2])
 
 
-def share(mask_image, box):
-    part = mask_image.crop(box).resize((64, 32), Image.Resampling.BOX) if box[2] > box[0] and box[3] > box[1] else None
-    return sum(part.tobytes()) / 255 / (64 * 32) if part else 0.0
-
-
-def blobs(mask_image, known):
-    """Large filled areas that no item of `known` accounts for."""
+def areas(mask_image):
+    """The bounds of each filled area large enough to be an item."""
     small = mask_image.resize((mask_image.width // GRID, mask_image.height // GRID), Image.Resampling.BOX)
-    draw = ImageDraw.Draw(small)
-    for b in known:
-        draw.rectangle([b[0] // GRID - 1, b[1] // GRID - 1, b[2] // GRID + 1, b[3] // GRID + 1], fill=0)
     full = {(i % small.width, i // small.width) for i, v in enumerate(small.tobytes()) if v >= 200}
     out = []
     while full:
@@ -43,10 +36,22 @@ def blobs(mask_image, known):
                     full.remove(near)
                     edge.append(near)
         xs, ys = [x for x, _ in group], [y for _, y in group]
-        box = [min(xs) * GRID, min(ys) * GRID, (max(xs) + 1) * GRID, (max(ys) + 1) * GRID]
-        if len(group) >= 8 and box[3] - box[1] >= 2 * GRID:
+        box = [(min(xs) - 1) * GRID, (min(ys) - 1) * GRID, (max(xs) + 2) * GRID, (max(ys) + 2) * GRID]
+        exact = mask_image.crop(box).point(lambda v: v).getbbox()  # crop pads with black outside the picture
+        box = [box[0] + exact[0], box[1] + exact[1], box[0] + exact[2], box[1] + exact[3]]
+        if len(group) >= 8 and box[3] - box[1] >= 30:
             out.append(box)
-    return out
+    # Text and pictures can split one item's fill: an area inside another is part of it.
+    return sorted(a for a in out if not any(b is not a and holds(b, a) for b in out))
+
+
+def overlap(a, b):
+    """Shared area over joint area: 1 for the same box."""
+    w, h = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    joint = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - w * h
+    return w * h / joint
 
 
 def luminance(colour):
@@ -74,25 +79,43 @@ def contrast(image, box):
     return best
 
 
+def joined(found, items):
+    """`found` with the two halves of an item made one: the guide's line for the present time crosses the focus.
+
+    Only an item that fits the whole better than either half joins them, so two lit neighbours stay two.
+    """
+    def fit(box):
+        return max((overlap(box, i["b"]) for i in items), default=0)
+
+    out = []
+    for b in sorted(found):
+        a = out[-1] if out else None
+        # Bounds are found on a grid, so halves can overlap by a cell on each side.
+        if a and -2 * GRID <= b[0] - a[2] <= LINE and abs(a[1] - b[1]) <= 2 and abs(a[3] - b[3]) <= 2:
+            whole = [a[0], min(a[1], b[1]), b[2], max(a[3], b[3])]
+            if fit(whole) > max(fit(a), fit(b)):
+                out[-1] = whole
+                continue
+        out.append(b)
+    return out
+
+
 def focused(image, items):
     """The items drawn focused, strongest style first: [(style, item or None, box), ...].
 
-    `items` are nodes of Android's tree that a press could act on, with "b" for bounds.
+    `items` are nodes of Android's tree, with "b" for bounds. The tree also lists items that a panel covers, so a
+    filled area belongs to the item with its shape, not to every item that lies in it. Of nodes with one shape, the
+    one the tree marks or names by an ID speaks for the item.
     """
-    whole, out = image.width * image.height, []
+    out = []
     for style, colour in STYLES.items():
-        lit = mask(image, colour)
-        if not lit.getbbox():
-            continue
-        found = []
-        for item in items:
-            x0, y0, x1, y1 = item["b"]
-            if 900 <= (x1 - x0) * (y1 - y0) <= whole * 0.6 and share(lit, item["b"]) >= FILLED:
-                found.append(item)
-        # A focused row can hold controls of its own, and Android may name both a row and its wrapper: keep the outermost.
-        outer = [a for a in found if not any(b is not a and holds(b["b"], a["b"]) and (b["b"] != a["b"] or found.index(b) < found.index(a)) for b in found)]
-        out += [(style, item, item["b"]) for item in outer]
-        out += [(style, None, box) for box in blobs(lit, [i["b"] for i in outer])]
+        for area in joined(areas(mask(image, colour)), items):
+            fits = [(overlap(area, i["b"]), i) for i in items]
+            fits = [(fit, i) for fit, i in fits if fit >= FITS]
+            best = max((fit for fit, _ in fits), default=0)
+            same_shape = [i for fit, i in fits if fit >= best - 0.05]
+            item = max(same_shape, key=lambda i: (bool(i.get("selected") or i.get("focused")), bool(i.get("id")), bool(i.get("label"))), default=None)
+            out.append((style, item, item["b"] if item else area))
     return out
 
 
@@ -125,7 +148,7 @@ def boxed(image, box, colour=RED):
 def sheet(tiles, path, columns=3, width=620):
     """tiles: [(image path, focus box, caption, notes), ...]. One JPEG an agent can open: at most about 1900 px wide."""
     title, note = ImageFont.load_default(20), ImageFont.load_default(16)
-    text = 82
+    text = 104
     height = width * 9 // 16 + text
     rows = (len(tiles) + columns - 1) // columns
     out = Image.new("RGB", (columns * (width + 8) + 8, rows * (height + 8) + 8), INK)
@@ -138,7 +161,7 @@ def sheet(tiles, path, columns=3, width=620):
         draw.rectangle([x, y, x + width - 1, y + height - 1], fill=PAPER, outline=AMBER if notes else PAPER, width=4)
         out.paste(shown, (x, y + text))
         draw.text((x + 8, y + 6), fit(draw, caption, title, width - 16), fill=INK, font=title)
-        for line, words in enumerate(notes[:2]):
+        for line, words in enumerate(notes[:3]):
             draw.text((x + 8, y + 32 + line * 22), fit(draw, words, note, width - 16), fill=(170, 0, 40), font=note)
     out.save(path, quality=82)
 

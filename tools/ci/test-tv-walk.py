@@ -127,6 +127,26 @@ class Pictures(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertTrue(sight.holds([1180, 580, 1620, 720], found[0]))
 
+    def test_an_item_that_a_panel_covers_is_not_the_focus(self):
+        covered = dict(id="", label="covered", b=[300, 290, 420, 350])  # inside row 1, behind it
+        found = sight.focused(self.screen(self.ROWS[1]["b"]), [covered] + self.ROWS)
+        self.assertEqual([item["label"] for _, item, _ in found], ["row 1"])
+
+    def test_a_line_across_the_focus_does_not_split_it(self):
+        image = self.screen(self.ROWS[1]["b"])
+        ImageDraw.Draw(image).rectangle([400, 0, 403, 1080], fill=(0x80, 0xB0, 0xD0))
+        self.assertEqual(self.focused(image), ["row 1"])
+
+    def test_two_items_side_by_side_stay_two(self):
+        left, right = [200, 600, 400, 680], [404, 600, 600, 680]  # as close as programs in the guide
+        items = [dict(id="", label="left", b=left), dict(id="", label="right", b=right)]
+        self.assertEqual([i["label"] for _, i, _ in sight.focused(self.screen(left, right), items)], ["left", "right"])
+
+    def test_the_marked_node_speaks_for_an_item_of_several_nodes(self):
+        row = dict(self.ROWS[1], id="row-x", label="named", selected=True)
+        found = sight.focused(self.screen(row["b"]), [self.ROWS[1], row, dict(self.ROWS[1], label="wrapper")])
+        self.assertEqual([item["label"] for _, item, _ in found], ["named"])
+
     def test_the_pale_fill_stands_out_and_the_blue_one_without_an_outline_does_not(self):
         box = self.ROWS[1]["b"]
         self.assertGreater(sight.contrast(self.screen(box), box), 9)
