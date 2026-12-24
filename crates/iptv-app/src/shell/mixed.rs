@@ -130,6 +130,9 @@ pub struct MixedRootProps {
     /// The primary Settings shows a UI update control that follows
     /// `updatesFocused` and `updatesRequest`. Older bundles have none.
     pub supports_ui_updates: Prop<Option<bool>>,
+    /// The primary Settings shows a Guides control that follows
+    /// `guidesFocused` and `guidesOpen`. Older bundles have none.
+    pub supports_guides: Prop<Option<bool>>,
     /// Mobile entries bind Settings and surface-indexed slots only on the primary surface.
     pub primary_settings_only: Prop<Option<bool>>,
     pub render_backup: Prop<Option<Renderer<backup_view::model::BackupFrame>>>,
@@ -905,6 +908,15 @@ pub(crate) fn shows_ui_updates(surface: usize) -> bool {
             props
                 .as_ref()
                 .is_some_and(|props| props.supports_ui_updates.get() == Some(true))
+        })
+}
+/// Whether this surface's Settings shows a Guides control the keys can reach.
+pub(crate) fn shows_guides(surface: usize) -> bool {
+    surface == 0
+        && global::<Option<MixedRootProps>>().with(|props| {
+            props
+                .as_ref()
+                .is_some_and(|props| props.supports_guides.get() == Some(true))
         })
 }
 pub(crate) use sports::bind as bind_sports;

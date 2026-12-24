@@ -159,6 +159,12 @@ pub struct Frame {
     pub updates_focused: bool,
     /// Changes when OK presses that control.
     pub updates_request: u32,
+    /// Opens or closes the guide list. 0 while there is no Guides control.
+    pub guides: u32,
+    /// The keys are on the Guides control above the pages and rows.
+    pub guides_focused: bool,
+    /// The guide list covers the pages and rows.
+    pub guides_open: bool,
 }
 
 // Only display data crosses the runtime. Commands are resolved against the same
@@ -443,6 +449,10 @@ impl Model {
             }
             f.message = store.footer_text();
             (f.updates_focused, f.updates_request) = store.updates_control();
+            if let Some((focused, open)) = store.guides_control() {
+                f.guides = register(Action::Guides);
+                (f.guides_focused, f.guides_open) = (focused, open);
+            }
             let focused_row = store.focused_row();
             for (i, row) in self.rows.get().into_iter().enumerate() {
                 let is_heading = row.kind == SettingsRowKind::Heading;

@@ -487,6 +487,10 @@ class BundleCli(unittest.TestCase):
             source = (mixed / name).read_text(encoding="utf-8")
             for module in re.findall(r'(?:from\s+|import\()"\./([^"]+)"', source):
                 found = [module + ext for ext in (".tsx", ".ts", ".d.ts") if (mixed / (module + ext)).is_file()]
+                if module.endswith(".js"):
+                    # A bundled guide is plain JavaScript beside its declaration.
+                    seen.update((module, module.removesuffix(".js") + ".d.ts"))
+                    continue
                 self.assertTrue(found, f"{name} imports ./{module}")
                 pending.append(found[0])
         self.assertIn("ScreenSlot.tsx", seen)

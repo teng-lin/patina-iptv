@@ -248,6 +248,7 @@ class WindowsPreflightTests(unittest.TestCase):
         newer_ts = bundle.stat().st_mtime + 60
         for name in preflight.SCREENS_TSX_SOURCES:
             p = src_dir / name
+            p.parent.mkdir(exist_ok=True)
             p.write_text("// synthetic tsx\n", encoding="utf-8")
             ts = newer_ts if name == stale_name else older_ts
             os.utime(p, (ts, ts))
@@ -453,7 +454,9 @@ class WindowsPreflightTests(unittest.TestCase):
             if not path.is_file():
                 continue
             seen.add(cur)
-            for mod in re.findall(r'from\s+"\.\/([^"]+)"', path.read_text(encoding="utf-8")):
+            source = path.read_text(encoding="utf-8")
+            seen.update(re.findall(r'import\("\./([^"]+\.js)"\)', source))
+            for mod in re.findall(r'from\s+"\.\/([^"]+)"', source):
                 for ext in (".tsx", ".ts", ".d.ts"):
                     cand = mod + ext
                     if (mixed_dir / cand).is_file():

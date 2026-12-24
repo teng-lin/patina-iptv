@@ -23,9 +23,11 @@ class Staging(unittest.TestCase):
             root = Path(temp)
             mixed = root / "mixed"
             (mixed / "android/screens").mkdir(parents=True)
+            (mixed / "guides").mkdir()
             for name in ("Lab.tsx", "native.d.ts", "android/Screens.tsx",
                          "android/screens/Screens.tsx", "android/nsh.json", "nsh.json",
-                         "tsconfig.json", "release.secret"):
+                         "tsconfig.json", "release.secret", "guides/cinema.js",
+                         "guides/cinema.d.ts", "guides/guides.json"):
                 (mixed / name).write_text(name)
             for platform, path, grants in (
                 ("desktop", "Lab.tsx", {"windows": {}, "application": True}),
@@ -43,6 +45,8 @@ class Staging(unittest.TestCase):
                 })
                 self.assertFalse((stage / "android/screens").exists())
                 self.assertFalse((stage / "release.secret").exists())
+                self.assertEqual(sorted(f.name for f in (stage / "guides").iterdir()),
+                                 ["cinema.d.ts", "cinema.js"])
 
 
 @unittest.skipUnless(os.getenv("NSH_CLI") and os.getenv("NSH_TSC"),

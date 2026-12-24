@@ -480,6 +480,8 @@ pub(crate) struct SettingsStore {
     updates_shown: Signal<bool>,
     /// Counts presses of that control. The renderer owns what a press does.
     updates_presses: Signal<u32>,
+    /// Whether this window's renderer shows a Guides control.
+    guides_shown: Signal<bool>,
     revision: Signal<u64>,
     port: Stored<Rc<dyn SettingsPort>>,
     tasks: Stored<Rc<dyn TaskPort>>,
@@ -513,6 +515,7 @@ impl SettingsStore {
             last_page: signal("general"),
             updates_shown: signal(false),
             updates_presses: signal(0),
+            guides_shown: signal(false),
             revision: signal(0),
             port: stored(Rc::new(port) as Rc<dyn SettingsPort>),
             tasks: stored(Rc::new(tasks) as Rc<dyn TaskPort>),
@@ -949,6 +952,7 @@ impl SettingsStore {
             let mut screen = Screen::opened(PAGES, self.last_page.get_untracked(), &ctx);
             screen.set_playlists(self.playlist_rows());
             screen.set_updates(self.updates_shown.get_untracked());
+            screen.set_guides(self.guides_shown.get_untracked());
             self.screen.set(Some(screen));
             self.refresh_vpn_summary();
             log::info!("iptv settings: open");
@@ -965,6 +969,45 @@ impl SettingsStore {
         self.update_screen(|s| {
             if let Some(s) = s {
                 s.set_updates(shown);
+            }
+        });
+    }
+
+    /// The renderer shows its Guides control, or no longer does.
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn show_guides(&self, shown: bool) {
+        if self.guides_shown.get_untracked() == shown {
+            return;
+        }
+        self.guides_shown.set(shown);
+        self.update_screen(|s| {
+            if let Some(s) = s {
+                s.set_guides(shown);
+            }
+        });
+    }
+
+    /// The Guides control, if shown: whether the keys are on it, and whether
+    /// its list is open.
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn guides_control(&self) -> Option<(bool, bool)> {
+        self.guides_shown.get().then(|| {
+            self.screen.with(|s| {
+                s.as_ref().map_or((false, false), |s| {
+                    (s.pane() == Pane::Guides, s.guides_open())
+                })
+            })
+        })
+    }
+
+    /// A tap on the Guides control.
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn press_guides(&self) {
+        self.mapping.set(None);
+        self.draft.set(None);
+        self.update_screen(|s| {
+            if let Some(s) = s {
+                s.press_guides();
             }
         });
     }
@@ -1807,7 +1850,7 @@ impl SettingsStore {
             (Pane::Rows, None) if self.focused_playlist().is_some() => {
                 tr("▲▼ move   ◀▶ playlist controls   OK select   Back pages")
             }
-            (Pane::Rows | Pane::Updates, None) => tr("▲▼ move   OK change   ◀ Back pages"),
+            (Pane::Rows | Pane::Updates | Pane::Guides, None) => tr("▲▼ move   OK change   ◀ Back pages"),
         }
     }
 

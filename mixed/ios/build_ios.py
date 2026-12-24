@@ -62,6 +62,8 @@ MOBILE_SCREENS_TSX = (
     "CatalogServices.ts",
     "GuideServices.ts",
     "GuideGallery.tsx",
+    "BundledGuides.ts",
+    "guides/cinema.js", "guides/cinema.d.ts", "guides/uhf.js", "guides/uhf.d.ts",
     "PluginReload.ts",
     "Presentation.ts",
     "ServiceSDK.ts",
@@ -122,6 +124,7 @@ def check_entry_source(source_path, *, wrapper_path):
 def bundle_ui(cli, staging, config):
     source = staging / "source/ios"
     source.mkdir(parents=True)
+    (source.parent / "guides").mkdir()
     for name in MOBILE_SCREENS_TSX:
         shutil.copyfile(ROOT / "mixed" / name, source.parent / name)
     entry = "Screens.tsx"
