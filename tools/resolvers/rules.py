@@ -9,7 +9,6 @@ import json
 import os
 from pathlib import Path
 import re
-import secrets
 import stat
 
 
@@ -135,23 +134,26 @@ def load(path: Path, *, installed=False) -> dict:
 
 
 def install(path: Path, data: dict) -> None:
-    """Atomically create a private resolvers.json, failing if already present."""
+    """Create a private resolvers.json, failing if already present.
+
+    Write under the final name, without a temporary link. A killed install
+    leaves either the whole package or a prefix that neither Patina nor load()
+    accepts. remove() clears both.
+    """
     if path.name != "resolvers.json":
         raise ValueError("expected resolvers.json")
     raw = _encode(validate(data))
     with _parent(path, private=True) as parent:
-        temp = ".resolvers-" + secrets.token_hex(16)
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-        fd = os.open(temp, flags, 0o600, dir_fd=parent)
+        fd = os.open(path.name, flags, 0o600, dir_fd=parent)
         try:
             with os.fdopen(fd, "wb") as output:
                 output.write(raw)
                 output.flush()
                 os.fsync(output.fileno())
-            os.link(temp, path.name, src_dir_fd=parent, dst_dir_fd=parent,
-                    follow_symlinks=False)
-        finally:
-            os.unlink(temp, dir_fd=parent)
+        except BaseException:
+            os.unlink(path.name, dir_fd=parent)
+            raise
 
 
 def remove(path: Path) -> None:

@@ -476,7 +476,7 @@ fn guide_assign_handoff_held_key_cover_ime_and_accessibility() {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
-    let mut t = T::new_controlled(config);
+    let mut t = T::new_controlled(crate::headless::settings_config(config));
     t.app.on_pick(move |_| support::picked(playlist.clone()));
     t.wait("id:wizard-welcome", 5);
     t.press("id:wizard-welcome-add");

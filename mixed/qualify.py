@@ -24,6 +24,7 @@ import json
 from pathlib import Path
 import platform
 import re
+import signal
 import subprocess
 import sys
 from typing import Any
@@ -66,6 +67,7 @@ TEST_SUITES: tuple[TestSuiteSpec, ...] = (
     ),
     TestSuiteSpec("mixed/build_desktop_test.py", "script-fixture", ("linux", "macos", "windows")),
     TestSuiteSpec("mixed/macos/package_test.py", "script-fixture", ("macos",)),
+    TestSuiteSpec("mixed/macos/rollback_check_test.py", "script-fixture", ("macos",)),
     TestSuiteSpec("mixed/linux/package_check_test.py", "script-fixture", ("linux",)),
     TestSuiteSpec("mixed/linux/interaction_check_test.py", "script-fixture", ("linux",)),
     TestSuiteSpec("mixed/linux/rollback_check_test.py", "script-fixture", ("linux",)),
@@ -163,6 +165,25 @@ def _discover_mixed_tests(repo_root: Path) -> set[str]:
     return found
 
 
+def _full_output(proc: subprocess.CompletedProcess[str]) -> str:
+    return "\n".join(part.rstrip() for part in (proc.stdout, proc.stderr) if part.strip())
+
+
+def _exit_status(returncode: int) -> str:
+    if returncode >= 0:
+        return f"exit code {returncode}"
+    try:
+        name = signal.Signals(-returncode).name
+    except ValueError:
+        name = f"signal {-returncode}"
+    return f"killed by {name}"
+
+
+def _failure_summary(path: str, proc: subprocess.CompletedProcess[str]) -> str:
+    lines = _full_output(proc).splitlines()
+    return f"{path}: {lines[-1] if lines else 'no output'} ({_exit_status(proc.returncode)})"
+
+
 def _run_test_suite(repo_root: Path, spec: TestSuiteSpec) -> dict[str, Any]:
     target = repo_root / spec.path
     if not target.is_file():
@@ -179,6 +200,8 @@ def _run_test_suite(repo_root: Path, spec: TestSuiteSpec) -> dict[str, Any]:
         cwd=str(repo_root),
         capture_output=True,
         text=True,
+        # Undecodable output must not crash the runner or hide the failure.
+        errors="backslashreplace",
         check=False,
     )
     combined = f"{proc.stdout}\n{proc.stderr}"
@@ -191,7 +214,9 @@ def _run_test_suite(repo_root: Path, spec: TestSuiteSpec) -> dict[str, Any]:
             "platforms": list(spec.platforms),
             "status": "zero-tests",
             "tests_run": 0,
+            "returncode": proc.returncode,
             "error": f"{spec.path} executed 0 tests",
+            "output": _full_output(proc),
         }
     if proc.returncode != 0:
         return {
@@ -201,9 +226,8 @@ def _run_test_suite(repo_root: Path, spec: TestSuiteSpec) -> dict[str, Any]:
             "status": "failed",
             "tests_run": tests_run,
             "returncode": proc.returncode,
-            "error": (proc.stderr or proc.stdout).strip().splitlines()[-1]
-            if (proc.stderr or proc.stdout).strip()
-            else f"exited with code {proc.returncode}",
+            "error": _failure_summary(spec.path, proc),
+            "output": _full_output(proc),
         }
     return {
         "path": spec.path,
@@ -230,6 +254,8 @@ def _run_live_check(repo_root: Path, spec: CommandCheckSpec) -> dict[str, Any]:
         cwd=str(repo_root),
         capture_output=True,
         text=True,
+        # Undecodable output must not crash the runner or hide the failure.
+        errors="backslashreplace",
         check=False,
     )
     if proc.returncode != 0:
@@ -240,9 +266,8 @@ def _run_live_check(repo_root: Path, spec: CommandCheckSpec) -> dict[str, Any]:
             "platforms": list(spec.platforms),
             "status": "failed",
             "returncode": proc.returncode,
-            "error": (proc.stderr or proc.stdout).strip().splitlines()[-1]
-            if (proc.stderr or proc.stdout).strip()
-            else f"exited with code {proc.returncode}",
+            "error": _failure_summary(spec.path, proc),
+            "output": _full_output(proc),
         }
     return {
         "id": spec.id,
@@ -363,6 +388,13 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"      tested_fixtures: {', '.join(h['tested_fixtures']) or 'none'}")
             print(f"      unrun_host_gates: {h['unrun_host_gates']}")
+        # Keep the report ahead of the failure details when CI merges both streams.
+        sys.stdout.flush()
+        for r in result["test_suites"] + result["live_checks"]:
+            if r.get("output"):
+                print(f"----- output of {r['path']} ({r['status']}, {_exit_status(r['returncode'])}) -----", file=sys.stderr)
+                print(r["output"], file=sys.stderr)
+                print(f"----- end of {r['path']} -----", file=sys.stderr)
         if result["errors"]:
             for err in result["errors"]:
                 print(f"FAIL: {err}", file=sys.stderr)

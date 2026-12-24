@@ -150,10 +150,10 @@ fn organization_playlist_policies_and_remote_bindings_are_editable_and_persisted
         )
         .unwrap();
     drop(store);
-    let mut app = Headless::start_controlled(EngineConfig {
+    let mut app = Headless::start_controlled(crate::headless::settings_config(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
+    }))
     .unwrap();
     step(app.wait_for_within("text:Local A", Duration::from_secs(60)));
     step(app.open_playlist_actions("Synthetic library"));
