@@ -3,6 +3,7 @@ mod chooser;
 mod confirmation;
 mod custom_groups;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 mod backup;
 mod cast_pairing;
 mod catalogs;
@@ -311,7 +312,16 @@ fn install_root_props(props: MixedRootProps) {
 #[cfg(feature = "test-support")]
 pub use crate::test_support::pages::configure_settings_preview;
 
+static ROOT_MOUNTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether this process ever mounted the main screen from a UI that supplies
+/// its required renderers. A UI update is kept only after that.
+pub fn root_mounted() -> bool {
+    ROOT_MOUNTED.load(Ordering::Acquire)
+}
+
 fn mount_root(props: MixedRootProps) -> impl IntoElement {
+    ROOT_MOUNTED.store(true, Ordering::Release);
     provide_context(crate::kit::presentation::Finish::from(
         props.surface_colors.get_untracked(),
     ));

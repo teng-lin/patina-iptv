@@ -34,6 +34,8 @@ pub(crate) mod recording_host;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod simulator_entitlements;
 pub(crate) mod transport;
+#[cfg(any(feature = "ui-ota", feature = "mixed-pilot"))]
+pub mod ui_updates;
 
 use std::path::PathBuf;
 
@@ -454,6 +456,9 @@ pub mod exports {
     pub use super::platform_data::install_test_data_dir;
     #[cfg(feature = "test-support")]
     pub use super::platform_data::{host_handle as registered_host_for_test, host_stop_flush};
+    /// Signed UI packages, for the desktop host that is built to take them.
+    #[cfg(any(feature = "ui-ota", feature = "mixed-pilot"))]
+    pub use super::ui_updates;
     /// Every Patina.exe holds it: a started update setup waits for its exit.
     #[cfg(windows)]
     pub use iptv_runtime::app_updates::windows::hold_install_mutex;

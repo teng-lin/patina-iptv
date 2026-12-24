@@ -60,4 +60,19 @@ Reserve a unique, increasing build per channel. The tool checks the embedded bui
 
 Run `python3 tools/ci/test-publish-ui.py` with NSH_CLI and NSH_TSC set. Use `tools/ci/compare_ui.py --help` for the paired Linux Settings checks. Check the signed package on the real target as well. Confirm the offered version, explicit download, next launch, preserved settings and recovery from a broken package. Run guide selection and restart checks for bundled guides.
 
-NSH promotes a trial after the first frame and health interval or an orderly early exit. An interrupted trial is discarded at next startup. An ordinary event-handler bug may survive this check. Reissue a corrected UI under a higher build. If promotion fails after the trust state advances, NSH may fall back to the embedded UI. Keep [the independent packaged rollback](rollout.md) available. A rollback build should omit the OTA configuration to avoid selecting the broken channel again.
+A trial is installed when the UI mounted Patina's main screen and then either ran for the health interval or was closed by the viewer. A UI that throws at startup, shows nothing or lacks required screens is deleted, and so is one whose process dies. An ordinary event-handler bug, or a screen that mounts and draws nothing, may survive this check. Reissue a corrected UI under a higher build.
+
+On desktop the host (`crates/iptv-app/src/host/native/ui_updates.rs`) also recovers from interruptions. Every row ends on a verified UI of the same contract:
+
+| Interruption | Next launch |
+|---|---|
+| Download cut off | Runs the installed UI. The next download resumes |
+| Trial crashed, failed or showed nothing | Runs the installed UI, or the embedded one without any |
+| Process ended, or a file operation failed, while a healthy UI was being installed | Finishes the installation. Until that succeeds, runs a UI that the trust state accepts |
+| Trust state damaged or missing | Restores it from the synced copy in `trust-backup/`, which never has a lower accepted build |
+| Trust state and copy both damaged | Runs the embedded UI without the update panel. Nothing is reset, because that would allow older builds again |
+| Package for another contract, a newer runtime, an untrusted key, or altered | Deletes it and runs the installed UI |
+
+To recover from the row with both states damaged, install a native build with a new contract ID or remove the disposable profile. Android uses NSH's own launcher, so it has none of these host additions. There, a failure after the trust state advances falls back to the embedded UI, a damaged trust state stops UI updates and a blank UI can be installed.
+
+Keep [the independent packaged rollback](rollout.md) available. A rollback build should omit the OTA configuration to avoid selecting the broken channel again.

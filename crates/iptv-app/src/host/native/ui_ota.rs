@@ -24,17 +24,13 @@ pub(super) fn run_app(source: platform::AppSource, mut options: platform::AppOpt
     let Ok(_lease) = lock(&directory) else {
         return platform::run_app(platform::AppSource::Bundle(bundle), options);
     };
-    let mut shipped = super::restrict_plugin(bundle.with_app_id(Some(ID)));
+    let shipped = super::restrict_plugin(bundle.with_app_id(Some(ID)));
     let selected =
-        nsh_engine::updates::package_to_run(&mut shipped, Some(CONFIG.to_vec()), Some(&support));
-    let active = match selected {
-        Some(run) => {
-            options.asset_base = Some(platform::AssetBase::Directory(run.assets));
-            run.bundle
-        }
-        None => shipped,
-    };
-    platform::run_app(platform::AppSource::Bundle(active), options)
+        iptv_app::ui_updates::select(shipped, CONFIG, &support, iptv_app::mixed::root_mounted);
+    if let Some(assets) = selected.assets {
+        options.asset_base = Some(platform::AssetBase::Directory(assets));
+    }
+    platform::run_app(platform::AppSource::Bundle(selected.bundle), options)
 }
 
 fn lock(directory: &std::path::Path) -> std::io::Result<File> {

@@ -3251,6 +3251,7 @@ dependencies = [
  "nsh-core",
  "nsh-engine",
  "nsh-extra",
+ "nsh-package",
  "nsh-platform-ios",
  "nsh-platform-linux",
  "nsh-platform-macos",
