@@ -996,7 +996,13 @@ impl VodStore {
             deps.port.parental_content_closed();
         }
         let full = (deps.hooks.full_page)(self.screen.with_untracked(|s| s.query.kind));
-        let outcome = self.edit(|s| if full { s.back_from_full_page() } else { s.back() });
+        let outcome = self.edit(|s| {
+            if full {
+                s.back_from_full_page()
+            } else {
+                s.back()
+            }
+        });
         (deps.hooks.enforce_parental)();
         match outcome {
             BackOutcome::Closed => {

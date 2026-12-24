@@ -474,9 +474,8 @@ fn shelf_step(ui: Owner) -> Option<ShelfStep> {
     // Back must expose the named destinations even while video is playing.
     // A shelf guide draws those destinations itself, so Back never lays the
     // native rail over it.
-    let desktop_guide = desktop::DESKTOP
-        && facts.shelf.is_none()
-        && crate::mixed::custom_surface("full-guide");
+    let desktop_guide =
+        desktop::DESKTOP && facts.shelf.is_none() && crate::mixed::custom_surface("full-guide");
     if desktop_guide {
         match store.focus_pane() {
             Pane::Rail => return Some(ShelfStep::Leave),
