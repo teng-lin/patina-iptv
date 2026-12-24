@@ -58,6 +58,38 @@ for ignored tests, feature gates, module aliases and omissions. For a
 helper-only change, run affected callers explicitly. The regular suite
 remains responsible for indirect coverage.
 
+### Replay Guide dependencies before pushing
+
+A changed Guide viewport broke five unchanged Sports tests only near
+half-hour boundaries. Ten repetitions during the same minute missed the
+failure. To run the PR check locally from a clean checkout, use the base of
+your branch and a prepared offline Cargo cache with the pinned player runtime.
+
+```sh
+python3 tools/ci/guide_gate.py --base "$(git merge-base HEAD origin/develop/0.3.0)"
+```
+
+To run it on push, use `git -c core.hooksPath=tools/ci/hooks push` if you
+have no other hooks. Otherwise chain the checked-in `pre-push` script from
+your existing hook with a copy of Git's ref updates on stdin. New branches
+use the merge base with `origin/develop/0.3.0`. Existing branches compare
+against the remote tip. The Linux app PR job runs the same check against
+the merge's first parent and reuses the compiled app test binary.
+
+Guide, Sports and SDK changes exercise the five Sports scenarios plus
+playback, recording and navigation. On 64-bit Linux with a C compiler,
+the test launcher fixes realtime in each isolated Sports child at minutes
+00, 01, 28, 29, 30, 31, 58 and 59. Monotonic deadlines continue to run.
+Each child must report the expected UTC timestamp on its first clock read.
+Other local platforms run ordinary checks and leave the matrix to Linux CI.
+
+For every new failure, add a path glob, exact test name and evidence to
+[the regression registry](../contracts/stability/guide-regressions.tsv).
+Update `tools/ci/guide_impact.py` for shared callers. Exercise each path
+independently with `test-guide-impact.py`. Run `test-guide-gate.py` to
+check missing, duplicated and mis-timed evidence. Replay the failing
+revision and the fix using the same settings before closing the issue.
+
 ## Flake investigation and enforcement
 
 Reproduce the failure, map it to a category below and trace the assertion

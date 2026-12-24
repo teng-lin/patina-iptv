@@ -932,6 +932,78 @@ mod tap_tests {
         }
     }
 
+    #[derive(Clone, PartialEq, Props)]
+    struct NarrowGridProps {
+        now: i32,
+        channel: usize,
+    }
+
+    #[component]
+    fn NarrowGrid(props: NarrowGridProps) -> impl IntoElement {
+        use crate::kit::facts::{InputFacts, ThemeFacts};
+        use crate::stores::guide::GuideHooks;
+        use iptv_presentation::guide::Focus;
+        use iptv_presentation::lists::{ALL, Opening};
+
+        let list = Rc::new(ChannelList::new(ALL, vec![props.channel]));
+        let rows = list.clone();
+        let store = GuideStore::new(
+            list.clone(),
+            GuideHooks {
+                catalog: Rc::new(|| Rc::new(SyntheticSchedule)),
+                list_view: Rc::new(move || ListView::new(Rc::new(SyntheticSchedule), rows.clone())),
+                ..Default::default()
+            },
+        );
+        store.command(GuideCommand::RestoreCatalog {
+            list,
+            focus: Focus {
+                pane: Pane::Groups,
+                visible: 150,
+                ..Focus::at(props.now)
+            },
+            default_row: false,
+            opening: Opening::Settled,
+        });
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Keys)),
+        );
+        view()
+            .w(move || px(channel_width() + 240.0))
+            .h(px(360.0))
+            .child(guide(store, kit, TouchHook::new(|| {}), element_ref()))
+    }
+
+    #[test]
+    fn narrow_columns_show_the_current_title_across_half_hour_boundaries() {
+        use iptv_core::guide::Listing;
+
+        for now in [0, 1, 28, 29, 30, 31, 58, 59] {
+            // Match the sports fixture's live listing without starting the app.
+            let channel = (0..SyntheticSchedule.channel_count())
+                .find(|&ch| {
+                    let p = SyntheticSchedule.program_at(ch, now);
+                    p.start == now - 30 && p.end == now + 60
+                })
+                .expect("synthetic 90-minute listing");
+            let program = SyntheticSchedule.program_at(channel, now);
+            let Some(Listing::Title(title)) = SyntheticSchedule.listing(channel, program) else {
+                panic!("missing synthetic title at :{now:02}");
+            };
+            let root = nsh_core::element::Root::new::<NarrowGrid>(move || NarrowGridProps {
+                now,
+                channel,
+            });
+            let mut config = nsh_engine::EngineConfig::new(root);
+            config.viewport = nsh_core::Size::new(px(1600.0), px(1000.0));
+            let mut app =
+                crate::test_support::headless::Headless::start_controlled(config).unwrap();
+            app.wait_for(&format!("id:guide-row >> text:{title}"))
+                .unwrap_or_else(|err| panic!(":{now:02} {err}"));
+        }
+    }
+
     #[component]
     fn GroupsCueFixture() -> impl IntoElement {
         use crate::kit::facts::{InputFacts, ThemeFacts};

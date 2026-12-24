@@ -46,7 +46,9 @@ fn display_span(configured: i32, columns: bool, width: f32) -> i32 {
     if !columns || width <= 0.0 {
         return configured;
     }
-    let slots = (width / SLOT_DP).floor().clamp(2.0, 12.0) as i32;
+    // The home window starts 30–59 minutes before now. Keep at least
+    // one full slot ahead of now when the configured span allows it.
+    let slots = (width / SLOT_DP).floor().clamp(3.0, 12.0) as i32;
     configured.min(slots * 30)
 }
 
@@ -461,27 +463,39 @@ mod tests {
 
     #[test]
     fn side_columns_fit_whole_half_hours_without_changing_the_preference() {
-        assert_eq!(display_span(150, true, 233.0), 60);
+        assert_eq!(display_span(150, true, 233.0), 90);
         assert_eq!(display_span(150, true, 432.0), 90);
         assert_eq!(display_span(150, true, 900.0), 150);
         assert_eq!(display_span(240, false, 233.0), 240);
         assert_eq!(display_span(60, true, 900.0), 60);
+        assert_eq!(display_span(60, true, 233.0), 60);
         assert_eq!(display_span(150, true, 0.0), 150);
     }
 
     #[test]
-    fn narrow_grid_drags_and_wheels_one_slot_each_way() {
-        let ppm = 240.0 / display_span(150, true, 240.0) as f32;
-        let mut timeline = Timeline::new(120, (0, 600));
-        for (delta, minute) in [(120.0, 150), (-120.0, 120)] {
-            timeline.grab();
-            assert!(timeline.drag(-delta, 0.0, ppm));
-            assert!(!timeline.release(0.0, ppm));
-            assert_eq!(timeline.window(), minute);
+    fn narrow_home_leaves_a_half_hour_ahead_of_now() {
+        let span = display_span(150, true, 233.0);
+        for now in [0, 1, 28, 29, 30, 31, 58, 59] {
+            let start = iptv_presentation::guide::home_window(now);
+            assert!(start + span >= now + 30, "minute {now}");
         }
-        for (delta, minute) in [(120.0, 150), (-120.0, 120)] {
-            assert!(timeline.wheel(delta, ppm));
-            assert_eq!(timeline.window(), minute);
+    }
+
+    #[test]
+    fn narrow_grid_drags_and_wheels_one_slot_each_way() {
+        for (configured, slot) in [(150, 80.0), (60, 120.0)] {
+            let ppm = 240.0 / display_span(configured, true, 240.0) as f32;
+            let mut timeline = Timeline::new(120, (0, 600));
+            for (delta, minute) in [(slot, 150), (-slot, 120)] {
+                timeline.grab();
+                assert!(timeline.drag(-delta, 0.0, ppm));
+                assert!(!timeline.release(0.0, ppm));
+                assert_eq!(timeline.window(), minute);
+            }
+            for (delta, minute) in [(slot, 150), (-slot, 120)] {
+                assert!(timeline.wheel(delta, ppm));
+                assert_eq!(timeline.window(), minute);
+            }
         }
     }
 

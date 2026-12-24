@@ -1,0 +1,9 @@
+id	pattern	test	source
+sports-feed-tablet	crates/iptv-app/src/guide/*	sports_watch::strip_keeps_channel_suffixes_and_names_the_focused_feed_on_tablet	3b10e2404 https://github.com/teng-lin/patina-iptv/actions/runs/51520260418/job/159222248373
+sports-nfl-tablet	crates/iptv-app/src/guide/*	sports_watch::nfl_strip_keeps_both_teams_on_a_tablet	3b10e2404 https://github.com/teng-lin/patina-iptv/actions/runs/51520260418/job/159222248373
+sports-empty	crates/iptv-app/src/guide/*	sports_watch::the_game_guide_explains_when_no_sport_is_airing	3b10e2404 https://github.com/teng-lin/patina-iptv/actions/runs/51520260418/job/159222248373
+sports-feed-tv	crates/iptv-app/src/guide/*	sports_watch::strip_keeps_channel_suffixes_and_names_the_focused_feed_on_tv	3b10e2404 https://github.com/teng-lin/patina-iptv/actions/runs/51520260418/job/159222248373
+sports-touch-banner	crates/iptv-app/src/guide/*	sports_watch::regressions::touch_only_live_tv_banner_has_no_hint_on_a_verified_airing	3b10e2404 https://github.com/teng-lin/patina-iptv/actions/runs/51520260418/job/159222248373
+playback-window-reuse	crates/iptv-app/src/playback/*	guide_player_windows::closing_during_live_authorization_does_not_publish_to_the_reused_surface	8d78660b2
+recording-focus-change	crates/iptv-app/src/stores/recordings.rs	recordings::record_key_keeps_the_airing_when_focus_and_catalog_order_change	648a778b9
+navigation-retained-listings	crates/iptv-core/src/guide*	guide_nav::the_timeline_pans_by_touch_and_left_reaches_retained_listings	3cddd2846
