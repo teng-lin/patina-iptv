@@ -202,3 +202,47 @@ fn wizard_backdrop_hides_keyboard_but_keeps_the_draft_until_done_or_cancel() {
     }
     step(app.wait_for(&format!("{row} >> text:{url}")));
 }
+
+/// Android spends an arrow press on finding a focus while no view of the app
+/// has one, so the closed editor must leave the focus on the app's own root.
+#[test]
+fn a_closed_setup_field_gives_the_remote_its_focus_back() {
+    use nsh_core::ViewKind;
+
+    let Some(_home) = isolated!() else { return };
+    iptv_app::use_remote_key_phases();
+    let mut app = crate::cov_data::start();
+    step(app.wait_for_first_run_wizard("id:wizard-welcome"));
+    step(app.press("id:wizard-welcome-add"));
+    for close in ["submit", "Done", "Cancel"] {
+        step(app.press("id:wizard-field-PlaylistUrl"));
+        step(app.wait_for("id:wizard-entry-backdrop"));
+        let field = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|node| node.kind == ViewKind::Input && !node.hidden)
+            .expect("wizard URL input");
+        let input = format!("view:{}", field.id);
+        step(app.type_text(&input, "https://example.test/list.m3u"));
+        app.clear_commands();
+        if close == "submit" {
+            step(app.submit(&input));
+        } else {
+            step(app.press(&format!("text:{close}")));
+        }
+        step(app.wait_for_gone("id:wizard-entry-backdrop", Duration::from_secs(3)));
+
+        let moves: Vec<_> = app
+            .screen()
+            .commands()
+            .iter()
+            .filter(|(_, command)| matches!(command, Command::Focus | Command::Blur))
+            .cloned()
+            .collect();
+        assert!(
+            matches!(moves.last(), Some((node, Command::Focus)) if *node != field.id),
+            "{close} left the remote without a focus: {moves:?}"
+        );
+    }
+}

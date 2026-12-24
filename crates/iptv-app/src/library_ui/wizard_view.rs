@@ -33,7 +33,6 @@ pub(crate) fn layer(
     away_in_sports: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
     let screen = computed(move || store.screen());
-    let editing = computed(move || store.is_editing());
     when(
         move || screen.get().is_some() && !away_in_sports(),
         move || {
@@ -50,10 +49,7 @@ pub(crate) fn layer(
                         native_page(cfg!(patina_embedded_ui), shown, store, kit, touch, covered)
                     })
                 }))
-                .child(when(
-                    move || editing.get(),
-                    move || entry::sheet(store, kit, touch, covered),
-                ))
+                .child(entry::layer(store, kit, touch, covered))
         },
     )
 }
@@ -147,10 +143,7 @@ fn mixed_layer_with_policy(
                         }
                     })
                 }))
-                .child(when(
-                    move || editing.get(),
-                    move || entry::sheet(store, kit, touch, covered),
-                ))
+                .child(entry::layer(store, kit, touch, covered))
         },
     )
     .into_element()

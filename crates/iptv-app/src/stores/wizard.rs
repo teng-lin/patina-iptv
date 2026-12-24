@@ -650,20 +650,22 @@ impl WizardStore {
         });
     }
 
+    // The keyboard goes before the edit ends: the page gives the remote its
+    // focus back as the edit ends, and dismissing afterwards would drop it.
     pub(crate) fn commit_editing(&self) {
         let mut done = None;
+        self.keyboard().dismiss_keyboard();
         self.open
             .update(|w| done = w.as_mut().and_then(|o| o.editing.take()));
-        self.keyboard().dismiss_keyboard();
         if let Some(Editing { field, text }) = done {
             self.send(WizardEvent::SetField { field, value: text });
         }
     }
 
     pub(crate) fn cancel_editing(&self) {
+        self.keyboard().dismiss_keyboard();
         self.open
             .update(|w| w.iter_mut().for_each(|o| o.editing = None));
-        self.keyboard().dismiss_keyboard();
     }
 
     pub(crate) fn focus(&self) -> Option<Target> {

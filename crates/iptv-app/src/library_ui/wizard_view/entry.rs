@@ -10,8 +10,33 @@ use crate::kit::ui_kit::entry::{KitSheet, panel_with_backdrop};
 use crate::kit::wizard_words as words;
 use crate::stores::wizard::WizardStore;
 
+/// The sheet over the page while a field is edited.
+///
+/// The remote gets its focus back from here, not from the sheet: the sheet
+/// goes with the edit, and Android spends the next arrow press on finding a
+/// focus while no view of the app has one.
+pub(crate) fn layer(
+    store: WizardStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    let editing = computed(move || store.is_editing());
+    let was_editing = std::cell::Cell::new(false);
+    effect(move || {
+        let editing = editing.get();
+        if was_editing.replace(editing) && !editing && !untracked(covered) {
+            crate::kit::input::focus_remote_root();
+        }
+    });
+    when(
+        move || editing.get(),
+        move || sheet(store, kit, touch, covered),
+    )
+}
+
 /// The sheet; made when entry starts, so its input exists only then.
-pub(crate) fn sheet(
+fn sheet(
     store: WizardStore,
     kit: Kit,
     touch: TouchHook,
