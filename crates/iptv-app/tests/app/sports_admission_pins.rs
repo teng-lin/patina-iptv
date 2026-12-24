@@ -111,7 +111,6 @@ fn a_sports_start_on_the_main_surface_locks_a_protected_channel_again() {
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     select(app);
     wait_open(app, before);
-    step(app.press("id:sports-preview"));
     step(app.wait_for_gone("id:sports-screen", WAIT));
 
     // An unblocked channel started by Sports on the main surface locks Local C.
@@ -235,10 +234,7 @@ fn a_sports_replay_on_the_main_surface_retires_the_protected_channel_it_leaves()
 
     let before = iptv_app::player_opens(0);
     open_loaded_hub(app);
-    select(app);
-    let replay = "id:sports-start-over >> role:button[Start from beginning]";
-    step(app.wait_for(replay));
-    step(app.press(replay));
+    crate::sports_ui::play_from_the_start(app);
     step(app.run_for(DELAY));
     wait_open(app, before);
 

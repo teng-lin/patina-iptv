@@ -356,6 +356,46 @@ class RepeatChangedTests(unittest.TestCase):
         self.assertIn("omitted 1 additional test(s)", out)
         self.assertIn("iptv-net:it::many::t_ignored", out)
 
+    def test_names_tests_in_macro_generated_modules_once_per_call(self):
+        source = """\
+            macro_rules! per_device {{
+                ($name:ident, $device:expr) => {{
+                    mod $name {{
+                        #[test]
+                        fn generated_case() {{
+                            assert_eq!($device, {value});
+                        }}
+                    }}
+                }};
+            }}
+            per_device!(on_a_tv, 1);
+            per_device!(on_a_phone, 1);
+
+            macro_rules! other_cases {{
+                ($name:ident) => {{
+                    #[test]
+                    fn $name() {{}}
+                }};
+            }}
+            other_cases!(unrelated);
+
+            #[test]
+            fn plain_case() {{}}
+        """
+        root = "crates/iptv-app/tests/app/main.rs"
+        case = "crates/iptv-app/tests/app/devices.rs"
+        base = _commit_files(self.repo, {root: "mod devices;\n", case: source.format(value="1")}, "base")
+        _commit_files(self.repo, {case: source.format(value="1 + 0")}, "edit the macro")
+
+        code, out, err = self._run_cli("--base", base, "--runs", "2", "--dry-run")
+        self.assertEqual(code, 0, err)
+        self.assertIn("  * devices::on_a_tv::generated_case\n", out)
+        self.assertIn("  * devices::on_a_phone::generated_case\n", out)
+        self.assertNotIn("$name", out)
+        self.assertNotIn("devices::generated_case", out)
+        self.assertNotIn("plain_case", out)
+        self.assertNotIn("unrelated", out)
+
     def test_resolves_path_aliased_modules_in_harness_and_lib(self):
         base = _commit_files(
             self.repo,

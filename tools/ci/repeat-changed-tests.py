@@ -10,7 +10,7 @@ failures, or timeouts.
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import os
 from pathlib import Path
 import re
@@ -34,7 +34,9 @@ TEST_RESULT_RE = re.compile(
     r"^test result:\s+(ok|FAILED)\.\s+(\d+)\s+passed;\s+(\d+)\s+failed;\s+(\d+)\s+ignored;",
     re.MULTILINE,
 )
-MOD_RE = re.compile(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{")
+# `mod $name {` in a macro stands for one module per call of that macro.
+MOD_RE = re.compile(r"\bmod\s+(\$?[A-Za-z_][A-Za-z0-9_]*)\s*\{")
+MACRO_RE = re.compile(r"\bmacro_rules!\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{\s*\(([^)]*)\)\s*=>")
 MOD_DECL_RE = re.compile(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
 USE_RE = re.compile(r"^(?:pub(?:\([^)]*\))?\s+)?use\b")
 FN_RE = re.compile(r"\b(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\(")
@@ -504,6 +506,41 @@ def resolve_suite_modules(
     return mounts
 
 
+def _macro_modules(source: str) -> list[tuple[int, dict[str, list[str]]]]:
+    """Each macro's first line, and the names its calls pass per `$name:ident`."""
+    masked = "\n".join(line for _, _, line in _iter_source_lines(source))
+    macros: list[tuple[int, dict[str, list[str]]]] = []
+    for macro in MACRO_RE.finditer(masked):
+        calls = re.findall(rf"^\s*{macro.group(1)}!\s*\(([^;]*)\)\s*;", masked, re.MULTILINE)
+        modules: dict[str, list[str]] = {}
+        for index, parameter in enumerate(macro.group(2).split(",")):
+            name, _, kind = parameter.strip().partition(":")
+            if kind == "ident" and name.startswith("$"):
+                modules[name] = [
+                    args.split(",")[index].strip() for args in calls if args.count(",") >= index
+                ]
+        macros.append((masked.count("\n", 0, macro.start()) + 1, modules))
+    return macros
+
+
+def _expand_macro_modules(tests: list[TestFn], source: str) -> list[TestFn]:
+    """Give a test inside `mod $name` the name it has in each generated module."""
+    if not any("$" in test.filter_name for test in tests):
+        return tests
+    macros = _macro_modules(source)
+    expanded: list[TestFn] = []
+    for test in tests:
+        parameter = next((s for s in test.filter_name.split("::") if s.startswith("$")), None)
+        if parameter is None:
+            expanded.append(test)
+            continue
+        # The macro around the test. Another one may use the same parameter name.
+        enclosing = [modules for line, modules in macros if line <= test.start_line]
+        for name in enclosing[-1].get(parameter, ()) if enclosing else ():
+            expanded.append(replace(test, filter_name=test.filter_name.replace(parameter, name)))
+    return expanded
+
+
 def parse_rust_tests(
     rel_path: str,
     source: str,
@@ -607,7 +644,7 @@ def parse_rust_tests(
             elif ch == ";" and awaiting_body is not None:
                 awaiting_body = None
 
-    return tests
+    return _expand_macro_modules(tests, source)
 
 
 def _run_git(repo: Path, args: list[str]) -> str:

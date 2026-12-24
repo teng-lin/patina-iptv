@@ -45,6 +45,14 @@ pub(crate) fn tv() -> bool {
         .map_or_else(|| idiom() == Idiom::Tv, |form| form == FormFactor::Tv)
 }
 
+/// [`tv`], once it can no longer change: an Android device whose UI mode is
+/// not television may still report that it is a TV after the root mounts.
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn known_tv() -> Option<bool> {
+    let tv = tv();
+    (tv || crate::wiring::device::form_known()).then_some(tv)
+}
+
 fn idiom_phone() -> bool {
     // NSH reads the idiom untracked. Subscribe to the viewport for iOS
     // and headless Android layout fixtures.

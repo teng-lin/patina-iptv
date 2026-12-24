@@ -205,6 +205,12 @@ pub(crate) fn reported_android_form() -> Option<FormFactor> {
     reported()?.form_factor
 }
 
+/// Whether no later report can say what this device is (reactive).
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn form_known() -> bool {
+    built().platform != Platform::Android || reported_android_form().is_some()
+}
+
 pub(crate) fn reported() -> Option<Report> {
     Some(REPORTED.with(Cell::get)?.0.get())
 }

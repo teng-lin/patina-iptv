@@ -361,6 +361,99 @@ fn desktop_clicks_through_continue_watching_and_recently_added() {
     discover(home, nsh_core::platform::Idiom::Desktop);
 }
 
+/// The left panel is one panel: Movies and Shows have the items, sizes and
+/// places it has beside Live TV, and Back past it ends at Live TV.
+#[test]
+fn the_left_panel_of_movies_is_the_one_beside_live_tv() {
+    type Row = (String, [f32; 4], Option<u32>);
+    fn rows(app: &Headless, page: &str) -> Vec<Row> {
+        let screen = app.screen();
+        let nodes = screen.layout_nodes();
+        let mut top = None;
+        ["Search", "Live TV", "Movies", "Shows", "Recordings"]
+            .map(|label| {
+                let row = format!("{page} >> role:tab[{label}]");
+                let id = screen.id(&row).unwrap_or_else(|e| panic!("{row}: {e}"));
+                let at = nodes.iter().find(|n| n.id == id).unwrap().bounds;
+                let top = *top.get_or_insert(at.origin.y.0);
+                let bounds = [
+                    at.origin.x.0,
+                    at.origin.y.0 - top,
+                    at.size.width.0,
+                    at.size.height.0,
+                ];
+                let style = screen.view_style(&row).unwrap();
+                let cursor = style.and_then(|style| style.background_color);
+                (
+                    label.to_owned(),
+                    bounds,
+                    cursor.filter(|_| label == "Movies"),
+                )
+            })
+            .to_vec()
+    }
+
+    let Some(home) = isolated!() else { return };
+    let (_server, _) = seed_discovery(&home);
+    let mut app = Headless::start_controlled(engine(nsh_core::platform::Idiom::Desktop)).unwrap();
+    step(app.wait_for("id:guide-row >> text:Generated live"));
+    // The guide starts with its columns open only if it was restored once with
+    // no channels, which depends on how soon the first playlist is read.
+    step(app.open_guide_groups());
+    step(app.wait_for("id:navigation-rail >> role:tab[Movies]"));
+    // Past the groups, the panel opens on Search. Movies is two or three down.
+    let movies = "id:navigation-rail >> role:tab[Movies]";
+    let cursor = |app: &Headless, row: &str| {
+        let style = app.screen().view_style(row).unwrap();
+        style.and_then(|style| style.background_color)
+            == Some((iptv_app::theme::FOCUSED_CELL << 8) | 0xff)
+    };
+    step(app.press_key("left"));
+    step(app.press_key("left"));
+    for _ in 0..4 {
+        if !cursor(&app, movies) {
+            step(app.press_key("down"));
+        }
+    }
+    assert!(cursor(&app, movies), "the cursor is not on Movies");
+    let live = rows(&app, "id:navigation-rail");
+    step(app.press_key("enter"));
+    step(app.wait_for("id:vod-screen >> label:/^Generated Aurora ·/"));
+
+    // Back from the categories opens the panel here.
+    step(app.back());
+    assert!(cursor(&app, "id:vod-screen >> role:tab[Movies]"));
+    assert_eq!(rows(&app, "id:vod-screen"), live);
+    let screen = app.screen();
+    assert_eq!(
+        screen.count("id:vod-screen >> role:tab[Settings]").unwrap(),
+        1
+    );
+    // Only the arrow that closes every full page is above it.
+    assert_eq!(screen.count("id:vod-screen >> label:Close").unwrap(), 1);
+
+    // And Back from the panel leaves for Live TV, where it stays.
+    for _ in 0..4 {
+        step(app.press_key("escape"));
+        app.settle();
+        assert!(!app.screen().matches("id:vod-screen").unwrap());
+        assert!(app.screen().matches("id:guide-row").unwrap());
+    }
+
+    // The panel's own Settings and Search work from Movies.
+    for (item, page) in [
+        ("Search", "id:search-screen"),
+        ("Settings", "id:settings-content"),
+    ] {
+        crate::browse_fixture::open_rail_item(&mut app, "Movies");
+        step(app.wait_for("id:vod-screen >> label:/^Generated Aurora ·/"));
+        step(app.press(&format!("id:vod-screen >> role:tab[{item}]")));
+        step(app.wait_for(page));
+        step(app.back());
+        step(app.wait_for_gone(page, Duration::from_secs(5)));
+    }
+}
+
 #[test]
 fn sports_stays_on_both_catalog_rails_and_right_reopens_it_from_live_tv() {
     use nsh_core::platform::Idiom;
@@ -390,7 +483,7 @@ fn sports_stays_on_both_catalog_rails_and_right_reopens_it_from_live_tv() {
     {
         step(app.wait_for("id:tsx-vod-browse-nav"));
     }
-    let sports = "id:vod-screen >> role:tab[Sports]";
+    let sports = "id:vod-screen >> role:tab[Sports hub]";
     step(app.wait_for(sports));
     step(app.press("id:vod-screen >> role:tab[Shows]"));
     step(app.wait_for("id:vod-screen >> label:/^Generated Voyage ·/"));
@@ -2518,7 +2611,9 @@ fn refreshing_the_catalog_keeps_focus_on_the_vod_rail_item() {
     to_guide(&mut app);
     step(app.open_guide_groups());
     step(app.press_key("left"));
-    for _ in 0..5 {
+    // Search to Recently added, past Live TV, Sports hub, Movies, Shows and
+    // Continue watching.
+    for _ in 0..6 {
         step(app.press_key("down"));
     }
     iptv_app::hold_reports(false);
@@ -3177,11 +3272,15 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
 
     let peer = "id:auxiliary-player-1";
     if mounted_browse {
-        step(app.press(&format!("{peer} >> id:vod-nav-shows")));
+        step(app.press(&format!(
+            "{peer} >> id:tsx-vod-browse-nav >> role:tab[Shows]"
+        )));
         step(app.wait_for(&format!(
             "{peer} >> id:vod-browse-heading >> text:All shows"
         )));
-        step(app.press(&format!("{peer} >> id:vod-nav-movies")));
+        step(app.press(&format!(
+            "{peer} >> id:tsx-vod-browse-nav >> role:tab[Movies]"
+        )));
         step(app.wait_for(&format!(
             "{peer} >> id:vod-browse-heading >> text:All movies"
         )));

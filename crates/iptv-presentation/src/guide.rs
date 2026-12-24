@@ -155,8 +155,9 @@ impl Focus {
 
     /// Now moved to `now`. A focus on the live program follows the
     /// clock (onto the next program when it ends) and a window at its
-    /// default position moves with now; a focus browsing the past or the
-    /// future stays where it is. Returns false when `now` is unchanged.
+    /// default position moves with now; a panned one stays until now leaves
+    /// it. A focus browsing the past or the future stays where it is.
+    /// Returns false when `now` is unchanged.
     pub fn tick(&mut self, now: i32, s: &dyn Schedule) -> bool {
         if now == self.now {
             return false;
@@ -176,7 +177,9 @@ impl Focus {
         }
         let (lo, hi) = self.bounds(s);
         self.cursor = self.cursor.clamp(lo, hi).max(self.floor(s));
-        if following {
+        // A pan keeps its window while now is on screen.
+        let shown = (self.window..self.window + self.visible).contains(&self.cursor);
+        if following && !shown {
             self.keep_cursor_visible(s);
         } else {
             self.window = self.window.clamp(lo, (hi + 1 - self.visible).max(lo));
@@ -676,6 +679,27 @@ mod tests {
         let (cursor, window) = (f.cursor, f.window);
         f.tick(3, &S);
         assert_eq!((f.cursor, f.window), (cursor, window));
+    }
+
+    #[test]
+    fn a_tick_leaves_a_panned_window_while_now_is_on_screen() {
+        // Now is still on screen, so the focus stays on the live program.
+        for (now, pan) in [(23, 39), (0, 25), (29, 45), (29, -65), (0, -80)] {
+            let mut f = Focus::at(now);
+            f.pan_to(f.window + pan, &S);
+            assert_eq!(f.program(&S).airing(now), Airing::Live);
+            let window = f.window;
+            f.tick(now + 1, &S);
+            assert_eq!((f.window, f.cursor), (window, now + 1), "{now} {pan}");
+        }
+        // Once now leaves the screen, the window follows it.
+        let mut f = Focus::at(0);
+        f.pan_to(f.window - 80, &S);
+        let end = f.window + f.visible;
+        f.tick(end - 1, &S);
+        assert_eq!(f.window, end - f.visible);
+        f.tick(end, &S);
+        assert!(f.window > end - f.visible && f.window <= end - PAST);
     }
 
     #[test]

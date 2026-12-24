@@ -5,7 +5,7 @@ import { restoreNews } from "./NewsSetting";
 import {installScreens} from "./ScreenSlot";
 import { installSurface } from "./SurfaceSlot";
 import { liveSender } from "./slotCommands";
-import { signal, View } from "nsh";
+import { effect, nativeModule, signal, untracked, View } from "nsh";
 import { pluginReloader, type Hooks } from "./PluginReload";
 import { Spotlight } from "./Spotlight";
 import type { Screen } from "./SlotSDK";
@@ -47,9 +47,21 @@ export function installPlugin(module: unknown, reload?: Hooks) {
   redraw.set(++revision);
 }
 
-/** Offers the reviewed guides inside this bundle. */
-function bundledGuides() {
+/** Offers the reviewed guides inside this bundle, once the host says that this
+ * device has a choice. A TV has not: its saved choice is neither read nor written. */
+async function bundledGuides() {
   if (!guides.length) return;
+  const { SettingsBridge } = nativeModule<typeof import("./native")>("patina/desktop");
+  const offered = await SettingsBridge.layoutsOffered();
+  let started = false;
+  effect(() => {
+    if (started || !offered()) return;
+    started = true;
+    untracked(startBundledGuides);
+  });
+}
+
+function startBundledGuides() {
   const entries = guides.map(({ load: _, ...guide }) => ({ ...guide, installed: true, bundled: true }));
   void startGallery(async (id) => {
     if (id === "index") return { entries };
@@ -86,7 +98,8 @@ import("./Plugin")
     }, module)();
   })
   // A split bundle has no Plugin chunk unless a debug host adds one.
-  .catch(bundledGuides);
+  .catch(bundledGuides)
+  .catch(() => { console.warn("Bundled guides unavailable"); });
 export function sportsSlot(...args: Parameters<typeof Spotlight>) {
   const [panel, send, ...chrome] = args;
   const t = panel.spotlight;

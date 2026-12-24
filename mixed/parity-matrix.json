@@ -183,7 +183,7 @@
       "rust_workflows": [],
       "mixed_workflows": [
         "desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import",
-        "sports_ui::sports_master_setting_defaults_off_and_updates_the_live_rail"
+        "sports_ui::sports_master_setting_defaults_on_and_updates_the_live_rail"
       ],
       "known_gaps": [
         "Sports Settings toggles work in TSX, but the Sports hub TSX slot is partial; full fixture-status tests require omitting the hub slot to fall back to the native hub (check-bundles.sh)."

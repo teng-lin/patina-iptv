@@ -37,6 +37,7 @@
 //! An empty catalog says why ([`VodState`], set by the shell from the
 //! playlists on screen) and offers one action ([`Screen::empty_action`]).
 
+use crate::browse::RailItem;
 use iptv_core::vod::{
     Card, Category, Details, DiscoveryPage, DiscoveryQuery, Key, Kind, Query, Shelf, Sort, Source,
 };
@@ -150,24 +151,6 @@ pub enum Retried {
     /// added again, or edited): nothing is shown or played from it.
     PlaylistChanged,
 }
-/// Rail destinations that can never show anything here.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Omitted {
-    /// Movies and Shows: every enabled playlist is M3U
-    /// ([`crate::browse::live_only`]).
-    catalogs: bool,
-    /// Recordings: the host never records.
-    recordings: bool,
-}
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Destination {
-    Live,
-    Sports,
-    #[default]
-    Movies,
-    Shows,
-    Recordings,
-}
 /// Where the screen stands with the persistent player: a title played
 /// full screen hands the screen to the player, and Back from that title
 /// returns to its details over the same player (#147).
@@ -183,7 +166,8 @@ pub enum Handoff {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Screen {
-    pub destination: Destination,
+    /// The panel item under the remote.
+    pub destination: RailItem,
     pub control: Control,
     /// Measured poster columns; selection itself always uses a content key.
     pub columns: usize,
@@ -234,11 +218,10 @@ pub struct Screen {
     /// (the compact window class); set by the shell through
     /// [`Screen::set_compact`] and kept across [`Screen::begin`].
     compact: bool,
-    /// What the rail never offers here, set by the shell through
-    /// [`Screen::set_navigation`] and kept across [`Screen::begin`].
-    omitted: Omitted,
-    /// Whether the main window offers Sports alongside Live TV.
-    sports_offered: bool,
+    /// The items of Patina's panel ([`crate::browse::rail_items_with_sports`]),
+    /// set by the shell through [`Screen::set_destinations`] and kept across
+    /// [`Screen::begin`].
+    destinations: Vec<RailItem>,
     /// The remote was sent off the empty screen's action because it moved
     /// to another playlist while a read was pending, or went away: the next
     /// settling of the panes must not put it back on the new action
@@ -269,9 +252,9 @@ impl Screen {
         *self = Self {
             open: true,
             destination: if kind == Kind::Series {
-                Destination::Shows
+                RailItem::Shows
             } else {
-                Destination::Movies
+                RailItem::Movies
             },
             categories_open: true,
             control: Control::Category,
@@ -285,46 +268,22 @@ impl Screen {
             gaps: std::mem::take(&mut self.gaps),
             offered: self.library.action().map(EmptyAction::target),
             compact: self.compact,
-            omitted: self.omitted,
-            sports_offered: self.sports_offered,
+            destinations: std::mem::take(&mut self.destinations),
             ..Default::default()
         };
         self.reload()
     }
-    /// Sets which destinations the rail offers: Movies and Shows unless
-    /// every enabled playlist is M3U (`catalogs`), Recordings where the
-    /// host records (`recordings`). A remote on one that goes moves to
-    /// Live TV.
-    pub fn set_navigation(&mut self, catalogs: bool, recordings: bool) {
-        self.omitted = Omitted {
-            catalogs: !catalogs,
-            recordings: !recordings,
-        };
-        if self.control == Control::Navigation && !self.destinations().contains(&self.destination) {
-            self.destination = Destination::Live;
+    /// Sets the items of the panel, the same ones it has beside Live TV. A
+    /// remote on one that goes moves to Live TV.
+    pub fn set_destinations(&mut self, items: Vec<RailItem>) {
+        self.destinations = items;
+        if self.control == Control::Navigation && !self.destinations.contains(&self.destination) {
+            self.destination = RailItem::Tv;
         }
     }
-    /// Offers Sports independently of the on-demand catalog and recording support.
-    pub fn set_sports_navigation(&mut self, offered: bool) {
-        self.sports_offered = offered;
-        if !offered && self.destination == Destination::Sports {
-            self.destination = Destination::Live;
-        }
-    }
-
-    /// The rail's destinations, in order.
-    pub fn destinations(&self) -> Vec<Destination> {
-        let mut destinations = vec![Destination::Live];
-        if self.sports_offered {
-            destinations.push(Destination::Sports);
-        }
-        if !self.omitted.catalogs {
-            destinations.extend([Destination::Movies, Destination::Shows]);
-        }
-        if !self.omitted.recordings {
-            destinations.push(Destination::Recordings);
-        }
-        destinations
+    /// The panel's items, in order.
+    pub fn destinations(&self) -> &[RailItem] {
+        &self.destinations
     }
     /// Sets whether the window is compact. A compact window shows one pane
     /// at a time ([`Screen::one_pane`]).
@@ -378,7 +337,7 @@ impl Screen {
     fn enter_navigation(&mut self) {
         self.control = Control::Navigation;
         if !self.destinations().contains(&self.destination) {
-            self.destination = Destination::Live;
+            self.destination = RailItem::Tv;
         }
     }
     /// Keeps the remote on something shown and never on an action it did
@@ -634,8 +593,7 @@ impl Screen {
             generation: self.generation.wrapping_add(1),
             gaps: std::mem::take(&mut self.gaps),
             compact: self.compact,
-            omitted: self.omitted,
-            sports_offered: self.sports_offered,
+            destinations: std::mem::take(&mut self.destinations),
             ..Default::default()
         };
         self.reload()
@@ -1127,8 +1085,10 @@ impl Screen {
                     .iter()
                     .position(|d| *d == self.destination)
                     .unwrap_or(0);
-                self.destination =
-                    destinations[at.saturating_add_signed(step).min(destinations.len() - 1)];
+                let next = at.saturating_add_signed(step);
+                if let Some(&item) = destinations.get(next).or(destinations.last()) {
+                    self.destination = item;
+                }
             }
             Control::Source => self.control = Control::Category,
             Control::Category | Control::Continue => {

@@ -3,7 +3,9 @@
 Every desktop and Android build embeds Cinema and UHF beside the built-in
 guide, as deferred modules of the UI bundle
 ([`BundledGuides.ts`](../BundledGuides.ts)). The
-viewer chooses one under **Settings → General → Layout**. `guides.json` pins each
+viewer chooses one under **Settings → General → Layout**. A TV offers the
+built-in layout only: it has no Layout row, and it neither loads nor changes a
+choice saved for another device. `guides.json` pins each
 package's `Plugin.js` by SHA-256 and names the
 [patina-plugins](https://github.com/teng-lin/patina-plugins) commit it was
 built from. [`bundled_guides.rs`](../../crates/iptv-app/bundled_guides.rs)
