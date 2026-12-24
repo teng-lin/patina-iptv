@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -118,7 +119,7 @@ class MixedQualificationRunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._stage_stub_repo(Path(tmp))
             (root / "mixed" / "build_desktop_test.py").write_text(
-                "import unittest\nif __name__ == '__main__': unittest.main()\n",
+                "import unittest\nprint('zero-test detail')\nif __name__ == '__main__': unittest.main()\n",
                 encoding="utf-8",
             )
             result = qualify.run_qualification(root, host_os="Linux")
@@ -127,6 +128,50 @@ class MixedQualificationRunnerTests(unittest.TestCase):
                 any("executed 0 tests" in e for e in result["errors"]),
                 result["errors"],
             )
+        target = next(r for r in result["test_suites"] if r["path"] == "mixed/build_desktop_test.py")
+        self.assertEqual(target["status"], "zero-tests")
+        self.assertIn("zero-test detail", target["output"])
+        self.assertIn("Ran 0 tests", target["output"])
+        err = io.StringIO()
+        with (
+            mock.patch.object(qualify, "run_qualification", return_value=result),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(err),
+        ):
+            self.assertEqual(qualify.main([]), 1)
+        self.assertIn("zero-test detail", err.getvalue())
+
+    def _run_stub(self, source: str) -> tuple[dict, dict]:
+        """Run one stub through both the suite runner and the live-check runner."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "stub.py").write_text(source, encoding="utf-8")
+            return (
+                qualify._run_test_suite(root, qualify.TestSuiteSpec("stub.py", "stub", ("linux",))),
+                qualify._run_live_check(root, qualify.CommandCheckSpec("stub", "stub.py", (), "stub", ("linux",))),
+            )
+
+    def test_undecodable_output_neither_crashes_the_runner_nor_hides_the_failure(self) -> None:
+        # 0x81 is invalid in both UTF-8 and the Windows-1252 locale encoding.
+        source = (
+            "import sys\nsys.stderr.buffer.write(b'bad \\x81 byte\\nRan 1 test in 0.1s\\nroot cause\\n')\n"
+            "raise SystemExit({code})\n"
+        )
+        for result in self._run_stub(source.format(code=1)):
+            self.assertEqual(result["status"], "failed")
+            self.assertIn("bad \\x81 byte", result["output"])
+            self.assertIn("root cause (exit code 1)", result["error"])
+        for result in self._run_stub(source.format(code=0)):
+            self.assertEqual(result["status"], "passed")
+
+    @unittest.skipUnless(os.name == "posix", "needs POSIX signals")
+    def test_killed_process_reports_its_signal(self) -> None:
+        for result in self._run_stub(
+            "import os, signal\nprint('test_x ... ok', flush=True)\nos.kill(os.getpid(), signal.SIGKILL)\n"
+        ):
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual(result["returncode"], -9)
+            self.assertIn("test_x ... ok (killed by SIGKILL)", result["error"])
 
     def test_negative_control_failing_test_suite_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -181,7 +226,8 @@ class MixedQualificationRunnerTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             for detail in details:
                 self.assertIn(detail, err.getvalue())
-            self.assertIn("FAIL: mixed/build_desktop_test.py: FAILED (errors=1)", err.getvalue())
+            self.assertIn("FAIL: mixed/build_desktop_test.py: FAILED (errors=1) (exit code 1)", err.getvalue())
+            self.assertIn("output of mixed/build_desktop_test.py (failed, exit code 1)", err.getvalue())
             self.assertNotIn("passing suite noise", out.getvalue() + err.getvalue())
 
             out = io.StringIO()

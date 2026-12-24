@@ -24,6 +24,7 @@ import json
 from pathlib import Path
 import platform
 import re
+import signal
 import subprocess
 import sys
 from typing import Any
@@ -166,9 +167,19 @@ def _full_output(proc: subprocess.CompletedProcess[str]) -> str:
     return "\n".join(part.rstrip() for part in (proc.stdout, proc.stderr) if part.strip())
 
 
+def _exit_status(returncode: int) -> str:
+    if returncode >= 0:
+        return f"exit code {returncode}"
+    try:
+        name = signal.Signals(-returncode).name
+    except ValueError:
+        name = f"signal {-returncode}"
+    return f"killed by {name}"
+
+
 def _failure_summary(path: str, proc: subprocess.CompletedProcess[str]) -> str:
     lines = _full_output(proc).splitlines()
-    return f"{path}: {lines[-1] if lines else f'exited with code {proc.returncode}'}"
+    return f"{path}: {lines[-1] if lines else 'no output'} ({_exit_status(proc.returncode)})"
 
 
 def _run_test_suite(repo_root: Path, spec: TestSuiteSpec) -> dict[str, Any]:
@@ -187,6 +198,8 @@ def _run_test_suite(repo_root: Path, spec: TestSuiteSpec) -> dict[str, Any]:
         cwd=str(repo_root),
         capture_output=True,
         text=True,
+        # Undecodable output must not crash the runner or hide the failure.
+        errors="backslashreplace",
         check=False,
     )
     combined = f"{proc.stdout}\n{proc.stderr}"
@@ -199,6 +212,7 @@ def _run_test_suite(repo_root: Path, spec: TestSuiteSpec) -> dict[str, Any]:
             "platforms": list(spec.platforms),
             "status": "zero-tests",
             "tests_run": 0,
+            "returncode": proc.returncode,
             "error": f"{spec.path} executed 0 tests",
             "output": _full_output(proc),
         }
@@ -238,6 +252,8 @@ def _run_live_check(repo_root: Path, spec: CommandCheckSpec) -> dict[str, Any]:
         cwd=str(repo_root),
         capture_output=True,
         text=True,
+        # Undecodable output must not crash the runner or hide the failure.
+        errors="backslashreplace",
         check=False,
     )
     if proc.returncode != 0:
@@ -374,7 +390,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.flush()
         for r in result["test_suites"] + result["live_checks"]:
             if r.get("output"):
-                print(f"----- output of {r['path']} ({r['status']}) -----", file=sys.stderr)
+                print(f"----- output of {r['path']} ({r['status']}, {_exit_status(r['returncode'])}) -----", file=sys.stderr)
                 print(r["output"], file=sys.stderr)
                 print(f"----- end of {r['path']} -----", file=sys.stderr)
         if result["errors"]:
