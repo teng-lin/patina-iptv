@@ -37,8 +37,6 @@ sys.path.insert(0, str(HERE.parents[1] / "kit"))
 import offline  # noqa: E402
 
 GUIDES = {"cinema": "Cinema", "uhf": "Uhf"}
-GALLERY_ENTRIES = 'e.id === "cinema" || e.id === "uhf"'
-BAD_GUIDES = ("broken", "refused", "offline")
 LOOKUP = 'nativeModule<typeof import("./native")>("patina/desktop")'
 STAND_IN = "(globalThis as any).patinaDesktop"
 CODE = re.compile(r"ENDURANCE ([a-z-]+): (.*)")
@@ -168,9 +166,6 @@ def stage(project, packages, cycles, steps, output, fault):
         "capabilities": {"fs": {"read": ["/proc"], "write": [str(output.parent)]}}}))
     for name in ("FullViews.tsx", "PlayerStatus.tsx"):
         replace_once(project / name, LOOKUP, STAND_IN)
-    # Admit synthetic fault entries through the real gallery's change path.
-    entries = GALLERY_ENTRIES + "".join(f" || e.id === {json.dumps(id)}" for id in BAD_GUIDES)
-    replace_once(project / "GuideGallery.tsx", GALLERY_ENTRIES, entries)
     digests = {}
     approved = pins()
     for guide, module in GUIDES.items():
