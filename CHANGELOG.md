@@ -5,6 +5,295 @@ All notable changes to Patina IPTV are recorded here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version
 is below 1.0, a minor release may change behavior.
 
+## [0.2.5] - 2026-12-23
+
+The macOS and Windows downloads are preview builds.
+
+### Added
+
+- An optional VPN for Patina alone, off by default, in **Settings → VPN**, on
+  Android, Linux, macOS and Windows. Add a link, profile or HTTPS subscription
+  by typing, pasting or scanning a QR code with the camera, switch between
+  cached servers, pin a self-signed server's certificate, and send the setup
+  from your phone to your TV. <!-- #923 #955 #988 #941 #1208 #1262 #1294 #1304 #1306 -->
+- On desktop and Android, import playlists, favorites and hidden groups from a
+  TiviMate `.tmb` backup without replacing your Patina library. <!-- #926 -->
+- Every player has its own sound on or off: the main player, each multiview
+  tile and each desktop player window. <!-- #1201 -->
+- New desktop windows can open Settings, browse movies and shows, and keep
+  playing when you close the original window. <!-- #1326 -->
+- On desktop, **Settings → Advanced → Playback buffer** trades the player's
+  memory use against riding out provider hiccups. It applies to the next
+  channel you open. <!-- #1243 #1265 -->
+- Playlists can reuse a guide (EPG) source already added to another playlist,
+  and playlists sharing a guide URL reuse recent downloads instead of fetching
+  it twice. <!-- #990 -->
+- In picture in picture on Android and iPad, a finished movie or recording
+  shows Play and starts again with one press, and the window closes when an
+  episode ends with autoplay off. <!-- #1156 -->
+
+### Changed
+
+- Lower memory use on Linux and desktop playback. <!-- #987 -->
+- Moving through Movies and Series categories no longer pauses on each one and
+  loads much faster on large libraries. <!-- #1276 #1282 #1286 -->
+- Sports scores set to Shown now appear in live Sports playback, play bar
+  tiles, the Live games tile and Recently Watched; replays and Watch from
+  kickoff keep scores hidden. <!-- #1050 #1066 -->
+- Sports opens in landscape on Android phones and returns to the usual
+  orientation when you leave it. <!-- #1147 -->
+- A postponed game is no longer shown as playing, a game in progress stays live
+  past its scheduled end, and OK on a live game picks your favorite or
+  most-watched channel first. <!-- #1185 -->
+- Back from the Sports hub stays on the hub's page, a game started from the hub
+  returns there when you leave it, and the play bar says Sports when Back goes
+  there. <!-- #1236 #1131 -->
+- Backups now save as timestamped `.ptn` files, and older `.patinabackup` files
+  can still be restored. <!-- #925 -->
+- While a recording holds your playlist's connection, the player says it is
+  waiting for the recording instead of saying the provider refused. <!-- #1148 -->
+- Choosing a playlist file shows its name straight away; adding it waits for
+  the file to finish saving. <!-- #1166 -->
+- Linux playback frame-timing diagnostics are split into finer stages. <!-- #929 -->
+
+### Fixed
+
+- An M3U playlist is no longer limited by another playlist's connection limit,
+  and setting **Streams at once** to 1 no longer disables multiview for M3U
+  playlists. <!-- #1281 #1290 -->
+- Live streams no longer disconnect early when playback buffers ahead. <!-- #930 -->
+- Switching channels, streams, windows or casting no longer lets late updates
+  change the wrong playback, interrupt a recording, or keep the previous
+  stream's audio, subtitle and picture details. <!-- #956 #957 #963 #967 #970 #971 #992 #954 #996 #1327 -->
+- A blocked or PIN-protected channel can no longer be opened by channel number,
+  Search, Last Channel or a failed Cast switch, and delayed PIN approvals no
+  longer apply stale changes. <!-- #1104 #1197 #959 #962 #964 #969 #972 -->
+- Holding or pressing an item while a list refreshes or scrolls no longer acts
+  on a different item, including in the Guide, multiview and guide sources. <!-- #1014 #1022 #1025 #1036 #1258 #1065 #1099 -->
+- Moving the first item up or the last one down in the organization editor does
+  nothing, and a channel blocked through its group says "Blocked by group". <!-- #1184 -->
+- Fixed Android remote and Back input that could activate the wrong control or
+  be ignored. <!-- #997 #1012 #1062 -->
+- Recordings appear even when loading is slow, Stop stays available during a
+  refresh, and recording approval stays tied to the program you chose. <!-- #947 #953 #960 -->
+- Deleted, disabled or replaced playlists are no longer changed or contacted by
+  older background work, and imports finish cleanly when the app closes. <!-- #958 #965 #968 #1297 #1284 -->
+- Sports Hub keeps matched channels playable through slow guide reads, selects
+  your followed team's next game when reopened, shows the full local day across
+  clock changes, and keeps tabs and buttons in place during updates. <!-- #927 #945 #1016 #1277 #1293 #1299 #1301 -->
+- Sports no longer hides a visible team's game, sends reminders after a game
+  ends, or lets one window's choices affect another. <!-- #1172 #1020 #1007 #1013 #1035 #1329 #1334 -->
+- M3U replay uses the correct local times across daylight-saving changes. <!-- #1015 -->
+- Restoring favorite channels to provider order no longer rearranges favorites
+  in a replacement playlist, and Back closes the reorder editor during a guide
+  refresh. <!-- #942 #1032 -->
+- Search history and results stay independent between windows. <!-- #949 #1021 -->
+- On-demand Retry stays with the selected playlist. <!-- #966 -->
+- The All playlists menu appears in secondary player windows, and the AirPlay
+  device list updates even while a scan is running. <!-- #940 #948 -->
+- Windows and macOS updates wait for recordings that are starting. <!-- #982 -->
+- The add-playlist wizard stays visible during startup, and the guide data
+  chooser always closes and lets you switch back to Automatic. <!-- #983 #989 -->
+- Pressing Up or Down during a movie, episode or recording opens the playback
+  controls instead of switching to Live TV. <!-- #924 -->
+- The MAC address is hidden while you type it, and adding an Emby server no
+  longer says a password is required. <!-- #1145 -->
+- Device sync no longer moves the remote onto devices that are not on screen. <!-- #1195 -->
+- Updated the VPN's DNS library so a malformed GeoIP database cannot exhaust
+  memory or CPU. <!-- #1432 -->
+
+<!-- skipped:
+#1307 tests only: guard headless wait_for_started_work recheck against ABA races
+#1308 tests and CI: AnTT stability contracts for all 12 flake categories
+#1309 tests only: replay worker report gate against 121 AnTT traces
+#1310 tests only: retain one-shot recording replies across headless wait rechecks
+#1311 tests only: replay stability contracts 4, 5 and 12
+#1312 tests only: replay guide target, PiP and clock contracts against Rust
+#1313 tests only: complete shared replays for all 12 stability contracts
+#1314 tests and docs: audit stability contract callers and close relay/recording gaps
+#1315 tests only: retire all 35 direct-lock observer exceptions in app tests
+#1316 tests and docs: audit 195 negative assertions and fix four false passes
+#1317 tests only: prove negative observer safety and replay 18 event sequences
+#1318 tests and docs: verify negative assertions, overlapping imports and socket progress
+#1319 tests and docs: audit 1,933 direct assertions and strengthen delayed-action checks
+#1320 tests only: prove and replay tune dispatch vs player publication gap
+#1321 tests and CI: exercise clock waits/idle resets and bound macOS DMG commands
+#1322 tests and CI: test-stability admission check and changed-test repeats in CI
+#1323 tests and docs: close six false passes from stability warning review
+#1324 tests only: synchronize Sports guide clocks and enforce timestamp ordering in AnTT
+#1325 docs and proofs: desktop window symmetry ownership audit and AnTT contracts
+#1328 docs and proofs: audit shared operations and check Cast/Sports/Chrome contracts
+#1331 refactor: share playback, Guide, Sports and Back decisions across callers
+#1332 CI: switch macOS DMG staging to HFS+ with ditto --norsrc and codesign test
+#1333 CI and internal: exclude Windows temp dirs from Defender and trim backup staging I/O
+#1335 refactor: share multiview placement and grid publication across Live TV and Sports
+#1336 docs and tooling: measure dependency cycles and compare playback boundary changes
+#1337 refactor: move window sound resolution and Close/Stop handoff to root::media
+#1338 refactor: consolidate Live TV and Sports tune admission policy
+#1340 refactor: own touch input cleanup in shell::input::touched
+#1341 CI: recognize regular window projections in coupling scans
+#1342 refactor: move touch zap, playback reset and Sports recording to their owners
+#1343 refactor: let Sports Watch and Sports own retry presentation and panel choices
+#1252 tests only: approved Back helpers and check
+#1253 tests only: ledger wait default for scenario modules
+#1255 tests only: store lane diagnostics on failed steps
+#1256 internal: import progress frame coalescing for test stability
+#1259 tests only: Windows VPN restart test fix
+#1263 CI: macOS DMG creation reliability
+#1268 tests and CI: script-level stability check and unscaled-wait detectors
+#1272 internal: review sweep follow-up fixes and tests
+#1274 tests only: coverage improvements across six files
+#1275 tests only: first-run import wizard test
+#1287 tests and docs: account-playlist test helpers (#1281 follow-up)
+#1288 tests only: sports fixture test guide-read deadline
+#1291 tests only: VOD cancel and parental regression tests (#1286 follow-up)
+#1295 tests only: progress_frame flake fix under load
+#1300 tests only: await stale edit completion in foundation_repair_fences
+#1302 tests only: remediate test-stability audit findings (2026-12-19)
+#1211 tests only
+#1212 tests only: diagnostics for a flaky test
+#1232 tests only: PIN hash cost in test builds
+#1234 tests only: test harness waits
+#1237 tests only
+#1238 tests and CI: test harness waits, shipped-build guards, flake-stress job
+#1239 tests only: clock rule for non-app tests
+#1240 CI: version-bump test fixture
+#1242 tests only
+#1245 tests and CI: review follow-up for #1238
+#1246 CI: macOS DMG packaging
+#1248 tests only
+#1250 tests only
+#1251 tests and CI: review follow-up for #1245
+#1254 docs only: architecture review lines
+#1202 CI: Linux lane rebalance
+#1206 CI: LF checkouts
+#1207 CI: Windows full tier split
+#1052 internal: tests, refactor, docs or CI
+#1054 internal: tests, refactor, docs or CI
+#1055 internal: tests, refactor, docs or CI
+#1059 internal: tests, refactor, docs or CI
+#1060 internal: tests, refactor, docs or CI
+#1061 internal: tests, refactor, docs or CI
+#1064 internal: tests, refactor, docs or CI
+#1067 internal: tests, refactor, docs or CI
+#1069 internal: tests, refactor, docs or CI
+#1070 internal: tests, refactor, docs or CI
+#1071 internal: tests, refactor, docs or CI
+#1073 internal: tests, refactor, docs or CI
+#1074 internal: tests, refactor, docs or CI
+#1075 internal: tests, refactor, docs or CI
+#1076 internal: tests, refactor, docs or CI
+#1078 internal: tests, refactor, docs or CI
+#1080 internal: tests, refactor, docs or CI
+#1081 internal: tests, refactor, docs or CI
+#1082 internal: tests, refactor, docs or CI
+#1084 internal: tests, refactor, docs or CI
+#1085 internal: tests, refactor, docs or CI
+#1086 internal: tests, refactor, docs or CI
+#1087 internal: tests, refactor, docs or CI
+#1088 internal: tests, refactor, docs or CI
+#1089 internal: tests, refactor, docs or CI
+#1090 internal: tests, refactor, docs or CI
+#1091 internal: tests, refactor, docs or CI
+#1092 internal: tests, refactor, docs or CI
+#1093 internal: tests, refactor, docs or CI
+#1094 internal: tests, refactor, docs or CI
+#1095 internal: tests, refactor, docs or CI
+#1096 internal: tests, refactor, docs or CI
+#1097 internal: tests, refactor, docs or CI
+#1098 internal: tests, refactor, docs or CI
+#1100 internal: tests, refactor, docs or CI
+#1101 internal: tests, refactor, docs or CI
+#1102 internal: tests, refactor, docs or CI
+#1103 internal: tests, refactor, docs or CI
+#1105 internal: tests, refactor, docs or CI
+#1111 internal: tests, refactor, docs or CI
+#1116 internal: tests, refactor, docs or CI
+#1127 internal: tests, refactor, docs or CI
+#1128 internal: tests, refactor, docs or CI
+#1129 internal: tests, refactor, docs or CI
+#1130 internal: tests, refactor, docs or CI
+#1143 internal: tests, refactor, docs or CI
+#1150 internal: tests, refactor, docs or CI
+#1152 internal: tests, refactor, docs or CI
+#1154 internal: tests, refactor, docs or CI
+#1173 internal: tests, refactor, docs or CI
+#1175 internal: tests, refactor, docs or CI
+#1177 internal: tests, refactor, docs or CI
+#1180 internal: tests, refactor, docs or CI
+#1181 internal: tests, refactor, docs or CI
+#1182 internal: tests, refactor, docs or CI
+#1188 internal: tests, refactor, docs or CI
+#1189 internal: tests, refactor, docs or CI
+#1190 internal: tests, refactor, docs or CI
+#1191 internal: tests, refactor, docs or CI
+#1192 internal: tests, refactor, docs or CI
+#1193 internal: tests, refactor, docs or CI
+#1194 internal: tests, refactor, docs or CI
+#1196 internal: tests, refactor, docs or CI
+#1198 internal: tests, refactor, docs or CI
+#976 refactor: inject cast playback decisions at window assembly
+#978 refactor: capture window-local playback controls when constructing views
+#980 refactor: centralize guide playback eligibility on Schedule
+#981 refactor: typed SettingsPinScope and SettingsGuard on Runtime
+#984 docs and tests: document workflow ownership and enforce Schedule and Cast boundaries
+#993 refactor: share late startup resume across single and combined playlists
+#994 refactor: consolidate Sports live-tune resume, PriorLive, and cancel order
+#995 tests only: isolate startup and switch tests from scheduled playlist refreshes
+#1002 refactor: centralize manual playlist ordering decision in runtime settings
+#1003 refactor: share live departure for recording and VOD playback
+#1004 refactor: share channel number interruption decision
+#1005 refactor: centralize VOD reply admission checks
+#1006 refactor: share Guide list identity and archive choice checks
+#1008 refactor: move Guide browsing policy into presentation
+#1009 refactor: resolve Sports recording cells from one runtime schedule
+#1010 refactor: select parental protection settings in runtime
+#1011 refactor: move custom group PIN checks into runtime and share parental targets
+#1017 refactor: centralize device sync guide visibility choices in runtime
+#1018 refactor: move secondary-window Search catch-up selection into presentation
+#1019 refactor: move guide assignment presence and current binding into presentation
+#1023 refactor: centralize VOD checkpoint transitions and reporting order
+#1024 refactor: move Sports Search watch labels and precedence into presentation
+#1026 refactor: remove duplicate account-limit write from app event handler
+#1027 refactor: resolve saved Sports notification details in runtime
+#1028 docs: clarify workflow ownership and test stability review requirements
+#1029 refactor: share fixture coverage and bye checks in Sports runtime
+#1030 tests only: keep Sports fixture journeys valid across local midnight
+#1031 tests only: wait for Sports rejection reload before returning to Guide
+#1033 refactor: share Backup Settings action offer rule
+#1034 refactor: centralize effective remote bindings in navigation
+#1037 refactor: share VOD eligibility and reopen policy
+#1038 docs: consolidate architecture guidance and document test stability audit
+#1040 tests only: stabilize native favorites, recording capacity, and tunnel recovery tests
+#1041 tests only: stabilize app transition fixtures against worker completion and fresh UI state
+#1042 docs: record workflow architecture outcomes and test stability lessons
+#1043 tests only: verify native test outcomes across recording, network, and player workers
+#1044 tooling and CI: fail closed in architecture preflight and Android smoke checks
+#1046 CI and tests: fix ARMv7 tunnel bindgen, macOS refused port helper, and iptv-core coverage
+#1048 tests and refactor: flush settings writes in parental test, centralize SettingsGuard evaluation, and use port 0 on macOS refused_endpoint
+#1051 docs: record standing coupling decisions in architecture guide
+#1053 CI: install rustfmt for Android prerequisites so boring-sys bindgen works on ARMv7
+#1058 refactor: consolidate game-guide selection route and Game Check input reader
+#952 docs: audit README and update feature list
+#961 internal: fence playlist switch and combined startup across async awaits
+#974 refactor: centralize cast eligibility for local playback
+#975 tooling: classify structural coupling in architecture reports
+#977 CI and tests: keep advisory lanes non-blocking and add iptv-app VPN unit tests
+#920 tests and CI: controlled test starts and seeded delay audits
+#922 CI: opt-in release publish approval gate
+#928 internal opt-in libmpv playback diagnostic tracing
+#931 tests only: live handoff continuity and overlap regression suite
+#932 CI: reuse compatible macOS runner dependency cache
+#934 internal: TV VPN import error handling and Emby test stability follow-up
+#935 CI: make coverage, fuzz, and stress lanes advisory in validation gate
+#936 internal: keep VPN policy consistent across library restores
+#937 tests only: raise unit coverage for iptv-player-mpv and iptv-tunnel
+#938 CI: keep VPN validation builds locked across version bumps
+#939 tests only: AirPlay handoff wait stability
+#1409 CI: one-off recovery of the 0.3.0-alpha.1 manifest, reverted
+#1410 CI: removed the one-off recovery
+-->
+
 ## [0.2.5-beta.7] - 2026-12-21
 
 The macOS and Windows downloads are preview builds.
@@ -2003,6 +2292,7 @@ First public release, for Android TV and tablets, Linux and macOS.
 - Packages: a signed Android APK, Linux `.deb`, `.rpm`, pacman package and
   AppImage, and an ad hoc signed macOS disk image.
 
+[0.2.5]: https://github.com/teng-lin/patina-iptv/compare/v0.2.4...v0.2.5
 [0.2.5-beta.7]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.6...v0.2.5-beta.7
 [0.2.5-beta.6]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.5...v0.2.5-beta.6
 [0.2.5-beta.5]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.4...v0.2.5-beta.5
