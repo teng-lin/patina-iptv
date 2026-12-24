@@ -307,3 +307,51 @@ Bind each action to its own callback and leave focus in the picker until the hos
 ## DefaultInspect
 
 Keep the inspected time range, loading status and navigation actions synchronized.
+
+## DefaultActionToast
+
+Keep the action label and focus state supplied by the host. Invoke the offered callback when pressed.
+
+## DefaultChannelPreview
+
+Show the supplied channel, programme and time. Keep the swipe presentation tied to the current preview.
+
+## DefaultChooser
+
+Distinguish keyboard focus from checked state. Forward each enabled row to its own callback.
+
+## DefaultCustomGroups
+
+Keep the group summary and the focused row visible. Use the supplied layout and press callbacks.
+
+## DefaultFavoritesHeader
+
+Show the supplied title and hint alongside the host's toolbar actions.
+
+## DefaultFavoritesMenu
+
+Keep the message and supplied confirmation buttons together. Forward actions through the host's buttons.
+
+## DefaultGuideSourcesHeader
+
+Keep the source hint and status notice visible with the labeled Close action.
+
+## DefaultGuideSourcesModal
+
+Use the supplied modal kind and focused action. Keep confirmation and destructive actions distinct.
+
+## DefaultOrganizationHeader
+
+Show the scope and visibility summary. Use the host's Close affordance when offered.
+
+## DefaultOrganizationControls
+
+Render the supplied organization buttons together and preserve their focus behavior.
+
+## DefaultRemoteEditor
+
+Keep the current binding rows and pending confirmation distinct. Use the host's callbacks for both.
+
+## DefaultSpotlight
+
+Render the supplied Sports content and optional expanded rail. Leave the underlying player mounted.
