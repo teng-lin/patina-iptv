@@ -430,7 +430,8 @@ fn the_left_panel_of_movies_is_the_one_beside_live_tv() {
 
     // And Back from the panel leaves for Live TV, where it stays.
     for _ in 0..4 {
-        step(app.back());
+        step(app.press_key("escape"));
+        app.settle();
         assert!(!app.screen().matches("id:vod-screen").unwrap());
         assert!(app.screen().matches("id:guide-row").unwrap());
     }
