@@ -130,6 +130,38 @@ def refused(status):
     return actions
 
 
+def force_quit_hung(session, starts):
+    """The restored guide never returns, so the shell never appears and the user
+    must force the app to quit. The start must already be on disk by then."""
+    version = json.loads((GUIDES / "guides.json").read_text())["guides"][0]["sha256"][:12]
+    record = f"cinema:{version}:{starts}".encode()
+    log = session.logs / f"hang-{starts}.log"
+    with log.open("w") as output:
+        process = subprocess.Popen(
+            ["sandbox-exec", "-f", str(session.profile), str(base.executable(session.target))],
+            env=base.app_environment(session.home), cwd=session.home, stdout=output, stderr=subprocess.STDOUT)
+        try:
+            base.wait_until(lambda: any(record in path.read_bytes() for path in stored(session.home)),
+                            f"start {starts} on disk")
+            if process.poll() is not None or "iptv startup: splash hidden" in log.read_text(errors="replace"):
+                raise RuntimeError("the damaged guide did not hang the launch")
+        finally:
+            process.kill()
+            process.wait()
+    print(f"PASS force-quit-hung-{starts}", flush=True)
+
+
+def stored(home):
+    support = home / "Library"
+    return [path for path in support.rglob("*") if path.is_file() and path.stat().st_size < 2**20]
+
+
+def paused(ui):
+    """After two launches that never drew, Built-in starts and stays usable."""
+    open_guides(ui, BUILT_IN)
+    ui.ui("wait", "Cinema startup paused. Choose Apply to try again.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path, help="packaged release Patina.app")
@@ -144,7 +176,7 @@ def main():
         base.run("clang", "-dynamiclib", "-fobjc-arc", "-Wall", "-Werror", "-framework", "AppKit",
                  "-o", driver, ROOT / "mixed/macos/ax_agent.m", timeout=120)
         apps, hashes = {}, []
-        for mode in (None, "absent", "import", "render"):
+        for mode in (None, "absent", "import", "render", "hang"):
             app = work / (mode or "release") / "Patina.app"
             app.parent.mkdir()
             hashes.append(make_app(args.app.resolve(), app, mode))
@@ -173,7 +205,9 @@ def main():
             ("choose-broken-import", "import", refused(failed_start)),
             ("launch-broken-render", "render", switch(BUILT_IN, BUILT_IN)),
             ("choose-broken-render", "render", refused(failed_draw)),
-            ("restart-built-in", None, switch(BUILT_IN, BUILT_IN)),
+            ("restart-built-in", None, switch(BUILT_IN, CINEMA)),
+            ("launch-paused", "hang", paused),
+            ("restart-after-pause", "hang", paused),
         )
         try:
             with base.playlist_server() as url:
@@ -181,6 +215,9 @@ def main():
                 session.phase("import", base.sha256(base.executable(target)), base.import_playlist(url), 65)
             for name, mode, actions in phases:
                 base.install(apps[mode], target)
+                if name == "launch-paused":
+                    force_quit_hung(session, 1)
+                    force_quit_hung(session, 2)
                 session.phase(name, base.sha256(base.executable(target)), actions, 65)
         finally:
             register = ("/System/Library/Frameworks/CoreServices.framework/Frameworks/"
