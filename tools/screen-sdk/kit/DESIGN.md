@@ -224,13 +224,6 @@ Keep Clear distinct from Close. Changing tabs must retire actions for earlier re
 
 Keep result headings and status synchronized with the active query.
 
-## DefaultSearchRow
-
-Draw one result or recent search from the resolved colors, sizes and corner radius in its props.
-The host already chose the badge color and focus fill for the window that owns the row. Don't
-recompute either from the accent. The native row keeps the press, focus and spoken label, so add
-no controls here.
-
 ## DefaultSportsBody
 
 Preserve the host's loading, empty and failed states as fixtures change.

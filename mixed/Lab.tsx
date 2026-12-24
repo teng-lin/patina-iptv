@@ -35,7 +35,7 @@ import { renderWizard } from "./Wizard";
 import { organizationChrome } from "./Organization";
 import { favoritesChrome } from "./Favorites";
 import { Toast, pictureMode } from "./Notifications";
-import { searchChromeRenderers, searchRow } from "./Search";
+import { searchChromeRenderers } from "./Search";
 import type { GuideHeaderCommand, SearchCommand } from "./native";
 import { renderVodDetail } from "./Vod";
 import { vodBrowseText } from "./VodBrowse";
@@ -266,7 +266,6 @@ mount(() => {
         renderSearchHint={search.hint}
         renderSearchHistory={search.history}
         renderSearchResults={search.results}
-        renderSearchRow={searchRow}
         renderVodBrowse={vodBrowseText}
         renderVodDetail={renderVodDetail}
         supportsSportsSchedule={true}

@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 import { api, presentation } from "./Plugin";
 
-test("API 7 exports exactly the 52 Default renderers", () => {
+test("API 7 exports exactly the 51 Default renderers", () => {
   const roles = [
     "DefaultChannelPreview",
     "DefaultChooser",
@@ -48,7 +48,6 @@ test("API 7 exports exactly the 52 Default renderers", () => {
     "DefaultSearchHistoryHeading",
     "DefaultSearchControls",
     "DefaultSearchResultsChrome",
-    "DefaultSearchRow",
     "renderDefaultSettingsRow",
     "renderDefaultSettingsRows",
     "DefaultSportsBody",

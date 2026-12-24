@@ -4,7 +4,7 @@ import { installPresentation, presentation } from "./Presentation";
 test("startup installs one complete snapshot and never invokes property getters", () => {
   const original = presentation();
   const entries = Object.entries(original).filter(([key]) => /^(Default|renderDefault)/.test(key));
-  expect(entries.length).toBe(52);
+  expect(entries.length).toBe(51);
   expect(Object.isFrozen(original)).toBe(true);
   expect(Object.getPrototypeOf(original) === null).toBe(true);
   const complete = Object.fromEntries(entries);
@@ -28,8 +28,6 @@ test("startup installs one complete snapshot and never invokes property getters"
   }));
   expect(nested).toBe(false);
   refused(Object.fromEntries(entries.slice(1)));
-  // A package built against the 51-role table must be rebuilt.
-  refused(Object.fromEntries(entries.filter(([key]) => key !== "DefaultSearchRow")));
   refused({ ...complete, extra: () => null });
   refused({ ...complete, DefaultRailItem: null });
   let reads = 0;

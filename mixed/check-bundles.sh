@@ -127,33 +127,6 @@ if env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js"
 fi
 grep -Fq "swipe preview renderer admission" "$dir/false-native-channel-preview.log"
 
-# Search rows. The mounted journey needs the typed renderer, the native list
-# survives without it (as in an older bundle), and a renderer that ignores the
-# host's badge color fails the theme check.
-search_rows=desktop_workflows::search_rows_keep_native_styling_focus_and_presses_across_two_windows
-check_workflows "$bin" "$search_rows"
-sed '/^[[:space:]]*renderSearchRow={/d' mixed/Lab.tsx >"$dir/no-search-row.tsx"
-"$cli" build "$dir/no-search-row.tsx" -o "$dir/no-search-row"
-if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/no-search-row/bundle.js" \
-    "$bin" --exact "$search_rows" >"$dir/no-search-row.log" 2>&1; then
-    echo "Missing renderSearchRow escaped mounted Search verification" >&2
-    exit 1
-fi
-grep -Fq "search row renderer admission" "$dir/no-search-row.log"
-PATINA_NATIVE_SEARCH_ROWS=1 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/no-search-row/bundle.js" \
-    "$bin" --exact "$search_rows"
-grep -Fq 'color: row.badgeColor' mixed/DefaultSearch.tsx
-sed 's/color: row.badgeColor/color: row.detailColor/' mixed/DefaultSearch.tsx >"$dir/DefaultSearch.tsx"
-cp mixed/Lab.tsx "$dir/dull-search-badge.tsx"
-"$cli" build "$dir/dull-search-badge.tsx" -o "$dir/dull-search-badge"
-cp mixed/DefaultSearch.tsx "$dir/"
-if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/dull-search-badge/bundle.js" \
-    "$bin" --exact "$search_rows" >"$dir/dull-search-badge.log" 2>&1; then
-    echo "A badge without its window's accent escaped Search verification" >&2
-    exit 1
-fi
-grep -Fq "live badge color in id:app-ui" "$dir/dull-search-badge.log"
-
 # Legacy header callbacks did not render the schedule or the recording notice.
 # Leave the callbacks mounted but fail if either is asked to render new sections.
 sed -e '/supportsSportsSchedule=/d' -e '/supportsRecordingSections=/d' \
