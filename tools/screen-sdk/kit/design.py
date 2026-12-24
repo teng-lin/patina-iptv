@@ -19,8 +19,65 @@ def sections(filename):
     return result
 
 
+class InterviewParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse normally repeats unrecognized arguments, including pasted text.
+        super().error("Use only the choices in personalize --help. No private data is needed.")
+
+
+def personalize(argv):
+    cli = InterviewParser(prog="design.py personalize", allow_abbrev=False,
+                          description="Compare two simulated guides offline. Omit a choice to be asked.")
+    priorities = ("compare", "read")
+    modes = ("keyboard", "mouse", "touch", "remote")
+    layouts = {"schedule": "grid", "details": "panel"}
+    cli.add_argument("--priority", choices=priorities, help="compare channels or read one programme")
+    cli.add_argument("--input", choices=modes, help="primary input")
+    cli.add_argument("--preview", choices=layouts, help="choose the starting layout")
+    args = cli.parse_args(argv)
+
+    def ask(question, choices):
+        try:
+            answer = input(f"{question} ({'/'.join(choices)}) ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            cli.exit(2, "\nInterview cancelled. Nothing changed.\n")
+        if answer not in choices:
+            cli.error("invalid choice")
+        return answer
+
+    print("Use only the listed choices. No account or playlist needed.")
+    priority = args.priority or ask("Compare channels or read one programme?", priorities)
+    mode = args.input or ask("Which input do you use most?", modes)
+    print("A · Schedule — see more rows and compare what comes next.")
+    print("B · Details — see the focused title and next start time above fewer rows.")
+    if priority == "compare":
+        print("Start with Schedule to compare the next shows across rows.")
+    else:
+        print("Start with Details to read a long title without opening a dialog.")
+    choice = args.preview or ask("Which preview should open first?", layouts)
+    page = ROOT / "starter/guide-review.html"
+    if not page.is_file():
+        cli.exit(1, "Restore starter/guide-review.html from the kit.\n")
+    print(f"Open {choice.title()} in a browser. Both layouts simulate playback.")
+    print(f"{page.as_uri()}#{layouts[choice]}")
+    print("Keep North playing. Find what follows the match on Field. Switch layouts and repeat.")
+    print("Here OK opens details. Close them, then use Back to return to North.")
+    print("Close the page to discard the preview. Neither layout changes Patina.")
+    print(f"Trial — use {mode} with generated listings in a disposable profile.")
+    print(f'Check the controls with python3 -B "$KIT/design.py" controls {mode}.')
+    print("Try Built-in first. With permission, compare a trusted installed guide in Settings")
+    print("under Guide plugins if available. Apply saves the choice. Close Settings to try it.")
+    print("Check playback, focus and host Back after a menu. Stop if browsing tunes or traps you.")
+    print("Rollback — in Guide plugins choose Built-in and confirm it shows Active.")
+    print("If blocked, restart the desktop gallery with PATINA_GUIDE_SAFE_MODE=1 for one launch.")
+    print("Safe mode keeps the saved choice. Select Built-in to change it permanently.")
+    return 0
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["personalize"]:
+        return personalize(argv[1:])
     if argv[:1] == ["audit"]:
         import design_audit
         return design_audit.main(argv[1:])
@@ -41,6 +98,7 @@ def main(argv=None):
     preview = commands.add_parser("preview", help="run gallery or trusted API 5 guide in NSH")
     preview.add_argument("entry", nargs="?", type=Path, default=ROOT / "gallery/Guide.tsx")
     preview.add_argument("--interactive", action="store_true", help="open the NSH development host")
+    commands.add_parser("personalize", help="choose a guide preview with a short offline interview")
     commands.add_parser("audit", help="validate a journey report or print --example")
     args = cli.parse_args(argv)
     if args.command == "preview":

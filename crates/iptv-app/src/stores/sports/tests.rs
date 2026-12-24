@@ -1914,6 +1914,52 @@ fn retained_finals_and_panel_rows_use_localized_league_words() {
 }
 
 #[test]
+fn live_game_keeps_the_guide_available_until_the_channel_search_finishes() {
+    use iptv_presentation::menu::SportsItem;
+
+    with_store(Hooks::default(), |store| {
+        let live = event("generated-live", -60, EventStatus::Live);
+        let panel = game(&live);
+        let snapshot = Snapshot {
+            events: vec![live],
+            guide: GuideCoverage::Complete,
+            ..Snapshot::default()
+        };
+        let reading = "Reading sports airings…";
+        let failed = "Sports guide coverage is unavailable";
+        let no_match = "None of your channels lists this game. Your provider may not carry it.";
+        let check = |expected: &str| {
+            let lines = panel_lines(store, &panel);
+            let messages = lines
+                .iter()
+                .map(|(_, title)| title.as_str())
+                .filter(|title| [reading, failed, no_match].contains(title))
+                .collect::<Vec<_>>();
+            assert_eq!(messages, [expected]);
+            assert!(
+                lines
+                    .iter()
+                    .any(|(item, _)| *item == Some(SportsItem::Guide))
+            );
+            assert_eq!(
+                store.panel_rows(&panel).unwrap().initial,
+                Some(SportsItem::Guide)
+            );
+        };
+
+        store.publish(Some(snapshot.clone()));
+        store.querying(super::FixtureRequests::default(), true);
+        check(reading);
+        store.publish(None);
+        check(failed);
+        store.querying(super::FixtureRequests::default(), true);
+        check(reading);
+        store.publish(Some(snapshot));
+        check(no_match);
+    });
+}
+
+#[test]
 fn a_game_on_none_of_the_channels_says_so() {
     with_store(Hooks::default(), |store| {
         let next = event("next", 4_000, EventStatus::Scheduled);

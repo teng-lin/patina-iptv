@@ -214,11 +214,13 @@ impl Strip {
         }
     }
 
-    /// A press on `item` (a screen reader's): focus on it, then what OK
-    /// does there.
+    /// A press focuses and picks its item only if it is still available.
+    /// A stale press leaves the remote's focus alone.
     pub fn press(&mut self, item: Item, row: &Row) -> Option<Pick> {
-        self.focus = item;
-        self.pick(row)
+        let candidate = Self { focus: item };
+        let pick = candidate.pick(row)?;
+        *self = candidate;
+        Some(pick)
     }
 }
 
@@ -325,6 +327,26 @@ mod tests {
         strip.step(1, &row);
         assert_eq!(strip.focus(), &Item::Clear);
         assert_eq!(strip.pick(&row), Some(Pick::Clear));
+    }
+
+    #[test]
+    fn stale_channel_press_keeps_the_remote_on_its_channel() {
+        let row = keys(&["b", "c", "d"]);
+        let mut strip = Strip::open(&row);
+        strip.step(1, &row);
+        assert_eq!(strip.focus(), &channel("c"));
+
+        // A delayed press arrives after d leaves the strip.
+        let refreshed = keys(&["b", "c"]);
+        assert_eq!(strip.press(channel("d"), &refreshed), None);
+        assert_eq!(strip.index(&refreshed), 2);
+        assert_eq!(strip.pick(&refreshed), Some(Pick::Channel(1)));
+
+        // Even if d returns first, OK still targets c until a fresh press.
+        let restored = keys(&["d", "b", "c"]);
+        assert_eq!(strip.pick(&restored), Some(Pick::Channel(2)));
+        assert_eq!(strip.press(channel("d"), &restored), Some(Pick::Channel(0)));
+        assert_eq!(strip.focus(), &channel("d"));
     }
 
     #[test]

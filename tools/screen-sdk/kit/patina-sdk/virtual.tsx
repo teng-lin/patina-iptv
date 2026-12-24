@@ -152,10 +152,11 @@ export function virtualSourceFromGuide(
   return computed<VirtualGuideSource>(() => {
     const frame = read();
     const rows = frame.rows;
+    const covered = frame.covered || frame.columnsOpen;
     return {
       length: rows.length,
       focusIndex: rows.findIndex((r) => r.focused),
-      covered: frame.covered,
+      covered,
       at(index: number): VirtualRow {
         const row = rows[index];
         return {
@@ -167,8 +168,8 @@ export function virtualSourceFromGuide(
           playing: row.playing,
           live: row.live,
           nextTitle: row.next.title,
-          select: frame.covered ? undefined : row.select,
-          menu: frame.covered ? undefined : row.menu,
+          select: covered ? undefined : row.select,
+          menu: covered ? undefined : row.menu,
         };
       },
     };

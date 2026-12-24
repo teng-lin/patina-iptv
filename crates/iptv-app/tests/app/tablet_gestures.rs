@@ -636,6 +636,17 @@ fn tablet_long_press_menus_tune_nothing_until_the_focus_moves() {
     );
     nothing_activated(&app, &tuned, &db, "start");
 
+    // A future listing without a synopsis still needs a visible exit.
+    let future = "id:description-layer >> text:C3 P1";
+    let close = "id:description-layer >> role:button[Close]";
+    step(app.press("text:C3 P1"));
+    step(app.wait_for(future));
+    step(app.press(close));
+    step(app.wait_for_gone(future, Duration::from_secs(3)));
+    step(app.wait_for_gone(close, Duration::from_secs(3)));
+    step(app.run_for(SETTLE));
+    nothing_activated(&app, &tuned, &db, "future details dismissed by touch");
+
     let channel_menu = "id:menu-panel >> text:Channel options…";
     step(app.long_press(&format!("id:guide-ui >> label:{}", name(4))));
     step(app.wait_for(channel_menu));

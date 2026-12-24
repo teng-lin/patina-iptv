@@ -74,7 +74,7 @@ const shows = [
  ["09   Kids","Tiny Giants","Sleepy Forest","8:30"],
  ["10   City","Late Edition","Local Weather","9:00"]
 ];
-let current = 1, playing = 0, details = false;
+let current = 1, playing = 0, details = location.hash === "#panel";
 const modal = document.querySelector("dialog");
 const rows = shows.map(([station,now,next],i) => {
  const row = document.createElement("button");

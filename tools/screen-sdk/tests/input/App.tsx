@@ -1,5 +1,5 @@
 import { computed, mount, Scroll, signal, Text, View, type PanEvent, type ViewRef, type WheelEvent } from "nsh";
-import { createGuideInput, createInputArbiter, type Guide, type WheelOwner } from "patina-sdk";
+import { createGuide, createGuideWindow, createGuideInput, createInputArbiter, type Guide, type WheelOwner } from "patina-sdk";
 
 function Preview() {
   const log = signal("");
@@ -21,7 +21,10 @@ function Preview() {
     const stamp = version();
     const cmd = (s: string) => () => log.set(log() + (stamp === version() ? s + stamp : "!"));
     return {
-      ...row, kind: "guide", rows: [row], time: "09:00", keys: keys(), description: "", source: "",
+      ...row, kind: "guide", rows: [
+        { ...row, playing: false, select: cmd("S"), menu: cmd("M") },
+        { ...row, channel: "B", focused: false, playing: true },
+      ], time: "09:00", keys: keys(), description: "", source: "",
       destinationFocus: destination(),
       theme: { accent: "#fff", background: "#000", text: "#fff", muted: "#aaa" },
       emptyMessage: "", emptyAction: ctl, menu: ctl, now: ctl, groups: ctl,
@@ -33,6 +36,8 @@ function Preview() {
     };
   });
   const input = createGuideInput(read, mode);
+  const guide = createGuide(read);
+  const page = createGuideWindow(read);
   const defaults = createGuideInput(read);
   const arbiter = createInputArbiter(() => !covered() && !drawer());
   const pan = arbiter.pan(() => read().rowDown);
@@ -78,6 +83,12 @@ function Preview() {
     start: () => pan.onPanStart(end), end: () => pan.onPanEnd(end),
     stop: () => pan.onPanEnd({ ...end, cancelled: true }), abort: arbiter.cancel,
     competing: () => other.onPanStart(end), release: () => other.onPanEnd(end),
+    offers: () => {
+      guide.row(0).select()?.();
+      guide.row(0).menu()?.();
+      page.source().at(0).select?.();
+      page.source().at(0).menu?.();
+    },
     focus: () => arbiter.focus(focus),
   };
   function ownership(binding: typeof input) {
@@ -85,6 +96,7 @@ function Preview() {
     return binding.wheel() ? "guide" : "blocked";
   }
   return <View style={{ flex: 1 }}>
+    <Text>{() => "focus=" + guide.row(0).keyFocused() + " playing=" + guide.row(1).playing()}</Text>
     <Text>{() => "default " + ownership(defaults)}</Text>
     <Text>{() => "events=" + log()}</Text>
     <Text>{() => ownership(input)}</Text>

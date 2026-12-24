@@ -18,6 +18,24 @@ Read the brief and existing answers first. Start with the first unanswered quest
 
 Stop asking when you can summarize the task, input, expected outcome and exit in one sentence. If the viewer asks for an immediate draft, use explicit, reversible assumptions. Never ask them to choose an SDK primitive. Do not ask for a provider password or use a personal profile for a mockup.
 
+### Use the offline comparison for a schedule or details decision
+
+With the kit available, run `python3 -B "$KIT/design.py" personalize`.
+Pass known answers with `--priority compare` or `--priority read` and
+`--input keyboard`, `mouse`, `touch` or `remote`. Ask only for missing answers.
+Let the viewer choose the first layout after hearing both tradeoffs. Supply
+`--preview schedule` or `--preview details` if they already chose. Use only
+the listed words. Keep private notes, account details and playlists out of the CLI.
+
+Open the printed local link and try the task in section 3. The page simulates
+both layouts and saves nothing. Close it to discard the trial. Ask what helped
+and record any wrong turn before suggesting a change. A preview choice gives
+no permission to install or apply a guide. For an approved gallery trial,
+use a disposable profile, note the active guide and verify the route back to
+Built-in before switching. Apply saves a choice. Restore the previous guide
+after comparison and confirm **Active**. If the viewer wants to keep Built-in,
+stop there.
+
 ## 2. Learn what already works
 
 Use a disposable profile and generated listings. Walk the same route on the viewer’s primary input. Check whether an existing setting solves the problem. If you only have the SDK, use a viewer-supplied example with private details removed or mark the baseline as unverified. The starter and playground simulate only part of Patina.

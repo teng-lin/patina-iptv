@@ -873,6 +873,39 @@ fn a_reordered_or_deleted_deep_title_is_handled_by_identity() {
     assert_eq!(s.start, 0);
     assert!(!s.has_previous() && s.begin_previous().is_none());
 }
+
+#[test]
+fn continue_watching_keeps_the_resume_episode_at_a_season_boundary() {
+    for (index, direction, destination) in [(1, -1, 2), (3, 1, 0)] {
+        let mut details = series_details(4);
+        details.episodes[2].season = 2;
+        details.episodes[3].season = 2;
+        let saved = details.episodes[index].key.clone();
+        details.resume_episode = Some(saved.clone());
+        details.episodes[index].progress = Progress::observed(37_000, Some(120_000), false);
+        let first_in_other_season = details.episodes[destination].key.clone();
+        let mut screen = Screen::default();
+        let generation = screen.begin_shelf(Shelf::ContinueWatching);
+        assert!(screen.publish(generation, vec![details.item.clone()], false, false));
+        screen.show_details(details);
+        assert_eq!(screen.control, Control::Play);
+        assert!(screen.resumes());
+
+        screen.detail_vertical(1);
+        assert_eq!(screen.control, Control::Seasons);
+        screen.detail_horizontal(direction);
+        screen.detail_vertical(-1);
+        assert_eq!(screen.control, Control::Play);
+        assert_eq!(screen.episode.as_ref(), Some(&saved));
+        assert!(screen.resumes());
+
+        screen.detail_vertical(1);
+        screen.detail_horizontal(-direction);
+        assert_eq!(screen.episode, Some(first_in_other_season));
+        assert!(!screen.resumes());
+    }
+}
+
 #[test]
 fn play_resumes_the_chosen_episode_not_the_series_record() {
     let mut details = series_details(3);

@@ -83,14 +83,22 @@ fn preview(store: GuideStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
     // Transparent while something plays: the video layer sits under this
     // rectangle in guide mode. A tap opens full screen.
     let idle = move || !(store.hooks().has_active_playback)();
+    let suggest_channel = move || idle() && store.list_len() > 0;
     let focused = move || kit.keys_shown() && store.focus_pane() == Pane::Preview;
     view()
         .test_id("guide-preview")
         .role(AccessibilityRole::Button)
-        .label(move || tr("Back to the player"))
+        .label(move || {
+            if suggest_channel() {
+                tr("Choose an available channel")
+            } else if idle() {
+                tr("Nothing playing")
+            } else {
+                tr("Back to the player")
+            }
+        })
         .accessibility_state(move || AccessibilityState {
             selected: focused(),
-            disabled: idle(),
             ..Default::default()
         })
         .border(px(3.0))
@@ -113,6 +121,35 @@ fn preview(store: GuideStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
         })
         .items_center()
         .justify_center()
+        // Keep the empty-state copy below the overlaid Groups/Menu control.
+        // On short previews the chevron has no caption, so use its side.
+        .pt(move || {
+            let touch = crate::kit::ui_kit::TOUCH;
+            px(
+                if idle()
+                    && corner_back_shown(store, kit)
+                    && (store.hooks().guide_header)().preview.1 >= 2.0 * touch
+                {
+                    touch
+                } else {
+                    0.0
+                },
+            )
+        })
+        .pl(move || {
+            let touch = crate::kit::ui_kit::TOUCH;
+            px(
+                if idle()
+                    && corner_back_shown(store, kit)
+                    && (store.hooks().guide_header)().preview.1 < 2.0 * touch
+                {
+                    touch + 8.0
+                } else {
+                    0.0
+                },
+            )
+        })
+        .disabled(idle)
         .on_press(move || {
             touch.notify();
             let hooks = store.hooks();
@@ -125,8 +162,21 @@ fn preview(store: GuideStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
             text(move || if idle() { tr("Nothing playing") } else { "" })
                 .font_family(SANS)
                 .text_size(move || size.text_px(HEADER_TIMES))
+                .number_of_lines(1)
+                .max_w(percentage(1.0))
+                .text_center()
                 .text_color(secondary()),
         )
+        .child(when(suggest_channel, move || {
+            text(move || tr("Choose an available channel"))
+                .font_family(SANS)
+                .font_weight(MEDIUM)
+                .text_size(move || size.text_px(HEADER_TIMES))
+                .max_w(percentage(1.0))
+                .number_of_lines(2)
+                .text_center()
+                .text_color(rgb(BRIGHT_TEXT))
+        }))
 }
 
 /// Rounds the video's corners: a ring of the window color whose inner edge
@@ -1289,6 +1339,7 @@ mod description_regressions {
             let inline_order_open = signal(false);
             let menu_opens = signal(0usize);
             let fullscreen_opens = signal(0usize);
+            let playing = signal(false);
             let store = GuideStore::new(
                 list,
                 GuideHooks {
@@ -1301,7 +1352,7 @@ mod description_regressions {
                     }),
                     guide_order_open: Rc::new(move || guide_order_open.get()),
                     inline_order_open: Rc::new(move || inline_order_open.get()),
-                    has_active_playback: Rc::new(|| true),
+                    has_active_playback: Rc::new(move || playing.get()),
                     open_menu: Rc::new(move || {
                         menu_opens.set(menu_opens.get_untracked() + 1);
                     }),
@@ -1335,6 +1386,11 @@ mod description_regressions {
                     view()
                         .flex_row()
                         .gap(px(12.0))
+                        .child(
+                            text("play")
+                                .test_id("toggle-playback")
+                                .on_press(move || playing.set(!playing.get())),
+                        )
                         .child(text("focus-ch2").test_id("focus-ch2").on_press(move || {
                             let view = (store_for_move.hooks().list_view)();
                             store_for_move.command(
@@ -1361,6 +1417,14 @@ mod description_regressions {
         let mut app = Headless::start_controlled(config).unwrap();
 
         app.wait_for("id:guide-header-program").unwrap();
+        let hint = "id:guide-preview >> text:Choose an available channel";
+        app.wait_for(hint).unwrap();
+        assert!(
+            app.screen()
+                .accessibility_state("id:guide-preview")
+                .unwrap()
+                .disabled
+        );
         let program_id = app.screen().id("id:guide-header-program").unwrap();
 
         // 1. PressDown on channel 0 -> focus moves to channel 1 -> LongPress is rejected.
@@ -1398,6 +1462,12 @@ mod description_regressions {
         app.settle();
         app.wait_for("text:menu-opens:1").unwrap();
 
+        // Browsing alone leaves the guide waiting for an explicit choice.
+        app.wait_for(hint).unwrap();
+        app.press("id:toggle-playback").unwrap();
+        app.wait_for("label:Back to the player").unwrap();
+        assert!(!app.screen().matches(hint).unwrap());
+
         // 3. guide-preview press is blocked while guide_order_open or inline_order_open is true.
         app.press("id:toggle-guide-order").unwrap();
         app.press("id:guide-preview").unwrap();
@@ -1411,5 +1481,8 @@ mod description_regressions {
         app.press("id:toggle-inline-order").unwrap();
         app.press("id:guide-preview").unwrap();
         app.wait_for("text:fullscreen-opens:1").unwrap();
+
+        app.press("id:toggle-playback").unwrap();
+        app.wait_for(hint).unwrap();
     }
 }

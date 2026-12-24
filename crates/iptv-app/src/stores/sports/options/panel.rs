@@ -249,6 +249,8 @@ impl SportsStore {
         {
             if channels.is_empty() {
                 rows.note(tr(match GameNoun::for_league(&event.league.0) {
+                    _ if self.loading.get() => "Reading sports airings…",
+                    _ if self.failed.get() => "Sports guide coverage is unavailable",
                     GameNoun::Game => {
                         "None of your channels lists this game. Your provider may not carry it."
                     }

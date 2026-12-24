@@ -112,3 +112,18 @@ test("only native ownership enables scrolling, and dragging sends no command", a
   await app.scroll("id:probe-guide-1", -20);
   expect(app.texts()).toContain("events=");
 });
+
+test("drawer suspends standard and virtual row offers without losing playback", async () => {
+  const app = await start();
+  await app.press("id:keys");
+  expect(app.texts()).toContain("focus=true playing=true");
+  await app.press("id:drawer");
+  await app.press("id:offers");
+  expect(app.texts()).toContain("events=");
+  expect(app.texts()).toContain("focus=false playing=true");
+  await app.press("id:refresh");
+  await app.press("id:drawer");
+  await app.press("id:offers");
+  expect(app.texts()).toContain("events=S1M1S1M1");
+  expect(app.texts()).toContain("focus=true playing=true");
+});
