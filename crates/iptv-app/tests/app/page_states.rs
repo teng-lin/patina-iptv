@@ -104,7 +104,7 @@ fn vod_details_without_a_trailer_do_not_offer_the_button() {
 #[test]
 fn vod_sports_shows_the_sports_destination_and_movie_catalog() {
     let Some(_home) = isolated!() else { return };
-    let mut app = open("vod-sports", "id:vod-screen >> role:tab[Sports]");
+    let mut app = open("vod-sports", "id:vod-screen >> role:tab[Sports hub]");
     app.wait_for(VOD_TITLE).unwrap();
 }
 

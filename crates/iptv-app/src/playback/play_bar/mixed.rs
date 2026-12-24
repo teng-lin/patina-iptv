@@ -128,14 +128,13 @@ impl Model {
                 && target.with(Option::is_some)
         });
         let geometry = computed(move || {
-            let extra = super::record_caption(store, layout).map_or(0.0, |(_, extra)| extra);
             let layout = layout.get();
             let size = measures(layout.label_live_games);
             Geometry {
                 measures: size,
                 text_size: crate::kit::scale::font_px(LIVE_GAMES_LABEL_SIZE).0,
                 leading_width: size.side(order::ADJUST, order::BROWSE, &layout.row),
-                trailing_width: size.side(order::PROGRAM, order::VIEW, &layout.row) + extra,
+                trailing_width: size.side(order::PROGRAM, order::VIEW, &layout.row),
             }
         });
         let playing = computed(move || {
@@ -293,8 +292,6 @@ fn item(
         Control::LiveGames if layout.with(|l| l.label_live_games) => {
             (Some(control_label_tr(control).to_owned()), 0.0)
         }
-        Control::Record => super::record_caption(store, layout)
-            .map_or((None, 0.0), |(label, extra)| (Some(label), extra)),
         _ => (None, 0.0),
     };
     let icon_markup = if text_label.is_some() {
@@ -326,8 +323,9 @@ fn item(
         pressed: accessibility.pressed.map(|p| p == Checked::True),
         expanded: accessibility.expanded,
         has_popup: accessibility.has_popup,
+        // The button stays an icon; the stop time is only spoken.
         description: if control == Control::Record {
-            text_label
+            (hooks.record_end)().map(|end| format!("{} → {end}", control_label_tr(control)))
         } else {
             (control == Control::Multiview)
                 .then(|| {

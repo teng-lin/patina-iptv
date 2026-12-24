@@ -3474,6 +3474,21 @@ fn mixed_package_guide_scrolls_to_both_ends_without_tuning() {
         step(app.press_key("down"));
     }
     step(app.wait_for(&station(21)));
+    // A narrow window mounts another guide, and the wide one mounts mid-list.
+    // Four rows stand above the focused one, so the first is at the page's top.
+    if prefix == "cinema" {
+        step(app.set_viewport(Size::new(px(1400.0), px(1020.0))));
+        for width in [600.0, 1400.0] {
+            step(app.set_viewport(Size::new(px(width), px(1020.0))));
+            step(app.wait_for(&station(21)));
+            let screen = app.screen();
+            let bounds = |id| screen.layout(id).unwrap().expect(id).bounds;
+            let ruler = bounds("id:cinema-ruler").bottom();
+            let first = bounds("id:cinema-guide-0").top();
+            let gap = (first - ruler).0;
+            assert!((0.0..40.0).contains(&gap), "{width}: a blank band of {gap}");
+        }
+    }
     step(app.run_for(SWITCH_DELAY));
     assert_eq!(iptv_app::player_opens(0), opens);
     assert_eq!(iptv_app::tune_requests(0), tunes);
@@ -6534,7 +6549,8 @@ fn mixed_guide_shortcuts_return_to_the_focused_channel() {
 }
 
 /// A backdrop guide that asks for the preview corner keeps the one video view
-/// inside it, on its Home and on its timeline. Full screen restores the plane.
+/// inside it on its timeline. Its Home shows no picture and covers the same
+/// view, which neither moves nor reopens. Full screen restores the plane.
 /// The timeline moves by wheel and by keys, and neither tunes.
 #[cfg(feature = "mixed-pilot")]
 #[test]
@@ -6586,6 +6602,10 @@ fn mixed_corner_preview_fits_the_picture_and_scrolls_without_tuning() {
         assert!(video.origin.x.0 < 24.0 && video.origin.y.0 < 24.0);
         let ratio = video.size.width.0 / video.size.height.0;
         assert!((ratio - 16.0 / 9.0).abs() < 0.03, "aspect {ratio}");
+    };
+    let framed = |app: &Headless| {
+        small(app);
+        let video = bounds(app, "id:video-player");
         let slot = bounds(app, &format!("id:{prefix}-picture"));
         assert!((slot.origin.x.0 - video.origin.x.0).abs() < 1.0);
         assert!((slot.origin.y.0 - video.origin.y.0).abs() < 1.0);
@@ -6596,9 +6616,15 @@ fn mixed_corner_preview_fits_the_picture_and_scrolls_without_tuning() {
     let timeline = format!("id:{prefix}-home-guide");
     step(app.wait_for(&timeline));
     small(app);
+    let picture = format!("id:{prefix}-picture");
+    assert_eq!(
+        app.screen().count(&picture).unwrap(),
+        0,
+        "a picture on Home"
+    );
     click(app, &timeline);
     step(app.wait_for(&format!("id:{prefix}-ruler")));
-    small(app);
+    framed(app);
 
     // Wheel and keys move the same focus. Neither may start another channel.
     let rows = format!("id:{prefix}-guide-0");
@@ -6607,7 +6633,7 @@ fn mixed_corner_preview_fits_the_picture_and_scrolls_without_tuning() {
     step(app.press_key("down"));
     step(app.wait_for(&format!("id:{prefix}-guide-2 >> id:{prefix}-guide-focus")));
     step(app.run_for(SWITCH_DELAY));
-    small(app);
+    framed(app);
     assert_eq!(iptv_app::tune_requests(0), tunes);
     assert_eq!(iptv_app::player_opens(0), opens);
 
@@ -6620,7 +6646,7 @@ fn mixed_corner_preview_fits_the_picture_and_scrolls_without_tuning() {
     step(app.wait_for(&timeline));
 
     // Leaving for the player restores the whole plane on the same surface.
-    step(app.press(&format!("id:{prefix}-picture-open")));
+    step(app.press(&format!("id:{prefix}-guide-preview")));
     app.settle();
     assert!(video_full_screen(app));
     assert_eq!(bounds(app, "id:video-player"), window);
@@ -6685,6 +6711,327 @@ fn mixed_shelf_back_never_opens_the_native_rail() {
         }
     }
     panic!("Back never reached the exit question");
+}
+
+/// Every design that has its own Home keeps one contract. Whatever section is
+/// open, and from Home or from TV Guide, Back closes it onto the design, more
+/// presses end at that Home, and none lays Patina's panel over the page.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_back_ends_at_the_designs_home_from_every_section() {
+    fn here() {}
+    back_journey(std::any::type_name_of_val(&here), None);
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_back_gesture_ends_at_the_designs_home_on_a_phone() {
+    fn here() {}
+    let shape = (Idiom::Phone, 390.0, 844.0);
+    back_journey(std::any::type_name_of_val(&here), Some(shape));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_back_gesture_ends_at_the_designs_home_on_a_tablet() {
+    fn here() {}
+    let shape = (Idiom::Pad, 1280.0, 800.0);
+    back_journey(std::any::type_name_of_val(&here), Some(shape));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_back_button_ends_at_the_designs_home_on_a_tv() {
+    fn here() {}
+    let shape = (Idiom::Tv, 960.0, 540.0);
+    back_journey(std::any::type_name_of_val(&here), Some(shape));
+}
+
+/// `shape` is a device with the platform's own Back. At Home it is handed back
+/// to the platform. Without one, a desktop's Escape.
+#[cfg(feature = "mixed-pilot")]
+fn back_journey(name: &str, shape: Option<(Idiom, f32, f32)>) {
+    let Ok(prefix) = std::env::var("PATINA_TEST_HOME") else {
+        return;
+    };
+    let layout = [("PATINA_SPORTS_MATCHDAY", "1")];
+    let Some(home) = crate::isolated::run_with_env(name, &layout) else {
+        return;
+    };
+    let mut fixture = start_with(
+        home,
+        |settings| {
+            let sports = iptv_settings::keys::SPORTS_ENABLED.as_str();
+            settings.set(sports, Setting::Bool(true)).unwrap();
+        },
+        3,
+        0,
+    );
+    let app = &mut fixture.app;
+    if let Some((idiom, width, height)) = shape {
+        step(app.set_environment("the device", |env| {
+            env.idiom = idiom;
+            env.os = Os::Android;
+        }));
+        step(app.set_viewport(Size::new(px(width), px(height))));
+    }
+    let home_page = format!("id:app-ui >> id:{prefix}-home-guide");
+    let guide_page = format!("id:app-ui >> id:{prefix}-home-open");
+    let shows = |app: &Headless, selector: &str| app.screen().matches(selector).unwrap();
+    let back = |app: &mut Headless, place: &str| {
+        if shape.is_none() {
+            step(app.press_key("escape"));
+        } else if app.back().is_err() {
+            assert!(shows(app, &home_page), "Back left from {place}, not Home");
+        }
+        app.settle();
+        let panel = bounds_width(app, "id:navigation-rail") + bounds_width(app, "id:guide-groups");
+        assert!(panel < 1.0, "Back opened Patina's panel: {place}");
+    };
+    step(app.wait_for(&home_page));
+    for from_guide in [false, true] {
+        for (section, screen) in [
+            ("Search", "id:search-screen"),
+            ("Movies", "id:vod-screen"),
+            ("Shows", "id:vod-screen"),
+            ("Recordings", "id:recordings-screen"),
+            ("Settings", "id:settings-screen"),
+            ("Sports hub", "id:sports-screen"),
+        ] {
+            let place = format!("{section}, from TV Guide: {from_guide}");
+            if from_guide {
+                step(app.press(&home_page));
+                step(app.wait_for(&guide_page));
+            }
+            let entry = format!("id:{prefix}-guide >> label:{section}");
+            if from_guide && !shows(app, &entry) {
+                // A narrow TV Guide offers its sections on Home.
+                back(app, &place);
+                step(app.wait_for(&home_page));
+            }
+            if shape.is_none() {
+                click(app, &entry);
+            } else {
+                step(app.press(&entry));
+            }
+            let screen = format!("id:app-ui >> {screen}");
+            step(app.wait_for(&screen));
+            for _ in 0..3 {
+                if shows(app, &screen) {
+                    back(app, &place);
+                }
+            }
+            assert!(!shows(app, &screen), "Back never closed {place}");
+            for _ in 0..3 {
+                back(app, &place);
+            }
+            assert!(
+                shows(app, &home_page),
+                "Back did not end at Home: {place}; {:?}",
+                app.screen().texts()
+            );
+        }
+    }
+    if shape.is_some_and(|(idiom, ..)| idiom != Idiom::Tv) {
+        return; // No arrow keys to open a drawer with.
+    }
+    // A drawer is one level of its own, over the same page.
+    step(app.press(&home_page));
+    step(app.wait_for(&guide_page));
+    step(app.press_key("left"));
+    step(
+        app.wait_until("the groups open", Duration::from_secs(5), |screen| {
+            screen
+                .layout("id:guide-groups")
+                .ok()
+                .flatten()
+                .is_some_and(|groups| groups.bounds.size.width.0 > 1.0)
+        }),
+    );
+    back(app, "Groups");
+    assert!(shows(app, &guide_page));
+    back(app, "TV Guide");
+    assert!(shows(app, &home_page));
+}
+
+/// A design that draws the sections itself never gets Patina's panel over it,
+/// whichever keys are pressed and however often. A remote still reaches them.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_no_key_opens_the_panel_over_a_design_with_its_own_sections() {
+    let Ok(prefix) = std::env::var("PATINA_TEST_HOME") else {
+        return;
+    };
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let home_page = format!("id:app-ui >> id:{prefix}-home-guide");
+    let guide_page = format!("id:app-ui >> id:{prefix}-home-open");
+    step(app.wait_for(&home_page));
+    for from_guide in [false, true] {
+        for keys in [
+            ["left"; 8].as_slice(),
+            &["g", "left", "left", "left", "left"],
+            &["left", "left", "left", "up", "up", "left", "left"],
+            &["left", "left", "left", "down", "left", "escape", "left"],
+        ] {
+            if from_guide && app.screen().matches(&home_page).unwrap() {
+                step(app.press(&home_page));
+                step(app.wait_for(&guide_page));
+            }
+            for (n, key) in keys.iter().enumerate() {
+                step(app.press_key(key));
+                app.settle();
+                assert!(
+                    bounds_width(app, "id:navigation-rail") < 1.0,
+                    "Patina's panel opened: {keys:?} at {n}, from TV Guide: {from_guide}"
+                );
+            }
+            for _ in 0..4 {
+                step(app.press_key("escape"));
+                app.settle();
+            }
+            step(app.wait_for(&home_page));
+        }
+    }
+    if std::env::var_os("PATINA_TEST_TOP_NAV").is_none() {
+        return;
+    }
+    // Left goes to the earliest programme, the groups and the menu, and stops at
+    // its first section. OK opens that.
+    step(app.press(&home_page));
+    step(app.wait_for(&guide_page));
+    for _ in 0..12 {
+        step(app.press_key("left"));
+        app.settle();
+    }
+    step(app.press_key("enter"));
+    step(app.wait_for("id:app-ui >> id:search-screen"));
+}
+
+/// Up opens the menu of a design's Home from any card, not only the first. Right
+/// returns to the same card, and Back does too.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_up_opens_the_menu_of_the_designs_home() {
+    if std::env::var_os("PATINA_TEST_SHELF").is_none() {
+        return;
+    }
+    let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let menu = format!("id:{prefix}-nav-focus");
+    let card = format!("id:{prefix}-home-focus >> text:{}", channel(4));
+    step(app.wait_for(&format!("id:{prefix}-guide-0")));
+    for _ in 0..3 {
+        step(app.press_key("right"));
+    }
+    step(app.wait_for(&card));
+    for leave in ["right", "escape"] {
+        assert_eq!(app.screen().count(&menu).unwrap(), 0);
+        step(app.press_key("up"));
+        step(app.wait_for(&format!("{menu} >> text:Live TV")));
+        step(app.press_key(leave));
+        step(app.wait_for_gone(&menu, Duration::from_secs(3)));
+        step(app.wait_for(&card));
+    }
+}
+
+/// A design that draws the section rail itself never has Patina's panel laid
+/// over it. The remote walks its rail on Live TV and in the Sports hub, and
+/// Back leaves the rail for the page.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_section_rail_takes_the_place_of_the_native_panel() {
+    if std::env::var_os("PATINA_TEST_SECTION_RAIL").is_none() {
+        return;
+    }
+    let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
+    // The Sports layout of the shipped desktop build.
+    fn here() {}
+    let name = std::any::type_name_of_val(&here);
+    let layout = [("PATINA_SPORTS_MATCHDAY", "1")];
+    let Some(home) = crate::isolated::run_with_env(name, &layout) else {
+        return;
+    };
+    let mut fixture = start_with(
+        home,
+        |settings| {
+            let sports = iptv_settings::keys::SPORTS_ENABLED.as_str();
+            settings.set(sports, Setting::Bool(true)).unwrap();
+        },
+        3,
+        0,
+    );
+    let app = &mut fixture.app;
+    let tunes = iptv_app::tune_requests(0);
+    let focus = format!("id:{prefix}-rail-focus");
+    let home_button = format!("id:{prefix}-home-open");
+    step(app.wait_for(&format!("id:{prefix}-guide-0")));
+    click(app, &format!("id:{prefix}-home-guide"));
+    step(app.wait_for(&home_button));
+    assert_eq!(app.screen().count(&focus).unwrap(), 0);
+
+    // Left opens the groups as before. The next Left is the rail in the page.
+    let to_rail = |app: &mut Headless| {
+        step(app.press_key("left"));
+        step(app.wait_for("role:button[Close]"));
+        step(app.press_key("left"));
+        step(app.wait_for(&focus));
+        app.settle();
+        assert!(bounds_width(app, "id:navigation-rail") < 1.0);
+        assert!(bounds_width(app, "id:guide-groups") < 1.0);
+    };
+    to_rail(app);
+    let place = |app: &Headless| {
+        app.screen()
+            .layout(&focus)
+            .unwrap()
+            .unwrap()
+            .bounds
+            .origin
+            .y
+            .0
+    };
+    let first = place(app);
+    step(app.press_key("down"));
+    app.settle();
+    assert!(place(app) > first, "Down moves along the rail");
+    step(app.press_key("escape"));
+    step(app.wait_for_gone(&focus, Duration::from_secs(3)));
+    step(app.wait_for(&home_button));
+
+    // The remote opens a section from it, and Back returns to the page.
+    to_rail(app);
+    step(app.press_key("enter"));
+    step(app.wait_for("id:app-ui >> id:search-field"));
+    step(app.back_until("Search closes", 2, |screen| {
+        screen.matches("id:app-ui >> id:search-screen") == Ok(false)
+    }));
+    step(app.wait_for(&home_button));
+
+    // Sports keeps the same rail beside its page, at rest and with the focus.
+    let sports = "id:sports-section-rail";
+    step(app.press(&format!("id:{prefix}-guide >> role:tab[Sports hub]")));
+    step(app.wait_for(sports));
+    let native = "id:sports-navigation-rail";
+    assert_eq!(app.screen().count(native).unwrap(), 0);
+    let width = bounds_width(app, sports);
+    assert_eq!(app.screen().count(&focus).unwrap(), 0);
+    step(app.press_key("left"));
+    step(app.wait_for("id:matchday-groups"));
+    step(app.press_key("left"));
+    step(app.wait_for(&focus));
+    app.settle();
+    assert_eq!(app.screen().count(native).unwrap(), 0);
+    assert_eq!(bounds_width(app, sports), width, "the rail stays slim");
+    step(app.press_key("escape"));
+    step(app.wait_for_gone(&focus, Duration::from_secs(3)));
+    step(app.wait_for(sports));
+    step(app.press(&format!("{sports} >> role:tab[Live TV]")));
+    step(app.wait_for(&format!("id:{prefix}-home-guide")));
+    assert_eq!(iptv_app::tune_requests(0), tunes);
 }
 
 #[cfg(feature = "mixed-pilot")]

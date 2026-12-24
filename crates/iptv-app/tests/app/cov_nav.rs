@@ -310,7 +310,7 @@ fn guide_keys(app: &mut Headless) {
     close_search(app);
     assert!(app.screen().matches("role:grid[News]").unwrap());
     // From Search down past TV: with only an M3U playlist, which never
-    // carries movies or shows, Movies and Shows are not offered;
+    // carries movies or shows, Movies and Shows are not offered; Sports hub,
     // Recordings and Settings follow (the playlists are in the settings).
     const SETTINGS: &str = "text:▲▼ page   ▶ OK its settings   Back close";
     const PLAYLIST_ROW: &str = "text:▲▼ move   ◀▶ playlist controls   OK select   Back pages";
@@ -332,6 +332,7 @@ fn guide_keys(app: &mut Headless) {
     step(app.press_key("up"));
     step(app.press_key("up"));
     step(app.press_key("down")); // Live TV
+    step(app.press_key("down")); // Sports hub
     step(app.press_key("down"));
     step(app.press_key("enter"));
     step(app.wait_for("id:recordings-screen"));
@@ -358,9 +359,10 @@ fn guide_keys(app: &mut Headless) {
     step(app.press_key("up"));
     step(app.back());
     gone(app, SETTINGS);
-    // Up to TV, OK: the groups; Up shows All channels, OK takes it (the
-    // hint again, which the next key but Back dismisses).
-    for _ in 0..2 {
+    // Up past Recordings and Sports hub to TV, OK: the groups; Up shows All
+    // channels, OK takes it (the hint again, which the next key but Back
+    // dismisses).
+    for _ in 0..3 {
         step(app.press_key("up"));
     }
     step(app.press_key("enter"));

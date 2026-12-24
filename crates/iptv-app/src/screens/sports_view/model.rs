@@ -6,6 +6,7 @@ pub(crate) mod pilot;
 use iptv_core::sports::EventKey;
 use iptv_presentation::browse::RailItem;
 use iptv_presentation::sports::{GroupKey, RowKey};
+use nsh_core::TouchPhase;
 use nsh_core::prelude::{Memo, Stored, computed, stored};
 use std::rc::Rc;
 
@@ -42,6 +43,58 @@ pub(crate) struct WideChrome {
     pub(crate) dialog_height: Memo<Option<f32>>,
 }
 
+/// How far sideways a touch may slip and still be a tap.
+const PAN_SLOP: f32 = 8.0;
+
+/// Whether the touch on a drawn hub became a sideways pan. Android ends one
+/// that stays inside a card with a press or a long press, and a package's
+/// card has no event to tell it from a tap.
+#[derive(Clone, Copy, Default)]
+struct Touch {
+    from: f32,
+    panned: bool,
+    lifted: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Pan(Stored<Touch>);
+
+impl Pan {
+    pub(super) fn new() -> Self {
+        Self(stored(Touch::default()))
+    }
+
+    /// Follows one finger, at `x` in the window.
+    pub(crate) fn follow(self, phase: TouchPhase, x: f32) {
+        self.0.with(|touch| match phase {
+            TouchPhase::Start => {
+                *touch = Touch {
+                    from: x,
+                    ..Touch::default()
+                }
+            }
+            TouchPhase::Move => {
+                touch.panned |= (x - touch.from).abs() > PAN_SLOP;
+            }
+            TouchPhase::End => touch.lifted = true,
+            // The platform took the touch, so no press follows.
+            _ => *touch = Touch::default(),
+        });
+    }
+
+    /// Whether the pan made this action. The press after the lift is its
+    /// last; a key or a screen reader may act next without a touch.
+    fn took(self) -> bool {
+        self.0.with(|touch| {
+            let took = touch.panned;
+            if touch.lifted {
+                *touch = Touch::default();
+            }
+            took
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Model {
     pub(super) store: SportsStore,
@@ -49,6 +102,7 @@ pub(crate) struct Model {
     slot_present: Memo<bool>,
     agenda: Memo<bool>,
     pub(super) wide: Option<Stored<WideChrome>>,
+    pub(crate) pan: Pan,
 }
 
 impl Model {
@@ -61,6 +115,7 @@ impl Model {
             // The bridge reads frames outside the window's reactive owner.
             agenda: computed(crate::kit::layout::sports_agenda),
             wide: None,
+            pan: Pan::new(),
         }
     }
 
@@ -77,6 +132,7 @@ impl Model {
             // The bridge reads frames outside the window's reactive owner.
             agenda: computed(crate::kit::layout::sports_agenda),
             wide: Some(stored(wide)),
+            pan: Pan::new(),
         }
     }
 
@@ -101,10 +157,7 @@ impl Model {
     pub(crate) fn host_eligible(self) -> bool {
         self.slot_present.get()
             && self.store.is_open()
-            && !matches!(
-                self.store.pane(),
-                Pane::StartOver(..) | Pane::FixtureConsent(..)
-            )
+            && !matches!(self.store.pane(), Pane::FixtureConsent(..))
     }
 
     fn dialog_eligible(self) -> bool {
@@ -112,10 +165,7 @@ impl Model {
             && self
                 .wide
                 .is_some_and(|wide| wide.with(|chrome| chrome.dialog_height.get().is_some()))
-            && matches!(
-                self.store.pane(),
-                Pane::StartOver(..) | Pane::FixtureConsent(..)
-            )
+            && matches!(self.store.pane(), Pane::FixtureConsent(..))
     }
 
     /// Whether the TSX chrome is uncovered and eligible to project or accept commands.
@@ -141,7 +191,7 @@ impl Model {
             Action::Dialog(question, index) => {
                 self.dialog_eligible() && question.answer(self.store, index)
             }
-            _ if !self.host_eligible() => false,
+            _ if !self.host_eligible() || self.pan.took() => false,
             Action::Back => self.store.back(),
             Action::Home => {
                 if !self.store.navigation().can_open_home {

@@ -38,7 +38,7 @@ const guide = computed<GuideHeaderFrame>(() => {
     lineupKeys: false, lineupTime: "20:00", lineupNext: next,
     lineup: !active || none ? [] : [0, 1, 2].map((i) => ({
       rowKey: "row-" + (first + i), channel: "Station " + (first + i), title: "Bulletin", timeSpan: "20:00 – 21:00",
-      state: "title", live: true, playing: false, focused: i === 0, startOffsetMinutes: 0, endOffsetMinutes: 60, next,
+      state: "title", live: true, playing: false, focused: i === 0, startOffsetMinutes: 0, endOffsetMinutes: 60, next, airings: [],
       select: open ? 1 + i : 0, menu: open ? MENU + i : 0,
     })),
     full: {

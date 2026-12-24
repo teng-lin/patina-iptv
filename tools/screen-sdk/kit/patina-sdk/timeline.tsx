@@ -89,14 +89,26 @@ export function TimelineRow(props: Scale & { row: () => Station | undefined }) {
         const row = props.row();
         if (!row) return null;
         const { clip, percent } = scale();
-        const current = row.state === "title" ? clip(row) : undefined;
+        const parts: { kind: string; part: NonNullable<ReturnType<typeof clip>> }[] = [];
+        // Preserve positive gaps. Only truncate an actual overlap.
+        function add(kind: string, item: Station["next"]) {
+          const part = clip(item, parts[parts.length - 1]?.part.end);
+          if (part) parts.push({ kind, part });
+        }
+        if (row.airings?.length) row.airings.forEach((airing, i) => {
+          const start = airing.startOffsetMinutes;
+          add(row.state === "title" && start === row.startOffsetMinutes ? "current"
+            : start === row.next.startOffsetMinutes ? "next" : "airing-" + i, airing);
+        });
+        else {
+          // An older Patina has only these two.
+          if (row.state === "title") add("current", row);
+          add("next", row.next);
+        }
         // A legacy projection can supply a title without any positioning data.
         const untimed = row.state === "title" && row.startOffsetMinutes === undefined &&
           row.endOffsetMinutes === undefined && row.title.trim();
-        // Preserve positive gaps. Only truncate an actual overlap.
-        const next = clip(row.next, current?.end);
-        function cell(kind: "current" | "next", part: ReturnType<typeof clip>) {
-          if (!part) return null;
+        function cell({ kind, part }: (typeof parts)[number]) {
           const duration = part.end - part.start;
           const selected = () => kind === "current" && focused();
           return (
@@ -115,9 +127,8 @@ export function TimelineRow(props: Scale & { row: () => Station | undefined }) {
           );
         }
         return <>
-          {cell("current", current)}
-          {cell("next", next)}
-          {!current && !next ? <Text style={{ ...line, marginHorizontal: props.theme().gap,
+          {parts.map(cell)}
+          {!parts.length ? <Text style={{ ...line, marginHorizontal: props.theme().gap,
             fontSize: props.theme().bodySize, color: props.theme().muted }}>{untimed || "Schedule unavailable"}</Text> : null}
         </>;
       }}

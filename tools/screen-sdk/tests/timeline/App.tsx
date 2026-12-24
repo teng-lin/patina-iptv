@@ -8,9 +8,12 @@ const base = {
   titleSize: 24, target: 48, motionMs: 0, radius: 8,
 };
 
+const airing = (title: string, startOffsetMinutes: number, endOffsetMinutes: number) =>
+  ({ title, timeSpan: title + " time", startOffsetMinutes, endOffsetMinutes });
+
 function Preview() {
   const phase = signal(0);
-  const time = () => ["11:45 PM", "00:00", "25:61", "12:15 am", "", "", "Tue 10 · 17:20"][phase()] ?? "";
+  const time = () => ["11:45 PM", "00:00", "25:61", "12:15 am", "", "", "Tue 10 · 17:20", "", "", "20:45"][phase()] ?? "";
   const compact = () => phase() === 1;
   const theme = () => phase() === 1 ? { ...base, bodySize: 20 } : base;
   const row = (): Guide["rows"][number] | undefined => {
@@ -30,6 +33,10 @@ function Preview() {
         next: { title: "", timeSpan: "" } };
       case 8: return { ...item, startOffsetMinutes: 0, endOffsetMinutes: 1,
         next: { ...item.next, startOffsetMinutes: 1, endOffsetMinutes: 30 } };
+      // Quarter hours on both sides of the cursor, then a gap.
+      case 9: return { ...item, title: "Dunes", startOffsetMinutes: 0, endOffsetMinutes: 15,
+        next: airing("Tide", 15, 30), airings: [airing("Early", -45, -15), airing("Reef", -15, 0),
+          airing("Dunes", 0, 15), airing("Tide", 15, 30), airing("Shoal", 45, 60)] };
       default: return undefined;
     }
   };

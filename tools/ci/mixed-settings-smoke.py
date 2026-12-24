@@ -65,7 +65,9 @@ POSITIVE_TSX_SETTINGS_TESTS = (
 CURRENT_UI_TESTS = (
     "keyboard_remote_settings::tv_remote_reaches_and_runs_the_ui_update_check",
     "keyboard_remote_settings::desktop_keys_reach_and_run_the_ui_update_check",
-    "keyboard_remote_settings::tv_remote_switches_the_layout",
+    "keyboard_remote_settings::a_tv_loads_the_builtin_layout_and_keeps_the_saved_one",
+    "keyboard_remote_settings::a_saved_layout_waits_for_android_to_report_its_form",
+    "keyboard_remote_settings::a_tablet_switches_the_layout",
     "keyboard_remote_settings::desktop_keys_and_pointer_switch_the_layout",
 )
 STRICT_CONTROL = "desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet"

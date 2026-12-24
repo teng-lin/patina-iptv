@@ -145,10 +145,6 @@ export interface DefaultMediaTool {
   onPress: () => void;
 }
 
-export interface DefaultMediaTab extends DefaultMediaTool {
-  selected: boolean;
-}
-
 interface MediaText {
   fontFamily: string;
   fontSize: number;
@@ -182,17 +178,6 @@ export type DefaultMediaBrowseProps =
       part: "tools";
       tools: readonly DefaultMediaTool[];
       renderCatalog?: () => JSX.Element | null;
-    })
-  | (MediaControls & {
-      part: "navigation";
-      navWidth: number;
-      navExpanded: boolean;
-      panelBg: string;
-      showClose: boolean;
-      closeLabel: string;
-      closeIcon: string | ImageAsset;
-      onClose: () => void;
-      tabs: readonly DefaultMediaTab[];
     });
 
 export function DefaultMediaBrowse(value: DefaultMediaBrowseProps) {
@@ -307,96 +292,6 @@ export function DefaultMediaBrowse(value: DefaultMediaBrowseProps) {
       >
         {value.renderCatalog?.() ?? null}
         {value.tools.map(renderTool)}
-      </View>
-    );
-  }
-
-  if (value.part === "navigation") {
-    const iconSize = Math.round(26 * value.scale);
-    const closeIconSize = Math.round(26 * value.scale);
-    const renderTab = (tab: DefaultMediaTab) => {
-      const color = tab.focused ? value.focusedColor : value.color;
-      return (
-        <View
-          testID={tab.id}
-          accessible
-          role="tab"
-          accessibilityLabel={tab.label}
-          accessibilityState={{ selected: tab.selected }}
-          onPress={tab.onPress}
-          style={{
-            height: Math.round(52 * value.scale),
-            marginHorizontal: Math.round(6 * value.scale),
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: Math.round(14 * value.scale),
-            borderRadius: value.radius,
-            backgroundColor: tab.focused ? value.focusedBg : "transparent",
-          }}
-        >
-          <Image
-            src={tab.icon}
-            style={{ width: iconSize, height: iconSize, tintColor: color }}
-          />
-          {value.navExpanded ? (
-            <Text
-              style={{
-                fontFamily: value.fontFamily,
-                fontSize: value.fontSize,
-                color,
-                numberOfLines: 1,
-              }}
-            >
-              {tab.label}
-            </Text>
-          ) : null}
-        </View>
-      );
-    };
-    return (
-      <View
-        testID="tsx-vod-browse-nav"
-        style={{
-          width: value.navWidth,
-          height: "100%",
-          flexShrink: 0,
-          backgroundColor: value.panelBg,
-          paddingTop: Math.round(16 * value.scale),
-          paddingBottom: Math.round(24 * value.scale),
-          gap: Math.round(10 * value.scale),
-        }}
-      >
-        {value.showClose ? (
-          <View
-            testID="vod-nav-close"
-            accessible
-            role="button"
-            accessibilityLabel={value.closeLabel}
-            onPress={value.onClose}
-            style={{
-              width: value.touchSize,
-              height: value.touchSize,
-              marginLeft: Math.round(20 * value.scale),
-              alignItems: "center",
-              justifyContent: "center",
-              borderRadius: value.touchSize / 2,
-              backgroundColor: PATINA_THEME.restingBg,
-            }}
-          >
-            <Image
-              src={value.closeIcon}
-              style={{
-                width: closeIconSize,
-                height: closeIconSize,
-                tintColor: value.color,
-              }}
-            />
-          </View>
-        ) : null}
-        <View style={{ flex: 1 }} />
-        {value.tabs.map(renderTab)}
-        <View style={{ flex: 1 }} />
       </View>
     );
   }

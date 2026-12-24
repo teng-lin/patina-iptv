@@ -86,7 +86,7 @@ desktop=(
     personalization_appearance::appearance_controls_apply_live_persist_and_change_actual_guide_geometry
     personalization_appearance::the_current_time_line_can_be_kept_in_the_time_bar_or_hidden
     desktop_workflows::mixed_appearance_distinguishes_focused_and_saved_colors_across_windows
-    sports_ui::sports_master_setting_defaults_off_and_updates_the_live_rail
+    sports_ui::sports_master_setting_defaults_on_and_updates_the_live_rail
     desktop_workflows::mixed_draft_survives_peer_change_and_commits_to_disk
     desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows
     desktop_workflows::secondary_window_opens_settings_and_syncs_preferences_independently

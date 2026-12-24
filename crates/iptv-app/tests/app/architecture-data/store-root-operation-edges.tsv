@@ -1389,7 +1389,6 @@ screens/sports_view/agenda.rs	stores::sports::Pane
 screens/sports_view/agenda.rs	stores::sports::SportsStore
 screens/sports_view/dialog.rs	stores::sports::ConsentOpening
 screens/sports_view/dialog.rs	stores::sports::Pane
-screens/sports_view/dialog.rs	stores::sports::PlaybackIntent
 screens/sports_view/dialog.rs	stores::sports::SportsStore
 screens/sports_view/model.rs	stores::sports::GroupSelection
 screens/sports_view/model.rs	stores::sports::Pane
@@ -1482,7 +1481,6 @@ shell/app.rs	root::rate_match::bind
 shell/app.rs	root::rate_match::build_rate_match_store
 shell/app.rs	root::recordings::bind
 shell/app.rs	root::recordings::hooks
-shell/app.rs	root::recordings::open
 shell/app.rs	root::remote_editor::build_remote_editor_store
 shell/app.rs	root::search::hooks
 shell/app.rs	root::settings_screen::build_settings_store
@@ -1490,7 +1488,6 @@ shell/app.rs	root::settings_screen::close
 shell/app.rs	root::settings_screen::is_open
 shell/app.rs	root::shared::build_shared_store
 shell/app.rs	root::shared::data_version
-shell/app.rs	root::shared::library_version
 shell/app.rs	root::shared::now_ms
 shell/app.rs	root::shared::share_from
 shell/app.rs	root::sports::explore
@@ -1498,8 +1495,6 @@ shell/app.rs	root::sports::exploring
 shell/app.rs	root::sports::fixture_explore_offered
 shell/app.rs	root::sports::install
 shell/app.rs	root::sports::live_tv_chosen
-shell/app.rs	root::sports::offered
-shell/app.rs	root::sports::open
 shell/app.rs	root::sports::store
 shell/app.rs	root::sports::visible
 shell/app.rs	root::sports::watch_notice_allowed
