@@ -23,6 +23,8 @@ import { playerInfoChrome } from "./PlayerInfo";
 import { playerStatusChrome } from "./PlayerStatus";
 import { channelPreviewChrome } from "./ChannelPreview";
 import { renderVodDetail } from "./Vod";
+import { available as galleryAvailable } from "./GuideGallery";
+import { screenSelection } from "./ScreenSlot";
 import { Rail, railFrame } from "./Rail";
 import { guideInspectChrome } from "./GuideInspect";
 import { guideRepairChrome } from "./GuideRepair";
@@ -42,7 +44,7 @@ import { SettingsBridge, Settings, Pages } from "./Settings";
 
 const {
   CastPairingPilot, ChooserPilot, DeviceSyncPilot, DialogPilot, FavoritesPilot,
-  GuideHeaderPilot, GuideSourcesPilot,
+  GuideHeaderPilot, GuideSourcesPilot, RailPilot,
   MultiviewPilot, NativeCastPinInput, NativeParentalBody, NotificationsPilot,
   OrganizationPilot, ParentalPilot, PlayBarPilot, PlayerPanelsPilot,
   MixedRoot, SearchPilot,
@@ -85,7 +87,10 @@ export async function mountMobileScreens({
   const sendGuideHeader = (command: GuideHeaderCommand) => GuideHeaderPilot.send(command);
   const sendSearch = (command: SearchCommand) => SearchPilot.send(command);
   mount(() => {
-    const header = guideHeaderRenderers([guideHeader], sendGuideHeader);
+    const selection = screenSelection();
+    const header = guideHeaderRenderers(
+      [guideHeader], sendGuideHeader, [rail], command => RailPilot.navigate(command),
+    );
     const favoriteEditor = favoritesChrome(favorites);
     const libraryEditor = organizationChrome(organization, OrganizationPilot);
     const search = searchChromeRenderers(sendSearch);
@@ -101,6 +106,8 @@ export async function mountMobileScreens({
         renderMenu={menu.menu}
         renderPlaylistMenu={menu.playlistMenu}
         renderDescription={menu.description}
+        customSurfaces={galleryAvailable() ? selection() : undefined}
+        renderGuideLineup={galleryAvailable() ? header.lineup : undefined}
         renderGuideHeader={header.header}
         renderGuideRuler={header.ruler}
         renderGuideEmpty={header.empty}

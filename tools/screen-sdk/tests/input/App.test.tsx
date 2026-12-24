@@ -77,3 +77,35 @@ test("default native ownership on a phone leaves no listener", async () => {
 test("nonfinite input cancels the fraction and zero cannot dispatch", async () => {
   await check("half invalid half zero", "");
 });
+
+test("D-pad to pointer retires the old listener and resets distance", async () => {
+  await check("half keys line half keys replay half refresh half", "D0D1");
+});
+test("preview focus interrupts a pointer gesture even with guide keys hidden", async () => {
+  await check("half preview preview replay half refresh half", "D1");
+});
+test("destination focus interrupts a pointer gesture even with guide keys hidden", async () => {
+  await check("half rail rail replay half refresh half", "D1");
+});
+test("Add playlist focus also retires the previous listener", async () => {
+  await check("half add add replay half refresh half", "D1");
+});
+test("only native ownership enables scrolling, and dragging sends no command", async () => {
+  const app = await open("./App.tsx", { platform: "android", width: 720, height: 960, clock: { time: 0 } });
+  async function locked() {
+    let error = "";
+    try { await app.scroll("id:probe-guide-1", 60); }
+    catch (e) { error = String(e); }
+    expect(error.includes("`scrollable` is false")).toBe(true);
+    expect(app.texts()).toContain("still");
+  }
+  await locked();
+  await app.press("id:native");
+  await app.press("id:cover");
+  await locked();
+  await app.press("id:cover");
+  await app.drag("id:probe-guide-1", { y: -60 });
+  expect(app.texts()).toContain("moved");
+  await app.scroll("id:probe-guide-1", -20);
+  expect(app.texts()).toContain("events=");
+});

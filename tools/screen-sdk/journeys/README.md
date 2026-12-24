@@ -26,6 +26,13 @@ The shared app tests find controls by a prefix, such as `atlas-guide-0` for the 
 | a `<prefix>-top-navigation` bar | `"PATINA_TEST_TOP_NAV": "1"` | Cinema |
 | labelled buttons inside `<prefix>-guide` | `"PATINA_TEST_HOME": "<prefix>"` | UHF |
 
+Both current gallery packages export `guideReturn = "direct"`. Check that a single Back returns to the guide with the following settings. Use each package's pinned digest from [gallery.json](../dev/gallery.json).
+
+| Design | `env` |
+| --- | --- |
+| Cinema | `{"PATINA_TEST_VIEW":"cinema","PATINA_TEST_TOP_NAV":"1","PATINA_TEST_DIRECT_RETURN":"1"}` |
+| UHF | `{"PATINA_TEST_VIEW":"uhf","PATINA_TEST_HOME":"uhf","PATINA_TEST_DIRECT_RETURN":"1"}` |
+
 The bundled News example uses `"PATINA_TEST_VIEW": "news"`. Its pointer journey follows `trial-row-0` and activates `trial-select-0` directly. It has no Groups button.
 
 A design with none of the supported navigation paths stays unproven in the corresponding tests. The reason names the control the test looked for.
@@ -49,6 +56,19 @@ A pass counts only if the scenario started and, for a design, the design drew th
 App tests use a fake player, so they prove which stream opened and which position was requested, not picture or sound. The synthetic journeys in `host/` draw the design from generated snapshots and find controls by visible text and accessible name.
 
 Each test gets new home and XDG folders and a network with loopback only. Without that isolation nothing starts. The executable must be the app *test* recorded by Cargo. Designs still run as trusted code, so review them first.
+
+## Verify the stock, Cinema and UHF matrix offline
+
+Keep the logs, synthetic JUnit XML and `results.json` together. Run this from the checkout used to build the test and bundle.
+
+```sh
+python3 -B tools/screen-sdk/journeys/qualify.py --validate-results evidence/results.json \
+  --revision "$(git rev-parse HEAD)"
+```
+
+Replay checks each recorded trial against its log digest, recomputes all 60 verdicts and checks the two package pins. It runs no executable from the evidence folder. Exit 2 means invalid evidence, 1 means a failed rank and 0 means no failed ranks. Inspect partial, inherited and unproven claims even on exit 0. The builder supplies the revision and run metadata. Compare `inputs.testApp` and `inputs.bundle` with trusted build digests independently.
+
+Only the named scenario's timing file counts. A design must draw the claimed page in every repeat. A missing draw leaves the claim unproven, and a failure in another required test still wins. Stock Movies search and genre tests cannot prove a replacement Movies page.
 
 ## Add a claim
 

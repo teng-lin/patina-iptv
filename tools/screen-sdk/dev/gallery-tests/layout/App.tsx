@@ -9,11 +9,22 @@ function Fixture() {
   const state = signal("waiting");
   const read = () => ({surface:0, mount:1, form:"pages", pages:[], rows:[], title:"Settings",
     textFactor:factor(), close:42, hint:"", panelBg:"#222222"}) as unknown as Frame;
-  void startGallery(async id => id==="index" ? {entries} : {api:5,id}, (value,hooks) => {
-    state.set("installed-"+((value as {id?:string}).id || "builtin"));
-    hooks?.drawn();
-  }).then(()=>state.set("ready"));
+  function start(installed: boolean) {
+    void startGallery(async request => {
+      const id = request.replace(/-[0-9]+$/, "");
+      if (id === "index") return {entries:entries.map(e => ({...e,installed,updateAvailable:installed}))};
+      if (id.startsWith("remove-")) return {removed:true};
+      return {api:5,id:id.replace("update-", "")};
+    }, (value,hooks) => {
+      state.set("installed-"+((value as {id?:string}).id || "builtin"));
+      hooks?.drawn();
+    }).then(()=>state.set("ready"));
+  }
   return <View style={{flex:1}}>
+    {() => state() === "waiting" ? <View style={{flexDirection:"row"}}>
+      <View testID="installed" onPress={()=>start(true)}><Text>Installed</Text></View>
+      <View testID="empty" onPress={()=>start(false)}><Text>Empty</Text></View>
+    </View> : null}
     <SettingsPagesLayout read={read} sender={()=>()=>state.set("closed")} />
     <View style={{position:"absolute", left:0,top:0,width:22,height:24}} testID="scale" onPress={()=>factor.set(1.5)}>
       <Text>{state}</Text>

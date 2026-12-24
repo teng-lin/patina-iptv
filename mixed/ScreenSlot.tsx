@@ -1,7 +1,7 @@
 import { liveSender } from "./slotCommands";
 import type { Destination } from "./DestinationSDK";
 import type { GuideOptions, Views } from "./ViewSDK";
-import { cleanup, effect, signal, View, type JSX } from "nsh";
+import { batch, cleanup, computed, effect, signal, untracked, View, type JSX } from "nsh";
 import type { Screens, Palette } from "./ScreenSDK";
 import { PATINA_THEME } from "./settingsTheme";
 import type { Hooks } from "./PluginReload";
@@ -13,12 +13,17 @@ type ExactKeys<A, B> = [
   : never;
 type Name = ExactKeys<Screens, Views>;
 type Renderers<T> = { -readonly [K in Name]?: K extends keyof T ? T[K] : never };
+type LibraryName = Exclude<Name, "guide">;
+type LibraryFrame<K extends LibraryName> = Parameters<NonNullable<Views[K]>>[0];
+/** Optional API 5 companions to views.movies, shows and recordings. */
+type MountedViews = { [K in LibraryName]?: (read: () => LibraryFrame<K>) => JSX.Element | null };
 // Everything one package draws. A host has one package at a time.
 type Installed = {
   screens: Renderers<Screens>;
   views: Renderers<Views>;
   extensions: readonly Destination[];
   mountedGuide?: GuideOptions["mountedGuide"];
+  mountedViews?: MountedViews;
   catalogs?: readonly string[];
   backdrop?: boolean;
   shelf?: boolean;
@@ -89,11 +94,114 @@ export function guideMount() {
   const draw = installed.mountedGuide;
   const registration = registrations.get("guide");
   if (!draw || !registration) return;
+  // A failure belongs to the package that drew, not to its successor.
+  const owner = hooks;
   let live = true;
   const retire = () => { live = false; };
   cleanup(retire);
-  const fail = () => { if (hooks) queueMicrotask(hooks.failed); };
+  const fail = () => { if (owner) queueMicrotask(owner.failed); };
   return { draw, retire, fail, catalogs: installed.catalogs ?? [], current: () => live && registrations.get("guide") === registration };
+}
+
+// Native calls a library renderer again for every frame, which disposes what the
+// last call drew. A mounted view lives in a holder owned by the host instead.
+// Each call returns the same node and only replaces the offer.
+type LibraryPart = "browse" | "detail" | "recordings";
+type Offer = (current: () => boolean) => unknown;
+type Lease = { name: LibraryName; mount: number; registration: object; live: boolean };
+const declined = new WeakSet<object>();
+
+function libraryHolder() {
+  const offer = signal<Offer | undefined>(undefined);
+  const lease = signal<Lease | undefined>(undefined);
+  const node = (
+    <View style={{ flex: 1, minHeight: 0 }}>
+      {() => {
+        const owner = lease();
+        return owner ? untracked(() => mountLibrary(owner, lease, offer)) : null;
+      }}
+    </View>
+  );
+  return { node, offer, lease };
+}
+type Holder = ReturnType<typeof libraryHolder>;
+let holders: Record<LibraryPart, Holder> | undefined;
+
+function mountLibrary(owner: Lease, lease: Holder["lease"], offer: Holder["offer"]) {
+  const { name, registration } = owner;
+  const draw = installed.mountedViews?.[name] as ((read: () => unknown) => JSX.Element | null) | undefined;
+  if (!draw || registrations.get(name) !== registration) return null;
+  let mounted = true;
+  cleanup(() => { mounted = false; });
+  const live = () => mounted && owner.live && untracked(lease) === owner
+    && registrations.get(name) === registration;
+  // A replaced lease keeps its last picture until disposal, never the next one's.
+  const projection = computed<unknown>((last) => {
+    const make = offer();
+    if (!make || untracked(lease) !== owner) return last;
+    const value: unknown = make(() => live() && untracked(projection) === value);
+    return value;
+  });
+  let content: JSX.Element | null = null;
+  let threw = false;
+  try {
+    content = draw(projection);
+  } catch {
+    threw = true;
+  }
+  if (registrations.get(name) !== registration) return null;
+  if (content) {
+    hooks?.drawn();
+    return <View testID={"full-" + name} style={{ flex: 1, minHeight: 0 }}>{content}</View>;
+  }
+  // Draw the package's snapshot view instead, or roll back a reload that threw.
+  mounted = false;
+  declined.add(registration);
+  const failed = threw ? hooks?.failed : undefined;
+  queueMicrotask(() => {
+    if (registrations.get(name) !== registration) return;
+    failed?.();
+    redraws[name].set(++revision);
+  });
+  return null;
+}
+
+/** Call from a native library renderer, before fullView. `make` builds this
+ * frame's snapshot and must check `current` before sending a command. Null means
+ * no mounted view: draw the snapshot. */
+export function mountedLibrary<K extends LibraryName>(
+  part: LibraryPart,
+  name: K,
+  frame: Readonly<{ surface: number; mount: number }>,
+  make: (current: () => boolean) => LibraryFrame<K>,
+): JSX.Element | null {
+  redraws[name]();
+  const registration = registrations.get(name);
+  // One holder per page, for the main window. Other windows draw snapshots.
+  const holder = frame.surface === 0 ? holders?.[part] : undefined;
+  if (!holder || !registration || declined.has(registration) || !installed.mountedViews?.[name]) return null;
+  let owner = untracked(holder.lease);
+  if (!owner || owner.mount !== frame.mount || owner.registration !== registration)
+    owner = { name, mount: frame.mount, registration, live: true };
+  const held = owner;
+  held.live = true;
+  batch(() => {
+    holder.lease.set(held);
+    holder.offer.set(make);
+  });
+  // Runs before the next frame as well as at the end. Commands stop at once,
+  // the view goes only when no frame follows.
+  cleanup(() => {
+    held.live = false;
+    queueMicrotask(() => {
+      if (held.live || holders?.[part] !== holder || untracked(holder.lease) !== held) return;
+      batch(() => {
+        holder.lease.set(undefined);
+        holder.offer.set(undefined);
+      });
+    });
+  });
+  return holder.node;
 }
 
 export function guideBackdrop() {
@@ -122,11 +230,14 @@ export function screenSelection(theme?: () => Palette) {
   const selection = signal(enabled());
   const update = () => selection.set(enabled());
   publish = update;
+  const retained = { browse: libraryHolder(), detail: libraryHolder(), recordings: libraryHolder() };
+  holders = retained;
   if (theme) effect(() => {
     const { background, text, muted, accent } = theme();
     if (publish === update) currentPalette.set(Object.freeze({ background, text, muted, accent }));
   });
   cleanup(() => {
+    if (holders === retained) holders = undefined;
     if (publish !== update) return;
     publish = undefined;
     if (theme) currentPalette.set(stock);
@@ -174,6 +285,7 @@ function readPackage(module: unknown): Installed {
     screens?: Screens;
     views?: Views;
     mountedGuide?: GuideOptions["mountedGuide"];
+    mountedViews?: MountedViews;
     catalogServices?: unknown;
     guideLayout?: string;
     guideNavigation?: string;
@@ -191,6 +303,11 @@ function readPackage(module: unknown): Installed {
     if (next.mountedGuide && Array.isArray(item.catalogServices)) {
       next.catalogs = Object.freeze(item.catalogServices.filter(s => typeof s === "string"));
     }
+    // The snapshot view stays the fallback, so a mount without one is ignored.
+    const { guide: _, ...mounted } = renderers(item.mountedViews as Views | undefined);
+    next.mountedViews = Object.fromEntries(
+      Object.entries(mounted).filter(([name]) => next.views[name as Name]),
+    ) as MountedViews;
     // A channel destination can accompany a replacement guide or the built-in guide.
     // Do not pass the destination's permissions to a mounted guide.
     next.extensions = readExtensions(item.channelDestinations, false)

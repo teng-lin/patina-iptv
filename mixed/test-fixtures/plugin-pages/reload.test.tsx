@@ -72,6 +72,24 @@ test("a view that fails after drawing also gives way", async () => {
   shows(app, "A");
 });
 
+for (const [refused, reason] of [
+  ["half", "could not be installed, view kept"],
+  ["broken", "failed to start, view kept"],
+  ["api4", "not API 5, view kept"],
+] as const)
+  test(`a view kept after ${refused} still rolls back when it fails later`, async () => {
+    const app = await start();
+    await app.press("id:offer-later");
+    expect(app.shows("View late")).toBe(true);
+    await app.press("id:offer-" + refused);
+    expect(app.shows("View late")).toBe(true);
+    await app.press("id:break");
+    shows(app, "A");
+    expect(app.shows(`Log [1 applied][2 ${reason}][1 failed to draw, previous view restored]`)).toBe(true);
+    await app.press("id:offer-B");
+    shows(app, "B");
+  });
+
 test("the reloader stops when the host closes the session", async () => {
   const app = await start();
   await app.press("id:offer-B");

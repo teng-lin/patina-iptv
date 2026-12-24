@@ -37,6 +37,15 @@ function ownsFrame(panel: GuideHeaderFrame, lease: GuideSurface) {
   );
 }
 
+// The native shell sets the stock header and grid aside under a full guide.
+// Keep their layout hosts, but retire the hidden children and press targets.
+function stockChrome(read: Accessor<GuideHeaderFrame>, lease: GuideSurface) {
+  return computed(() => {
+    const panel = read();
+    return ownsFrame(panel, lease) && !panel.full?.active;
+  });
+}
+
 function GuideHeaderProgram(
   read: Accessor<GuideHeaderFrame>,
   lease: GuideSurface,
@@ -49,7 +58,10 @@ function GuideHeaderProgram(
   });
   const openMenu = () => {
     const panel = read();
-    if (live && ownsFrame(panel, lease) && panel.programTarget === target) {
+    if (
+      live && ownsFrame(panel, lease) && !panel.full?.active &&
+      panel.programTarget === target
+    ) {
       sendAction(panel, panel.openMenu, send);
     }
   };
@@ -365,9 +377,8 @@ export function guideHeaderRenderers(
     header: (lease: GuideSurface) => {
       const read = frames[lease.surface];
       if (!read) return null;
-      // Only a new lease replaces the press target. Paint updates flow through
-      // the accessor, including updates between pointer-down and a context action.
-      const mounted = computed(() => ownsFrame(read(), lease));
+      // Within the stock lease, keep paint updates separate from press identity.
+      const mounted = stockChrome(read, lease);
       return (
         <View
           testID="tsx-guide-header-details"
@@ -453,6 +464,7 @@ export function guideHeaderRenderers(
     ruler: (lease: GuideSurface) => {
       const read = frames[lease.surface];
       if (!read) return null;
+      const mounted = stockChrome(read, lease);
       return (
         <View
           testID="tsx-guide-ruler-label"
@@ -463,18 +475,14 @@ export function guideHeaderRenderers(
             alignItems: "center",
           }}
         >
-          {() => {
-            const panel = read();
-            return ownsFrame(panel, lease)
-              ? GuideRulerLabel(panel, send)
-              : null;
-          }}
+          {() => (mounted() ? GuideRulerLabel(read(), send) : null)}
         </View>
       );
     },
     empty: (lease: GuideSurface) => {
       const read = frames[lease.surface];
       if (!read) return null;
+      const mounted = stockChrome(read, lease);
       return (
         <View
           testID="tsx-guide-empty-state"
@@ -487,12 +495,7 @@ export function guideHeaderRenderers(
             pointerEvents: "box-none",
           }}
         >
-          {() => {
-            const panel = read();
-            return ownsFrame(panel, lease)
-              ? GuideEmptyState(panel, send)
-              : null;
-          }}
+          {() => (mounted() ? GuideEmptyState(read(), send) : null)}
         </View>
       );
     },

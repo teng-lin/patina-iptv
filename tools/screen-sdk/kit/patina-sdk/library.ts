@@ -8,6 +8,43 @@ function entries(screen: Screen) {
   return screen.page === "browse" ? screen.cards : screen.episodes;
 }
 
+// Drawn fields only. Commands never pass through a memo compared by value.
+function same<T extends object>(a: T, b: T) {
+  return (Object.keys(a) as (keyof T)[]).every(key => Object.is(a[key], b[key]));
+}
+
+function readHead(s: Screen) {
+  const recorded = s.kind === "recordings" ? s : undefined;
+  const shelf = s.kind !== "recordings" && s.page === "browse" ? s : undefined;
+  return {
+    kind: s.kind,
+    page: s.kind === "recordings" ? s.kind : s.page,
+    title: "heroTitle" in s ? s.heroTitle : s.title,
+    status: s.status,
+    error: recorded?.error ?? "",
+    emptyMessage: shelf?.emptyText ?? recorded?.emptyMessage ?? "",
+    loading: !!shelf?.loading,
+    count: entries(s).length,
+    actionCount: "actions" in s ? s.actions.length : 0,
+  };
+}
+
+function readRow(s: Screen, index: number) {
+  const value = entries(s)[index];
+  const recorded = s.kind === "recordings" ? s.items[index] : undefined;
+  return {
+    visible: !!value,
+    title: value ? ("label" in value ? value.label : value.title) : "",
+    focused: !!value?.focused,
+    busy: !!recorded?.busy,
+    playing: !!recorded?.playing,
+    status: recorded?.statusLabel ?? "",
+    completed: value && "completed" in value ? value.completed : undefined,
+    positionSecs: value && "positionSecs" in value ? value.positionSecs ?? undefined : undefined,
+    durationSecs: value?.durationSecs ?? undefined,
+  };
+}
+
 /**
  * One screen owner, one immutable public object per offer. The caller supplies
  * a stable read within each offer. Bind command selectors to keyed targets.
@@ -58,29 +95,30 @@ export function createLibrary(read: () => Screen) {
     return s && "actions" in s ? s.actions : undefined;
   };
 
+  // Own the memos here, not in the first (possibly transient) row caller. An
+  // offer wakes only bindings of a row or heading whose drawn fields changed.
+  const headMemo = computed(() => readHead(projection().screen), { equals: same });
+  const count = computed(() => headMemo().count);
+  const focusIndex = computed(() => entries(projection().screen).findIndex(item => item.focused));
+  const rowMemos = computed(() => Array.from({ length: count() }, (_, index) =>
+    computed(() => readRow(projection().screen, index), { equals: same })));
+  const head = () => live ? headMemo() : undefined;
+
   // Slots follow the currently visible page. Capture a command from a
   // selector when offering a hit, never resolve a slot inside a late press.
   function row(index: number) {
     const item = () => rows()?.[index];
+    const drawn = () => live ? rowMemos()[index]?.() : undefined;
     return {
-      visible: () => !!item(),
-      title: () => {
-        const value = item();
-        return value ? ("label" in value ? value.label : value.title) : "";
-      },
-      focused: () => !!item()?.focused,
-      busy: () => !!recordings()?.items[index]?.busy,
-      playing: () => !!recordings()?.items[index]?.playing,
-      status: () => recordings()?.items[index]?.statusLabel ?? "",
-      completed: () => {
-        const value = item();
-        return value && "completed" in value ? value.completed : undefined;
-      },
-      positionSecs: () => {
-        const value = item();
-        return value && "positionSecs" in value ? value.positionSecs ?? undefined : undefined;
-      },
-      durationSecs: () => item()?.durationSecs ?? undefined,
+      visible: () => !!drawn()?.visible,
+      title: () => drawn()?.title ?? "",
+      focused: () => !!drawn()?.focused,
+      busy: () => !!drawn()?.busy,
+      playing: () => !!drawn()?.playing,
+      status: () => drawn()?.status ?? "",
+      completed: () => drawn()?.completed,
+      positionSecs: () => drawn()?.positionSecs,
+      durationSecs: () => drawn()?.durationSecs,
       select: () => current()?.guard(item()?.select),
       play: () => {
         const value = item();
@@ -91,23 +129,17 @@ export function createLibrary(read: () => Screen) {
   }
 
   return {
-    kind: () => screen()?.kind,
-    page: () => {
-      const s = screen();
-      return s?.kind === "recordings" ? s.kind : s?.page;
-    },
-    title: () => {
-      const s = screen();
-      return s ? ("heroTitle" in s ? s.heroTitle : s.title) : "";
-    },
-    status: () => screen()?.status ?? "",
-    error: () => recordings()?.error ?? "",
-    emptyMessage: () => browse()?.emptyText ?? recordings()?.emptyMessage ?? "",
-    loading: () => !!browse()?.loading,
-    count: () => rows()?.length ?? 0,
-    focusIndex: () => rows()?.findIndex(item => item.focused) ?? -1,
+    kind: () => head()?.kind,
+    page: () => head()?.page,
+    title: () => head()?.title ?? "",
+    status: () => head()?.status ?? "",
+    error: () => head()?.error ?? "",
+    emptyMessage: () => head()?.emptyMessage ?? "",
+    loading: () => !!head()?.loading,
+    count: () => head()?.count ?? 0,
+    focusIndex: () => live ? focusIndex() : -1,
     row,
-    actionCount: () => actions()?.length ?? 0,
+    actionCount: () => head()?.actionCount ?? 0,
     actionLabel: (index: number) => actions()?.[index]?.label ?? "",
     destructive: (index: number) => !!actions()?.[index]?.destructive,
     action: (index: number) => current()?.guard(actions()?.[index]?.run),

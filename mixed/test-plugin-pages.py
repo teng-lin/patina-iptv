@@ -20,7 +20,8 @@ MIXED = ROOT / "mixed"
 FIXTURE = Path("test-fixtures/plugin-pages")
 LOOKUP = 'nativeModule<typeof import("./native")>("patina/desktop")'
 STAND_IN = "(globalThis as any).patinaDesktop"
-CASES = 37
+CASES = 63
+KIT = ROOT / "tools/screen-sdk/kit/patina-sdk"
 
 
 class PluginPageTests(unittest.TestCase):
@@ -37,6 +38,13 @@ class PluginPageTests(unittest.TestCase):
             shutil.copytree(MIXED / FIXTURE, app / FIXTURE, ignore=shutil.ignore_patterns(".nsh"))
             for source in MIXED.glob("*.ts*"):
                 shutil.copy2(source, app)
+            # ComposedApp.tsx uses the SDK as a plugin author does.
+            self.assertEqual((KIT / "DestinationSDK.ts").read_bytes(), (MIXED / "DestinationSDK.ts").read_bytes())
+            shutil.copytree(KIT, app / FIXTURE / "patina-sdk")
+            catalog = app / "CatalogServices.ts"
+            text = catalog.read_text(encoding="utf-8")
+            self.assertIn(LOOKUP, text)
+            catalog.write_text(text.replace(LOOKUP, STAND_IN), encoding="utf-8")
             for name in ("Destinations.tsx", "Rail.tsx", "FullViews.tsx"):
                 self.replace(app / name, LOOKUP, STAND_IN)
             self.replace(app / "Destinations.tsx", "  Storage,\n", "")

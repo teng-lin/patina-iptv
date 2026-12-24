@@ -5,6 +5,11 @@ function Preview() {
   const log = signal("");
   const version = signal(0);
   const mode = signal<WheelOwner>("guide");
+  const keys = signal(false);
+  const preview = signal(false);
+  const destination = signal(0);
+  const add = signal(false);
+  const scrolled = signal(false);
   const covered = signal(false);
   const pages = signal(false);
   const signed = signal(false);
@@ -16,11 +21,13 @@ function Preview() {
     const stamp = version();
     const cmd = (s: string) => () => log.set(log() + (stamp === version() ? s + stamp : "!"));
     return {
-      ...row, kind: "guide", rows: [row], time: "09:00", keys: true, description: "", source: "",
+      ...row, kind: "guide", rows: [row], time: "09:00", keys: keys(), description: "", source: "",
+      destinationFocus: destination(),
       theme: { accent: "#fff", background: "#000", text: "#fff", muted: "#aaa" },
       emptyMessage: "", emptyAction: ctl, menu: ctl, now: ctl, groups: ctl,
+      addPlaylist: { ...ctl, focused: add() },
       covered: covered(), columnsOpen: drawer(), columnsWidth: 0,
-      preview: { x: 0, y: 0, width: 0, height: 0, playing: false, focused: false },
+      preview: { x: 0, y: 0, width: 0, height: 0, playing: false, focused: preview() },
       rowDown: pages() ? undefined : cmd("D"), rowUp: cmd("U"), rowsDown: cmd("P"),
       later: cmd("R"), earlier: cmd("L"), wheelRows: signed() ? n => cmd("[" + n + "]")() : undefined,
     };
@@ -51,6 +58,9 @@ function Preview() {
   // NSH's TS test driver has no wheel injection. Feed the actual event
   // shape here and exercise native responder selection separately with drag.
   const actions: Record<string, () => void> = {
+    keys: () => keys.set(!keys()), preview: () => preview.set(!preview()),
+    rail: () => destination.set(destination() ? 0 : 1),
+    add: () => add.set(!add()),
     detach: () => visible.set(false), late: () => late?.(),
     invalid: () => send(wheel(Number.NaN)), zero: () => send(wheel(0)),
     partial: () => send(wheel(20)), tail: () => send(wheel(16)),
@@ -75,6 +85,7 @@ function Preview() {
     <Text>{() => "default " + ownership(defaults)}</Text>
     <Text>{() => "events=" + log()}</Text>
     <Text>{() => ownership(input)}</Text>
+    <Text>{() => scrolled() ? "moved" : "still"}</Text>
     <View ref={focus} focusable onFocus={() => log.set(log() + "F")} style={{ height: 12 }} />
     <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
       {Object.keys(actions).map(id => <View testID={id} onPress={actions[id]} style={{ width: 68, height: 28 }}>
@@ -85,7 +96,8 @@ function Preview() {
     <View testID="pan" style={{ height: 60 }} panActivation={{ direction: "right" }}
       onPanStart={pan.enabled() ? pan.onPanStart : undefined}
       onPanEnd={pan.enabled() ? pan.onPanEnd : undefined} />
-    <Scroll scrollable={input.scrollable()} style={{ flex: 1 }}>
+    <Scroll scrollable={input.scrollable()} style={{ flex: 1 }}
+      onScroll={e => { if (e.offset.y > 0) scrolled.set(true); }}>
       <View onWheel={input.wheel()} style={{ height: 1600 }}>
         <View testID="probe-guide-1" style={{ height: 120 }} />
       </View>

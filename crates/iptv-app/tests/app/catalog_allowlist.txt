@@ -28,6 +28,10 @@ iptv-app/src/host/native/plugin_reload.rs	this build is already loaded
 iptv-app/src/host/native/plugin_reload.rs	Gallery-
 iptv-app/src/host/native/plugin_reload.rs	gallery unavailable
 iptv-app/src/host/native/plugin_reload.rs	unknown gallery request
+iptv-app/src/host/native/plugin_reload.rs	Gallery-cached-{guide}.js
+iptv-app/src/host/native/plugin_reload.rs	Gallery-{name}.js
+iptv-app/src/host/native/plugin_reload.rs	export const api = 0; export const paused = true;
+iptv-app/src/host/native/plugin_reload.rs	export {};
 # Name of the debug-only NSH module registered on the desktop host.
 iptv-app/src/main.rs	Plugin.js
 iptv-app/src/main.rs	export const api = 0; export const gallery = true;

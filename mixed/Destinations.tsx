@@ -1,5 +1,6 @@
 import {
   cleanup,
+  ErrorBoundary,
   nativeModule,
   openUrl,
   signal,
@@ -45,6 +46,16 @@ function save(key: string, id: string, on: boolean) {
   return saved;
 }
 
+// A package may bring its guide's colors. Unusable ones leave the host's.
+function pageTheme(theme: Destination["theme"]): DestinationFrame["theme"] {
+  if (!theme) return palette;
+  const { accent, text, muted, background } = theme;
+  const usable = [accent, text, muted, background].every(
+    (color) => typeof color === "string" && /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(color),
+  );
+  return usable ? Object.freeze({ accent, text, muted, background }) : palette;
+}
+
 // Trusted desktop modules only. Commands are bound to the current dialog.
 function page(
   shown: Page<Destination>,
@@ -54,6 +65,7 @@ function page(
   sources?: CatalogSources,
 ) {
   const d = shown.route;
+  const theme = pageTheme(d.theme);
   const starred = signal<string[]>([]);
   const filter = signal(false);
   const message = signal("");
@@ -108,108 +120,127 @@ function page(
     );
     if (d.source !== "lineup") save(key, id, on).catch(temporary);
   }
-  function content() {
+  function project(): DestinationFrame {
     const marks = starred();
     const visible = filter();
-    try {
-      let items: DestinationFrame["items"];
-      if (d.source === "channels") {
-        items = [];
-      } else if (d.source === "lineup") {
-        const f = guide();
-        const command = (action: number) =>
-          !action
-            ? undefined
-            : () => {
+    let items: DestinationFrame["items"];
+    if (d.source === "channels") {
+      items = [];
+    } else if (d.source === "lineup") {
+      const f = guide();
+      const command = (action: number) =>
+        !action
+          ? undefined
+          : () => {
+              if (!active()) return;
+              // The host refuses a retired command. Stay open for a new press.
+              const now = guide();
+              if (now.mount !== f.mount || now.version !== f.version) return;
+              closeAll();
+              GuideHeaderPilot.send({
+                surface: f.surface,
+                mount: f.mount,
+                version: f.version,
+                action,
+              });
+            };
+      items =
+        f.full?.active && !f.full.covered
+          ? f.lineup.map((row) =>
+              Object.freeze({
+                title: row.channel,
+                subtitle: row.title || row.timeSpan,
+                verb: row.live ? "Play" : "Details",
+                favorite: marks.includes(row.channel),
+                toggle: () => favorite(row.channel),
+                activate: command(row.select),
+                options: command(row.menu),
+              }),
+            )
+          : [];
+    } else {
+      items = d.items.map((item) => {
+        const url = item.url;
+        const valid =
+          typeof url === "string" &&
+          url.length < 2048 &&
+          /^https:\/\/[A-Za-z0-9.-]+\/[^\s\\]*$/.test(url);
+        return Object.freeze({
+          title: item.title,
+          subtitle: item.subtitle,
+          verb: /[\u4e00-\u9fff]/.test(d.title)
+            ? "在" + d.title + "中打开"
+            : "Open in " + d.title,
+          favorite: marks.includes(item.id),
+          toggle: () => favorite(item.id),
+          activate: valid
+            ? () => {
                 if (!active()) return;
-                // The host refuses a retired command. Stay open for a new press.
-                const now = guide();
-                if (now.mount !== f.mount || now.version !== f.version) return;
-                closeAll();
-                GuideHeaderPilot.send({
-                  surface: f.surface,
-                  mount: f.mount,
-                  version: f.version,
-                  action,
-                });
-              };
-        items =
-          f.full?.active && !f.full.covered
-            ? f.lineup.map((row) =>
-                Object.freeze({
-                  title: row.channel,
-                  subtitle: row.title || row.timeSpan,
-                  verb: row.live ? "Play" : "Details",
-                  favorite: marks.includes(row.channel),
-                  toggle: () => favorite(row.channel),
-                  activate: command(row.select),
-                  options: command(row.menu),
-                }),
-              )
-            : [];
-      } else {
-        items = d.items.map((item) => {
-          const url = item.url;
-          const valid =
-            typeof url === "string" &&
-            url.length < 2048 &&
-            /^https:\/\/[A-Za-z0-9.-]+\/[^\s\\]*$/.test(url);
-          return Object.freeze({
-            title: item.title,
-            subtitle: item.subtitle,
-            verb: /[\u4e00-\u9fff]/.test(d.title)
-              ? "在" + d.title + "中打开"
-              : "Open in " + d.title,
-            favorite: marks.includes(item.id),
-            toggle: () => favorite(item.id),
-            activate: valid
-              ? () => {
-                  if (!active()) return;
-                  message.set("Opening…");
-                  openUrl(url)
-                    .then((result) => {
-                      if (alive)
-                        message.set(
-                          result.opened
-                            ? "Opened externally"
-                            : "Could not open link",
-                        );
-                    })
-                    .catch(() => {
-                      if (alive) message.set("Could not open link");
-                    });
-                }
-              : undefined,
-          });
+                message.set("Opening…");
+                openUrl(url)
+                  .then((result) => {
+                    if (alive)
+                      message.set(
+                        result.opened
+                          ? "Opened externally"
+                          : "Could not open link",
+                      );
+                  })
+                  .catch(() => {
+                    if (alive) message.set("Could not open link");
+                  });
+              }
+            : undefined,
         });
-      }
-      const result = d.render(
-        Object.freeze({
-          title: d.title,
-          channels: service()?.channels(),
-          theme: palette,
-          items: Object.freeze(items),
-          favoritesOnly: visible,
-          filter: () => {
-            if (active()) filter.set(!visible);
-          },
-          open: (id) => {
-            const next = find(id);
-            return !!next && shown.push(next);
-          },
-          focusable: shown.focusable,
-        }),
+      });
+    }
+    return Object.freeze({
+      title: d.title,
+      channels: service()?.channels(),
+      theme,
+      items: Object.freeze(items),
+      favoritesOnly: visible,
+      filter: () => {
+        if (active()) filter.set(!visible);
+      },
+      open: (id) => {
+        const next = find(id);
+        return !!next && shown.push(next);
+      },
+      focusable: shown.focusable,
+    });
+  }
+  function unavailable() {
+    destinationResult(d, false);
+    return <Text style={{ color: theme.text }}>View unavailable</Text>;
+  }
+  function content() {
+    const { mounted } = d;
+    if (typeof mounted === "function") {
+      const frame = computed(project);
+      // Bindings can fail long after the first draw, so guard the whole visit.
+      return (
+        <ErrorBoundary fallback={unavailable}>
+          {() => {
+            const view = untracked(() => mounted(frame));
+            if (!view) return unavailable();
+            destinationResult(d, true);
+            return view;
+          }}
+        </ErrorBoundary>
       );
+    }
+    try {
+      const result = d.render(project());
       destinationResult(d, !!result);
       return result;
     } catch {
-      destinationResult(d, false);
-      return <Text style={{ color: palette.text }}>View unavailable</Text>;
+      return unavailable();
     }
   }
   return (
       <View
-        style={{ flex: 1, minHeight: 0, backgroundColor: palette.background }}
+        style={{ flex: 1, minHeight: 0, backgroundColor: theme.background }}
       >
         <View
           style={{
@@ -228,11 +259,11 @@ function page(
             onPress={shown.back}
             style={{ padding: 12 }}
           >
-            <Text style={{ color: palette.text, fontSize: 20 }}>‹ Back</Text>
+            <Text style={{ color: theme.text, fontSize: 20 }}>‹ Back</Text>
           </View>
           <Text
             style={{
-              color: palette.text,
+              color: theme.text,
               fontSize: 22,
               fontWeight: "700",
               flex: 1,
@@ -241,7 +272,7 @@ function page(
           >
             {d.title}
           </Text>
-          <Text style={{ color: palette.muted, fontSize: 14, flexShrink: 1 }}>
+          <Text style={{ color: theme.muted, fontSize: 14, flexShrink: 1 }}>
             {message()}
           </Text>
         </View>
