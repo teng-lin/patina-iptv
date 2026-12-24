@@ -2,7 +2,6 @@
 use super::*;
 use iptv_core::live::Identity;
 use iptv_core::sports::mappings::{Binding, Entry, Item, Priority, Subject, Target};
-use iptv_providers::model::ContentKind;
 
 #[derive(Default)]
 pub(super) struct FeedPlan {
@@ -15,24 +14,15 @@ pub(super) struct FeedPlan {
 /// How many recently watched channels can order a game's hints.
 const RECENT_CHANNELS: u32 = 64;
 
-/// Play counts of the channels watched most recently, across sources.
+/// Play counts of the channels watched most recently, across enabled sources.
 pub(super) fn recent_plays(
     store: &iptv_store_sqlite::Store,
 ) -> iptv_store_sqlite::Result<BTreeMap<ChannelRef, u32>> {
-    store
-        .recent(None, Some(ContentKind::Live), RECENT_CHANNELS)?
+    Ok(store
+        .recent_live_counts(RECENT_CHANNELS)?
         .into_iter()
-        .map(|entry| {
-            let count = store.live_play_count(entry.source_id, &entry.item_id)?;
-            Ok((
-                ChannelRef {
-                    source: entry.source_id,
-                    content: entry.item_id,
-                },
-                count,
-            ))
-        })
-        .collect()
+        .map(|(source, content, count)| (ChannelRef { source, content }, count))
+        .collect())
 }
 
 pub(super) fn scan_rank(bindings: &[Binding], active: &HashSet<Target>) -> Option<u8> {
@@ -163,7 +153,7 @@ impl<'a> Index<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iptv_providers::ContentId;
+    use iptv_providers::{ContentId, model::ContentKind};
     use iptv_providers::{
         SecretUrl,
         model::{M3uSourceConfig, Source, SourceConfig},

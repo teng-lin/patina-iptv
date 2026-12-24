@@ -1534,7 +1534,7 @@ pub(crate) fn install(
                     in_flight.push(refresh(refresh_windows.remove(0)));
                     if let Some(Some((league, error))) = in_flight.next().now_or_never() {
                         // Even an immediate answer is covered by the scan below.
-                        finish_refresh(&mut requests, league, error);
+                        finish_refresh(&mut requests, league, error, &snapshot);
                     }
                 }
             }
@@ -1576,9 +1576,10 @@ pub(crate) fn install(
                 if token.is_canceled() || !ui.is_live() {
                     break;
                 }
+                let snapshot = untracked(|| store.snapshot());
                 let mut changed = false;
                 for (league, error) in answers {
-                    changed |= finish_refresh(&mut requests, league, error);
+                    changed |= finish_refresh(&mut requests, league, error, &snapshot);
                 }
                 if !changed {
                     ui.run(|| {
@@ -1639,14 +1640,21 @@ fn finish_refresh(
     requests: &mut FixtureRequests,
     league: LeagueKey,
     error: Option<FixtureError>,
+    snapshot: &Snapshot,
 ) -> bool {
     requests.pending.remove(&league);
     match error {
         None => true,
         Some(FixtureError::Canceled) => false,
         Some(error) => {
+            // A failed poll can end live proof grace even when coverage
+            // was already Stale at dispatch. Recheck affected matches.
+            let changed = error == FixtureError::Unsupported
+                || snapshot.events.iter().any(|event| {
+                    event.league == league && snapshot.fresh_fixture_events.contains(&event.key)
+                });
             requests.failed.insert(league);
-            error == FixtureError::Unsupported
+            changed
         }
     }
 }

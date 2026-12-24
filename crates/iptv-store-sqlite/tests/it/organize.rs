@@ -7,7 +7,7 @@ use iptv_providers::ContentId;
 use iptv_providers::model::ContentKind;
 use iptv_store_sqlite::{
     ChannelOrder, ChannelQuery, ChannelRow, ChannelScope, EpgOverride, HISTORY_LIMIT, OrderScope,
-    PRUNE_SLACK, SourceId, Store, StoreError,
+    PRUNE_SLACK, SourceId, SourcePolicy, Store, StoreError,
 };
 
 fn setup(n: usize, groups: usize) -> (Store, SourceId, Catalog) {
@@ -290,6 +290,47 @@ fn clearing_recent_channels_keeps_watch_time_other_playlists_and_on_demand_progr
     );
     assert_eq!(most_watched(&s), before, "watch time stays");
     assert_eq!(s.vod_progress(&key).unwrap(), progress);
+}
+
+#[test]
+fn disabled_playlists_do_not_fill_recent_live_history_after_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.sqlite");
+    let mut store = common::open(&path);
+    let enabled = store.add_source(&m3u_source("Generated one")).unwrap();
+    let disabled = store.add_source(&m3u_source("Generated two")).unwrap();
+    let channel = ContentId::from_stored("generated-channel");
+    store
+        .record_watch(enabled, &channel, ContentKind::Live, 100, None)
+        .unwrap();
+    store
+        .record_watch(disabled, &channel, ContentKind::Live, 200, None)
+        .unwrap();
+    store
+        .set_source_policy(
+            disabled,
+            SourcePolicy {
+                enabled: false,
+                ..SourcePolicy::default()
+            },
+        )
+        .unwrap();
+    drop(store);
+
+    let store = common::open(&path);
+    let recent = store.recent_enabled_live_channels(1).unwrap();
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].source_id, enabled);
+    assert_eq!(
+        store.recent_live_counts(1).unwrap(),
+        vec![(enabled, channel.clone(), 1)]
+    );
+    assert_eq!(recent[0].item_id, channel);
+    assert_eq!(
+        store.recent(None, Some(ContentKind::Live), 1).unwrap()[0].source_id,
+        disabled,
+        "unscoped history still includes the saved play"
+    );
 }
 
 #[test]
