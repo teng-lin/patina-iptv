@@ -319,6 +319,23 @@ fn category_previews_keep_source_qualified_identity() {
     assert_eq!(s.query.category, Some((1, "same".into())));
 }
 #[test]
+fn back_from_a_full_page_leaves_without_stopping_at_panes_it_does_not_draw() {
+    let mut s = Screen::default();
+    s.begin(Kind::Movie);
+    s.browse_horizontal(1);
+    // Control: the built-in library opens its categories first.
+    let mut stock = s.clone();
+    stock.back();
+    assert!(stock.open && stock.categories_open);
+
+    s.open_search();
+    s.back_from_full_page();
+    assert!(s.open && !s.search_open && !s.categories_open);
+    assert!(matches!(s.back_from_full_page(), BackOutcome::Closed));
+    assert!(!s.open && !s.categories_open);
+}
+
+#[test]
 fn back_walks_from_posters_to_categories_to_navigation_before_leaving() {
     let mut s = Screen::default();
     s.begin(Kind::Movie);

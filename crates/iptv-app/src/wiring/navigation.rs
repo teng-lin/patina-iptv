@@ -111,3 +111,10 @@ pub(crate) use crate::shell::startup_view::set_restore_available;
 pub(crate) fn guide_backdrop() -> bool {
     crate::mixed::custom_surface("guide-backdrop")
 }
+
+/// Whether that guide keeps the video in the ordinary preview corner and
+/// paints the rest of the page itself.
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn guide_corner() -> bool {
+    guide_backdrop() && crate::mixed::custom_surface("guide-preview")
+}

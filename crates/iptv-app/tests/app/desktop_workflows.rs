@@ -201,6 +201,11 @@ fn mixed_guide_lookahead_keeps_the_playing_stream() {
 }
 
 #[cfg(feature = "mixed-pilot")]
+fn row_of(prefix: &str) -> String {
+    format!("id:{prefix}-guide-0")
+}
+
+#[cfg(feature = "mixed-pilot")]
 fn check_guide_lookahead(home: crate::isolated::Home, design: Option<&str>) {
     // A 30-minute step must land inside the second listing even when the
     // guide rounds the cursor down to a whole minute.
@@ -259,7 +264,13 @@ fn check_guide_lookahead(home: crate::isolated::Home, design: Option<&str>) {
     let tunes = iptv_app::tune_requests(0);
 
     if let Some(prefix) = design {
-        step(app.press(&format!("id:{prefix}-guide-later")));
+        // A timeline without step buttons moves by key or wheel, as here.
+        let button = format!("id:{prefix}-guide-later");
+        if app.screen().matches(&button).unwrap() {
+            step(app.press(&button));
+        } else {
+            step(app.wheel(&row_of(prefix), Point::new(px(50.0), px(0.0))));
+        }
     } else {
         step(app.press_key("right"));
     }
@@ -6289,6 +6300,170 @@ fn mixed_guide_shortcuts_return_to_the_focused_channel() {
         shelf_exit_from_home(app, &prefix);
     }
     assert_eq!(iptv_app::tune_requests(0), tunes);
+}
+
+/// A backdrop guide that asks for the preview corner keeps the one video view
+/// inside it, on its Home and on its timeline. Full screen restores the plane.
+/// The timeline moves by wheel and by keys, and neither tunes.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_corner_preview_fits_the_picture_and_scrolls_without_tuning() {
+    if std::env::var_os("PATINA_TEST_CORNER").is_none() {
+        return;
+    }
+    let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let row = format!("id:{prefix}-guide-0");
+    // A row pressed before the stored guide is adopted belongs to a frame
+    // that the adoption retires.
+    step(
+        app.wait_outside("stored guide adopted", Duration::from_secs(20), || {
+            iptv_app::startup::marked("guide window shown")
+        }),
+    );
+    click(app, &row);
+    step(app.run_for(SWITCH_DELAY));
+    fixture.seen.wait(
+        app,
+        "selected channel plays",
+        Duration::from_secs(5),
+        |seen| iptv_app::player_has_source(0) && main_stream(seen).ends_with("/1.m3u8"),
+    );
+    let bounds = |app: &Headless, selector: &str| {
+        app.screen()
+            .layout(selector)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{selector} has no layout"))
+            .bounds
+    };
+    let window = bounds(app, "id:app-ui");
+    assert!(video_full_screen(app));
+    let full = bounds(app, "id:video-player");
+    assert_eq!(full, window, "full screen uses the whole window");
+    let opens = iptv_app::player_opens(0);
+    let tunes = iptv_app::tune_requests(0);
+
+    let small = |app: &Headless| {
+        let video = bounds(app, "id:video-player");
+        assert!(
+            video.size.width.0 < window.size.width.0 * 0.5
+                && video.size.height.0 < window.size.height.0 * 0.5,
+            "the picture stays in its corner: {video:?}"
+        );
+        assert!(video.origin.x.0 < 24.0 && video.origin.y.0 < 24.0);
+        let ratio = video.size.width.0 / video.size.height.0;
+        assert!((ratio - 16.0 / 9.0).abs() < 0.03, "aspect {ratio}");
+        let slot = bounds(app, &format!("id:{prefix}-picture"));
+        assert!((slot.origin.x.0 - video.origin.x.0).abs() < 1.0);
+        assert!((slot.origin.y.0 - video.origin.y.0).abs() < 1.0);
+        assert!((slot.size.width.0 - video.size.width.0).abs() < 1.0);
+        assert!((slot.size.height.0 - video.size.height.0).abs() < 1.0);
+    };
+    step(app.back());
+    let timeline = format!("id:{prefix}-home-guide");
+    step(app.wait_for(&timeline));
+    small(app);
+    click(app, &timeline);
+    step(app.wait_for(&format!("id:{prefix}-ruler")));
+    small(app);
+
+    // Wheel and keys move the same focus. Neither may start another channel.
+    let rows = format!("id:{prefix}-guide-0");
+    step(app.wheel(&rows, Point::new(px(0.0), px(28.0))));
+    step(app.wait_for(&format!("id:{prefix}-guide-1 >> id:{prefix}-guide-focus")));
+    step(app.press_key("down"));
+    step(app.wait_for(&format!("id:{prefix}-guide-2 >> id:{prefix}-guide-focus")));
+    step(app.run_for(SWITCH_DELAY));
+    small(app);
+    assert_eq!(iptv_app::tune_requests(0), tunes);
+    assert_eq!(iptv_app::player_opens(0), opens);
+
+    // The visible Back and the Back key reach the same page.
+    step(app.press(&format!("id:{prefix}-home-open")));
+    step(app.wait_for(&timeline));
+    click(app, &timeline);
+    step(app.wait_for(&format!("id:{prefix}-home-open")));
+    step(app.press_key("escape"));
+    step(app.wait_for(&timeline));
+
+    // Leaving for the player restores the whole plane on the same surface.
+    step(app.press(&format!("id:{prefix}-picture-open")));
+    app.settle();
+    assert!(video_full_screen(app));
+    assert_eq!(bounds(app, "id:video-player"), window);
+    assert_eq!(iptv_app::player_opens(0), opens);
+    assert_eq!(iptv_app::tune_requests(0), tunes);
+}
+
+/// A design that draws the whole library has no category pane or rail to step
+/// through: one Back leaves, as its own Back button does. Search closes first.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_full_library_back_matches_its_back_button() {
+    if std::env::var_os("PATINA_TEST_CORNER").is_none() {
+        return;
+    }
+    let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    step(app.wait_for(&format!("id:{prefix}-guide-0")));
+    for (label, id) in [("Movies", "movies"), ("Shows", "shows")] {
+        let close = format!("id:{prefix}-{id}-close");
+        for escape in [false, true] {
+            open_window_rail_item(app, "id:app-ui", label);
+            step(app.wait_for(&close));
+            if escape {
+                step(app.press_key("escape"));
+            } else {
+                step(app.press(&close));
+            }
+            step(app.wait_for_gone("id:vod-screen", Duration::from_secs(3)));
+            step(app.wait_for(&format!("id:{prefix}-guide-0")));
+        }
+    }
+}
+
+/// Back on a design with its own destinations ends at the player or at
+/// Patina's exit question, and never opens the native panel over the page.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_shelf_back_never_opens_the_native_rail() {
+    if std::env::var_os("PATINA_TEST_CORNER").is_none() {
+        return;
+    }
+    let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
+    let Some(home) = isolated!() else { return };
+    iptv_app::confirm_leaving(|| panic!("the journey never confirms exit"));
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    step(app.wait_for(&format!("id:{prefix}-guide-0")));
+    let leave = "id:leave-panel >> text:Close Patina?";
+    for press in 0..3 {
+        step(app.press_key("escape"));
+        app.settle();
+        assert!(
+            !app.screen().matches("id:press-close").unwrap()
+                && bounds_width(app, "id:navigation-rail") < 1.0,
+            "Back {press} opened the native panel"
+        );
+        if app.screen().matches(leave).unwrap() {
+            return;
+        }
+    }
+    panic!("Back never reached the exit question");
+}
+
+#[cfg(feature = "mixed-pilot")]
+fn bounds_width(app: &Headless, selector: &str) -> f32 {
+    app.screen()
+        .layout(selector)
+        .ok()
+        .flatten()
+        .filter(|layout| !layout.hidden)
+        .map_or(0.0, |layout| layout.bounds.size.width.0)
 }
 
 #[cfg(feature = "mixed-pilot")]
