@@ -397,6 +397,30 @@ fn guide_context_gestures_share_channel_actions_without_tuning() {
     persistent(app, &lifetime, player);
 }
 
+/// The remote's Pause shows no bar, so the paused picture says it is paused,
+/// except while the bar does.
+#[test]
+fn a_paused_picture_says_so_until_it_plays_on() {
+    const SIGN: &str = "id:app-ui >> text:Paused";
+    let Some(home) = tv_isolated!() else { return };
+    let (mut fixture, lifetime, _) = tv(home, |_| {});
+    let app = &mut fixture.app;
+    first_channel_fullscreen(app, &lifetime);
+    // The stream plays: until then the status says what it waits for.
+    crate::cov_data_player::send(app, "state", serde_json::json!({ "state": "ready" }));
+    assert!(!shows(app, SIGN));
+    // The channel's banner still shows; it does not say Paused itself.
+    step(app.remote_tap(RemoteKey::Pause));
+    step(app.wait_for(SIGN));
+    step(app.remote_tap(RemoteKey::Ok));
+    step(app.wait_for("id:play-bar-layer"));
+    assert!(!shows(app, SIGN), "the bar shows Play");
+    close_play_bar(app);
+    step(app.wait_for(SIGN));
+    step(app.remote_tap(RemoteKey::PlayPause));
+    step(app.wait_for_gone(SIGN, Duration::from_secs(5)));
+}
+
 #[test]
 fn a_long_pause_override_toggles_while_short_pause_stays_idempotent() {
     let Some(home) = tv_isolated!() else { return };
