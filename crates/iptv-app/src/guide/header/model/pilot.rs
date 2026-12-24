@@ -26,6 +26,8 @@ pub(crate) struct Projection {
     pub(crate) frame: GuideHeaderFrame,
     pub(crate) logos: Vec<Option<String>>,
     actions: Vec<Action>,
+    // Retire even when adjacent channels have identical projected content.
+    wheel_origin: Option<usize>,
 }
 
 impl Projection {
@@ -77,6 +79,7 @@ pub struct GuideFullFrame {
     pub open_favorites: u32,
     pub timeline: bool,
     pub switch_page: u32,
+    pub page_version: u32,
     pub home: u32,
     pub add_playlist: u32,
     pub add_label: String,
@@ -90,6 +93,8 @@ pub struct GuideFullFrame {
     pub close_columns: u32,
     pub row_up: u32,
     pub row_down: u32,
+    /// Signed wheel grants at index 9 + delta. Empty when disabled.
+    pub wheel_rows: Vec<u32>,
     pub rows_up: u32,
     pub rows_down: u32,
     pub earlier: u32,
@@ -369,6 +374,29 @@ impl Model {
             (String::new(), String::new(), String::new(), false, 0)
         };
 
+        if let Some(keys) = self.row_keys {
+            if !full || covered || lineup.access != (hooks.row_access)() {
+                keys.with(super::row_keys::RowKeys::retire);
+            } else {
+                let candidates: Vec<_> = lineup
+                    .targets
+                    .iter()
+                    .zip(&lineup.positions)
+                    .map(|(target, position)| {
+                        let super::ChannelTarget::Key(key) = &target.as_ref()?.channel else {
+                            return None;
+                        };
+                        Some(((*position)?, key.as_str()))
+                    })
+                    .collect();
+                let tokens =
+                    keys.with(|state| state.project(lineup.generation, lineup.access, &candidates));
+                for (row, token) in lineup.rows.iter_mut().zip(tokens) {
+                    row.row_key = token;
+                }
+            }
+        }
+        let mut wheel_origin = None;
         let full = if full {
             let playing_channel = (hooks.playing_channel)()
                 .and_then(|index| catalog.channel_key(index))
@@ -428,7 +456,7 @@ impl Model {
             };
             let favorites_label = list_label(FAVORITES);
             let all_label = list_label(ALL);
-            GuideFullFrame {
+            let mut frame = GuideFullFrame {
                 active: true,
                 timeline,
                 home: offer(
@@ -441,6 +469,7 @@ impl Model {
                 ),
                 add_label: tr("Add playlist").to_owned(),
                 add_focused: shelf == Some(Shelf::AddPlaylist),
+                page_version: 0,
                 switch_page: offer(facts.game_guide.is_none(), Action::Timeline(!timeline)),
                 destination_focus,
                 list_focus: matches!(shelf, Some(Shelf::List(_))),
@@ -479,11 +508,22 @@ impl Model {
                 close_columns: offer(columns_open, Action::CloseColumns),
                 row_up: offer(row > 0, Action::Rows(-1)),
                 row_down: offer(row + 1 < len, Action::Rows(1)),
+                wheel_rows: Vec::new(),
                 rows_up: offer(row > 0, Action::Rows(-page)),
                 rows_down: offer(row + 1 < len, Action::Rows(page)),
                 earlier: offer(timed, Action::Minutes(-STEP)),
                 later: offer(timed, Action::Minutes(STEP)),
+            };
+            frame.wheel_rows = super::wheel::grants(
+                row < len && !covered,
+                frame.row_up,
+                frame.row_down,
+                |delta| offer(true, Action::Rows(delta)),
+            );
+            if !frame.wheel_rows.is_empty() {
+                wheel_origin = Some(row);
             }
+            frame
         } else {
             GuideFullFrame::default()
         };
@@ -525,6 +565,7 @@ impl Model {
         Projection {
             frame,
             actions,
+            wheel_origin,
             logos: if (hooks.show_channel_logos)() {
                 lineup.logos
             } else {

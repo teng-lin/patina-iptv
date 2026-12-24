@@ -169,3 +169,14 @@ pub(crate) const MOCK_SERVER: &str = "http://127.0.0.1:8089";
 
 /// Native players on these desktops can be routed to auxiliary windows.
 pub(crate) const PLAYER_POPUPS: bool = LINUX || MACOS || WINDOWS;
+
+/// Only a fixed, trusted local package may browse the independent catalogs.
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn shares_catalog() -> bool {
+    cfg!(all(
+        debug_assertions,
+        not(feature = "provider-lab"),
+        any(target_os = "linux", target_os = "macos", windows)
+    )) && std::env::var("PATINA_SHARE_CATALOG").as_deref() == Ok("1")
+        && std::env::var_os("PATINA_DEV_RELOAD_DIR").is_none()
+}

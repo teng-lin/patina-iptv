@@ -356,6 +356,33 @@
       ]
     },
     {
+      "id": "guide-services-headless",
+      "kind": "test-host",
+      "entry_paths": [
+        "mixed/test-fixtures/guide-services/nsh.json",
+        "mixed/test-fixtures/guide-services/App.tsx",
+        "mixed/test-guide-services.py"
+      ],
+      "marker_checks": [
+        {
+          "path": "mixed/test-guide-services.py",
+          "substring": "test-fixtures/guide-services"
+        }
+      ],
+      "settings_renderer": "tsx-embedded",
+      "compile_status": "tsx-verified",
+      "artifact_status": "tsx-unverified",
+      "runtime_status": "tsx-headless-only",
+      "retirement_ready": false,
+      "evidence_paths": [
+        "mixed/test-fixtures/guide-services/guide-services.test.tsx",
+        "mixed/test-fixtures/guide-services/desktop.ts"
+      ],
+      "blocking_evidence": [
+        "This headless TSX fixture substitutes a synthetic desktop binding to test guide catalog grants. It does not render Settings or verify a packaged device build."
+      ]
+    },
+    {
       "id": "native-player-integration-tests",
       "kind": "test-host",
       "entry_paths": [

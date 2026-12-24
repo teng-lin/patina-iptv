@@ -11,6 +11,8 @@ pub(crate) mod guide_assign;
 pub(crate) mod guide_inspect;
 pub(crate) mod guide_repair;
 pub(crate) mod media;
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod media_catalog;
 pub(crate) mod menu;
 pub(crate) mod organization;
 pub(crate) mod panels;

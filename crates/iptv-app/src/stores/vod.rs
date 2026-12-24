@@ -5,6 +5,9 @@
 //! operations (parental prompts, playback handoff, rail navigation, empty-state
 //! library actions) through [`VodHooks`] wired by the composition root.
 
+#[cfg(feature = "mixed-screens")]
+mod catalog_playback;
+
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -1019,7 +1022,7 @@ impl VodStore {
         self.reload(false);
     }
 
-    pub(crate) fn cycle_category(self) {
+    fn cycle_category(self) {
         self.screen.update(Screen::cycle_category);
         self.reload(false);
     }
@@ -1029,7 +1032,7 @@ impl VodStore {
         self.activate_navigation();
     }
 
-    pub(crate) fn activate_navigation(self) {
+    fn activate_navigation(self) {
         let Some(deps) = self.deps() else {
             return;
         };
@@ -2132,6 +2135,65 @@ mod tests {
     }
 
     use crate::stores::fakes::vod::{FakeVodPort, FakeVodState, card};
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn catalog_movie_rechecks_each_reply_and_reserves_only_current_playback() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        for revoke in ["details", "play", "capacity", "never"] {
+            let queue = Rc::new(TestQueue::default());
+            let (details, details_reply) = futures_channel::oneshot::channel();
+            let (play, play_reply) = futures_channel::oneshot::channel();
+            let state = Rc::new(RefCell::new(FakeVodState {
+                cards: vec![card("movie")],
+                details_reply: Some(details_reply),
+                play_reply: Some(play_reply),
+                refuse_reserve: revoke == "capacity",
+                ..Default::default()
+            }));
+            let started = Rc::new(Cell::new(false));
+            let seen = Rc::clone(&started);
+            let (owner, store) = create_root(|| {
+                VodStore::new(
+                    0,
+                    FakeVodPort(Rc::clone(&state)),
+                    QueuePort(Rc::clone(&queue)),
+                    VodHooks {
+                        play_vod: Rc::new(move |_, _, full| seen.set(full)),
+                        ..Default::default()
+                    },
+                )
+            });
+            let current = Rc::new(Cell::new(true));
+            let live = Rc::clone(&current);
+            let key = card("movie").key;
+            assert!(store.play_catalog(key.clone(), Rc::new(move || live.get())));
+            queue.pump();
+            if revoke == "details" {
+                current.set(false);
+            }
+            details.send(()).unwrap();
+            queue.pump();
+            if revoke == "details" {
+                assert!(state.borrow().plays.is_empty());
+            } else {
+                assert_eq!(state.borrow().plays, vec![(key, false)]);
+                if revoke == "play" {
+                    current.set(false);
+                }
+                play.send(()).unwrap();
+                queue.pump();
+            }
+            assert_eq!(
+                state.borrow().reserved_surfaces.len(),
+                usize::from(matches!(revoke, "capacity" | "never"))
+            );
+            assert_eq!(started.get(), revoke == "never");
+            assert!(!store.is_open());
+            owner.dispose();
+        }
+    }
 
     #[test]
     fn open_loads_catalog_persists_sort_and_enforces_parental_redaction() {

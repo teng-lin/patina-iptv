@@ -1,9 +1,10 @@
 import { liveSender } from "./slotCommands";
 import type { Destination } from "./DestinationSDK";
 import type { GuideOptions, Views } from "./ViewSDK";
-import { cleanup, signal, View, type JSX } from "nsh";
+import { cleanup, effect, signal, View, type JSX } from "nsh";
 import type { Screens, Palette } from "./ScreenSDK";
 import { PATINA_THEME } from "./settingsTheme";
+import type { Hooks } from "./PluginReload";
 
 type ExactKeys<A, B> = [
   Exclude<keyof A, keyof B> | Exclude<keyof B, keyof A>,
@@ -18,11 +19,14 @@ type Installed = {
   views: Renderers<Views>;
   extensions: readonly Destination[];
   mountedGuide?: GuideOptions["mountedGuide"];
+  catalogs?: readonly string[];
   backdrop?: boolean;
   shelf?: boolean;
   directReturn?: boolean;
 };
 let installed: Installed = { screens: {}, views: {}, extensions: [] };
+// Set only while a reloaded package is on screen.
+let hooks: Hooks | undefined;
 // A fresh identity also fences reinstalling the same renderer function.
 const registrations = new Map<Name, object>();
 // Single source of truth for slot names and per-slot redraw signals.
@@ -51,11 +55,21 @@ export function slotSender(name: Name, send: (code: number) => void) {
 }
 
 let publish: (() => void) | undefined;
-export const palette: Palette = Object.freeze({
+const stock: Palette = Object.freeze({
   accent: PATINA_THEME.focusedCell,
   text: PATINA_THEME.listText,
   muted: PATINA_THEME.secondaryText,
   background: "#141C21",
+});
+
+// A desktop experience owns one shell across its windows. Theme changes must
+// not revoke commands, rebuild the lineup or re-register a mounted package.
+const currentPalette = signal<Palette>(stock);
+export const palette: Palette = Object.freeze({
+  get background() { return currentPalette().background; },
+  get text() { return currentPalette().text; },
+  get muted() { return currentPalette().muted; },
+  get accent() { return currentPalette().accent; },
 });
 
 export function destinations() {
@@ -71,7 +85,8 @@ export function guideMount() {
   let live = true;
   const retire = () => { live = false; };
   cleanup(retire);
-  return { draw, retire, current: () => live && registrations.get("guide") === registration };
+  const fail = () => { if (hooks) queueMicrotask(hooks.failed); };
+  return { draw, retire, fail, catalogs: installed.catalogs ?? [], current: () => live && registrations.get("guide") === registration };
 }
 
 export function guideBackdrop() {
@@ -86,18 +101,26 @@ function enabled() {
     .concat(guideBackdrop() ? ["guide-backdrop"] : [])
     .concat(guideBackdrop() && installed.shelf ? ["guide-shelf"] : [])
     .concat(installed.directReturn && views.guide ? ["guide-return-direct"] : [])
+    .concat(views.guide && installed.catalogs?.includes("channels") ? ["channel-catalog"] : [])
+    .concat(views.guide && installed.catalogs?.includes("media") ? ["media-catalog"] : [])
     .concat(extensions.map((d) => "extension-" + d.id))
     .join(",");
 }
 
 // Scope the signal to the mounted host. A late module load or render failure
 // must not update a disposed owner.
-export function screenSelection() {
+export function screenSelection(theme?: () => Palette) {
   const selection = signal(enabled());
   const update = () => selection.set(enabled());
   publish = update;
+  if (theme) effect(() => {
+    const { background, text, muted, accent } = theme();
+    if (publish === update) currentPalette.set(Object.freeze({ background, text, muted, accent }));
+  });
   cleanup(() => {
-    if (publish === update) publish = undefined;
+    if (publish !== update) return;
+    publish = undefined;
+    if (theme) currentPalette.set(stock);
   });
   return selection;
 }
@@ -142,6 +165,7 @@ function readPackage(module: unknown): Installed {
     screens?: Screens;
     views?: Views;
     mountedGuide?: GuideOptions["mountedGuide"];
+    catalogServices?: unknown;
     guideLayout?: string;
     guideNavigation?: string;
     guideReturn?: string;
@@ -154,6 +178,9 @@ function readPackage(module: unknown): Installed {
     next.views = renderers(item.views);
     if (next.views.guide && typeof item.mountedGuide === "function")
       next.mountedGuide = item.mountedGuide;
+    if (next.mountedGuide && Array.isArray(item.catalogServices)) {
+      next.catalogs = Object.freeze(item.catalogServices.filter(s => typeof s === "string"));
+    }
     next.shelf = item.guideNavigation === "shelf";
     next.directReturn = item.guideReturn === "direct";
     next.backdrop = item.guideLayout === "backdrop";
@@ -170,10 +197,11 @@ function readPackage(module: unknown): Installed {
 
 /** Replaces the whole installed package. Anything the new one does not offer
  * returns to the host, so a module without API 4, 5 or 6 content uninstalls. */
-export function installScreens(module: unknown) {
+export function installScreens(module: unknown, reload?: Hooks) {
   // Read everything first. If the module throws, the old package stays whole.
   const next = readPackage(module);
   installed = next;
+  hooks = reload;
   revision++;
   for (const name of names) {
     if (next.screens[name] || next.views[name]) registrations.set(name, {});
@@ -212,19 +240,23 @@ function renderSlot<T>(
   if (!fn) return null;
   const registration = registrations.get(name);
   let content: JSX.Element | null = null;
+  let threw = false;
   try {
     content = draw(fn);
   } catch {
+    threw = true;
     // Withdrawal is scoped to this collection. Do not log private frame values.
   }
   // The draw replaced its own package. Its successor draws next.
   if (registrations.get(name) !== registration) return null;
-  if (content)
+  if (content) {
+    hooks?.drawn();
     return (
       <View testID={id} style={{ flex: 1, minHeight: 0 }}>
         {content}
       </View>
     );
+  }
   registrations.delete(name);
   delete installed[kind][name];
   // Lineup pages show the guide view's channels, so they leave with it.
@@ -232,6 +264,11 @@ function renderSlot<T>(
     installed.extensions = installed.extensions.filter(
       (d) => d.source !== "lineup",
     );
+  // A reloaded package that throws gives way to the one it replaced.
+  if (threw && hooks) {
+    queueMicrotask(hooks.failed);
+    return null;
+  }
   // Avoid mutating the render tree while its children are being evaluated.
   queueMicrotask(() => {
     publish?.();

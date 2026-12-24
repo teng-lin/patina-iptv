@@ -1027,6 +1027,8 @@ fn regular_window_stores(
     }
     WindowSet::Regular(Rc::clone(&stores)).provide(ui);
     bind_window(ui, menu, search);
+    #[cfg(feature = "mixed-screens")]
+    super::services::media_catalog::watch_library(move || vod.is_open());
     crate::root::sports::install(ui, parent, Rc::clone(&rt));
     // Sports is for a wide window on every device that can turn (owner,
     // 2026-12-16): ask the host for landscape while the hub is on screen.
@@ -1957,6 +1959,23 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
             crate::wiring::navigation::any_overlay_open(ui)
                 || crate::root::organization::is_open(ui)
         };
+        if let Some(surface) = guide_surface {
+            super::services::bind_media_catalog(surface, ui, move || !hidden() && !covered());
+        }
+        if let Some(surface) = guide_surface {
+            super::services::catalog::bind(
+                surface,
+                ui,
+                guide_store,
+                computed(move || {
+                    crate::mixed::custom_surface("channel-catalog")
+                        && !hidden()
+                        && !covered()
+                        && (!shown.get() || crate::mixed::destination_open(surface).is_some())
+                        && guide_store.facts().game_guide.is_none()
+                }),
+            );
+        }
         if let Some((surface, renderers)) = guide_surface
             .and_then(|surface| crate::mixed::guide_renderers(surface).map(|r| (surface, r)))
         {

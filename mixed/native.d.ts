@@ -72,6 +72,43 @@ export interface CastPairingFrame {
   buttonTextSize: number;
 }
 
+export interface CatalogCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface CatalogFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  visible: boolean;
+  groups: (CatalogGroup)[];
+  group: string;
+  rows: (CatalogRow)[];
+  previous: number;
+  next: number;
+  back: number;
+}
+
+export interface CatalogGroup {
+  label: string;
+  action: number;
+}
+
+export interface CatalogRow {
+  channel: string;
+  state: string;
+  title: string;
+  startOffsetMinutes?: number | null;
+  endOffsetMinutes?: number | null;
+  nextTitle: string;
+  tune: number;
+  preview: number;
+  record: number;
+}
+
 /** Already localized and privacy-filtered text. There is no command or content ID. */
 export interface ChannelPreviewFrame {
   channel: string;
@@ -468,6 +505,7 @@ export interface GuideFullFrame {
   openFavorites: number;
   timeline: boolean;
   switchPage: number;
+  pageVersion: number;
   home: number;
   addPlaylist: number;
   addLabel: string;
@@ -481,6 +519,8 @@ export interface GuideFullFrame {
   closeColumns: number;
   rowUp: number;
   rowDown: number;
+  /** Signed wheel grants at index 9 + delta. Empty when disabled. */
+  wheelRows: (number)[];
   rowsUp: number;
   rowsDown: number;
   earlier: number;
@@ -570,6 +610,8 @@ export interface GuideLineupNext {
 
 /** One channel at the cursor's minute. */
 export interface GuideLineupRow {
+  /** Empty means no reuse. Scoped to this binding, never a command. */
+  rowKey: string;
   channel: string;
   /** Empty when `state` is `hidden`. */
   title: string;
@@ -696,6 +738,24 @@ export interface Item {
   delete: number;
 }
 
+export interface MediaCatalogCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface MediaCatalogFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  /** False in the empty frame of a service that is off. */
+  visible: boolean;
+  movies: MediaSection;
+  shows: MediaSection;
+  recordings: MediaRecordings;
+}
+
 /** Read-only VOD or recording card. The sibling quick actions keep their existing player identity, focus and command validation. */
 export interface MediaInfoFrame {
   title: string;
@@ -708,6 +768,41 @@ export interface MediaInfoFrame {
   titleSize: number;
   channelSize: number;
   timeSize: number;
+}
+
+export interface MediaRecording {
+  title: string;
+  channel: string;
+  startUnix: number;
+  endUnix: number;
+  status: string;
+  /** Plays the recording. Zero while it cannot be played. */
+  resume: number;
+}
+
+export interface MediaRecordings {
+  /** `ready` or `unavailable`. */
+  state: string;
+  items: (MediaRecording)[];
+}
+
+export interface MediaSection {
+  /** `loading`, `ready` or `unavailable`. */
+  state: string;
+  items: (MediaTitle)[];
+  /** Zero without more titles. */
+  more: number;
+  /** Zero unless the last read failed. */
+  retry: number;
+}
+
+export interface MediaTitle {
+  title: string;
+  year?: number | null;
+  ratingX10?: number | null;
+  durationSecs?: number | null;
+  /** Plays a movie. Always zero for a show, which needs an episode. */
+  resume: number;
 }
 
 export interface MenuCommand {
@@ -2169,6 +2264,13 @@ export interface CastPairingPilotModule {
 
 export declare const CastPairingPilot: CastPairingPilotModule;
 
+export interface CatalogPilotModule {
+  frame(surface: number): Promise<Accessor<CatalogFrame>>;
+  send(command: CatalogCommand): void;
+}
+
+export declare const CatalogPilot: CatalogPilotModule;
+
 export interface ChooserPilotModule {
   frame(surface: number, leave: boolean): Promise<Accessor<ChooserFrame>>;
   select(command: ChooserCommand): void;
@@ -2244,6 +2346,13 @@ export interface GuideSourcesPilotModule {
 }
 
 export declare const GuideSourcesPilot: GuideSourcesPilotModule;
+
+export interface MediaCatalogPilotModule {
+  frame(surface: number): Promise<Accessor<MediaCatalogFrame>>;
+  send(command: MediaCatalogCommand): void;
+}
+
+export declare const MediaCatalogPilot: MediaCatalogPilotModule;
 
 export interface MenuPilotModule {
   sendMenu(command: MenuCommand): void;

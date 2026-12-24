@@ -11,7 +11,13 @@ digest_tool=$here/module_digest.py
 cli=${NSH_CLI:-${NSH_RUNTIME:+$NSH_RUNTIME/release/}nsh}
 cli=$(command -v "$cli") || { echo "Set NSH_CLI to the pinned nsh executable." >&2; exit 2; }
 [[ $cli = /* ]] || cli=$PWD/$cli
-NSH_TSC=$(python3 -B "$here/offline.py")
+# Resolve Python before changing HOME or PATH. A version-manager shim may
+# need the original home even to select the interpreter.
+python=${PATINA_KIT_PYTHON:-}
+if [[ -z $python ]]; then
+    python=$(python3 -B -c 'import sys; print(sys.executable)')
+fi
+NSH_TSC=$("$python" -B "$here/offline.py")
 export NSH_TSC
 pin=$(cat "$here/sdk.pin")
 [[ "$pin" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 2
@@ -24,17 +30,17 @@ cp -- "$1" "$stage/Plugin.tsx"
 cp -R -P -- "$2" "$stage/patina-sdk"
 (
     cd "$stage"
-    python3 "$digest_tool" digest patina-sdk --expect="$pin"
+    "$python" "$digest_tool" digest patina-sdk --expect="$pin"
     echo '{"dependencies":{"patina-sdk":{"path":"./patina-sdk"}}}' >nsh.json
     echo 'import("./Plugin").then((m) => console.log(m.api, m));' >App.tsx
     echo '{"extends":"./.nsh/tsconfig.json","include":["*.ts","*.tsx"]}' >tsconfig.json
     "$cli" add --path ./patina-sdk
-    python3 "$digest_tool" write .
+    "$python" "$digest_tool" write .
     "$cli" build --split App.tsx -o out
     "$cli" check App.tsx
-    python3 "$digest_tool" check . --map out/Plugin.js.map
+    "$python" "$digest_tool" check . --map out/Plugin.js.map
 ) >&2
-python3 - "$launcher" "$stage" "$3" "$4" <<'PY'
+"$python" - "$launcher" "$stage" "$3" "$4" <<'PY'
 import runpy, sys
 from pathlib import Path
 launcher = runpy.run_path(sys.argv[1])

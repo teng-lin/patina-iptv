@@ -5,7 +5,7 @@ use nsh_core::prelude::*;
 use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Stamp {
+pub(in crate::shell) struct Stamp {
     pub surface: u32,
     pub mount: u32,
     pub version: u32,
@@ -17,7 +17,7 @@ pub(super) enum InputSource {
     Submit,
 }
 
-pub(super) trait Panel: Copy + 'static {
+pub(in crate::shell) trait Panel: Copy + 'static {
     type Projection: Clone + PartialEq + 'static;
     type Frame: Default + Clone + PartialEq + 'static;
     // A pointer can hide keyboard highlights between down and release.
@@ -32,7 +32,7 @@ pub(super) trait Panel: Copy + 'static {
 // Only panels retaining a native control implement this capability. The
 // session keeps ownership of the model and admits rendering and touch.
 #[cfg(feature = "mixed-screens")]
-pub(super) trait NativeView: Panel {
+pub(in crate::shell) trait NativeView: Panel {
     fn native_visible(self) -> bool;
     fn render_native(self, current: impl Fn() -> bool + 'static) -> AnyElement;
 }
@@ -108,7 +108,7 @@ fn next(counter: &Cell<u32>) -> u32 {
     value
 }
 
-pub(super) struct Sessions<M: Panel> {
+pub(in crate::shell) struct Sessions<M: Panel> {
     slots: [Window<M>; crate::playback::player::SURFACES],
     mounts: Cell<u32>,
 }
@@ -121,7 +121,7 @@ impl<M: Panel> Default for Sessions<M> {
     }
 }
 impl<M: Panel> Sessions<M> {
-    pub(super) fn bind(surface: usize, model: M, touch: Option<TouchHook>) {
+    pub(in crate::shell) fn bind(surface: usize, model: M, touch: Option<TouchHook>) {
         let Some((active, mount)) = global::<Self>()
             .with_untracked(|s| s.slots.get(surface).map(|w| (w.active, next(&s.mounts))))
         else {
@@ -139,7 +139,7 @@ impl<M: Panel> Sessions<M> {
             }
         });
     }
-    pub(super) fn frame(surface: u32) -> Memo<M::Frame> {
+    pub(in crate::shell) fn frame(surface: u32) -> Memo<M::Frame> {
         global::<Self>().with_untracked(|s| {
             s.slots
                 .get(surface as usize)
@@ -158,7 +158,10 @@ impl<M: Panel> Sessions<M> {
         })
     }
     #[cfg(any(test, feature = "mixed-screens"))]
-    pub(super) fn send<F, R>(stamp: Stamp, resolve: impl FnOnce(&M::Projection) -> Option<F>) -> R
+    pub(in crate::shell) fn send<F, R>(
+        stamp: Stamp,
+        resolve: impl FnOnce(&M::Projection) -> Option<F>,
+    ) -> R
     where
         F: FnOnce(M) -> R,
         R: Default,

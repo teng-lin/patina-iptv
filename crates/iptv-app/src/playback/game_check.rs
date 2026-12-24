@@ -88,6 +88,11 @@ impl Model {
             .unwrap_or_default();
         let scale = self.size.get();
         let safe = safe_area();
+        // Approaching Switch on desktop reveals the bar. Reserve its space
+        // before hover so the pointer still lands on the hint.
+        let reserve_bar = q.hint
+            && (idiom() == nsh_core::platform::Idiom::Desktop
+                || crate::root::play_bar::shown(self.ui));
         Some(Snapshot {
             hint: q.hint,
             serial: q.serial,
@@ -107,7 +112,7 @@ impl Model {
             margin_right: safe.right.0 + self.size.of(MARGIN),
             margin_bottom: safe.bottom.0
                 + self.size.of(MARGIN)
-                + if q.hint && crate::root::play_bar::shown(self.ui) {
+                + if reserve_bar {
                     crate::playback::play_bar::estimated_height(true)
                 } else {
                     0.

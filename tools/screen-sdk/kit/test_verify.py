@@ -42,6 +42,13 @@ class Verify(unittest.TestCase):
     def test_package(self):
         self.verify()
 
+    def test_pack_uses_verifying_interpreter_under_temporary_home(self):
+        # A version-manager shim can refuse to run outside the author's HOME.
+        shim = self.root / "python3"
+        shim.write_text("#!/bin/sh\necho 'unexpected Python shim' >&2\nexit 73\n")
+        shim.chmod(0o700)
+        self.verify(PATH=str(self.root) + os.pathsep + os.environ["PATH"])
+
     def test_compiler_missing(self):
         self.verify("NSH_TSC", NSH_TSC="", NSH_CACHE=str(self.root))
 

@@ -1,3 +1,4 @@
+import type { CatalogSources } from "./GuideServices";
 import { liveView } from "./FullViews";
 import { palette, screen } from "./ScreenSlot";
 import { guideSlot } from "./SurfaceSlot";
@@ -358,6 +359,7 @@ export function guideHeaderRenderers(
   send: SendCommand,
   rails?: readonly Accessor<RailFrame>[],
   press?: (command: RailCommand) => void,
+  services?: CatalogSources,
 ) {
   return {
     header: (lease: GuideSurface) => {
@@ -398,6 +400,7 @@ export function guideHeaderRenderers(
                 (f, action) => sendAction(f, action, send),
                 rails?.[lease.surface],
                 press,
+                lease.surface === 0 ? services : undefined,
               );
             const f = read();
             if (!ownsFrame(f, lease) || !f.lineup?.length) return null;

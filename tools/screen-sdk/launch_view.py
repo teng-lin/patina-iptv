@@ -34,7 +34,9 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
 REFUSED = 125  # Nothing was launched or packaged.
 
 # Every inherited choice of view. PATINA_LAB_SLOTS and PATINA_MIXED_BUNDLE stay.
-OVERRIDES = {"PATINA_TRUST_LOCAL_VIEW", "PATINA_LOCAL_VIEW", "PATINA_TEST_SPORTS_PLUGIN",
+OVERRIDES = {"PATINA_SHARE_CATALOG", "PATINA_DEV_RELOAD_DIR", "PATINA_DEV_RELOAD_ID",
+             "PATINA_TRUST_LOCAL_EXPERIENCE", "PATINA_LOCAL_EXPERIENCE",
+             "PATINA_TRUST_LOCAL_VIEW", "PATINA_LOCAL_VIEW", "PATINA_TEST_SPORTS_PLUGIN",
              "PATINA_VIEW_CHOICE_FILE", "PATINA_VIEW_CATALOG_FILE"}
 OVERRIDE_PREFIX = "PATINA_SPORTS_"
 
@@ -105,7 +107,7 @@ def decode(plugin):
         raise Refused("Plugin.js is not UTF-8 text") from error  # The app would ignore it silently.
 
 
-def load(package, approved):
+def load(package, approved, *, development=False):
     """Return (id, exact plugin bytes) once every check has passed."""
     if not SHA256.fullmatch(approved):
         raise Refused("the approved digest must be 64 lowercase hex characters")
@@ -136,17 +138,16 @@ def load(package, approved):
         raise Refused("Plugin.js does not match its manifest")
     if approved != actual:
         raise Refused("Plugin.js is not the approved build")
-    check_exports(decode(plugin), api)
+    source = decode(plugin)
+    if development:
+        if api != 5 or package_api(source) != 5:
+            raise Refused("development reload requires an API 5 view")
+    else:
+        check_exports(source, api)
     return name, plugin
 
 
-def pack(source_file, name, out):
-    """Create a new package folder from one compiled Plugin.js. Return its api and digest."""
-    check_id(name)
-    if Path(source_file).name != "Plugin.js":
-        raise Refused("supply the compiled Plugin.js that nsh build --split wrote, not its source or bundle.js")
-    plugin = read_file(None, source_file, MAX_PLUGIN)
-    source = decode(plugin)
+def package_api(source):
     # Only this file is shipped, so any other import would fail inside the app.
     other = re.search(r"""(?:^|;)\s*(?:import|export)\b[^;"'()]*["'](?!nsh["':])([^"'\n]+)["']""", source, re.M)
     if other or "__nsh_import(" in source:
@@ -158,6 +159,17 @@ def pack(source_file, name, out):
                       " not multiple; the unbuilt placeholder has none")
     api = next(key for key, surface in SURFACES.items() if surface in surfaces)
     check_exports(source, api)
+    return api
+
+
+def pack(source_file, name, out):
+    """Create a new package folder from one compiled Plugin.js. Return its api and digest."""
+    check_id(name)
+    if Path(source_file).name != "Plugin.js":
+        raise Refused("supply the compiled Plugin.js that nsh build --split wrote, not its source or bundle.js")
+    plugin = read_file(None, source_file, MAX_PLUGIN)
+    source = decode(plugin)
+    api = package_api(source)
     digest = hashlib.sha256(plugin).hexdigest()
     manifest = json.dumps({"api": api, "id": name, "sha256": digest}) + "\n"
     folder = Path(out)
@@ -299,7 +311,14 @@ def launch(options, command):
         environment["PATINA_PROVIDER_LAN"] = raw
     if options.credential_file and (options.headless or options.builtin):
         raise Refused("credentials require a reviewed desktop provider")
+    if options.share_catalog and options.dev_reload:
+        raise Refused("catalog sharing requires a fixed approved build without reload")
+    if options.share_catalog and (options.builtin or options.credential_file or options.allow_lan_origin
+                                  or environment.get("PATINA_PROVIDER_ORIGIN")):
+        raise Refused("catalog sharing requires a trusted local package without provider access")
     if options.builtin:
+        if options.dev_reload:
+            raise Refused("development reload requires --package")
         if options.approved or options.trust:
             raise Refused("--builtin takes no digest and no trust")
         environment.pop("PATINA_PROVIDER_ORIGIN", None)
@@ -309,7 +328,12 @@ def launch(options, command):
         raise Refused("this code gets the app's access; pass --trust-local to accept that")
     if not options.approved:
         raise Refused("--expect-sha256 is required")
-    name, plugin = load(options.package, options.approved)
+    if options.dev_reload and (options.headless or options.credential_file or options.allow_lan_origin
+                               or environment.get("PATINA_PROVIDER_ORIGIN")):
+        raise Refused("development reload needs a local desktop view without provider access")
+    name, plugin = load(options.package, options.approved, development=options.dev_reload)
+    if options.share_catalog:
+        environment["PATINA_SHARE_CATALOG"] = "1"
     # mkdtemp makes the folder private to this user (0700).
     provider = not options.headless and sys.platform == "linux" and environment.get("PATINA_PROVIDER_ORIGIN")
     if environment.get("PATINA_PROVIDER_ORIGIN") and not provider:
@@ -340,6 +364,22 @@ def launch(options, command):
             environment["PATINA_TRUST_LOCAL_VIEW"] = "1"
             environment["PATINA_LOCAL_VIEW"] = str(path)
         print(f"launching with {name} {options.approved[:12]}", file=sys.stderr)
+        if options.dev_reload:
+            # The editor checks this lock before publishing. An abandoned
+            # directory after a killed launcher is no longer a live session.
+            import fcntl
+
+            directory = path.parent.resolve()
+            directory.chmod(0o700)
+            environment["PATINA_DEV_RELOAD_DIR"] = str(directory)
+            environment["PATINA_DEV_RELOAD_ID"] = name
+            with (directory / "session").open("xb") as session:
+                os.fchmod(session.fileno(), 0o400)
+                session.write(name.encode("ascii"))
+                session.flush()
+                fcntl.flock(session, fcntl.LOCK_EX)
+                print(f"development reload session {directory}", file=sys.stderr, flush=True)
+                return run(command, environment)
         return run(command, environment)
 
 
@@ -350,7 +390,7 @@ def main(arguments):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
                                      usage="\n  %(prog)s --pack Plugin.js --id ID --out NEW_DIR"
                                            "\n  %(prog)s --package DIR --expect-sha256 HEX --trust-local"
-                                           " [--headless] -- COMMAND [ARG ...]"
+                                           " [--headless | --dev-reload] -- COMMAND [ARG ...]"
                                            "\n  %(prog)s --builtin [--headless] -- COMMAND [ARG ...]")
     view = parser.add_mutually_exclusive_group(required=True)
     view.add_argument("--package", help="folder with manifest.json and Plugin.js")
@@ -365,11 +405,15 @@ def main(arguments):
                         help="accept that the view is not sandboxed")
     parser.add_argument("--allow-lan-origin", help="approve only this exact private HTTPS IPv4 origin")
     parser.add_argument("--credential-file", help="private header bound to package digest, id and origin")
+    parser.add_argument("--share-catalog", action="store_true",
+                        help="grant local views independent catalog and playback offers for this session")
+    parser.add_argument("--dev-reload", action="store_true",
+                        help="open a private API 5 debug session for explicit approvals via reload_view.py")
     parser.add_argument("--headless", action="store_true",
                         help="for the test executable: PATINA_TEST_SPORTS_PLUGIN, no trust variable")
     options = parser.parse_args(own)
     packing = options.pack is not None
-    if packing and (options.allow_lan_origin or options.credential_file or split < len(arguments)
+    if packing and (options.share_catalog or options.dev_reload or options.allow_lan_origin or options.credential_file or split < len(arguments)
                     or options.approved or options.trust or options.headless):
         parser.error("--pack takes only --id and --out")
     if packing and not (options.id and options.out):

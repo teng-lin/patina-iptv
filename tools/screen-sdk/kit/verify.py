@@ -52,7 +52,7 @@ def main():
                 parser.error(f"{dest} already exists. Choose a new output path.")
         if not output.parent.is_dir():
             parser.error(f"Create parent directory {output.parent} first.")
-        env = dict(os.environ, NSH_CLI=cli, NSH_TSC=tsc,
+        env = dict(os.environ, NSH_CLI=cli, NSH_TSC=tsc, PATINA_KIT_PYTHON=sys.executable,
                    HOME=temp, NSH_HOME=str(work/".nsh-home"), TMPDIR=temp, XDG_CACHE_HOME=str(work/".cache"),
                    PYTHONDONTWRITEBYTECODE="1")
         project = work/"project"

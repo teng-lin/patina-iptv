@@ -399,6 +399,13 @@ mod lan_subnet_tests {
 
 /// Public entry points of the native hosts.
 pub mod exports {
+    #[cfg(all(
+        target_os = "linux",
+        feature = "mixed-screens",
+        not(feature = "provider-lab"),
+        debug_assertions
+    ))]
+    pub use super::plugin_reload;
     #[cfg(all(target_os = "linux", feature = "provider-lab", debug_assertions))]
     pub use super::provider;
     #[cfg(target_os = "linux")]
@@ -493,5 +500,12 @@ pub mod exports {
 #[cfg(target_os = "linux")]
 mod sports_coverage;
 
+#[cfg(all(
+    target_os = "linux",
+    feature = "mixed-screens",
+    not(feature = "provider-lab"),
+    debug_assertions
+))]
+pub mod plugin_reload;
 #[cfg(all(target_os = "linux", feature = "provider-lab", debug_assertions))]
 pub mod provider;

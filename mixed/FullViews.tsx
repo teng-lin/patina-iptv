@@ -1,6 +1,8 @@
+import { guideServices, type CatalogSources } from "./GuideServices";
+import { wheelRows } from "./WheelRows";
 import { computed, nativeModule, untracked, windowSize } from "nsh";
 import { action, fullView, palette, slotSender, guideBackdrop, guideMount } from "./ScreenSlot";
-import type { Control, Guide } from "./ViewSDK";
+import type { Command, Control, Guide } from "./ViewSDK";
 import type {
   GuideHeaderFrame,
   RailFrame,
@@ -240,24 +242,79 @@ const retired: Guide = Object.freeze({
   preview: Object.freeze({ x: 0, y: 0, width: 0, height: 0, playing: false, focused: false }),
 });
 
+// The one command that may outlive an offer: open TV Guide, or leave it.
+// Native grants it with full.pageVersion, which it accepts for this action
+// only. The grant is taken once and never renewed: any change of window, mount,
+// registration, rail grant, direction or pageVersion issues a new command, and
+// the old one stays dead. Rows, menus and every other command keep their stamps.
+const PAGE_ACTION = 2147483647;
+const unavailable: Command = () => {};
+function pageRoute(
+  frame: () => GuideHeaderFrame | undefined,
+  dispatch: (frame: GuideHeaderFrame, action: number) => void,
+  rail: (() => RailFrame) | undefined,
+  current: () => boolean,
+) {
+  // A frame arrives only while this mount owns a visible, active page.
+  const route = computed(() => {
+    const f = frame(), g = f?.full, r = rail?.();
+    if (!f || !g?.pageVersion || g.covered || g.columnsOpen || !g.switchPage) return "";
+    if (!r?.canNavigate || !r.mount || r.surface !== f.surface || r.destination) return "";
+    return [f.surface, f.mount, r.mount, g.timeline ? "home" : "guide", g.pageVersion].join("/");
+  });
+  const lease = computed<Command | undefined>(() => {
+    if (!route()) return undefined;
+    const version = untracked(frame)!.full.pageVersion!;
+    const command = () => {
+      if (!current() || untracked(lease) !== command) return;
+      const f = untracked(frame);
+      if (f) dispatch({ ...f, version }, PAGE_ACTION);
+    };
+    return command;
+  });
+  // Refused by native or by a guard above, the route does nothing. It must not
+  // fall through to the strict offer. Only an older host, which knows no
+  // pageVersion, has no route at all.
+  return () => lease() ?? (frame()?.full?.pageVersion === undefined ? undefined : unavailable);
+}
+
 export function liveView(
   frame: () => GuideHeaderFrame | undefined,
   dispatch: (frame: GuideHeaderFrame, action: number) => void,
   rail?: () => RailFrame,
   press?: (command: RailCommand) => void,
+  sources?: CatalogSources,
 ) {
   return fullView("guide", (draw) => {
     const mount = guideMount();
     if (mount) {
       // Keep cleanup on the slot owner. A held command must still own the
       // projection that offered it, even before a lazy memo has been read.
+      // One renderer per lease. Resolve the current immutable row by reference.
+      // Neither a rowKey nor a previous projection can authorize a logo.
+      const mountedLogo: Guide["mountedLogo"] = NativeGuideLogo ? row => {
+        const stamp = computed(() => {
+          if (!mount.current()) return;
+          const f = frame();
+          if (!f) return;
+          const item = row();
+          if (!item?.logo) return;
+          const index = projection().rows.indexOf(item);
+          return index < 0 ? undefined : { f, index };
+        });
+        return <NativeGuideLogo surface={stamp()?.f.surface ?? 0}
+          mount={stamp()?.f.mount ?? 0} version={stamp()?.f.version ?? 0}
+          index={stamp()?.index ?? 0} />;
+      } : undefined;
+      const services = guideServices(sources, mount.catalogs, frame, mount.current);
+      const route = pageRoute(frame, dispatch, rail, mount.current);
       const projection = computed<Guide>(() => {
         const f = frame();
         if (!f) return retired;
         const current = () => mount.current() && !snapshot.covered && untracked(projection) === snapshot;
         const snapshot: Guide = guideSnapshot(f, action => {
           if (current()) dispatch(f, action);
-        }, rail?.(), press && (command => { if (current()) press(command); }));
+        }, rail?.(), press && (command => { if (current()) press(command); }), mountedLogo, route(), services());
         return snapshot;
       });
       const read = () => mount.current() ? projection() : retired;
@@ -266,7 +323,7 @@ export function liveView(
         const content = untracked(() => mount.draw(read));
         if (content) return content;
       } catch {
-        // An optional mount may fail or decline. Retire it before the snapshot fallback.
+        mount.fail();
       }
       mount.retire();
     }
@@ -283,8 +340,20 @@ export function liveView(
 
 function guideSnapshot(
   f: GuideHeaderFrame, send: Send, rail?: RailFrame, press?: (command: RailCommand) => void,
+  mountedLogo?: Guide["mountedLogo"],
+  route?: Command,
+  services?: Guide["services"],
 ): Guide {
   const g = f.full;
+  // Never derive identity from display text, actions or array position.
+  // Reject every occurrence of an ambiguous token, including the first.
+  const keys = new Map<string, number>();
+  if (f.visible && g.active && !g.covered) {
+    for (const { rowKey } of f.lineup) {
+      if (typeof rowKey === "string" && rowKey.trim())
+        keys.set(rowKey, (keys.get(rowKey) ?? 0) + 1);
+    }
+  }
   const backdrop = guideBackdrop() ? windowSize() : undefined;
   const control = controls(send);
   // Rail action zero is valid. Keep its own mount and revision, and also
@@ -297,6 +366,7 @@ function guideSnapshot(
       : undefined;
   return Object.freeze({
         kind: "guide",
+        mountedLogo, services,
         compact: g.timeline,
         toggleLayout: g.covered ? undefined : action(send, g.switchPage),
         navigation: navigate && rail ? Object.freeze(rail.rows.map(
@@ -322,6 +392,7 @@ function guideSnapshot(
         groups: control(g.listName, g.openGroups),
         timeline: g.timeline,
         switchPage: action(send, g.switchPage),
+        pageRoute: route,
         home: action(send, g.home),
         addPlaylist: g.addPlaylist ? control(g.addLabel, g.addPlaylist, g.addFocused) : undefined,
         destinationFocus: g.destinationFocus || undefined,
@@ -350,6 +421,7 @@ function guideSnapshot(
         closeColumns: action(send, g.closeColumns),
         rowUp: action(send, g.rowUp),
         rowDown: action(send, g.rowDown),
+        wheelRows: wheelRows(g, send),
         rowsUp: action(send, g.rowsUp),
         rowsDown: action(send, g.rowsDown),
         earlier: action(send, g.earlier),
@@ -361,6 +433,7 @@ function guideSnapshot(
         rows: Object.freeze(
           f.lineup.map(
             ({
+              rowKey,
               startOffsetMinutes,
               endOffsetMinutes,
               channel,
@@ -374,6 +447,7 @@ function guideSnapshot(
               menu,
             }, index) =>
               Object.freeze({
+                rowKey: state !== "unavailable" && rowKey && keys.get(rowKey) === 1 ? rowKey : undefined,
                 playing: f.lineup[index]?.playing,
                 logo: state === "unavailable" || !NativeGuideLogo ? undefined : () => (
                   <NativeGuideLogo surface={f.surface} mount={f.mount} version={f.version} index={index} />

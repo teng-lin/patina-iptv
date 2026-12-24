@@ -44,7 +44,9 @@ if os.environ.get("FAKE_WAIT"):
     time.sleep(30)
 sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 '''
-STALE = {"PATINA_TRUST_LOCAL_VIEW": "1", "PATINA_LOCAL_VIEW": "/stale/Plugin.js",
+STALE = {"PATINA_DEV_RELOAD_DIR": "/stale/session", "PATINA_DEV_RELOAD_ID": "stale.id",
+         "PATINA_TRUST_LOCAL_EXPERIENCE": "1", "PATINA_LOCAL_EXPERIENCE": "/stale/Lab.js",
+         "PATINA_TRUST_LOCAL_VIEW": "1", "PATINA_LOCAL_VIEW": "/stale/Plugin.js",
          "PATINA_TEST_SPORTS_PLUGIN": "/stale/test.js", "PATINA_SPORTS_GEOMETRY": "list",
          "PATINA_SPORTS_SPOTLIGHT": "0", "PATINA_SPORTS_HUB": "1",
          "PATINA_VIEW_CHOICE_FILE": "/stale/choice", "PATINA_VIEW_CATALOG_FILE": "/stale/catalog"}
@@ -234,6 +236,121 @@ class LauncherTest(unittest.TestCase):
                 path.write_text(json.dumps(plex_grant | {"routes": [bad]}))
                 path.chmod(0o600)
                 self.assertRefused(self.trusted(*args, PATINA_PROVIDER_ORIGIN=origin), "credential")
+
+    def test_catalog_sharing_is_explicit_and_pinned_to_one_local_build(self):
+        self.write(GOOD5, api=5)
+        self.assertNotIn("PATINA_SHARE_CATALOG", self.trusted(PATINA_SHARE_CATALOG="1")["env"])
+        self.assertEqual(self.trusted("--share-catalog")["env"]["PATINA_SHARE_CATALOG"], "1")
+        for mode in ("--share-catalog", "--dev-reload"):
+            env = self.trusted(mode, **STALE)["env"]
+            self.assertNotIn("PATINA_TRUST_LOCAL_EXPERIENCE", env)
+            self.assertNotIn("PATINA_LOCAL_EXPERIENCE", env)
+        self.assertRefused(self.trusted("--share-catalog", "--dev-reload"), "fixed approved build")
+        self.assertRefused(self.trusted("--share-catalog", PATINA_PROVIDER_ORIGIN="https://media.invalid"),
+                           "without provider")
+        self.assertRefused(self.launch("--builtin", "--share-catalog"), "trusted local package")
+
+    def test_development_needs_local_api5_desktop_without_provider(self):
+        self.assertRefused(self.trusted("--dev-reload"), "API 5")
+        self.write(GOOD5, api=5)
+        self.assertRefused(self.launch("--builtin", "--dev-reload"), "--package")
+        self.assertRefused(self.trusted("--dev-reload", "--headless", **LAB), "local desktop")
+        self.assertRefused(self.trusted("--dev-reload", PATINA_PROVIDER_ORIGIN="https://media.invalid"),
+                           "without provider")
+        self.assertRefused(self.trusted("--dev-reload", "--credential-file", "unused"), "without provider")
+        self.assertRefused(self.trusted("--dev-reload", digest="0" * 64), "approved build")
+        self.assertRefused(self.launch("--package", str(self.package), "--dev-reload",
+                                       "--expect-sha256", self.digest), "--trust-local")
+        self.write(GOOD5 + b'__nsh_import("Extra");', api=5)
+        self.assertRefused(self.trusted("--dev-reload"), "another file")
+
+    def test_development_session(self):
+        # The child waits for EOF. Its first line acknowledges the startup copy.
+        self.fake.write_text(
+            'import os, sys\n'
+            'print(os.environ["PATINA_DEV_RELOAD_ID"], flush=True)\n'
+            'sys.stdin.read()\n'
+        )
+        self.write(GOOD5, api=5)
+        original = self.digest
+        argv = self.argv("--package", str(self.package), "--expect-sha256", original,
+                         "--trust-local", "--dev-reload")
+        editor = LAUNCHER.with_name("reload_view.py").resolve()
+
+        def edit(directory, digest, *, trust=True):
+            args = [sys.executable, str(editor), "--session", str(directory), "--package", str(self.package)]
+            if trust:
+                args.append("--trust-local")
+            if digest:
+                args.extend(["--expect-sha256", digest])
+            return subprocess.run(args, cwd=self.root, env=self.environment({}),
+                                  text=True, capture_output=True, timeout=20)
+
+        with subprocess.Popen(argv, env=self.environment(STALE), text=True, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            try:
+                self.assertEqual(child.stdout.readline(), "demo.view\n")
+                directory, = self.staging.iterdir()
+                packet = directory / "reload"
+                startup = directory / "Plugin.js"
+                self.assertEqual(startup.read_bytes(), GOOD5)
+                self.assertFalse(packet.exists())
+                updated = GOOD5 + b"// edited\n"
+                self.write(updated, api=5)
+                self.assertFalse(packet.exists(), "edits must never authorize a reload")
+                self.assertEqual(edit(directory, self.digest, trust=False).returncode, 2)
+                self.assertEqual(edit(directory, None).returncode, 2)
+                self.assertEqual(edit(directory, original).returncode, 125)
+                self.assertFalse(packet.exists())
+                # A failed rename must not leave the unpublished build in the session.
+                packet.mkdir()
+                self.assertEqual(edit(directory, self.digest).returncode, 125)
+                self.assertEqual(set(os.listdir(directory)), {"session", "Plugin.js", "reload"})
+                packet.rmdir()
+                accepted = edit(directory, self.digest)
+                self.assertEqual(accepted.returncode, 0, accepted.stderr)
+                self.assertIn("submitted", accepted.stderr)
+                self.assertNotIn("applied", accepted.stderr)
+                record = self.digest.encode() + b"\n" + updated
+                self.assertEqual(packet.read_bytes(), record)
+                self.assertEqual(packet.stat().st_mode & 0o777, 0o400)
+                self.assertEqual(packet.stat().st_nlink, 1)
+                self.assertEqual(startup.read_bytes(), GOOD5)
+                self.write(updated, api=5, id="other.view")
+                self.assertIn("package ID", edit(directory, self.digest).stderr)
+                self.write()
+                self.assertIn("API 5", edit(directory, self.digest).stderr)
+                self.write(GOOD5 + b'__nsh_import("Extra");', api=5)
+                self.assertIn("another file", edit(directory, self.digest).stderr)
+                self.write(GOOD5, api=5)
+                (self.package / "Plugin.js").write_bytes(updated)
+                self.assertIn("manifest", edit(directory, original).stderr)
+                self.write(GOOD5, api=5)
+                alias = self.root / "alias"
+                alias.symlink_to(directory)
+                self.assertEqual(edit(alias, original).returncode, 125)
+                directory.chmod(0o755)
+                self.assertEqual(edit(directory, original).returncode, 125)
+                directory.chmod(0o700)
+                self.assertEqual(packet.read_bytes(), record)
+                # A reader holding the previous inode still gets its complete packet.
+                with packet.open("rb") as previous:
+                    self.assertEqual(edit(directory, original).returncode, 0)
+                    self.assertEqual(previous.read(), record)
+                    self.assertEqual(packet.read_bytes(), original.encode() + b"\n" + GOOD5)
+                self.assertEqual(set(os.listdir(directory)), {"session", "Plugin.js", "reload"})
+            finally:
+                _, err = child.communicate(timeout=20)
+        self.assertEqual(child.returncode, 0, err)
+        self.assertIn(str(directory), err)
+        self.assertFalse(directory.exists())
+        self.assertEqual(edit(directory, original).returncode, 125)
+        directory.mkdir(mode=0o700)
+        marker = directory / "session"
+        marker.write_text("demo.view")
+        marker.chmod(0o400)
+        self.assertIn("no longer running", edit(directory, original).stderr)
+        self.assertFalse(packet.exists())
 
     def test_trusted_view_replaces_every_inherited_override(self):
         seen = self.trusted(**STALE)

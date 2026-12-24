@@ -7,10 +7,11 @@ import {
   Text,
   View,
 } from "nsh";
-import { computed, effect, Overlay, windowSize } from "nsh";
+import { computed, Overlay, untracked, windowSize } from "nsh";
 import type { GuideHeaderFrame, RailCommand, RailFrame } from "./native";
 import { destinations, palette } from "./ScreenSlot";
 import type { Destination, DestinationFrame } from "./DestinationSDK";
+import { createNavigation, type Page } from "./navigation";
 
 const { GuideHeaderPilot, RailPilot } =
   nativeModule<typeof import("./native")>("patina/desktop");
@@ -44,10 +45,12 @@ function save(key: string, id: string, on: boolean) {
 
 // Trusted desktop modules only. Commands are bound to the current dialog.
 function page(
-  d: Destination,
+  shown: Page<Destination>,
   guide: () => GuideHeaderFrame,
-  dismiss: () => void,
+  closeAll: () => void,
+  find: (id: string) => Destination | undefined,
 ) {
+  const d = shown.route;
   const starred = signal<string[]>([]);
   const filter = signal(false);
   const message = signal("");
@@ -58,12 +61,8 @@ function page(
   cleanup(() => {
     alive = false;
   });
-  function close() {
-    if (alive) {
-      alive = false;
-      dismiss();
-    }
-  }
+  // A page below another one is still alive, but its commands are not.
+  const active = () => alive && untracked(shown.live);
   const temporary = () => {
     if (alive) message.set("Favorites are available for this session only");
   };
@@ -80,7 +79,7 @@ function page(
       .catch(temporary);
   }
   function favorite(id: string) {
-    if (!alive) return;
+    if (!active()) return;
     const on = !starred().includes(id);
     chosen.set(id, on);
     starred.set(
@@ -101,11 +100,11 @@ function page(
           !action
             ? undefined
             : () => {
-                if (!alive) return;
+                if (!active()) return;
                 // The host refuses a retired command. Stay open for a new press.
                 const now = guide();
                 if (now.mount !== f.mount || now.version !== f.version) return;
-                close();
+                closeAll();
                 GuideHeaderPilot.send({
                   surface: f.surface,
                   mount: f.mount,
@@ -144,7 +143,7 @@ function page(
             toggle: () => favorite(item.id),
             activate: valid
               ? () => {
-                  if (!alive) return;
+                  if (!active()) return;
                   message.set("Opening…");
                   openUrl(url)
                     .then((result) => {
@@ -170,8 +169,13 @@ function page(
           items: Object.freeze(items),
           favoritesOnly: visible,
           filter: () => {
-            if (alive) filter.set(!visible);
+            if (active()) filter.set(!visible);
           },
+          open: (id) => {
+            const next = find(id);
+            return !!next && shown.push(next);
+          },
+          focusable: shown.focusable,
         }),
       );
     } catch {
@@ -179,17 +183,6 @@ function page(
     }
   }
   return (
-    // Let the window Back handler reject a release that belongs to a replaced page.
-    <Overlay
-      anchor={{ x: 0, y: 0 }}
-      placement="bottom"
-      align="start"
-      style={{
-        width: windowSize().width,
-        height: windowSize().height,
-        backgroundColor: palette.background,
-      }}
-    >
       <View
         style={{ flex: 1, minHeight: 0, backgroundColor: palette.background }}
       >
@@ -207,7 +200,7 @@ function page(
             accessible
             role="button"
             accessibilityLabel="Back"
-            onPress={close}
+            onPress={shown.back}
             style={{ padding: 12 }}
           >
             <Text style={{ color: palette.text, fontSize: 20 }}>‹ Back</Text>
@@ -229,97 +222,91 @@ function page(
         </View>
         {content}
       </View>
-    </Overlay>
   );
 }
-
-// One press that asked for a page. The host accepts its ticket for this rail
-// mount and version only.
-type Request = {
-  d: Destination;
-  command: RailCommand;
-  accepted: boolean;
-};
 
 // Shared by every window and never reused, so a late close cannot reach a
 // newer page.
 let tickets = 0;
 
-// The open destination of one rail. Create it outside the function that draws
-// rail frames: a new color or size must not close the dialog. A new version
-// must, because a native prompt may now cover the guide.
+// The open pages of one rail. Create it outside the function that draws rail
+// frames: a new color or size must not close them. A new version must, because
+// a native prompt may now cover the guide.
 //
-// The host keeps guide keys from a page it knows about. So the page shows only
-// while the rail frame carries its ticket, and the host hears of every close.
+// The host keeps guide keys from a page it knows about. So pages show only
+// while the rail frame carries their ticket, and the host hears of every close.
+// Native Back drops the ticket. The page below then asks for its own.
 export function openDestination(
   rail: () => RailFrame,
   selection: () => string,
   guide: () => GuideHeaderFrame,
 ) {
-  const requested = signal<Request | null>(null);
-  // The request the host may still hold. Cleanup must not read signals.
-  let live: Request | null = null;
-  let alive = true;
-
-  function release(request: Request) {
-    if (live !== request) return;
-    live = null;
-    RailPilot.closeDestination(request.command);
-  }
-  function retire(request: Request) {
-    release(request);
-    if (alive && requested() === request) requested.set(null);
-  }
-  function eligible({ d, command }: Request) {
-    selection(); // Installed modules changed.
-    const { expanded, mount, version } = rail();
-    return (
-      expanded &&
-      mount === command.mount &&
-      version === command.version &&
-      destinations().includes(d)
-    );
-  }
-
-  const current = computed(() => {
-    const request = requested();
-    return request &&
-      eligible(request) &&
-      rail().destination === request.command.action
-      ? request
-      : null;
+  let held: RailCommand | undefined;
+  const nav = createNavigation<Destination>({
+    scope: () => {
+      const { expanded, surface, mount, version } = rail();
+      return expanded ? [surface, mount, version].join("/") : undefined;
+    },
+    // Reinstalled modules are new objects, so their old pages close.
+    allowed: (d) => {
+      selection(); // A view that failed is announced only here.
+      return destinations().includes(d);
+    },
+    ticket: () => rail().destination,
+    open: () => {
+      const { surface, mount, version } = rail();
+      held = { surface, mount, version, action: ++tickets };
+      RailPilot.openDestination(held);
+      return tickets;
+    },
+    close: (ticket) => {
+      if (held?.action === ticket) RailPilot.closeDestination(held);
+    },
   });
-  // Once closed, by either side, stay closed when the rail or ticket returns.
-  effect(() => {
-    const request = requested();
-    if (!request) return;
-    if (current() === request) request.accepted = true;
-    else if (request.accepted || !eligible(request)) retire(request);
-  });
-  cleanup(() => {
-    alive = false;
-    if (live) release(live);
-  });
+  const find = (id: string) =>
+    untracked(destinations).find((d) => d.id === id);
+  const showing = computed(() => nav.pages().length > 0);
   return {
-    open: (id: string, { surface, mount, version }: RailFrame) => {
-      if (!alive) return;
-      const d = destinations().find((d) => d.id === id);
-      if (!d) return;
-      if (live) retire(live);
-      const command = { surface, mount, version, action: ++tickets };
-      if (!alive) return;
-      const request = { d, command, accepted: false };
-      live = request;
-      RailPilot.openDestination(command);
-      if (live === request) requested.set(request);
+    open: (id: string, { mount, version }: RailFrame) => {
+      const now = untracked(rail);
+      const d = find(id);
+      if (d && now.mount === mount && now.version === version) nav.open(d);
     },
-    dialog: () => {
-      if (!alive) return null;
-      const request = current();
-      return request
-        ? page(request.d, guide, () => retire(request))
-        : null;
-    },
+    dialog: () =>
+      showing() ? (
+        // Let the window Back handler reject a release that belongs to a replaced page.
+        <Overlay
+          anchor={{ x: 0, y: 0 }}
+          placement="bottom"
+          align="start"
+          style={{
+            width: windowSize().width,
+            height: windowSize().height,
+            backgroundColor: palette.background,
+          }}
+        >
+          <Each of={nav.pages()} key={(p) => p}>
+            {(p, index) => {
+              const covered = () => index() !== nav.pages().length - 1;
+              return (
+                <View
+                  accessibilityElementsHidden={covered()}
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    visibility: covered() ? "hidden" : "visible",
+                  }}
+                >
+                  {page(p(), guide, nav.closeAll, find)}
+                </View>
+              );
+            }}
+          </Each>
+        </Overlay>
+      ) : null,
   };
 }
 

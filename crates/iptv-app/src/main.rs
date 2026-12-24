@@ -94,6 +94,25 @@ fn local_sports_view(path: std::ffi::OsString) -> Option<String> {
     (js.len() <= LIMIT as usize).then_some(js)
 }
 
+/// Answers the shell's reload imports when `launch_view.py --dev-reload` asked
+/// for it. The new code runs under the same restricted policy as the startup view.
+#[cfg(all(
+    patina_embedded_ui,
+    patina_dev_reload,
+    not(patina_linux_release_host),
+    target_os = "linux",
+    feature = "mixed-screens",
+    not(feature = "provider-lab"),
+    debug_assertions
+))]
+fn plugin_reloads() -> Option<platform::ChunkLoader> {
+    let startup = local_sports_view(std::env::var_os("PATINA_LOCAL_VIEW")?)?;
+    let reloads = iptv_app::plugin_reload::Reloads::from_environment(&startup)?;
+    Some(platform::ChunkLoader::new(move |id, owner| {
+        reloads.load(id, owner)
+    }))
+}
+
 #[cfg(all(
     not(any(patina_linux_release_host, patina_macos_release_host)),
     any(target_os = "linux", target_os = "macos", windows)
@@ -243,6 +262,23 @@ fn linux_release_options() -> Result<(platform::AppOptions, String), String> {
 
 #[cfg(target_os = "linux")]
 fn main() -> impl std::process::Termination {
+    if cfg!(debug_assertions)
+        && std::env::var_os("PATINA_DEV_RELOAD_DIR").is_some()
+        && !cfg!(all(
+            patina_dev_reload,
+            patina_embedded_ui,
+            feature = "mixed-screens",
+            not(feature = "provider-lab")
+        ))
+    {
+        eprintln!("Use the Linux dev host from tools/screen-sdk/dev/build.py for --dev-reload.");
+        return platform::gtk4::glib::ExitCode::FAILURE;
+    }
+    // Reject a test-discovery invocation before diagnostics or profile access.
+    if cfg!(debug_assertions) && std::env::args_os().any(|arg| arg == "--list") {
+        eprintln!("This is the Patina application. Use the app test executable for --list.");
+        return platform::gtk4::glib::ExitCode::FAILURE;
+    }
     iptv_app::configure_allocator();
     iptv_app::install_diagnostics();
     iptv_app::exit_background_recorder_launch();
@@ -269,6 +305,14 @@ fn main() -> impl std::process::Termination {
         platform::AppOptions {
             #[cfg(all(feature = "provider-lab", debug_assertions))]
             asset_base: iptv_app::provider::audio_directory().map(platform::AssetBase::Directory),
+            #[cfg(all(
+                patina_embedded_ui,
+                patina_dev_reload,
+                feature = "mixed-screens",
+                not(feature = "provider-lab"),
+                debug_assertions
+            ))]
+            chunk_loader: plugin_reloads(),
             title: "Patina".to_owned(),
             app_id: "com.hantekllc.iptvrs".to_owned(),
             size: (960, 540),

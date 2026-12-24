@@ -262,6 +262,7 @@ recordings	origin_request
 recordings	performance_probe_enabled
 recordings	prepare_recording
 recordings	program_window
+recordings	public_program_end
 recordings	record_now_capability
 recordings	recording_jobs
 recordings	recording_progress

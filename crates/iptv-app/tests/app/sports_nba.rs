@@ -54,6 +54,16 @@ fn launch_configured(
     let evening = 19 * 3600 + 15 * 60;
     let earliest = crate::support::now() + 300;
     let now = (earliest - evening + DAY - 1).div_euclid(DAY) * DAY + evening;
+    launch_at(home, server, follow, now, configure)
+}
+
+fn launch_at(
+    home: Home,
+    server: &Server,
+    follow: &[&str],
+    now: i64,
+    configure: impl FnOnce(&mut nsh_engine::EngineConfig),
+) -> (Fixture, i64) {
     let (playlist, xml) = iptv_app::generated_nba_lineup(now, |channel| {
         let path = match channel {
             0 => "/a.m3u8",
@@ -337,6 +347,79 @@ fn revealing_one_nba_final_leaves_the_other_final_hidden() {
     step(app.wait_for(&show));
     wait_text(app, "menu-game-state", "Final");
     assert!(!app.screen().matches("id:menu-game-score").unwrap());
+}
+
+#[test]
+fn favorites_show_live_upcoming_and_final_together() {
+    fn here() {}
+    let Some(home) = home(std::any::type_name_of_val(&here), "nba-journey") else {
+        return;
+    };
+    let server = streams();
+    let (mut fixture, _) = launch(home, &server, &["northport", "harvest-bay"]);
+    let app = &mut fixture.app;
+    let requests = iptv_app::main_tune_requests();
+    show_agenda(app);
+    step(app.press("id:sports-agenda-groups >> role:tab[Favorites]"));
+    let games = [
+        (CURRENT_GAME, "Live"),
+        (NORTHPORT_NEXT, "Upcoming"),
+        ("Harvest Bay Meteors – Marble Vale Herons", "Final"),
+    ];
+    step(app.wait_until(
+        "three distinct game states on the same agenda",
+        WAIT,
+        |screen| {
+            games.iter().all(|(title, status)| {
+                let row = format!("{AGENDA} >> role:button[{title}]");
+                screen.count(&row).unwrap() == 1
+                    && screen
+                        .matches(&format!("{row} >> text:/^{status} · /"))
+                        .unwrap()
+            })
+        },
+    ));
+    assert_eq!(iptv_app::main_tune_requests(), requests);
+}
+
+#[test]
+fn saturday_game_shows_local_kickoff_without_tuning() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "nba-saturday"),
+            ("IPTV_TEST_USE_ENGINE_WALL_CLOCK", "1"),
+            ("TZ", "UTC-2"),
+            ("IPTV_TEST_UTC_OFFSET_MINUTES", "120"),
+        ],
+    ) else {
+        return;
+    };
+    let server = streams();
+    // Unix day zero was Thursday. Start next Wednesday after the real guide fetch.
+    let day = crate::support::now().div_euclid(DAY) + 1;
+    let wednesday = day + (6 - day).rem_euclid(7);
+    let now = wednesday * DAY + 19 * 3600 + 15 * 60;
+    let (mut fixture, _) = launch_at(home, &server, &["bayview"], now, |_| {});
+    let app = &mut fixture.app;
+    let requests = iptv_app::main_tune_requests();
+    let opens = iptv_app::player_opens(0);
+    show_agenda(app);
+    step(app.press("id:sports-agenda-groups >> role:tab[Favorites]"));
+    let tip = (wednesday + 3) * DAY + 18 * 3600 + 5 * 60;
+    let date =
+        iptv_presentation::clock::date(tip, 120, iptv_presentation::clock::Style::english_24());
+    assert!(date.starts_with("Sat "));
+    let label = format!("Upcoming · {date} · 8:05 PM (UTC+02:00)");
+    step(app.wait_for(&format!(
+        "{AGENDA} >> role:button[{BAYVIEW_NEXT}] >> text:{label}"
+    )));
+    game(app, BAYVIEW_NEXT);
+    step(app.run_for(DELAY));
+    assert_eq!(iptv_app::main_tune_requests(), requests);
+    assert_eq!(iptv_app::player_opens(0), opens);
 }
 
 #[test]

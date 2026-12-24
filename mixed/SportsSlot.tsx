@@ -1,6 +1,8 @@
 import {installScreens} from "./ScreenSlot";
 import { installSurface } from "./SurfaceSlot";
-import { View } from "nsh";
+import { liveSender } from "./slotCommands";
+import { signal, View } from "nsh";
+import { pluginReloader, type Hooks } from "./PluginReload";
 import { Spotlight } from "./Spotlight";
 import type { Screen } from "./SlotSDK";
 type Extension =
@@ -10,30 +12,63 @@ type Extension =
       geometry: "cards" | "list" | "rows";
       render: (screen: Screen) => ReturnType<typeof View>;
     };
+// NSH's chunk import. Only a debug host started for reload answers these names.
+declare const __nsh_import: (id: string, needs: string[]) => Promise<unknown>;
 let plugin: Extension | undefined;
+// A fresh identity also fences reinstalling the same package.
+let registration = {};
+let hooks: Hooks | undefined;
+const redraw = signal(0);
+let revision = 0;
+
+function sportsExtension(module: unknown) {
+  const loaded = module as { api: number; sports?: Extension };
+  const candidate = loaded.api === 5 ? loaded.sports : module as Extension;
+  if (
+    candidate &&
+    (candidate.api === 1 || candidate.api === 2) &&
+    typeof candidate.render === "function"
+  )
+    return candidate;
+}
+
+/** Replaces every surface of the local package, or throws and changes none. */
+export function installPlugin(module: unknown, reload?: Hooks) {
+  const sports = sportsExtension(module);
+  installScreens(module, reload);
+  installSurface(module);
+  plugin = sports;
+  registration = {};
+  hooks = reload;
+  redraw.set(++revision);
+}
+
 import("./Plugin")
   .then((module) => {
-    installSurface(module);
-    installScreens(module);
-    const loaded = module as unknown as {api: number; sports?: Extension};
-    const candidate = loaded.api === 5 ? loaded.sports : module as unknown as Extension;
-    if (!candidate) return;
-    if (
-      (candidate.api === 1 || candidate.api === 2) &&
-      typeof candidate.render === "function"
-    )
-      plugin = candidate;
+    installPlugin(module);
+    if ((module as { api: number }).api !== 5) return;
+    void pluginReloader({
+      load: (build) => __nsh_import(`PluginReload-${build}.js`, []),
+      install: installPlugin,
+      report: (build, outcome) => console.info(`plugin reload ${build}: ${outcome}`),
+    }, module)();
   })
   .catch(() => {
     /* Host view remains available. */
   });
 export function sportsSlot(...args: Parameters<typeof Spotlight>) {
-  const [panel, send] = args;
+  const [panel, send, ...chrome] = args;
   const t = panel.spotlight;
   const expected =
     t?.board || (t?.timeline ? "lanes" : t?.matchday ? "grid" : "rail");
+  redraw();
   const active = plugin;
   if (active && t && active.geometry === expected) {
+    // The frame stamp does not change with the package, so native would still
+    // take a command the old one kept. The host view below keeps plain `send`.
+    const owner = registration;
+    let offered = true;
+    const command = liveSender(send, () => offered && owner === registration);
     try {
       if (
         active.api === 2 &&
@@ -43,7 +78,7 @@ export function sportsSlot(...args: Parameters<typeof Spotlight>) {
         return Spotlight(...args);
       const view =
         active.api === 1
-          ? active.render(...args)
+          ? active.render(panel, command, ...chrome)
           : active.render(
               Object.freeze({
                 games: Object.freeze(
@@ -60,8 +95,8 @@ export function sportsSlot(...args: Parameters<typeof Spotlight>) {
                       feedCount: game.feedCount,
                       startLabel: game.startLabel,
                       watch: () =>
-                        send(game.live ? game.action : game.detailsAction),
-                      details: () => send(game.detailsAction),
+                        command(game.live ? game.action : game.detailsAction),
+                      details: () => command(game.detailsAction),
                     }),
                   ),
                 ),
@@ -72,17 +107,22 @@ export function sportsSlot(...args: Parameters<typeof Spotlight>) {
                 background: t.window,
                 panel: t.panel,
                 accent: t.accent,
-                back: () => send(panel.back),
+                back: () => command(panel.back),
               }),
             );
-      if (view)
+      if (view) {
+        hooks?.drawn();
         return (
           <View testID="sports-plugin" style={{ flex: 1 }}>
             {view}
           </View>
         );
+      }
+      offered = false;
     } catch {
+      offered = false;
       plugin = undefined;
+      if (hooks) queueMicrotask(hooks.failed);
     }
   }
   return (

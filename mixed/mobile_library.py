@@ -210,6 +210,7 @@ MOBILE_SLOT_BRIDGE_DEPS = (
     "/shell/mixed/favorites.rs",
     "/shell/mixed/guide_header.rs",
     "/shell/mixed/group_browser.rs",
+    "/shell/mixed/catalogs.rs",
     "/shell/mixed/guide_inspect.rs",
     "/shell/mixed/guide_repair.rs",
     "/shell/mixed/guide_sources.rs",

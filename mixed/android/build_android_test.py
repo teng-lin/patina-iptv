@@ -727,6 +727,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
         required_deps = (
             "/shell/mixed/guide_header.rs",
             "/shell/mixed/group_browser.rs",
+            "/shell/mixed/catalogs.rs",
             "/shell/mixed/favorites.rs",
             "/shell/mixed/organization.rs",
             "/shell/mixed/chooser.rs",

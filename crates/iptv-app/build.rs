@@ -15,6 +15,11 @@ fn main() {
     build_version::emit();
     // Set the same mode for the library and desktop binary. A binary-only
     // rustc flag leaves the complete native Settings renderer in the library.
+    println!("cargo:rustc-check-cfg=cfg(patina_dev_reload)");
+    println!("cargo:rerun-if-env-changed=PATINA_DEV_RELOAD_HOST");
+    if std::env::var("PATINA_DEV_RELOAD_HOST").as_deref() == Ok("1") {
+        println!("cargo:rustc-cfg=patina_dev_reload");
+    }
     println!("cargo:rustc-check-cfg=cfg(patina_embedded_ui)");
     println!("cargo:rerun-if-env-changed=PATINA_COMPILED_UI");
     println!("cargo:rerun-if-env-changed=PATINA_ANDROID_MIXED_UI");

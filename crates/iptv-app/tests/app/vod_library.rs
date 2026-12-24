@@ -613,7 +613,7 @@ fn tablet_reopens_recently_added_on_a_deep_title_and_loads_the_titles_above() {
     deep_focus(home, nsh_core::platform::Idiom::Pad);
 }
 
-fn open_quiet_store(
+pub(crate) fn open_quiet_store(
     home: &crate::isolated::Home,
     extra_bools: &[(&str, bool)],
 ) -> (std::path::PathBuf, iptv_store_sqlite::Store) {
@@ -643,7 +643,12 @@ fn generated_live_m3u() -> iptv_providers::m3u::M3uPlaylist {
     )
 }
 
-fn xtream_source(name: &str, server_url: &str, username: &str, password: &str) -> Source {
+pub(crate) fn xtream_source(
+    name: &str,
+    server_url: &str,
+    username: &str,
+    password: &str,
+) -> Source {
     Source {
         name: name.to_owned(),
         config: SourceConfig::Xtream(XtreamCredentials {
@@ -655,7 +660,7 @@ fn xtream_source(name: &str, server_url: &str, username: &str, password: &str) -
     }
 }
 
-fn quiet_source_policy() -> iptv_store_sqlite::SourcePolicy {
+pub(crate) fn quiet_source_policy() -> iptv_store_sqlite::SourcePolicy {
     iptv_store_sqlite::SourcePolicy {
         refresh_on_start: false,
         ..Default::default()
@@ -2440,7 +2445,7 @@ fn provider_playlist(
     (path, source)
 }
 
-fn open_movies(app: &mut Headless) {
+pub(crate) fn open_movies(app: &mut Headless) {
     crate::browse_fixture::open_rail_item(app, "Movies");
     step(app.wait_for("id:vod-screen"));
 }

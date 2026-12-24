@@ -212,6 +212,21 @@ impl RecordingsPort for LiveRecordingsPort {
         )
     }
 
+    fn public_program_end(&self, channel: usize, minute: i32) -> Option<i64> {
+        let schedule = self.runtime.schedule();
+        if channel >= schedule.channel_count() || !schedule.channel_usable(channel) {
+            return None;
+        }
+        let identity = iptv_guide::combined::live_identity(&*schedule, channel)?;
+        let target = iptv_core::parental::Target::live(identity.source, identity.channel);
+        // A temporary PIN grant permits viewing, not publishing metadata.
+        if !self.runtime.parental_allowed(&target) || self.runtime.parental_is_blocked(&target) {
+            return None;
+        }
+        let program = schedule.program_at(channel, minute);
+        Some(iptv_core::guide::unix_of(&*schedule, program.end))
+    }
+
     fn origin_is_live(&self, origin: Origin, now_minute: i32) -> bool {
         let schedule = self.runtime.schedule();
         schedule
