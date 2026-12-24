@@ -368,6 +368,28 @@ def sandbox_command(work, *, rollback=False, deb_rollback=False):
     ] + driver_args
 
 
+def container_command(work, image):
+    """Install both packages with dpkg in one throwaway container without a network."""
+    environment = {
+        "HOME": "/scratch/home", "LANG": "C.UTF-8", "GDK_BACKEND": "x11", "GIO_USE_VFS": "local",
+        "GSETTINGS_BACKEND": "memory", "LIBGL_ALWAYS_SOFTWARE": "1",
+        "ATSPI_DBUS_IMPLEMENTATION": "dbus-daemon", "RUST_LOG": "info",
+        "XDG_RUNTIME_DIR": "/scratch/home/run",
+    }
+    for name in ("CONFIG", "DATA", "CACHE", "STATE"):
+        environment[f"XDG_{name}_HOME"] = f"/scratch/home/{name.lower()}"
+    command = [
+        "docker", "run", "--rm", "--init", "--pull", "never", "--network", "none",
+        "--user", str(os.getuid()), "--volume", f"{work}:/scratch", "--workdir", "/scratch",
+    ]
+    for key, value in environment.items():
+        command.extend(("--env", f"{key}={value}"))
+    return command + [
+        image, "dbus-run-session", "--config-file=/scratch/bus.conf", "--",
+        "/usr/bin/python3", "/scratch/interaction_driver.py", "--installed-rollback",
+    ]
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path)
@@ -379,6 +401,8 @@ def parse_args(argv=None):
     parser.add_argument("--previous-deb", type=Path, help="Pinned previous-tsx .deb payload")
     parser.add_argument("--previous-deb-sha256", help="Expected full SHA-256 of --previous-deb")
     parser.add_argument("--previous-version", help="Optional expected version of --previous-deb")
+    parser.add_argument("--install-image", metavar="IMAGE",
+                        help="Install both .deb files with dpkg in a disposable container from this local image")
     args = parser.parse_args(argv)
     staged_mode = any((args.binary is not None, args.archive is not None, args.rollback))
     deb_mode = any(
@@ -398,6 +422,8 @@ def parse_args(argv=None):
         parser.error(
             "--mixed-deb, --mixed-deb-sha256, --previous-deb, and --previous-deb-sha256 are all required for DEB rollback mode"
         )
+    if args.install_image and not deb_mode:
+        parser.error("--install-image requires DEB rollback mode")
     args.deb_rollback = deb_mode
     return args
 
@@ -416,6 +442,12 @@ def main(argv=None):
                 mixed_version=args.mixed_version,
                 previous_version=args.previous_version,
             )
+            if args.install_image:
+                # dpkg must install the bytes whose payload was just verified.
+                for name, source, pin in (("extract", args.mixed_deb, args.mixed_deb_sha256),
+                                          ("previous", args.previous_deb, args.previous_deb_sha256)):
+                    if copy_checked(source.resolve(), work / f"{name}.deb") != normalize_sha256(pin, "DEB"):
+                        raise ValueError(f"{source.name} changed after verification")
         else:
             prepare(args.binary.resolve(), args.archive.resolve(), work)
             if args.rollback:
@@ -433,7 +465,8 @@ def main(argv=None):
         shutil.copyfile(Path(__file__).with_name("interaction_driver.py"), work / "interaction_driver.py")
         timeout = 330 if args.deb_rollback else (300 if args.rollback else 180)
         subprocess.run(
-            sandbox_command(work, rollback=args.rollback, deb_rollback=args.deb_rollback),
+            container_command(work, args.install_image) if args.install_image
+            else sandbox_command(work, rollback=args.rollback, deb_rollback=args.deb_rollback),
             check=True,
             timeout=timeout,
         )

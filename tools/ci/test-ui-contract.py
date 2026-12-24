@@ -1,10 +1,13 @@
 """Synthetic host and publisher compatibility checks."""
 
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from ui_contract import app_id
+from ui_contract import PLATFORMS, ROOT, app_id
 
 
 class ContractTests(unittest.TestCase):
@@ -52,6 +55,30 @@ class ContractTests(unittest.TestCase):
                 self.assertNotEqual(host, app_id("desktop", self.root))
                 path.write_bytes(original)
                 self.assertEqual(host, app_id("desktop", self.root))
+
+    def test_default_view_edit_needs_a_new_host(self):
+        # The real SDK, its real digest: what a maintainer runs after an edit.
+        kit = ROOT / "tools/screen-sdk/kit"
+        sdk = self.root / "patina-sdk"
+        shutil.copytree(kit / "patina-sdk", sdk)
+
+        def pin():
+            digest = subprocess.run(
+                [sys.executable, "-B", str(kit / "module_digest.py"), "digest", str(sdk)],
+                check=True, capture_output=True, timeout=30).stdout
+            self.pin.write_bytes(digest)
+            return {platform: app_id(platform, self.root) for platform in PLATFORMS}
+
+        host = pin()
+        self.assertEqual(self.pin.read_bytes().strip(), (kit / "sdk.pin").read_bytes().strip())
+        view = sdk / "DefaultToast.tsx"
+        original = view.read_bytes()
+        view.write_bytes(original + b"// A comment.\n")
+        edited = pin()
+        for platform in PLATFORMS:
+            self.assertNotEqual(host[platform], edited[platform])
+        view.write_bytes(original)
+        self.assertEqual(pin(), host)
 
     def test_invalid_inputs(self):
         for path in (self.bridge, self.pin, self.rev):

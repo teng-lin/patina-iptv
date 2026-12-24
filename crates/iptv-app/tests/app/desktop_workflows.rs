@@ -153,7 +153,7 @@ pub(crate) fn start_with_search_guide(home: crate::isolated::Home) -> Fixture {
 }
 
 #[cfg(feature = "mixed-pilot")]
-fn start_with_desk_guide(home: crate::isolated::Home, xml: String) -> Fixture {
+pub(crate) fn start_with_desk_guide(home: crate::isolated::Home, xml: String) -> Fixture {
     let guide = home.path().join("desktop-search-guide.xml");
     std::fs::write(&guide, xml).unwrap();
     let mut fixture = start_with_store(
@@ -179,7 +179,7 @@ fn start_with_desk_guide(home: crate::isolated::Home, xml: String) -> Fixture {
                 .unwrap();
         },
     );
-    step(fixture.app.wait_for_import("text:Generated bulletin"));
+    step(fixture.app.wait_for_import("text:/^Generated bulletin/"));
     fixture
 }
 
@@ -198,6 +198,11 @@ fn mixed_guide_lookahead_keeps_the_playing_stream() {
     };
     let Some(home) = isolated!() else { return };
     check_guide_lookahead(home, Some(&design));
+}
+
+#[cfg(feature = "mixed-pilot")]
+fn row_of(prefix: &str) -> String {
+    format!("id:{prefix}-guide-0")
 }
 
 #[cfg(feature = "mixed-pilot")]
@@ -259,7 +264,13 @@ fn check_guide_lookahead(home: crate::isolated::Home, design: Option<&str>) {
     let tunes = iptv_app::tune_requests(0);
 
     if let Some(prefix) = design {
-        step(app.press(&format!("id:{prefix}-guide-later")));
+        // A timeline without step buttons moves by key or wheel, as here.
+        let button = format!("id:{prefix}-guide-later");
+        if app.screen().matches(&button).unwrap() {
+            step(app.press(&button));
+        } else {
+            step(app.wheel(&row_of(prefix), Point::new(px(50.0), px(0.0))));
+        }
     } else {
         step(app.press_key("right"));
     }
@@ -4988,6 +4999,189 @@ fn search_chrome_is_independent_across_desktop_windows_and_surface_reuse() {
     step(app.wait_for(&status(peer3, "absent third")));
 }
 
+/// Whether the bundle under test must paint the Search rows. A bundle built
+/// before `renderSearchRow` existed leaves them native.
+#[cfg(feature = "mixed-pilot")]
+pub(crate) fn tsx_search_rows() -> bool {
+    std::env::var_os("PATINA_LAB_SLOTS").is_some()
+        && std::env::var_os("PATINA_NATIVE_SEARCH_ROWS").is_none()
+}
+
+/// The one look both renderers must produce for a live programme at 1280x720.
+#[cfg(feature = "mixed-pilot")]
+fn expected_search_row(fill: u32, title: u32, detail: u32, badge: u32) -> String {
+    let sans = "Roboto, sans-serif";
+    let condensed = format!("'Roboto Condensed', {sans}");
+    format!(
+        "Size {{ width: 1196pt, height: 45pt }} fill {fill:08X}\n\
+         {title:08X} 17.5 Some(FontFamily(\"{condensed}\")) \
+         at Point {{ x: 12pt, y: 4pt }} Size {{ width: 1112pt, height: 21pt }}\n\
+         {detail:08X} 14 Some(FontFamily(\"{sans}\")) \
+         at Point {{ x: 12pt, y: 25pt }} Size {{ width: 1112pt, height: 16pt }}\n\
+         {badge:08X} 13.125 Some(FontFamily(\"{sans}\")) \
+         at Point {{ x: 1140pt, y: 15pt }} Size {{ width: 44pt, height: 15pt }}"
+    )
+}
+
+/// What a viewer sees of the one Search result in `window`, whichever side
+/// draws it. Bounds are relative to the row, so two windows compare equal.
+#[cfg(feature = "mixed-pilot")]
+fn search_row_look(app: &Headless, window: &str, badge: &str) -> Option<String> {
+    let screen = app.screen();
+    let row = format!("{window} >> id:search-result");
+    let paint = if tsx_search_rows() {
+        format!("{row} >> id:tsx-search-row")
+    } else {
+        row.clone()
+    };
+    let origin = screen.layout(&row).ok()??.bounds;
+    let fill = screen.view_style(&paint).ok()??.background_color;
+    // TSX spells the resting fill as a transparent color, native as none.
+    let fill = fill.unwrap_or(0);
+    let fill = if fill & 0xFF == 0 { 0 } else { fill };
+    let mut look = format!("{:?} fill {fill:08X}", origin.size);
+    for text in ["Generated bulletin", "/^Desk 01 · /", badge] {
+        let text = format!("{row} >> text:{text}");
+        let style = screen.span_style(&text).ok()?;
+        let at = screen.layout(&text).ok()??.bounds;
+        look += &format!(
+            "\n{:08X} {} {:?} at {:?} {:?}",
+            style.color.0,
+            style.font_size.0,
+            style.font_family,
+            at.origin - origin.origin,
+            at.size,
+        );
+    }
+    Some(look)
+}
+
+/// Two windows show the same live programme. The accent colors its badge, the
+/// focused row takes the light pill, and only its own window follows a key.
+/// Run without a bundle, the same expectations describe the native rows.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn search_rows_keep_native_styling_focus_and_presses_across_two_windows() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_with_search_guide(home);
+    let app = &mut fixture.app;
+    let lab = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let (main, peer, settings) = (
+        "id:app-ui",
+        "id:auxiliary-player-1",
+        "id:auxiliary-player-2",
+    );
+    for window in [peer, settings] {
+        step(app.press_key("mod+n"));
+        step(app.wait_for(&format!("{window} >> id:guide-ui")));
+    }
+    let row = |window: &str| format!("{window} >> id:search-result");
+    for window in [peer, main] {
+        open_window_rail_item(app, window, "Search");
+        step(app.type_text(&format!("{window} >> id:search-field"), "Generated"));
+        step(app.run_for(Duration::from_millis(200)));
+        let programs = format!("{window} >> id:search-screen >> role:tab[/^Programs · 1$/]");
+        step(app.wait_for(&programs));
+        step(app.press(&programs));
+        step(app.wait_for(&format!("{} >> text:On now", row(window))));
+        // The renderer is display only, and it is really the one on screen.
+        assert_eq!(
+            app.screen()
+                .count(&format!("{} >> id:tsx-search-row", row(window)))
+                .unwrap(),
+            usize::from(tsx_search_rows()),
+            "search row renderer admission in {window}"
+        );
+    }
+
+    let badge_color = |app: &Headless, window: &str| {
+        app.screen()
+            .span_style(&format!("{} >> text:On now", row(window)))
+            .map(|style| style.color.0)
+    };
+    let (blue, amber) = (0x9CCB_EBFF, 0xF2CE_8CFF);
+    for window in [main, peer] {
+        assert_eq!(
+            badge_color(app, window),
+            Ok(blue),
+            "live badge color in {window}"
+        );
+    }
+    let resting = search_row_look(app, main, "On now").expect("main row");
+    assert_eq!(
+        search_row_look(app, peer, "On now").as_ref(),
+        Some(&resting)
+    );
+    assert_eq!(
+        resting,
+        expected_search_row(0, 0xE8ED_F0FF, 0xFFFF_FFC4, blue)
+    );
+
+    // Spoken once, by the native row, with the second line as its hint.
+    let node = app
+        .screen()
+        .accessibility(Some(&row(main)))
+        .unwrap()
+        .expect("the row is on screen");
+    assert!(
+        node.children.is_empty(),
+        "the paint is not read again: {node:?}"
+    );
+    step(app.wait_for(&format!(
+        "{main} >> id:search-screen >> role:button[Generated bulletin]"
+    )));
+
+    let selected = |app: &Headless, window: &str| {
+        app.screen()
+            .accessibility_state(&row(window))
+            .unwrap()
+            .selected
+    };
+    // Keys move focus in the window that has it: past the filter, to the row.
+    for _ in 0..2 {
+        assert!(!selected(app, main));
+        step(app.press_key("down"));
+    }
+    assert!(selected(app, main));
+    assert!(!selected(app, peer));
+    let focused = search_row_look(app, main, "On now").expect("focused row");
+    // Near-black at the secondary alpha: the accent would vanish on the pill.
+    assert_eq!(
+        focused,
+        expected_search_row(0xC8DD_EBFF, 0x171C_20FF, 0x171C_20C4, 0x171C_20C4)
+    );
+    assert_eq!(badge_color(app, main), Ok(0x171C_20C4));
+    assert_eq!(search_row_look(app, peer, "On now"), Some(resting));
+
+    // The accent changes under both open screens.
+    open_window_rail_item(app, settings, "Settings");
+    if lab {
+        step(app.press("id:tsx-peer-2 >> id:page-appearance"));
+        step(app.press("id:tsx-peer-2 >> id:row-appearance.accent"));
+        step(app.press("id:tsx-peer-2 >> id:option-0"));
+    } else {
+        step(app.press("id:settings-screen >> role:tab[Appearance]"));
+        step(app.press("id:settings-screen >> text:Accent color"));
+        step(app.press("id:settings-editor >> text:Amber"));
+    }
+    step(
+        app.wait_until("Amber badge", Duration::from_secs(5), |screen| {
+            screen
+                .span_style(&format!("{} >> text:On now", row(peer)))
+                .is_ok_and(|style| style.color.0 == amber)
+        }),
+    );
+    assert_eq!(badge_color(app, main), Ok(0x171C_20C4), "still focused");
+
+    // The press belongs to the native row in either mode.
+    step(app.press(&row(peer)));
+    step(app.wait_for_gone(
+        &format!("{peer} >> id:search-screen"),
+        Duration::from_secs(5),
+    ));
+    assert!(app.screen().matches(&row(main)).unwrap());
+}
+
 #[cfg(feature = "mixed-pilot")]
 #[test]
 fn mixed_settings_covers_all_desktop_window_slots_and_reuses_closed_peer_surface() {
@@ -6289,6 +6483,170 @@ fn mixed_guide_shortcuts_return_to_the_focused_channel() {
         shelf_exit_from_home(app, &prefix);
     }
     assert_eq!(iptv_app::tune_requests(0), tunes);
+}
+
+/// A backdrop guide that asks for the preview corner keeps the one video view
+/// inside it, on its Home and on its timeline. Full screen restores the plane.
+/// The timeline moves by wheel and by keys, and neither tunes.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_corner_preview_fits_the_picture_and_scrolls_without_tuning() {
+    if std::env::var_os("PATINA_TEST_CORNER").is_none() {
+        return;
+    }
+    let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let row = format!("id:{prefix}-guide-0");
+    // A row pressed before the stored guide is adopted belongs to a frame
+    // that the adoption retires.
+    step(
+        app.wait_outside("stored guide adopted", Duration::from_secs(20), || {
+            iptv_app::startup::marked("guide window shown")
+        }),
+    );
+    click(app, &row);
+    step(app.run_for(SWITCH_DELAY));
+    fixture.seen.wait(
+        app,
+        "selected channel plays",
+        Duration::from_secs(5),
+        |seen| iptv_app::player_has_source(0) && main_stream(seen).ends_with("/1.m3u8"),
+    );
+    let bounds = |app: &Headless, selector: &str| {
+        app.screen()
+            .layout(selector)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{selector} has no layout"))
+            .bounds
+    };
+    let window = bounds(app, "id:app-ui");
+    assert!(video_full_screen(app));
+    let full = bounds(app, "id:video-player");
+    assert_eq!(full, window, "full screen uses the whole window");
+    let opens = iptv_app::player_opens(0);
+    let tunes = iptv_app::tune_requests(0);
+
+    let small = |app: &Headless| {
+        let video = bounds(app, "id:video-player");
+        assert!(
+            video.size.width.0 < window.size.width.0 * 0.5
+                && video.size.height.0 < window.size.height.0 * 0.5,
+            "the picture stays in its corner: {video:?}"
+        );
+        assert!(video.origin.x.0 < 24.0 && video.origin.y.0 < 24.0);
+        let ratio = video.size.width.0 / video.size.height.0;
+        assert!((ratio - 16.0 / 9.0).abs() < 0.03, "aspect {ratio}");
+        let slot = bounds(app, &format!("id:{prefix}-picture"));
+        assert!((slot.origin.x.0 - video.origin.x.0).abs() < 1.0);
+        assert!((slot.origin.y.0 - video.origin.y.0).abs() < 1.0);
+        assert!((slot.size.width.0 - video.size.width.0).abs() < 1.0);
+        assert!((slot.size.height.0 - video.size.height.0).abs() < 1.0);
+    };
+    step(app.back());
+    let timeline = format!("id:{prefix}-home-guide");
+    step(app.wait_for(&timeline));
+    small(app);
+    click(app, &timeline);
+    step(app.wait_for(&format!("id:{prefix}-ruler")));
+    small(app);
+
+    // Wheel and keys move the same focus. Neither may start another channel.
+    let rows = format!("id:{prefix}-guide-0");
+    step(app.wheel(&rows, Point::new(px(0.0), px(28.0))));
+    step(app.wait_for(&format!("id:{prefix}-guide-1 >> id:{prefix}-guide-focus")));
+    step(app.press_key("down"));
+    step(app.wait_for(&format!("id:{prefix}-guide-2 >> id:{prefix}-guide-focus")));
+    step(app.run_for(SWITCH_DELAY));
+    small(app);
+    assert_eq!(iptv_app::tune_requests(0), tunes);
+    assert_eq!(iptv_app::player_opens(0), opens);
+
+    // The visible Back and the Back key reach the same page.
+    step(app.press(&format!("id:{prefix}-home-open")));
+    step(app.wait_for(&timeline));
+    click(app, &timeline);
+    step(app.wait_for(&format!("id:{prefix}-home-open")));
+    step(app.press_key("escape"));
+    step(app.wait_for(&timeline));
+
+    // Leaving for the player restores the whole plane on the same surface.
+    step(app.press(&format!("id:{prefix}-picture-open")));
+    app.settle();
+    assert!(video_full_screen(app));
+    assert_eq!(bounds(app, "id:video-player"), window);
+    assert_eq!(iptv_app::player_opens(0), opens);
+    assert_eq!(iptv_app::tune_requests(0), tunes);
+}
+
+/// A design that draws the whole library has no category pane or rail to step
+/// through: one Back leaves, as its own Back button does. Search closes first.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_full_library_back_matches_its_back_button() {
+    if std::env::var_os("PATINA_TEST_CORNER").is_none() {
+        return;
+    }
+    let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    step(app.wait_for(&format!("id:{prefix}-guide-0")));
+    for (label, id) in [("Movies", "movies"), ("Shows", "shows")] {
+        let close = format!("id:{prefix}-{id}-close");
+        for escape in [false, true] {
+            open_window_rail_item(app, "id:app-ui", label);
+            step(app.wait_for(&close));
+            if escape {
+                step(app.press_key("escape"));
+            } else {
+                step(app.press(&close));
+            }
+            step(app.wait_for_gone("id:vod-screen", Duration::from_secs(3)));
+            step(app.wait_for(&format!("id:{prefix}-guide-0")));
+        }
+    }
+}
+
+/// Back on a design with its own destinations ends at the player or at
+/// Patina's exit question, and never opens the native panel over the page.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_shelf_back_never_opens_the_native_rail() {
+    if std::env::var_os("PATINA_TEST_CORNER").is_none() {
+        return;
+    }
+    let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
+    let Some(home) = isolated!() else { return };
+    iptv_app::confirm_leaving(|| panic!("the journey never confirms exit"));
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    step(app.wait_for(&format!("id:{prefix}-guide-0")));
+    let leave = "id:leave-panel >> text:Close Patina?";
+    for press in 0..3 {
+        step(app.press_key("escape"));
+        app.settle();
+        assert!(
+            !app.screen().matches("id:press-close").unwrap()
+                && bounds_width(app, "id:navigation-rail") < 1.0,
+            "Back {press} opened the native panel"
+        );
+        if app.screen().matches(leave).unwrap() {
+            return;
+        }
+    }
+    panic!("Back never reached the exit question");
+}
+
+#[cfg(feature = "mixed-pilot")]
+fn bounds_width(app: &Headless, selector: &str) -> f32 {
+    app.screen()
+        .layout(selector)
+        .ok()
+        .flatten()
+        .filter(|layout| !layout.hidden)
+        .map_or(0.0, |layout| layout.bounds.size.width.0)
 }
 
 #[cfg(feature = "mixed-pilot")]

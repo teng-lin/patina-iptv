@@ -38,6 +38,32 @@ POSITIVE_TSX_SETTINGS_TESTS = (
     "keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings",
     "keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once",
     "keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key",
+    # Every Settings page state.
+    "page_states::settings_advanced_opens_on_its_page",
+    "page_states::settings_font_size_updates_in_memory",
+    "page_states::settings_general_can_open_appearance",
+    "page_states::settings_history_can_cancel_confirmation",
+    "page_states::settings_play_bar_opens_on_playback",
+    "page_states::settings_sports_mappings_loads_provider_lists",
+    "page_states::settings_sports_opens_on_its_page",
+    # The fastest test of each other app setup that opens Settings.
+    "combined_playlists::automatic_join_reloads_previous_source_whose_account_refresh_is_still_pending",
+    "combined_resume::adding_playlist_reauthenticates_a_cached_portal_after_startup_auth_failed",
+    "cov_data::a_file_playlists_quick_menu_offers_its_file",
+    "cov_nav::keys_drive_the_guide_search_the_channel_list_and_multiview",
+    "cov_nav_touch::pointer_and_touch_drive_search_the_channel_list_and_multiview",
+    "cov_sources_assign::guide_assign_handoff_held_key_cover_ime_and_accessibility",
+    "foundation_inspection::inspect_offscreen_source_and_unmatched_samples_without_changing_saved_choices",
+    "guide_check_recovery::a_catalog_refresh_keeps_the_open_channel_menu_for_the_same_channel",
+    "library_refresh::startup_and_periodic_refresh_skip_disabled_sources_and_failures_keep_the_cache",
+    "pointer::clicks_reach_the_guide_under_the_hidden_layers",
+    "secret_fields::editing_a_portal_masks_its_mac_address_while_typed",
+    "vod_library::the_empty_state_covers_every_playlist_the_catalog_reads",
+)
+# Behavior the pinned previous UI does not have. Run only on the bundle built here.
+CURRENT_UI_TESTS = (
+    "keyboard_remote_settings::tv_remote_reaches_and_runs_the_ui_update_check",
+    "keyboard_remote_settings::desktop_keys_reach_and_run_the_ui_update_check",
 )
 STRICT_CONTROL = "desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet"
 NATIVE_REJECT_CONTROL = (
@@ -210,12 +236,13 @@ def run_smoke(
     bundle = _prepare_bundle(nsh, bundle_dir, reuse_bundle, root=root, env=env, runner=runner)
 
     # 1. Normal Screens TSX Settings positive smoke (exact count + names).
+    tests = POSITIVE_TSX_SETTINGS_TESTS + (CURRENT_UI_TESTS if reuse_bundle is None else ())
     print("==> Screens TSX Settings positive smoke", flush=True)
     tsx_argv = [
         str(app_bin),
         f"--test-threads={test_threads}",
         "--exact",
-        *POSITIVE_TSX_SETTINGS_TESTS,
+        *tests,
     ]
     tsx_res = _run_captured(
         tsx_argv,
@@ -226,7 +253,7 @@ def run_smoke(
     if tsx_res.returncode != 0:
         print(f"TSX Settings positive smoke failed (exit {tsx_res.returncode})", file=sys.stderr)
         return tsx_res.returncode or 1
-    if errors := verify_exact_libtest_run(tsx_res.stdout, POSITIVE_TSX_SETTINGS_TESTS):
+    if errors := verify_exact_libtest_run(tsx_res.stdout, tests):
         for err in errors:
             print(f"TSX Settings execution proof failed: {err}", file=sys.stderr)
         return 1
@@ -305,7 +332,7 @@ def run_smoke(
         return strict.returncode or 1
 
     print(
-        f"TSX Settings smoke OK: {len(POSITIVE_TSX_SETTINGS_TESTS)} TSX positive + "
+        f"TSX Settings smoke OK: {len(tests)} TSX positive + "
         "1 native reject control + 1 stripped-bundle negative control + "
         "1 explicit native fallback control + 1 strict omission control.",
         flush=True,
@@ -327,7 +354,7 @@ def main(argv: list[str] | None = None) -> int:
         "--bundle",
         type=Path,
         default=None,
-        help="Reuse an already compiled mixed/Lab.tsx bundle.js instead of building it",
+        help="Reuse a compiled bundle.js, such as the pinned previous UI. Skips tests of current-only behavior",
     )
     parser.add_argument("--nsh", type=Path, default=DEFAULT_NSH, help="Pinned nsh CLI executable")
     parser.add_argument("--test-threads", type=int, default=1)

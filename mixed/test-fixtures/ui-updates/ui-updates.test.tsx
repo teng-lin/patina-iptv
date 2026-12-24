@@ -72,3 +72,25 @@ test("keyboard activation checks once and cannot download while checking", async
   expect(app.texts()).toContain("Downloading UI update…");
   expect(app.texts()).toContain("Calls 2 · CD.");
 });
+
+test("host focus and OK drive the control without replaying an earlier press", async () => {
+  const { app, press } = await start();
+  await press("enable");
+  expect(app.shows("id:plain-ui-updates-check")).toBe(true);
+  await press("host-focus");
+  expect(app.shows("id:focused-ui-updates-check")).toBe(true);
+  // The count was already 7 when the panel mounted.
+  expect(app.texts()).toContain("Calls 0.");
+  await press("host-ok");
+  expect(app.texts()).toContain("Checking for UI updates…");
+  await press("host-ok");
+  await press("ok");
+  await app.waitFor("UI 1.2 (build 12) available");
+  expect(app.texts()).toContain("Calls 1 · C.");
+  await press("toggle");
+  await press("toggle");
+  expect(app.shows("id:focused-ui-updates-download")).toBe(true);
+  expect(app.texts()).toContain("Calls 1 · C.");
+  await press("host-ok");
+  expect(app.texts()).toContain("Calls 2 · CD.");
+});

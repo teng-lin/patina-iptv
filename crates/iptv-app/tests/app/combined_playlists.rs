@@ -161,7 +161,7 @@ fn start_app_with(width: f32, height: f32, configure: impl FnOnce(&mut EngineCon
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     configure(&mut config);
-    Headless::start_controlled(config).unwrap()
+    Headless::start_controlled(crate::headless::settings_config(config)).unwrap()
 }
 
 fn start_app(width: f32, height: f32) -> Headless {

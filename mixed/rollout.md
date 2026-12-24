@@ -85,7 +85,7 @@ The package checks install software. Use disposable runners. For a manual Linux 
 
 ## Maintain the snapshot
 
-The [manifest](../tools/ci/previous-tsx/manifest.json) records the source revision, NSH revision and uncompressed digests. The project pins the manifest digest in [verified_ui.py](../tools/ci/verified_ui.py). Restore into an empty stage to inspect the exact bytes offline.
+The [manifest](../tools/ci/previous-tsx/manifest.json) records the source revision, NSH revision and uncompressed digests. The project pins the manifest digest in [verified_ui.py](../tools/ci/verified_ui.py). The current pin is the last `develop/0.3.0` revision before the Default views were added, so it contains none of them. Restore into an empty stage to inspect the exact bytes offline.
 
 ```sh
 python3 tools/ci/verified_ui.py restore linux target/rollback/linux/bundle.js

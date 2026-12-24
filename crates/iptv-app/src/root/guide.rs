@@ -224,10 +224,11 @@ pub(crate) fn header_now() -> (f32, f32, f32) {
 }
 
 /// The rectangle the video layer occupies in guide mode (x, y, width,
-/// height): the preview, below the status bar.
+/// height): the preview, below the status bar. A backdrop guide has the whole
+/// plane unless it asks for the preview.
 pub(crate) fn preview_rect() -> (f32, f32, f32, f32) {
     #[cfg(feature = "mixed-screens")]
-    if crate::wiring::navigation::guide_backdrop() {
+    if crate::wiring::navigation::guide_backdrop() && !crate::wiring::navigation::guide_corner() {
         let size = crate::kit::viewport::size();
         return (0.0, 0.0, size.width.0, size.height.0);
     }
