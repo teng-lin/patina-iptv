@@ -18,6 +18,7 @@ test = false
 # Desktop embedding uses the JS runtime for the full Screens TSX surface
 # without test-support, fixture ports or input injection.
 mixed-screens = ["dep:nsh-engine", "nsh-platform-linux/js", "nsh-platform-macos/js", "nsh-platform-windows/js"]
+ui-ota = ["mixed-screens", "nsh-engine/updater", "nsh-platform-linux/net", "nsh-platform-windows/net"]
 mixed-pilot = ["mixed-screens", "nsh-core/declarations", "nsh-engine/js", "test-support"]
 # Linux development builds include the separately built engine.
 vpn = []

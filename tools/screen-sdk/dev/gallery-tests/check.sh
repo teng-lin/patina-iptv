@@ -12,7 +12,7 @@ export HOME="$stage"
 
 mkdir layout
 cp "$OLDPWD"/layout/*.tsx GuideGallery.tsx NewsSetting.ts DefaultTheme.ts settingsTheme.ts PluginReload.ts tsconfig.json layout/
-cp "$OLDPWD"/../../../../mixed/{Default*.ts,Default*.tsx,SettingsPageView.tsx,Presentation.ts,native.d.ts} layout/
+cp "$OLDPWD"/../../../../mixed/{Default*.ts,Default*.tsx,SettingsPageView.tsx,UiUpdates.tsx,Presentation.ts,native.d.ts} layout/
 python3 -B - "$OLDPWD/../gallery.json" > layout/catalog.ts <<'PY'
 import json
 import sys

@@ -1,3 +1,4 @@
+import { UiUpdates, uiUpdatesAvailable } from "./UiUpdates";
 import { available, Gallery } from "./GuideGallery";
 import { windowSize, cleanup, effect, signal, Scroll, Text, View, type JSX, type ScrollRef, type ViewRef } from "nsh";
 
@@ -245,6 +246,7 @@ export function SettingsPagesLayout(props: {
           {rowsFor(read(), sender)}
         </View>}
 
+        {() => read().surface === 0 && !gallery() && uiUpdatesAvailable() ? <UiUpdates /> : null}
         {() => shortGallery() ? null : <View
           style={{
             height: SETTINGS_LAYOUT.footerHeight * Math.max(1, read().textFactor),

@@ -7,6 +7,7 @@ import plistlib
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 
@@ -522,14 +523,37 @@ class IosReleaseHostTests(unittest.TestCase):
             check.index("mixed/ios/preflight.py --target aarch64-apple-ios"),
         )
 
-        runner_toml = (ROOT / "mixed/ios/release-runner/Cargo.toml").read_text(encoding="utf-8")
+    def test_ios_release_is_embedded_only(self):
+        # Both renderer modes ship the same custom launcher. The stock iOS
+        # launcher selects downloaded packages and platform defaults enable updater.
+        self.assertNotIn("updater", self.manifest)
+        runner_toml = (HOST.RUNNER_SOURCE / "Cargo.toml").read_text(encoding="utf-8")
         self.assertNotIn("nsh-ios-app", runner_toml)
-        self.assertIn('not(target_abi = "sim")', runner_toml)
-        runner_main = (ROOT / "mixed/ios/release-runner/src/main.rs").read_text(encoding="utf-8")
+        runner = tomllib.loads(runner_toml)
+        device = runner["target"]['cfg(all(target_os = "ios", not(target_abi = "sim")))']
+
+        # Cargo unifies the runner's platform features with iptv-app's.
+        workspace = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+        app = tomllib.loads((ROOT / "crates/iptv-app/Cargo.toml").read_text(encoding="utf-8"))
+        ios = app["target"]['cfg(target_os = "ios")']
+        for source, table in (("runner", device), ("workspace", workspace["workspace"]), ("app", ios)):
+            with self.subTest(source=source):
+                platform = table["dependencies"]["nsh-platform-ios"]
+                if source == "app":
+                    self.assertTrue(platform["workspace"])
+                    self.assertIs(platform.get("default-features", False), False)
+                else:
+                    self.assertIs(platform["default-features"], False)
+                for feature in ("default", "dev", "updater"):
+                    self.assertNotIn(feature, platform.get("features", []))
+
+        runner_main = (HOST.RUNNER_SOURCE / "src/main.rs").read_text(encoding="utf-8")
         self.assertIn("patina-ios-release-host-v1", runner_main)
         self.assertIn("iptv_app::mixed::screens_registry()", runner_main)
         self.assertIn("iptv_app::components", runner_main)
-        self.assertIn("nsh_platform_ios::Bundle::bytecode", runner_main)
+        self.assertIn("match embedded_bytecode()", runner_main)
+        self.assertIn("nsh_platform_ios::Bundle::bytecode(bytecode.to_vec())", runner_main)
+        self.assertIn("nsh_platform_ios::run_app(nsh_platform_ios::AppSource::Bundle(bundle)", runner_main)
         self.assertNotIn("updates::launch", runner_main)
 
 

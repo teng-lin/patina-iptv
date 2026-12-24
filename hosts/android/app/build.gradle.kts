@@ -124,6 +124,28 @@ val mixedAbis: List<String>? = if (mixedTsxPilot) {
     null
 }
 
+// Opt in only on disposable debug installs. Never change the shared NSH stage.
+val uiUpdater = System.getenv("IPTV_ANDROID_UI_UPDATER")
+val updaterAssets = layout.buildDirectory.dir("generated/uiUpdaterAssets")
+uiUpdater?.let { config ->
+    require(validationAppId == disposableAppId && androidRenderer == "mixed-screens" &&
+        guidePackages == null && File(config).isAbsolute) {
+        "IPTV_ANDROID_UI_UPDATER requires an absolute path and disposable mixed-screens debug without guides"
+    }
+    val stageUpdater = tasks.register<Exec>("stageValidationUiUpdater") {
+        outputs.dir(updaterAssets)
+        outputs.upToDateWhen { false }
+        workingDir(rootProject.file("../.."))
+        commandLine(
+            "python3", "-B", "tools/ci/android_ui_updater.py", config,
+            File(nshStageDir, "assets/nsh/app.json"), updaterAssets.get().asFile,
+        )
+    }
+    tasks.matching { it.name == "mergeDebugAssets" }.configureEach {
+        dependsOn(stageUpdater)
+    }
+}
+
 android {
     namespace = "com.hantekllc.iptvrs.host"
     compileSdk = 36
@@ -139,6 +161,7 @@ android {
         versionName = appVersion
         buildConfigField("boolean", "MIXED_TSX_PILOT", "false")
         buildConfigField("boolean", "TSX_ASSET_BUNDLE", "true")
+        buildConfigField("boolean", "UI_PACKAGES", "false")
         ndk { abiFilters += mixedAbis ?: listOf("x86_64", "arm64-v8a", "armeabi-v7a") }
     }
 
@@ -160,6 +183,7 @@ android {
                 buildConfigField("boolean", "MIXED_TSX_PILOT", "true")
             } else if (validationAppId != null) {
                 applicationIdSuffix = ".validation"
+                buildConfigField("boolean", "UI_PACKAGES", (uiUpdater != null).toString())
             }
         }
         // What a viewer installs: not debuggable, so ART compiles the host's
@@ -204,6 +228,9 @@ android {
     sourceSets["main"].jniLibs.srcDirs(File(nshStageDir, "jniLibs"))
     sourceSets["main"].assets.srcDirs(File(nshStageDir, "assets"))
 
+    if (uiUpdater != null) {
+        sourceSets["debug"].assets.srcDir(updaterAssets)
+    }
     if (guidePackages != null) {
         sourceSets["debug"].assets.srcDir(guideAssets)
     }
@@ -238,6 +265,9 @@ fun assertStagedNsh(
     expectedAppId: String,
     requireRendererStamp: Boolean,
 ) {
+    require(!File(stageDir, "assets/nsh/assets/nsh-updater.json").exists()) {
+        "UI updater configuration belongs only in the disposable debug overlay"
+    }
     val rendererFile = File(stageDir, "renderer")
     if (rendererFile.isFile) {
         val actualRenderer = rendererFile.readText().trim()

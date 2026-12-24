@@ -87,7 +87,7 @@ DESKTOP_TSX_BUNDLE_MARKERS = (
 SHARED_TSX_SOURCES = (
     "native.d.ts",
     "Settings.tsx",
-    "SettingsPageView.tsx",
+    "SettingsPageView.tsx", "UiUpdates.tsx",
     "TextEditor.tsx",
     "Vpn.tsx",
     "editorIdentity.ts",

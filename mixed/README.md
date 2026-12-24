@@ -1,5 +1,7 @@
 # TSX builds
 
+See [signed UI updates](ui-updates.md) for opt-in next-launch delivery and bundled guides.
+
 For local desktop customization, start with the [first plugin](../docs/plugin-development.md)
 or the [SDK reference](../tools/screen-sdk/README.md). Sports layouts use a
 [separate launcher](#try-a-sports-layout-on-linux).
