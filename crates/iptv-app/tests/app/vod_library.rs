@@ -2518,7 +2518,9 @@ fn refreshing_the_catalog_keeps_focus_on_the_vod_rail_item() {
     to_guide(&mut app);
     step(app.open_guide_groups());
     step(app.press_key("left"));
-    for _ in 0..5 {
+    // Search to Recently added, past Live TV, Sports hub, Movies, Shows and
+    // Continue watching.
+    for _ in 0..6 {
         step(app.press_key("down"));
     }
     iptv_app::hold_reports(false);
