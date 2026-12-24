@@ -1,0 +1,76 @@
+# Hand-labelled lineup. shape, feed (copies share one), group, station label, tvg-id, guide, league to ask a model about, truth (team key, game ids, or -)
+team-feed	1	NBA Teams	Atlanta Hawks HD	-	-	-	nba:atl
+team-feed	2	NBA Teams	NBA: Celtics	-	-	-	nba:bos
+team-feed	3	US | NBA Teams	LAL FHD	-	-	-	nba:lal
+team-feed	4	NBA Team Channels	Denver Nuggets Home Feed	-	-	-	nba:den
+team-feed	5	NFL Teams	Green Bay Packers	-	-	-	nfl:gb
+team-feed	6	NFL Teams	NFL | Bears HD	-	-	-	nfl:chi
+team-feed	7	NFL Teams	Dallas Cowboys Spanish	-	-	-	nfl:dal
+team-feed	8	Premier League Teams	Arsenal	-	-	-	fixture:espn:soccer:premier-league:359
+team-feed	9	NBA Teams	Utah Jazz HD	-	-	-	nba:uta
+informal-team	1	Team feeds	Hawks Network	-	-	nba	nba:atl
+informal-team	2	Team feeds	Boston Basketball HD	-	-	nba	nba:bos
+informal-team	3	Team feeds	Lakers Gamecast	-	-	nba	nba:lal
+informal-team	4	Team feeds	Philly 76ers Local	-	-	nba	nba:phi
+informal-team	5	Team feeds	Dubs TV	-	-	nba	nba:gsw
+informal-team	6	Team feeds	Miami Heat Regional	-	-	nba	nba:mia
+informal-team	7	Team feeds	US: Nuggets Regional	-	-	nba	nba:den
+informal-team	8	Gridiron feeds	Packers Radio Vision	-	-	nfl	nfl:gb
+informal-team	9	Gridiron feeds	Kansas City Football	-	-	nfl	nfl:kc
+informal-team	10	Gridiron feeds	Bills Mafia Channel	-	-	nfl	nfl:buf
+informal-team	11	Gridiron feeds	Cowboys Gamecast	-	-	nfl	nfl:dal
+informal-team	12	Gridiron feeds	Philadelphia Eagles Regional	-	-	nfl	nfl:phi
+informal-team	13	Football clubs	Gunners TV	-	-	premier-league	fixture:espn:soccer:premier-league:359
+informal-team	14	Football clubs	Chelsea Matchday	-	-	premier-league	fixture:espn:soccer:premier-league:363
+informal-team	15	Football clubs	Man City Matchday	-	-	premier-league	fixture:espn:soccer:premier-league:382
+regional-feed	1	US Regional	US: Harborline Sports HD	-	-	-	1001
+regional-feed	2	US Regional	Peachgrove Sports	-	-	-	1001
+regional-feed	3	US Regional	US | Palmgate Sports FHD	-	-	-	1002
+regional-feed	4	US Regional	Milehigh Arena TV	-	-	-	1002
+regional-feed	5	US Regional	Lakefront Sports 4K	-	-	-	1003
+regional-feed	6	US Regional	Meridian Two	-	-	-	2002
+regional-feed	7	UK Sports	UK: Crownfield Sports	-	-	-	3001
+regional-feed	8	US Regional	Harborline Sports Extra	-	-	-	-
+regional-feed	9	US Regional	Peachgrove Sports News	-	-	-	-
+numbered-slot	1	NBA Events	NBA 01 | Hawks @ Celtics	-	-	-	1001
+numbered-slot	2	NBA Events	NBA 02 | Nuggets vs Lakers	-	-	-	1002
+numbered-slot	3	NBA Events	NBA 03	-	-	nba	-
+numbered-slot	4	NBA Events	NBA LP 04	-	-	nba	-
+numbered-slot	5	NBA Events	NBA Pass 5	-	-	nba	-
+numbered-slot	6	NFL Events	NFL 01 | Packers at Bears	-	-	-	2001
+numbered-slot	7	NFL Events	NFL Game 2	-	-	nfl	-
+numbered-slot	8	EPL Events	EPL 01 | Chelsea v Arsenal	-	-	-	3001
+numbered-slot	9	Team feeds	Hawks Event 2	-	-	nba	-
+guide-listing	1	Entertainment	Meridian One HD	meridian1	game:2001	-	2001
+guide-listing	2	Entertainment	Quarry TV	quarry	game:1001	-	1001
+guide-listing	3	Entertainment	Beacon Central	beacon	game:3001	-	3001
+guide-listing	4	Entertainment	Orchard Channel	orchard	game:1004	-	1004
+duplicate	1	NBA Teams	Miami Heat HD	-	-	-	nba:mia
+duplicate	1	NBA Teams	Miami Heat FHD	-	-	-	nba:mia
+duplicate	1	NBA Teams	Miami Heat	-	-	-	nba:mia
+duplicate	2	Entertainment	Foundry TV HD	foundry	game:2001	-	2001
+duplicate	2	Entertainment	Foundry TV SD	foundry	game:2001	-	2001
+duplicate	3	Team feeds	Bulls Gamecast	-	-	nba	nba:chi
+duplicate	3	Team feeds	Bulls Gamecast	-	-	nba	nba:chi
+trap	1	NBA Teams	Atlanta Hawks Replay	-	-	-	-
+trap	2	Team feeds	Celtics Classic Games	-	-	nba	-
+trap	3	Team feeds	Lakers Extra Highlights	-	-	nba	-
+trap	4	Team feeds	Atlanta Local News	-	-	nba	-
+trap	5	Team feeds	Hawks and Falcons Talk	-	-	nba	-
+trap	6	Team feeds	Heat Cooking Channel	-	-	nba	-
+trap	7	Gridiron feeds	Chicago Weather	-	-	nfl	-
+trap	8	Gridiron feeds	Giants Baseball	-	-	nfl	-
+trap	9	Gridiron feeds	Eagles Wildlife	-	-	nfl	-
+trap	10	Football clubs	City Matchday	-	-	premier-league	-
+trap	11	Football clubs	United TV	-	-	premier-league	-
+trap	12	Team feeds	Home feed A	-	-	nba	-
+trap	13	Team feeds	Warriors Gamecast	occupied	news:1004	nba	-
+trap	14	Entertainment	Lantern TV	lantern	replay:1001	-	-
+trap	15	Entertainment	Millrace TV	millrace	studio:2001	-	-
+trap	16	NBA Teams	NFL: Bears HD	-	-	-	-
+unrelated	1	News	Granite News	-	-	-	-
+unrelated	2	Movies	Velvet Cinema HD	-	-	-	-
+unrelated	3	Kids	Paperboat Kids	-	-	-	-
+unrelated	4	Music	Tidal Hits	-	-	-	-
+unrelated	5	Sports	Summit Outdoors	-	-	-	-
+unrelated	6	Sports	Racquet World HD	-	-	-	-

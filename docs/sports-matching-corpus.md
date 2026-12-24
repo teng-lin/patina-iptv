@@ -52,6 +52,9 @@ be explained by a matching listing that starts up to 29 minutes and 59 seconds
 before the window when it starts on the half-hour boundary for that kickoff.
 Unresolved listings are counted by their in-window starts.
 
+To score a synthetic lineup, or an exported playlist and guide without printing
+names, use the [matching evaluation](../tools/resolvers/evaluation.md).
+
 ## Matchup profiles
 
 The league catalog selects the built-in guide grammar and kickoff timing.
