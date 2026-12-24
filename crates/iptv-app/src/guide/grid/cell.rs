@@ -107,6 +107,7 @@ pub(super) fn cell(
             )
         })
     };
+    let width = move || (geometry().1 - size.of(CELL_GAP)).max(0.0);
     // A memo each: the colors below re-run when one changes, not on every
     // change of what they are made from.
     let look = computed(move || match program() {
@@ -327,7 +328,9 @@ pub(super) fn cell(
         .absolute()
         .top(move || px(top(size)))
         .left(move || px(geometry().0 + size.of(CELL_GAP) / 2.0))
-        .w(move || px((geometry().1 - size.of(CELL_GAP)).max(0.0)))
+        .w(move || px(width()))
+        // The insets of a very short program must not widen it over the next.
+        .px(move || px(size.of(appearance::CELL_INSET).min(width() / 2.0)))
         .opacity(move || if empty() { 0.0 } else { colors.get().2 })
         .style_when(empty, |s| s.invisible())
         .bg(move || rgba(if slotted { 0 } else { colors.get().0 }))

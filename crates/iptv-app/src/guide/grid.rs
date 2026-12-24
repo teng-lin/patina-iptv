@@ -1074,6 +1074,31 @@ mod tap_tests {
         }
     }
 
+    #[test]
+    fn a_short_program_stays_within_its_own_time() {
+        let app = short_programs();
+        let nodes = app.screen().layout_nodes();
+        let cells = nodes
+            .iter()
+            .filter(|n| n.test_id.as_deref() == Some("guide-program") && !n.hidden);
+        let row = cells.clone().next().expect("a drawn program").parent;
+        // Only distances within the row count: the list may not have placed it.
+        let mut cells: Vec<_> = cells
+            .filter(|n| n.parent == row)
+            .map(|n| (n.bounds.origin.x.0, n.bounds.size.width.0))
+            .collect();
+        cells.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Programs before the window share its edge, without a width.
+        cells.dedup_by_key(|cell| cell.0);
+        assert!(cells.len() > 10, "{cells:?}");
+        for pair in cells.windows(2) {
+            assert!(
+                pair[0].0 + pair[0].1 <= pair[1].0,
+                "a program covers the next one: {pair:?}"
+            );
+        }
+    }
+
     #[derive(Clone, PartialEq, Props)]
     struct NarrowGridProps {
         now: i32,
