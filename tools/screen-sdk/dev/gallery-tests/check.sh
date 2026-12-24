@@ -13,13 +13,17 @@ export HOME="$stage"
 mkdir layout
 cp "$OLDPWD"/layout/*.tsx GuideGallery.tsx settingsTheme.ts PluginReload.ts tsconfig.json layout/
 cp "$OLDPWD"/../../../../mixed/{SettingsPageView.tsx,native.d.ts} layout/
-python3 - "$OLDPWD/../gallery.json" > layout/catalog.ts <<'PY'
+python3 -B - "$OLDPWD/../gallery.json" > layout/catalog.ts <<'PY'
 import json
 import sys
 from pathlib import Path
 
-entries = [{"id": item["id"][4:], "title": item["name"].replace("-News", " + Pressroom"),
-            "installed": False} for item in json.loads(Path(sys.argv[1]).read_bytes())["plugins"]]
+catalog = Path(sys.argv[1])
+sys.path.insert(0, str(catalog.parent))
+import gallery
+
+entries = json.loads(gallery.serve("Gallery-index.js", json.loads(catalog.read_bytes()),
+                                  Path("cache")).decode().removeprefix("export const entries = ").removesuffix(";"))
 print("export const entries = " + json.dumps(entries))
 PY
 cd layout

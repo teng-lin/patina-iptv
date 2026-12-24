@@ -13,6 +13,9 @@ import urllib.error
 import urllib.request
 import zipfile
 
+# Keep the full artifact pinned, but restrict discovery, restore and direct loads.
+ENABLED_GUIDES = frozenset({"lab.cinema", "lab.uhf"})
+
 # Enable in source only after the public prerelease assets have been verified.
 RELEASE_ENABLED = False
 RELEASE = "https://github.com/teng-lin/patina-plugins/releases/download/guides-v0.1.0-alpha.1/"
@@ -95,7 +98,8 @@ def serve(request, catalog, root):
         info = root.stat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
             raise ValueError("unsafe gallery folder")
-    items = {item["id"][4:]: item for item in catalog["plugins"]}
+    items = {item["id"][4:]: item for item in catalog["plugins"]
+             if item["id"] in ENABLED_GUIDES}
     def path(item):
         return root / (item["sha256"] + ".js")
     if key == "index":

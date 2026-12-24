@@ -64,14 +64,14 @@ runtime. The gallery cannot run alongside a local view, hot reload or
 ```bash
 (
   unset PATINA_LOCAL_VIEW PATINA_DEV_RELOAD_DIR PATINA_SHARE_CATALOG
-  # Optional for independent browsing and tuning in News destinations
-  # export PATINA_SHARE_CATALOG=1
   PATINA_GUIDE_GALLERY=1 "$host"
 )
 ```
 
 In the main desktop window, open **Settings** and click **Plugins** in the
-header. Choose **Download & apply** or **Apply**, then close Settings.
+header. Choose **Cinema** or **UHF**, click **Download & apply** or **Apply**,
+then close Settings. Other packages stay in the pinned archive but cannot
+be loaded or restored from cache. A hidden saved choice starts in Built-in.
 Choose **Built-in** to restore Patina. The button appears only after the
 host loads the gallery index using `/usr/bin/python3`.
 

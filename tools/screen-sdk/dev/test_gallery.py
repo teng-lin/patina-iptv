@@ -21,7 +21,7 @@ gallery = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gallery)
 
 CODE = b"export const title = 'Test';\n"
-REQUEST = "Gallery-test-guide.js"
+REQUEST = "Gallery-cinema.js"
 
 
 def digest(data):
@@ -41,7 +41,7 @@ class GalleryTests(unittest.TestCase):
         self.data = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.root = self.data / "iptv-rs" / "guide-gallery"
         self.target = self.root / (digest(CODE) + ".js")
-        self.manifest = {"id": "lab.test-guide", "api": 5, "sha256": digest(CODE)}
+        self.manifest = {"id": "lab.cinema", "api": 5, "sha256": digest(CODE)}
         self.item = dict(self.manifest, name="Test-News", file="guide.zip", bytes=len(CODE))
         self.catalog = {"schema": 1, "plugins": [self.item]}
         self.members = {"Plugin.js": CODE, "manifest.json": json.dumps(self.manifest)}
@@ -81,11 +81,11 @@ class GalleryTests(unittest.TestCase):
         self.root.mkdir(parents=True)
         os.mkfifo(self.target)
         with self.assertRaises(ValueError):
-            self.serve("Gallery-cached-test-guide.js")
+            self.serve("Gallery-cached-cinema.js")
         self.target.unlink()
         self.target.symlink_to(self.root / "missing")
         with self.assertRaises(ValueError):
-            self.serve("Gallery-cached-test-guide.js")
+            self.serve("Gallery-cached-cinema.js")
         self.fetch.assert_not_called()
 
     def test_install_then_offline_cache_hit(self):
@@ -99,11 +99,24 @@ class GalleryTests(unittest.TestCase):
         self.fetch.side_effect = AssertionError("cache hit fetched data")
         self.assertEqual(self.serve(), CODE)
 
+    def test_only_cinema_and_uhf_are_enabled_even_with_cached_presets(self):
+        self.catalog = json.loads(SCRIPT.with_name("gallery.json").read_bytes())
+        self.assertEqual([row["id"] for row in self.index()], ["cinema", "uhf"])
+        with patch.object(gallery, "cached", return_value=CODE) as cache:
+            for item in self.catalog["plugins"]:
+                if item["id"] in ("lab.cinema", "lab.uhf"):
+                    continue
+                for prefix in ("Gallery-", "Gallery-cached-"):
+                    with self.subTest(item=item["id"], prefix=prefix), self.assertRaises(KeyError):
+                        self.serve(prefix + item["id"][4:] + ".js")
+            cache.assert_not_called()
+        self.fetch.assert_not_called()
+
     def test_index_verifies_each_entry_without_installing(self):
-        other = dict(self.item, id="lab.other", name="Other", sha256=digest(b"other"))
+        other = dict(self.item, id="lab.uhf", name="Other", sha256=digest(b"other"))
         self.catalog["plugins"].append(other)
-        rows = [{"id": "test-guide", "title": "Test + Pressroom", "installed": False},
-                {"id": "other", "title": "Other", "installed": False}]
+        rows = [{"id": "cinema", "title": "Test + Pressroom", "installed": False},
+                {"id": "uhf", "title": "Other", "installed": False}]
         self.assertEqual(self.index(), rows)
         self.assertFalse(self.root.exists())
         self.root.mkdir(parents=True)
@@ -234,7 +247,7 @@ class GalleryTests(unittest.TestCase):
             self.rejected(ValueError)
 
     def test_unknown_and_malformed_requests_never_fetch(self):
-        for name in ("Gallery-missing.js", "Gallery-../test-guide.js", "Gallery-test-guideXjs",
+        for name in ("Gallery-missing.js", "Gallery-../cinema.js", "Gallery-cinemaXjs",
                      REQUEST + "\n", "Plugin.js", "Gallery-INDEX.js"):
             with self.subTest(name=name), self.assertRaises((ValueError, KeyError)):
                 self.serve(name)

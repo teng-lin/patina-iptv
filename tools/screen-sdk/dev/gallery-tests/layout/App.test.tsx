@@ -1,7 +1,7 @@
 import {open,expect,test,type App} from "nsh/test";
 import {entries} from "./catalog";
 
-const first="id:gallery-cinema", last="id:gallery-uhf-news";
+const first="id:gallery-cinema", last="id:gallery-uhf";
 const gallery="id:guide-gallery", builtin="id:gallery-builtin";
 const toggle="id:guide-plugins", close="id:close";
 const key="patina.guide-gallery.v1";
@@ -12,7 +12,7 @@ async function enter(width:number,height:number,factor:number){
   if(factor>1) await app.press("id:scale");
   await app.hover(toggle);
   await app.press(toggle);
-  expect(entries.length).toBe(11);
+  expect(entries.map(e => e.id).join(",")).toBe("cinema,uhf");
   for(const e of entries) expect(app.count("id:gallery-"+e.id+" >> text:"+e.title)).toBe(1);
   expect(app.enabled(builtin)).toBe(false);
   return app;
@@ -27,26 +27,21 @@ function visible(app:App,id:string,width:number,height:number){
 for(const [width,height,factor] of [[1200,800,1],[390,740,1],[360,640,1.5],[800,400,1.5]] as const){
   test(width+"x"+height+" @"+factor+" pointer round trip",async()=>{
     const app=await enter(width,height,factor);
-    const before=app.layout(last)!;
+    expect(visible(app,first,width,height)).toBe(true);
     const fixed=app.layout(builtin)!.y;
     console.log(JSON.stringify({width,height,factor,close:app.layout(close),back:app.layout(toggle),
       first:app.layout(first),title:app.layout("text:Guide plugins"),footer:app.layout("id:settings-help")}));
-    expect(before.clipped).toBe(true);
-    await app.scroll(gallery,1600);
-    const after=app.layout(last)!;
-    expect(after.y<before.y).toBe(true);
+    expect(visible(app,last,width,height)).toBe(true);
     expect(app.layout(builtin)!.y).toBe(fixed);
-    console.log(JSON.stringify({after,whole:visible(app,last,width,height)}));
     await app.hover(last);
     await app.press(last);
-    await app.waitFor("text:installed-uhf-news");
+    await app.waitFor("text:installed-uhf");
     expect(app.count(last+" >> text:Active")).toBe(1);
-    expect(app.storage()[key]).toBe("uhf-news");
+    expect(app.storage()[key]).toBe("uhf");
     expect(app.enabled(last)).toBe(false);
     await app.press(builtin);
     await app.waitFor("text:installed-builtin");
     expect(app.storage()[key]).toBe("builtin");
-    await app.scroll(gallery,-1600);
     await app.press(toggle);
     expect(app.count(gallery)).toBe(0);
     await app.press(toggle);
@@ -73,14 +68,10 @@ test("focus probe",async()=>{
 });
 
 
-test("all eleven entries apply and restore on compact portrait",async()=>{
+test("both enabled entries apply and restore on compact portrait",async()=>{
  const app=await enter(390,740,1);
- const top=app.layout(first)!.y;
  for(const e of entries){
    const row="id:gallery-"+e.id;
-   if(app.layout(first)!.y<top) await app.scroll(gallery,-1800);
-   const distance=app.layout(row)!.y-app.layout(first)!.y;
-   if(distance>0) await app.scroll(gallery,distance);
    expect(visible(app,row,390,740)).toBe(true);
    await app.hover(row);
    await app.press(row);
@@ -103,7 +94,6 @@ for(const [width,height,factor] of [[1200,800,1],[390,740,1],[360,640,1.5],[800,
  test(width+"x"+height+" strict list",async()=>{
    const app=await enter(width,height,factor);
    expect(visible(app,first,width,height)).toBe(true);
-   await app.scroll(gallery,1600);
    expect(visible(app,last,width,height)).toBe(true);
  });
 }
