@@ -24,8 +24,13 @@ iptv-app/src/host/native/plugin_reload.rs	the record is damaged
 iptv-app/src/host/native/plugin_reload.rs	the record is malformed
 iptv-app/src/host/native/plugin_reload.rs	the record is not a private file
 iptv-app/src/host/native/plugin_reload.rs	this build is already loaded
+# Gallery chunk protocol and worker errors stay within the developer loader.
+iptv-app/src/host/native/plugin_reload.rs	Gallery-
+iptv-app/src/host/native/plugin_reload.rs	gallery unavailable
+iptv-app/src/host/native/plugin_reload.rs	unknown gallery request
 # Name of the debug-only NSH module registered on the desktop host.
 iptv-app/src/main.rs	Plugin.js
+iptv-app/src/main.rs	export const api = 0; export const gallery = true;
 # Deserialization error for invalid cached fixture intervals.
 iptv-core/src/sports.rs	invalid time interval
 iptv-core/src/sports/leagues.rs	association football

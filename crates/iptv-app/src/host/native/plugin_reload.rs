@@ -1,4 +1,4 @@
-//! Debug-only reload of a trusted local view in the running app.
+//! Debug-only chunk loading for trusted local views and the verified gallery.
 //!
 //! `launch_view.py --dev-reload` makes a private folder holding the startup
 //! `Plugin.js`. `reload_view.py` later renames an approved record into it as
@@ -196,6 +196,58 @@ fn parse(mut record: Vec<u8>) -> Result<(String, String), &'static str> {
     }
     let source = String::from_utf8(source).map_err(|_| "the build is not UTF-8")?;
     Ok((actual, source))
+}
+
+/// Load an approved gallery chunk on the native worker, using a bounded
+/// subprocess and the embedded catalog. Paths and digests stay host-owned.
+#[cfg(patina_dev_reload)]
+pub fn gallery_chunk(id: &str, owner: &Weak<()>) -> Result<String, String> {
+    if !id.starts_with("Gallery-") || id.len() > 48 {
+        return Err("unknown gallery request".to_owned());
+    }
+    use std::io::Seek;
+    use std::time::Instant;
+    let failed = || "gallery unavailable".to_owned();
+    let mut output = tempfile::tempfile().map_err(|_| failed())?;
+    let mut child = std::process::Command::new("/usr/bin/python3")
+        .args([
+            "-I",
+            "-S",
+            "-c",
+            include_str!("../../../../../tools/screen-sdk/dev/gallery.py"),
+            id,
+            include_str!("../../../../../tools/screen-sdk/dev/gallery.json"),
+        ])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .stdout(output.try_clone().map_err(|_| failed())?)
+        .spawn()
+        .map_err(|_| failed())?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return Err(failed()),
+            Ok(None) if owner.strong_count() > 0 && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(30))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(failed());
+            }
+        }
+    }
+    output.rewind().map_err(|_| failed())?;
+    let mut source = String::new();
+    output
+        .take(2_097_153)
+        .read_to_string(&mut source)
+        .map_err(|_| failed())?;
+    if source.len() > 2_097_152 {
+        return Err(failed());
+    }
+    Ok(source)
 }
 
 #[cfg(test)]

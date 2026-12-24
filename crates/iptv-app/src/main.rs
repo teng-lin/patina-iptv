@@ -124,66 +124,6 @@ fn gallery_enabled() -> bool {
         && std::env::var_os("PATINA_DEV_RELOAD_DIR").is_none()
 }
 
-// Called on the Linux chunk worker. The helper and catalog are compiled
-// into the host. Never accept paths, URLs or digests from the script.
-#[cfg(all(
-    patina_embedded_ui,
-    patina_dev_reload,
-    not(patina_linux_release_host),
-    target_os = "linux",
-    feature = "mixed-screens",
-    not(feature = "provider-lab"),
-    debug_assertions
-))]
-fn gallery_chunk(id: &str, owner: &std::sync::Weak<()>) -> Result<String, String> {
-    if !id.starts_with("Gallery-") || id.len() > 48 {
-        return Err("unknown gallery request".to_owned());
-    }
-    use std::io::{Read, Seek};
-    use std::time::{Duration, Instant};
-    let failed = || "gallery unavailable".to_owned();
-    let mut output = tempfile::tempfile().map_err(|_| failed())?;
-    let mut child = std::process::Command::new("/usr/bin/python3")
-        .args([
-            "-I",
-            "-S",
-            "-c",
-            include_str!("../../../tools/screen-sdk/dev/gallery.py"),
-            id,
-            include_str!("../../../tools/screen-sdk/dev/gallery.json"),
-        ])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .stdout(output.try_clone().map_err(|_| failed())?)
-        .spawn()
-        .map_err(|_| failed())?;
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(Some(_)) => return Err(failed()),
-            Ok(None) if owner.strong_count() > 0 && Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(30))
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(failed());
-            }
-        }
-    }
-    output.rewind().map_err(|_| failed())?;
-    let mut source = String::new();
-    output
-        .take(2_097_153)
-        .read_to_string(&mut source)
-        .map_err(|_| failed())?;
-    if source.len() > 2_097_152 {
-        return Err(failed());
-    }
-    Ok(source)
-}
-
 /// Answers the shell's reload imports when `launch_view.py --dev-reload` asked
 /// for it. The new code runs under the same restricted policy as the startup view.
 #[cfg(all(
@@ -197,7 +137,9 @@ fn gallery_chunk(id: &str, owner: &std::sync::Weak<()>) -> Result<String, String
 ))]
 fn plugin_reloads() -> Option<platform::ChunkLoader> {
     if gallery_enabled() {
-        return Some(platform::ChunkLoader::new(gallery_chunk));
+        return Some(platform::ChunkLoader::new(
+            iptv_app::plugin_reload::gallery_chunk,
+        ));
     }
     let startup = local_sports_view(std::env::var_os("PATINA_LOCAL_VIEW")?)?;
     let reloads = iptv_app::plugin_reload::Reloads::from_environment(&startup)?;
