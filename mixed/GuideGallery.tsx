@@ -20,6 +20,9 @@ const visible = (index: Index) => index.entries.filter(e => e.id === "cinema" ||
 type Install = (module: unknown, hooks?: Hooks) => void;
 type Load = (id: string, local?: boolean) => Promise<unknown>;
 const key = "patina.guide-gallery.v1";
+const startsKey = "patina.guide-starts.v1";
+/** Automatic starts a bundled guide may leave undrawn before it is paused. */
+const STARTS = 2;
 const builtin = { id: "builtin", title: "Built-in", installed: true };
 const entries = signal<readonly Entry[]>([]);
 const canCheck = signal(false);
@@ -29,6 +32,8 @@ const status = signal("");
 let request = 0;
 let change: (entry: Entry, action?: Action, startup?: boolean) => Promise<false | void>;
 export const available = () => entries().length > 0 || newsAvailable();
+/** Every guide on offer ships inside the app. */
+export const bundled = () => entries().length > 0 && entries().every(e => e.bundled);
 
 // Desktop imports are host commands. Bundled guides use static imports only.
 // The host owns the catalog, network, integrity checks and private cache.
@@ -49,6 +54,17 @@ export async function startGallery(load: Load, install: Install) {
   async function refresh() {
     entries.set(visible(await command("index") as Index));
   }
+  // A guide that stops the app before it draws must not stop every launch. The
+  // count is saved before any of its code runs. A new build starts again at 0.
+  async function countStart(entry: Entry) {
+    const build = entry.id + ":" + (entry.version ?? "") + ":";
+    const last = await Storage.getItem(startsKey);
+    const starts = last?.startsWith(build) ? Number(last.slice(build.length)) : 0;
+    if (!(starts < STARTS)) return false;
+    await Storage.setItem(startsKey, build + (starts + 1));
+    return true;
+  }
+  let counted = false;
   const repairs = new Set<string>();
   const original: Choice = { id: builtin.id, module: {api: 0} };
   let confirmed = original;
@@ -74,6 +90,10 @@ export async function startGallery(load: Load, install: Install) {
       accepted = true;
       confirmed = choice;
       remember(restorable(choice), mine);
+      if (counted) {
+        counted = false;
+        void Storage.removeItem(startsKey).catch(() => {});
+      }
       if (restoring) void load("ready").catch(() => {});
     };
     const failed = () => {
@@ -180,6 +200,13 @@ export async function startGallery(load: Load, install: Install) {
         return;
       }
       const restoring = startup && !entry.bundled;
+      if (entry.bundled) {
+        if (startup && !await countStart(entry)) {
+          status.set(entry.title + " startup paused. Choose Apply to try again.");
+          return;
+        }
+        counted = true;
+      }
       const module = entry === builtin ? original.module :
         entry.bundled ? await load(entry.id, true) :
         action === "rollback" ? await rollBack(entry) :
@@ -221,6 +248,7 @@ export async function startGallery(load: Load, install: Install) {
       status.set(action === "remove" ? "Could not remove the guide. Try again." :
         action === "rollback" ? "Could not roll back the guide. Try again." :
         action === "update" ? "Could not update the guide. Try again." :
+        entry.bundled ? "Could not start " + entry.title + ". The current guide stays." :
         "Could not load the verified guide. Check your connection and try again.");
     } finally {
       await finish();
@@ -416,7 +444,7 @@ export function Gallery() {
   function list() {
     return <View style={{flex:1,gap:10}}>
       <Text style={{fontSize:14,color:colors.secondaryText}}>
-        {status() || "Choose a verified Patina guide."}
+        {status() || (bundled() ? "Choose the guide Patina shows." : "Choose a verified Patina guide.")}
       </Text>
       {row(builtin)}
       <Scroll style={{flex:1,minHeight:0}} contentStyle={{gap:6}}>
@@ -425,7 +453,7 @@ export function Gallery() {
     </View>;
   }
   const compact = () => windowSize().height < 500 && windowSize().width >= 700;
-  const warning = () => <Text style={{fontSize:13,color:colors.secondaryText}}>
+  const warning = () => bundled() ? null : <Text style={{fontSize:13,color:colors.secondaryText}}>
     Trusted plugins run with app access.
   </Text>;
   function preferences() {
@@ -441,7 +469,7 @@ export function Gallery() {
     captureKeys={["left","right","up","down"]}
     onKeyDown={e => { if (e.key.startsWith("Arrow")) move(e.key); }}>
     <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",justifyContent:"space-between"}}>
-      <Text style={{fontSize:20,fontWeight:"700",color:colors.brightText}}>{entries().length ? "Guide plugins" : "Rail settings"}</Text>
+      <Text style={{fontSize:20,fontWeight:"700",color:colors.brightText}}>{bundled() ? "Guides" : entries().length ? "Guide plugins" : "Rail settings"}</Text>
       {() => entries().length && compact() ? warning() : null}
       {() => canCheck() && !preview() ? button(builtin,"check") : null}
     </View>

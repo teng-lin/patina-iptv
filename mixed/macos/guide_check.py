@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Switch, restart and break the bundled guides in a packaged macOS release build.
+
+Reuses rollback_check.py's isolation: a disposable home and keychain, loopback
+network only, and accessibility actions inside the process, so nothing reaches
+the desktop. Broken guides are made by overwriting bytes of the embedded copy
+in a scratch app, which the build itself would refuse to embed.
+"""
+import argparse
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+import rollback_check as base
+
+ROOT = Path(__file__).resolve().parents[2]
+GUIDES = ROOT / "crates/iptv-app/guides"
+OFFER = b"export const api = 0; export const guides = "
+BUILT_IN, CINEMA, UHF = "Built-in", "Cinema", "UHF"
+# Accessible names only that guide draws.
+DRAWN = {CINEMA: "Guide time ", UHF: "Search UHF"}
+
+
+def patched(image, mode):
+    """Same-length damage to the embedded copy. The original must occur once."""
+    code = (GUIDES / "cinema.js").read_bytes()
+    if mode == "absent":
+        old, new = OFFER, OFFER.replace(b"guides", b"nuides")
+        whole = OFFER
+    else:
+        whole = code
+        if mode == "render":
+            edits = [(b"\tconst behind = computed(() => behindDrawer(live()));", b"throw 1;"),
+                     (b"\treturn behindDrawer(f) ? (() => {", b"throw 1; return 0 ? (() => {")]
+        else:
+            edits = [(b"//#region patina-sdk/timeline.tsx",
+                      {"import": b"throw 1;", "hang": b"for (;;);"}[mode])]
+        new = code
+        for before, after in edits:
+            if new.count(before) != 1:
+                raise ValueError(f"cannot damage the guide: {before!r}")
+            new = new.replace(before, after.ljust(len(before)))
+        old = code
+    if image.count(whole) != 1:
+        raise ValueError("the executable does not embed exactly one copy of the guide")
+    return image.replace(old, new)
+
+
+def make_app(source, target, mode=None):
+    base.install(source, target)
+    if mode:
+        binary = base.executable(target)
+        binary.write_bytes(patched(binary.read_bytes(), mode))
+    base.run("codesign", "--force", "--deep", "--sign", "-", target, timeout=120)
+    return base.cdhash(target)
+
+
+def shown(ui):
+    return [name for _, _, names in ui.request(op="dump")["tree"] for name in names]
+
+
+def row(entry, action):
+    details = "Restore the original Patina interface" if entry == BUILT_IN else "Included with the app"
+    return f"{entry} · {details} · {action}"
+
+
+def open_guides(ui, active):
+    ui.ui("wait", base.CHANNEL + "*") if active == BUILT_IN else ui.ui("wait", DRAWN[active] + "*")
+    ui.ui("press", "Settings")
+    ui.ui("press", "Guides")
+    for entry in (BUILT_IN, CINEMA, UHF):
+        ui.ui("wait", row(entry, "Active" if entry == active else "Apply"))
+
+
+def switch(before, after):
+    def actions(ui):
+        open_guides(ui, before)
+        if after != before:
+            ui.ui("press", row(after, "Apply"))
+            ui.ui("wait", row(after, "Active"))
+            ui.ui("press", "Back to Settings")
+            ui.ui("press", "Close*")
+            ui.ui("wait", DRAWN.get(after, base.CHANNEL) + "*")
+        names = shown(ui)
+        for guide, name in DRAWN.items():
+            if guide != after and any(n.startswith(name) for n in names):
+                raise RuntimeError(f"{guide} is still on screen")
+    return actions
+
+
+def not_offered(ui):
+    ui.ui("wait", base.CHANNEL + "*")
+    ui.ui("press", "Settings")
+    ui.ui("wait", "Appearance")
+    if "Guides" in shown(ui):
+        raise RuntimeError("Settings offers guides without the embedded offer")
+
+
+def refused(status):
+    """The damaged guide is chosen. Built-in must stay or come back."""
+    def actions(ui):
+        open_guides(ui, BUILT_IN)
+        ui.ui("press", row(CINEMA, "Apply"))
+        ui.ui("wait", status)
+        ui.ui("wait", row(BUILT_IN, "Active"))
+    return actions
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("app", type=Path, help="packaged release Patina.app")
+    parser.add_argument("output", type=Path, help="new directory for logs")
+    args = parser.parse_args()
+    logs = args.output.resolve()
+    logs.mkdir(parents=True)
+    before, handler = base.keychain_state(), base.link_handler()
+    with tempfile.TemporaryDirectory(prefix="patina-guides-") as temporary:
+        work = Path(temporary).resolve()
+        driver = work / "ax_agent.dylib"
+        base.run("clang", "-dynamiclib", "-fobjc-arc", "-Wall", "-Werror", "-framework", "AppKit",
+                 "-o", driver, ROOT / "mixed/macos/ax_agent.m", timeout=120)
+        apps, hashes = {}, []
+        for mode in (None, "absent", "import", "render"):
+            app = work / (mode or "release") / "Patina.app"
+            app.parent.mkdir()
+            hashes.append(make_app(args.app.resolve(), app, mode))
+            apps[mode] = app
+        home = work / "home"
+        base.create_keychain(home, hashes)
+        if base.keychain_state() != before:
+            raise RuntimeError("The user's keychain search list changed. Refusing to launch.")
+        data = home / "Library/Application Support/iptv-rs"
+        data.mkdir(parents=True, mode=0o700)
+        (data / "settings.json").write_text(json.dumps(base.SETTINGS), encoding="utf-8")
+        profile = work / "sandbox.sb"
+        profile.write_text(base.sandbox_profile(Path.home()), encoding="utf-8")
+        target = work / "Applications/Patina.app"
+        target.parent.mkdir()
+        session = base.Session(driver, home, profile, target, logs)
+        failed_start = "Could not start Cinema. The current guide stays."
+        failed_draw = "Guide could not display. Previous guide restored."
+        phases = (
+            ("not-offered", "absent", not_offered),
+            ("choose-cinema", None, switch(BUILT_IN, CINEMA)),
+            ("restart-cinema", None, switch(CINEMA, UHF)),
+            ("restart-uhf", None, switch(UHF, CINEMA)),
+            # Cinema is saved. This launch must reach Built-in by itself.
+            ("launch-broken-import", "import", switch(BUILT_IN, BUILT_IN)),
+            ("choose-broken-import", "import", refused(failed_start)),
+            ("launch-broken-render", "render", switch(BUILT_IN, BUILT_IN)),
+            ("choose-broken-render", "render", refused(failed_draw)),
+            ("restart-built-in", None, switch(BUILT_IN, BUILT_IN)),
+        )
+        try:
+            with base.playlist_server() as url:
+                base.install(apps[None], target)
+                session.phase("import", base.sha256(base.executable(target)), base.import_playlist(url), 65)
+            for name, mode, actions in phases:
+                base.install(apps[mode], target)
+                session.phase(name, base.sha256(base.executable(target)), actions, 65)
+        finally:
+            register = ("/System/Library/Frameworks/CoreServices.framework/Frameworks/"
+                        "LaunchServices.framework/Support/lsregister")
+            for app in (target, *apps.values()):
+                subprocess.run([register, "-u", str(app)], capture_output=True, timeout=60)
+            subprocess.run(["security", "delete-keychain", str(home / "Library/Keychains/patina-check.keychain-db")],
+                           env=base.app_environment(home), capture_output=True, timeout=30)
+            shutil.rmtree(target, ignore_errors=True)
+        if base.keychain_state() != before or base.link_handler() != handler:
+            raise RuntimeError("The run changed the user's keychain list or link handler")
+    print("PASS bundled guides")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

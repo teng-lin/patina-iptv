@@ -229,6 +229,36 @@ test("bundled guides are immutable, hidden entries never appear", async () => {
   trace("/cinema/apply-cinema/apply-builtin");
 });
 
+test("an automatic bundled start is counted before its code runs and cleared by a draw", async () => {
+  const {app,press,trace} = await start("started-once");
+  trace("/cinema/apply-cinema");
+  await press("starts");
+  await app.waitFor("text:starts-cinema:2.0:2");
+  await press("drawn");
+  await press("starts");
+  await app.waitFor("text:starts-none");
+});
+
+test("a bundled guide that twice never drew is paused until chosen again", async () => {
+  const {app,press,row,trace} = await start("started-twice");
+  trace("");
+  row("builtin","Active");
+  row("cinema","Apply");
+  expect(app.count("text:/startup paused/")).toBe(1);
+  await press("read");
+  await app.waitFor("text:saved-cinema");
+  await press("gallery-cinema");
+  trace("/cinema/apply-cinema");
+  await press("drawn");
+  await press("starts");
+  await app.waitFor("text:starts-none");
+});
+
+test("a new build of a bundled guide gets fresh starts", async () => {
+  const {trace} = await start("started-old");
+  trace("/cinema/apply-cinema");
+});
+
 test("only a current first draw confirms automatic startup, exactly once", async () => {
   const {press,trace} = await start("startup");
   trace("/restore-cinema/apply-cinema");

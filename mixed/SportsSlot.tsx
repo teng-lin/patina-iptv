@@ -15,7 +15,9 @@ type Extension =
       geometry: "cards" | "list" | "rows";
       render: (screen: Screen) => ReturnType<typeof View>;
     };
-// NSH's chunk import. Only a debug host started for reload answers these names.
+type BundledGuide = Readonly<{ id: string; title: string; version: string }>;
+// NSH's chunk import. A desktop host answers only for the guides it embeds. A
+// debug host started for reload or the gallery also answers those names.
 declare const __nsh_import: (id: string, needs: string[]) => Promise<unknown>;
 let plugin: Extension | undefined;
 // A fresh identity also fences reinstalling the same package.
@@ -62,6 +64,14 @@ import("./Plugin")
       void restoreNews();
       void startGallery((id, local) => __nsh_import(`Gallery-${local ? "cached-" : ""}${id}.js`, []), installPlugin)
         .catch(() => { console.warn("Guide gallery unavailable"); });
+      return;
+    }
+    const guides = (module as { guides?: readonly BundledGuide[] }).guides;
+    if (guides) {
+      // Reviewed guides inside this executable. The host answers no other name.
+      const entries = guides.map((g) => ({ ...g, installed: true, bundled: true }));
+      void startGallery(async (id) => id === "index" ? { entries } : __nsh_import(`Guide-${id}.js`, []), installPlugin)
+        .catch(() => { console.warn("Bundled guides unavailable"); });
       return;
     }
     if ((module as { api: number }).api !== 5) return;
