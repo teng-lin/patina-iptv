@@ -81,7 +81,10 @@ test("pages can take the colors of their package's guide and leave the host's al
   const { app, fill } = await start("id:with-guide", desk);
   expect(fill("id:page-desk")).toBe("#201008ff");
   expect(fill("id:band")).toBe("#ffb040ff");
-  expect(app.spanStyle("‹ Back").color).toBe("#fff4e0ff");
+  expect(app.accessibility(back)?.name).toBe("Back");
+  expect(app.texts().some((text) => text.includes("Back"))).toBe(false);
+  expect(app.layout(back)).toMatchObject({ x: 20, y: 16, width: 48, height: 48 });
+  expect(fill("id:destination-close-fill")).toBe("#fff4e0ff");
   await app.press("id:recolor");
   expect(fill("id:page-desk")).toBe("#201008ff");
   await app.press(back);
@@ -90,8 +93,8 @@ test("pages can take the colors of their package's guide and leave the host's al
 });
 
 test("Back stays readable over colors that are not", async () => {
-  const { app } = await start("id:dim-colors", desk);
-  expect(app.spanStyle("‹ Back").color === "#201008ff").toBe(false);
+  const { fill } = await start("id:dim-colors", desk);
+  expect(fill("id:destination-close-fill") === "#201008ff").toBe(false);
 });
 
 test("a header that fails leaves the page, and a page that fails leaves Back", async () => {

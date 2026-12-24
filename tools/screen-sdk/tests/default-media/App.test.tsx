@@ -23,6 +23,9 @@ test("browse preserves catalog, rail and individual actions", async () => {
   await app.press("role:button[Local]");
   await app.press("id:tsx-vod-browse-tools >> role:button[Sort]");
   await app.press("role:tab[Shows]");
+  expect(app.accessibility("id:vod-nav-close")?.name).toBe("Close");
+  const nav = app.layout("id:tsx-vod-browse-nav"), close = app.layout("id:vod-nav-close");
+  expect([close!.x - nav!.x, close!.y - nav!.y]).toEqual([20, 16]);
   await app.press("id:vod-nav-close");
   expect(app.texts()).toContain("Idle movies local sort shows close");
 });

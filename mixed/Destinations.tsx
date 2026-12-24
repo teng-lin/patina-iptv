@@ -1,6 +1,7 @@
 import {
   cleanup,
   ErrorBoundary,
+  Image,
   nativeModule,
   openUrl,
   signal,
@@ -17,6 +18,7 @@ import type { Destination, DestinationFrame } from "./DestinationSDK";
 import { createServices, type ServiceGrant } from "./CatalogServices";
 import type { CatalogSources } from "./GuideServices";
 import { createNavigation, type Page } from "./navigation";
+import { BACK_ICON } from "./DefaultTheme";
 
 const { GuideHeaderPilot, RailPilot } =
   nativeModule<typeof import("./native")>("patina/desktop");
@@ -268,8 +270,10 @@ function page(
             flexDirection: "row",
             alignItems: "center",
             gap: 12,
-            paddingHorizontal: 16,
-            paddingVertical: 10,
+            // The overlay sits 8 points inside the window: Back lands at
+            // 20 by 16, as on the other pages.
+            paddingHorizontal: 12,
+            paddingVertical: 8,
           }}
         >
           <View
@@ -279,9 +283,28 @@ function page(
             accessibilityLabel="Back"
             onFocus={focus?.release}
             onPress={shown.back}
-            style={{ padding: 12 }}
+            style={{
+              width: 48,
+              height: 48,
+              flexShrink: 0,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
           >
-            <Text style={{ color: theme.text, fontSize: 20 }}>‹ Back</Text>
+            <View
+              testID="destination-close-fill"
+              style={{
+                position: "absolute",
+                left: 0,
+                top: 0,
+                width: 48,
+                height: 48,
+                borderRadius: 24,
+                backgroundColor: theme.text,
+                opacity: 0.086,
+              }}
+            />
+            <Image src={BACK_ICON} style={{ width: 26, height: 26, tintColor: theme.text }} />
           </View>
           <Text
             style={{

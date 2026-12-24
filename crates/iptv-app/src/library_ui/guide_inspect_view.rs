@@ -299,7 +299,10 @@ fn native_chrome(store: GuideInspectStore, kit: Kit, touch: TouchHook, size: Sca
             touch,
             size,
             move || tr("Inspect guide coverage"),
-            move || store.close(),
+            // The arrow goes one step back, as in the default UI.
+            move || {
+                store.back();
+            },
         ))
         .child(ui_kit::caption(size, move || {
             store

@@ -1,5 +1,5 @@
-import { Scroll, Text, View, type ViewRef } from "nsh";
-import { PATINA_THEME } from "./DefaultTheme";
+import { Image, Scroll, Text, View, type ViewRef } from "nsh";
+import { BACK_BUTTON_STYLE, BACK_ICON, BACK_ICON_STYLE, PATINA_THEME } from "./DefaultTheme";
 
 const FONT = "Roboto, sans-serif";
 const SECONDARY = "#FFFFFFC4";
@@ -168,9 +168,8 @@ function GameSheet(f:DefaultMenuProps) {
   return <View testID="sports-game-sheet" style={{flex:1,minHeight:0,paddingHorizontal:u(7)}}>
     <View style={{flexDirection:"row",alignItems:"center",gap:u(10),paddingBottom:u(10)}}>
       <View testID="sports-sheet-back" accessible role="button" accessibilityLabel={f.backLabel}
-        onPress={f.onBack} class="hover:bg-[#FFFFFF26]"
-        style={{minHeight:44,minWidth:44,paddingHorizontal:u(12),borderRadius:u(10),backgroundColor:"#FFFFFF10",alignItems:"center",justifyContent:"center"}}>
-        <Text style={{color:light,fontFamily:FONT,fontSize:f.itemTextSize,fontWeight:600}}>{"‹  "+f.backLabel}</Text>
+        onPress={f.onBack} class="hover:bg-[#FFFFFF26]" style={BACK_BUTTON_STYLE}>
+        <Image src={BACK_ICON} style={BACK_ICON_STYLE} />
       </View>
       <Text style={{flex:1,fontFamily:FONT,color:blue,fontSize:f.captionTextSize,fontWeight:700,textAlign:"right",numberOfLines:1}}>{f.league}</Text>
     </View>

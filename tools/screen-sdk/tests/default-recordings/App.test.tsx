@@ -10,6 +10,8 @@ test("header, sections and bound controls", async () => {
   expect(app.count("id:recording-return-icon")).toBe(1);
   await app.press("role:button[Return]");
   expect(app.texts()).toContain("Returned");
+  expect(app.texts()).not.toContain("Exit");
+  expect(app.layout("role:button[Exit]")).toMatchObject({ x: 20, y: 16 + (app.layout("id:recordings-pilot-header")?.y ?? 0), width: 48, height: 48 });
   await app.press("role:button[Exit]");
   expect(app.texts()).toContain("Closed");
 });

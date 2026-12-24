@@ -1,6 +1,6 @@
-import { Text, View } from "nsh";
+import { Image, Text, View } from "nsh";
 
-import { PATINA_THEME } from "./DefaultTheme";
+import { BACK_BUTTON_STYLE, BACK_ICON, BACK_ICON_STYLE, backRowOffset, PATINA_THEME } from "./DefaultTheme";
 
 export type DefaultInspectButton = Readonly<{
   label: string;
@@ -20,33 +20,8 @@ export type DefaultInspectProps = Readonly<{
 }>;
 
 export function DefaultInspect(panel: DefaultInspectProps) {
-  const actionButton = (id: string, { label, onPress }: DefaultInspectButton) => (
-    <View
-      testID={id}
-      accessible
-      role="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      style={{
-        minHeight: 48,
-        paddingHorizontal: 18,
-        alignItems: "center",
-        justifyContent: "center",
-        borderRadius: 6,
-        backgroundColor: PATINA_THEME.restingBg,
-      }}
-    >
-      <Text
-        style={{
-          fontSize: 16,
-          fontWeight: "500",
-          color: PATINA_THEME.listText,
-        }}
-      >
-        {label}
-      </Text>
-    </View>
-  );
+  // One arrow: a step back where there is one, else out of the page.
+  const corner = panel.back ?? panel.close;
 
   return (
     <View
@@ -60,8 +35,21 @@ export function DefaultInspect(panel: DefaultInspectProps) {
           flexDirection: "row",
           alignItems: "center",
           gap: 12,
+          ...(corner ? backRowOffset() : {}),
         }}
       >
+        {corner ? (
+          <View
+            testID={panel.back ? "guide-inspect-back" : "guide-inspect-close"}
+            accessible
+            role="button"
+            accessibilityLabel={corner.label}
+            onPress={corner.onPress}
+            style={BACK_BUTTON_STYLE}
+          >
+            <Image src={BACK_ICON} style={BACK_ICON_STYLE} />
+          </View>
+        ) : null}
         <Text
           testID="guide-inspect-title"
           style={{
@@ -73,12 +61,6 @@ export function DefaultInspect(panel: DefaultInspectProps) {
         >
           {panel.title}
         </Text>
-        {panel.back
-          ? actionButton("guide-inspect-back", panel.back)
-          : null}
-        {panel.close
-          ? actionButton("guide-inspect-close", panel.close)
-          : null}
       </View>
 
       {panel.windowLabel ? (

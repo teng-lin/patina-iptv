@@ -515,19 +515,6 @@ fn native_controls(
             || false,
             move || store.apply(SearchAction::Clear),
         ))
-        .child(when(
-            move || kit.back_controls(),
-            move || {
-                ui_kit::button_kit(
-                    kit,
-                    touch,
-                    size,
-                    move || tr("Close"),
-                    || false,
-                    move || store.close(),
-                )
-            },
-        ))
 }
 
 fn query_label(store: SearchStore) -> &'static str {
@@ -669,9 +656,24 @@ fn header(
         })
         .items_center()
         .gap(move || size.px(12.0))
+        .ml(move || ui_kit::corner_offset(kit, size, 20.0 - ui_kit::MARGIN_X))
+        .mt(move || ui_kit::corner_offset(kit, size, 16.0 - ui_kit::MARGIN_Y))
         .child(view().row_start(1).col_start(1).min_w(px(0.0)).child(
             chrome.place(Part::Title, move || {
-                ui_kit::title(size, move || title(store))
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(move || size.px(12.0))
+                    .child(when(
+                        move || kit.back_controls(),
+                        move || {
+                            ui_kit::corner_page_back(size, move || {
+                                touch.notify();
+                                store.close();
+                            })
+                        },
+                    ))
+                    .child(ui_kit::title(size, move || title(store)))
             }),
         ))
         .child(
