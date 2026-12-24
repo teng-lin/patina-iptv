@@ -414,10 +414,17 @@ fn absence_card(
         .child(when(
             move || content.with(|content| content.cup.is_some()),
             move || {
-                super::timeline::cup_line(store, touch, size, absence, move || {
-                    matches!(store.pane(), Pane::ClubGuide)
-                        && cup_row.with(|row| store.focus().row.as_ref() == Some(row))
-                })
+                super::timeline::cup_line(
+                    store,
+                    touch,
+                    size,
+                    absence,
+                    move || {
+                        matches!(store.pane(), Pane::ClubGuide)
+                            && cup_row.with(|row| store.focus().row.as_ref() == Some(row))
+                    },
+                    |_| false,
+                )
             },
         ))
 }

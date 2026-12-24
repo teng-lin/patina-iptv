@@ -1,4 +1,4 @@
-import { computed, nativeModule, View } from "nsh";
+import { computed, type JSX, nativeModule, View } from "nsh";
 import { presentation } from "./Presentation";
 import { destinationRows, openDestination } from "./Destinations";
 import type { CatalogSources } from "./GuideServices";
@@ -10,15 +10,13 @@ export function railFrame(surface: number) {
   return RailPilot.frame(surface);
 }
 
-export function Rail(
+/** The items of Patina's panel, for every page that shows it. */
+export function railItems(
   frame: RailFrame,
-  open?: (id: string, rail: RailFrame) => void,
+  press: (action: number) => void,
+  middle: JSX.Element | null = null,
 ) {
-  if (!frame.mount) return null;
   const {
-    surface,
-    mount,
-    version,
     expanded,
     gap,
     margin,
@@ -54,14 +52,29 @@ export function Rail(
       iconSize,
       textSize,
       fontFamily,
-      onPress: () => RailPilot.press({ surface, mount, version, action }),
+      onPress: () => press(action),
     });
+  return [
+    <View>{frame.rows.filter((item) => !item.bottom).map(row)}</View>,
+    middle,
+    <View style={{ flex: 1 }} />,
+    <View>{frame.rows.filter((item) => item.bottom).map(row)}</View>,
+  ];
+}
+
+export function Rail(
+  frame: RailFrame,
+  open?: (id: string, rail: RailFrame) => void,
+) {
+  if (!frame.mount) return null;
+  const { surface, mount, version } = frame;
   return (
     <View testID="tsx-navigation-rail" style={{ flex: 1 }}>
-      <View>{frame.rows.filter((item) => !item.bottom).map(row)}</View>
-      {open && expanded ? destinationRows(frame, open) : null}
-      <View style={{ flex: 1 }} />
-      <View>{frame.rows.filter((item) => item.bottom).map(row)}</View>
+      {railItems(
+        frame,
+        (action) => RailPilot.press({ surface, mount, version, action }),
+        open && frame.expanded ? destinationRows(frame, open) : null,
+      )}
     </View>
   );
 }

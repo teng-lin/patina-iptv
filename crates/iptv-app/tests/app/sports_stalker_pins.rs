@@ -319,6 +319,7 @@ fn game_and_tile(app: &mut Headless, server: &Server) -> (Players, Seen, Seen, [
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     select(app);
     wait_open(app, before);
+    crate::sports_ui::back_to_the_hub(app);
     step(app.long_press("id:sports-game >> text:Red Valley – Summit >> nth=0"));
     step(app.press("id:menu-panel >> role:menuitem[Add Local C live to multiview]"));
     step(app.run_for(DELAY));

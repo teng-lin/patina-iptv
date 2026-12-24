@@ -495,12 +495,11 @@ fn with_scores_hidden_the_strip_takes_the_feed_that_can_replay() {
     let [_, (second, _)] = order.get().expect("the lineup was written").clone();
     let app = &mut fixture.app;
 
-    // A feed that can replay makes hub OK ask; the game is half an hour in.
+    // A feed that can replay plays live on OK too; the game is half an hour in.
     let opens = iptv_app::player_opens(0);
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     select(app);
-    step(app.press("id:sports-start-over >> role:button[Watch live]"));
     step(app.run_for(DELAY));
     wait_open(app, opens);
     step(app.wait_for_gone("id:sports-screen", WAIT));
@@ -603,7 +602,6 @@ fn team_row_picks(home: crate::isolated::Home, row: &str) -> (Feed, Feed) {
     step(app.press(&format!("id:sports-team-row >> nth={at} >> id:sports-game")));
     select(app);
     wait_open(app, opens);
-    step(app.press("id:sports-preview"));
     step(app.wait_for_gone("id:sports-screen", WAIT));
     open_live_games(app);
     let row_ok = feed(named(app, true));

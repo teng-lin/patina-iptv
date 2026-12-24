@@ -23,7 +23,7 @@ function frame(): GuideHeaderFrame {
     surface: 0, mount: 1, version: version(), visible: true, channelName: "", lineupKeys: true, lineupNext: {},
     lineup: Array.from({ length: 9 }, (_, i) => first + i).filter((r) => r === at || !restricted.has(r)).map((r) => ({
       rowKey: open ? "token-" + r : "", channel: "Channel " + r, title: "Show", timeSpan: "", state: "title",
-      live: true, focused: r === at, next: {}, select: open ? r + 1 : 0, menu: 0,
+      live: true, focused: r === at, next: {}, airings: [], select: open ? r + 1 : 0, menu: 0,
     })),
     full: {
       active: true, covered: covered(), columnsOpen: false, state: "ready",

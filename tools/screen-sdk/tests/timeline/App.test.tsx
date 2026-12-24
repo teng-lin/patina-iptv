@@ -73,3 +73,17 @@ test("a dated cursor aligns a next-only programme without filling a missing curr
   expect(app.layout("id:track-next")!.x).toBe(10);
   expect(app.texts().includes("Reef")).toBe(false);
 });
+
+test("short programmes fill the whole track and keep their gaps", async () => {
+  const app = await preview();
+  for (let i = 1; i <= 9; i++) await app.press("id:station");
+  expect(app.texts()).toContain("Phase 9");
+  const at = (kind: string) => [app.layout("id:track-" + kind)!.x, app.layout("id:track-" + kind)!.width];
+  // Ten points a minute from 20:30. The first programme ended before that.
+  expect(app.texts().includes("Early")).toBe(false);
+  expect(at("airing-1")).toEqual([0, 150]);
+  expect(at("current")).toEqual([150, 150]);
+  expect(at("next")).toEqual([300, 150]);
+  expect(at("airing-4")).toEqual([600, 150]);
+  for (const title of ["Reef", "Dunes", "Tide", "Shoal"]) expect(app.texts()).toContain(title);
+});

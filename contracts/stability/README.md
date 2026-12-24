@@ -350,7 +350,7 @@ that the OS schedules a wake or that every caller reaches these sequences.
 
 [Clock](src/Clock.antt) proves the exact future-timestamp predicate and checks both stamps independently. If both writes precede publication, and the consumer samples the same nondecreasing host clock after publication, neither stamp is in the future. [Report](src/Report.antt) shows how any fixed lead can be exceeded. The mutation suite drops the progress check and separately freezes the import stamp. These are model results. The two lineup tests exercise the handoff in Rust with the consumer initially five seconds behind. The assumptions exclude backward host clock jumps and a new publication between synchronization and the read.
 
-The table covers all 17 direct settings in `crates/iptv-app/tests/app`. Each helper entry includes its callers. Recheck affected callers when adding a setting or changing a fixture. A scheduled fixture's lead is a conditional assumption, including on relaunch.
+The table covers all 18 direct settings in `crates/iptv-app/tests/app`. Each helper entry includes its callers. Recheck affected callers when adding a setting or changing a fixture. A scheduled fixture's lead is a conditional assumption, including on relaunch.
 
 | File and setting owner | Clock relationship and review finding |
 | --- | --- |
@@ -371,3 +371,4 @@ The table covers all 17 direct settings in `crates/iptv-app/tests/app`. Each hel
 | `sports_playback.rs::kickoff_test_home` | Kickoff scenarios start 45 minutes after the minute boundary and use separate relaunch and notification times. |
 | `sports_premier_league.rs::isolated` | Matchday slot at least 300 s ahead. Preserve guide and matchday time together. |
 | `sports_state_regressions.rs::slow_read_home` | The first channel check follows a 120 s advance. Controlled read expirations test cache behavior. The advance assumes a shorter import. |
+| `tablet_gestures.rs::a_pan_android_ends_with_a_press_neither_tunes_nor_opens_a_menu` | Local listings span a day around the start. One jump of 6 to 35 minutes sets the minute, and two of 61 s turn it after a pan. No freshness or Sports dependency. |
