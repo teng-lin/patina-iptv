@@ -9,6 +9,7 @@ in a scratch app, which the build itself would refuse to embed.
 import argparse
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -17,36 +18,36 @@ import tempfile
 import rollback_check as base
 
 ROOT = Path(__file__).resolve().parents[2]
-GUIDES = ROOT / "crates/iptv-app/guides"
-OFFER = b"export const guides = [{"
+GUIDES = ROOT / "mixed/guides"
+OFFER = rb"const guides = \[\{\n\tid: \"cinema\""
+# The bundler puts the guide between these, and may add `$1` to its names.
+BEGIN, END = b"//#region guides/cinema.js", b"//#region guides/uhf.js"
+# The first statement of the guide's top level.
+START = rb"(?<=var init_cinema = __esmMin\(\(\(\) => \{\n\t)[\w$]+ = \{[^}]*\};"
+DAMAGE = {
+    "absent": [(OFFER, b"const guides = [];[{id:\"cinema\"")],
+    "import": [(START, b"throw 1;")],
+    "hang": [(START, b"for (;;);")],
+    "render": [(rb"\tconst behind = computed\(\(\) => behindDrawer[\w$]*\(live\(\)\)\);", b"throw 1;"),
+               (rb"\treturn behindDrawer[\w$]*\(f\) \? \(\(\) => \{", b"throw 1; return 0 ? (() => {")],
+}
 BUILT_IN, CINEMA, UHF = "Built-in", "Cinema", "UHF"
 # Accessible names only that guide draws.
 DRAWN = {CINEMA: "Guide time ", UHF: "Channel groups"}
 
 
 def patched(image, mode):
-    """Same-length damage to the embedded copy. The original must occur once."""
-    code = (GUIDES / "cinema.js").read_bytes()
-    if mode == "absent":
-        old, new = OFFER, OFFER.replace(b"guides", b"nuides")
-        whole = OFFER
-    else:
-        whole = code
-        if mode == "render":
-            edits = [(b"\tconst behind = computed(() => behindDrawer(live()));", b"throw 1;"),
-                     (b"\treturn behindDrawer(f) ? (() => {", b"throw 1; return 0 ? (() => {")]
-        else:
-            edits = [(b"//#region patina-sdk/timeline.tsx",
-                      {"import": b"throw 1;", "hang": b"for (;;);"}[mode])]
-        new = code
-        for before, after in edits:
-            if new.count(before) != 1:
-                raise ValueError(f"cannot damage the guide: {before!r}")
-            new = new.replace(before, after.ljust(len(before)))
-        old = code
-    if image.count(whole) != 1:
+    """Same-length damage to the embedded copy. Each original must occur once."""
+    if image.count(BEGIN) != 1 or image.count(END) != 1:
         raise ValueError("the executable does not embed exactly one copy of the guide")
-    return image.replace(old, new)
+    begin, end = (0, len(image)) if mode == "absent" else (image.index(BEGIN), image.index(END))
+    code = image[begin:end]
+    for pattern, damage in DAMAGE[mode]:
+        found = re.findall(pattern, code)
+        if len(found) != 1 or len(damage) > len(found[0]):
+            raise ValueError(f"cannot damage the guide: {pattern!r}")
+        code = code.replace(found[0], damage.ljust(len(found[0])))
+    return image[:begin] + code + image[end:]
 
 
 def make_app(source, target, mode=None):
