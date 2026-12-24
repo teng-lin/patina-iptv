@@ -3474,6 +3474,21 @@ fn mixed_package_guide_scrolls_to_both_ends_without_tuning() {
         step(app.press_key("down"));
     }
     step(app.wait_for(&station(21)));
+    // A narrow window mounts another guide, and the wide one mounts mid-list.
+    // Four rows stand above the focused one, so the first is at the page's top.
+    if prefix == "cinema" {
+        step(app.set_viewport(Size::new(px(1400.0), px(1020.0))));
+        for width in [600.0, 1400.0] {
+            step(app.set_viewport(Size::new(px(width), px(1020.0))));
+            step(app.wait_for(&station(21)));
+            let screen = app.screen();
+            let bounds = |id| screen.layout(id).unwrap().expect(id).bounds;
+            let ruler = bounds("id:cinema-ruler").bottom();
+            let first = bounds("id:cinema-guide-0").top();
+            let gap = (first - ruler).0;
+            assert!((0.0..40.0).contains(&gap), "{width}: a blank band of {gap}");
+        }
+    }
     step(app.run_for(SWITCH_DELAY));
     assert_eq!(iptv_app::player_opens(0), opens);
     assert_eq!(iptv_app::tune_requests(0), tunes);

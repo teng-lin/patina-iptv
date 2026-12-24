@@ -701,10 +701,15 @@ function homeFrame(wide) {
 		detail: false
 	};
 }
-function gBand(row, index, wide, keys, time) {
+function gFilledRow(wide, compact) {
+	const base = gRowHeight(wide), height = windowSize().height;
+	const { hero, shelf } = homeFrame(wide);
+	const page = compact ? height - 194 : height - 166 - (hero ? hero + 8 : 28) - (shelf ? shelf + 8 : 0);
+	return Math.max(base, Math.floor(page / (isTouch() ? 8 : 9)) - 8);
+}
+function gBand(row, index, wide, keys, time, h) {
 	const reveal = gReveal((keys || !isTouch()) && row.focused, "end");
 	const title = (row.favorite ? "★ " : "") + row.channel;
-	const h = gRowHeight(wide);
 	const listing = gListing(row);
 	return (() => {
 		const __nsh_hv15 = element("view");
@@ -765,7 +770,7 @@ function gBands(f, wide) {
 			gap: 8,
 			flexShrink: 0
 		});
-		insert(__nsh_hv18, [() => f.rows.map((row, index) => gBand(row, index, wide, f.keys, f.time)), () => gNowLine(() => f.time, wide)]);
+		insert(__nsh_hv18, [() => f.rows.map((row, index) => gBand(row, index, wide, f.keys, f.time, gFilledRow(wide, !!f.compact))), () => gNowLine(() => f.time, wide)]);
 		return __nsh_hv18;
 	})();
 }
@@ -1285,15 +1290,23 @@ function touchRows(read, pitch, page, spot) {
 	});
 	const first = untracked(read);
 	exact = atStart(first);
-	before = !atStart(first) ? RUNWAY : 0;
+	before = isTouch() && !atStart(first) ? RUNWAY : 0;
 	held = names(first);
-	const start = { y: before * untracked(pitch) + untracked(() => spot?.at?.(first) ?? 0) };
+	let drawn = untracked(pitch);
+	const start = { y: (before + untracked(() => spot?.at?.(first) ?? 0)) * drawn };
 	y = start.y;
 	if (spot) spot.at = (f) => {
 		const [name] = names(f).keys();
-		return !isTouch() || f.keys || name === void 0 || held.get(name) !== 0 ? 0 : Math.max(0, y - before * pitch());
+		return !isTouch() || f.keys || name === void 0 || held.get(name) !== 0 ? 0 : Math.max(0, y / drawn - before);
 	};
 	const runway = signal(before);
+	effect(() => {
+		const now = pitch();
+		if (now === drawn) return;
+		const to = y / drawn * now;
+		drawn = now;
+		if (isTouch()) go(to);
+	});
 	effect(() => {
 		const f = read(), next = names(f);
 		if (!isTouch() || !f.rows.length) return;
@@ -1445,11 +1458,7 @@ function mountedTimeline(read, wide) {
 		const action = current[0].frame.emptyAction;
 		return action.label || action.run ? current : noActions;
 	});
-	const base = gRowHeight(wide);
-	const height = computed(() => {
-		const room = windowSize().height - 210;
-		return Math.round(isTouch() ? Math.max(base, room / 8 - 8) : Math.max(base, Math.min(110, room / 9 - 8)));
-	});
+	const height = computed(() => gFilledRow(wide, true));
 	let page = null;
 	const rows = guideRows(read, stamps, wide, height, () => page);
 	const focus = computed(() => gFocus(read()));
@@ -1666,7 +1675,7 @@ function mountedHome(read, wide, spot) {
 	const rows = guideRows(read, computed(() => [{
 		key: ++serial,
 		frame: read()
-	}]), wide, () => gRowHeight(wide), () => page, spot);
+	}]), wide, () => gFilledRow(wide, false), () => page, spot);
 	const part = (draw) => () => {
 		const f = read();
 		return draw(f, f.rows.find((row) => row.focused));
@@ -1845,7 +1854,7 @@ function renderGuide(f, spot) {
 		prop(__nsh_hv75, "ref", (node) => {
 			page = node;
 		});
-		bindProp(__nsh_hv75, "contentOffset", () => ({ y: f.compact ? 0 : untracked(() => spot?.at?.(f) ?? 0) }));
+		bindProp(__nsh_hv75, "contentOffset", () => ({ y: f.compact ? 0 : untracked(() => spot?.at?.(f) ?? 0) * (gFilledRow(wide, false) + 8) }));
 		prop(__nsh_hv75, "style", {
 			flex: 1,
 			minHeight: 0
