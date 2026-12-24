@@ -15,6 +15,9 @@ test("menu, game sheet and recording use only the supplied offers", async () => 
   await app.longPress("North · Local");
   expect(app.texts()).toContain("_PCC");
   await app.press("South · Local · Listed");
+  expect(app.accessibility("id:sports-sheet-back")?.name).toBe("Back");
+  expect(app.texts().some((text) => text.includes("Back"))).toBe(false);
+  expect(app.layout("id:sports-sheet-back")).toMatchObject({ width: 48, height: 48 });
   await app.press("id:sports-sheet-back");
   await app.press("Record");
   expect(app.texts()).toContain("_PCCSBR");

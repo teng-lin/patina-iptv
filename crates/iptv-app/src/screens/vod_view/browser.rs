@@ -40,26 +40,17 @@ fn native_navigation(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -
         .h_full()
         .flex_shrink_0()
         .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
-        .py(move || size.px(24.0))
+        .pt(move || size.px(16.0))
+        .pb(move || size.px(24.0))
         .gap(move || size.px(10.0))
         .child(when(
             move || kit.back_controls(),
             move || {
-                view()
-                    .size(move || size.px(ui_kit::TOUCH))
-                    .items_center()
-                    .justify_center()
-                    .role(AccessibilityRole::Button)
-                    .label(tr("Close"))
-                    .on_press(move || {
-                        touch.notify();
-                        store.close();
-                    })
-                    .child(
-                        svg(ui_kit::icons::src(ui_kit::icons::Icon::Close))
-                            .size(move || size.px(24.0))
-                            .text_color(rgb(crate::theme::LIST_TEXT)),
-                    )
+                ui_kit::corner_page_back(size, move || {
+                    touch.notify();
+                    store.close();
+                })
+                .ml(move || size.px(20.0))
             },
         ))
         .child(view().flex_1())

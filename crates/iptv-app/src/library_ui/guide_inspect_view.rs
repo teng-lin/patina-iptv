@@ -299,7 +299,14 @@ fn native_chrome(store: GuideInspectStore, kit: Kit, touch: TouchHook, size: Sca
             touch,
             size,
             move || tr("Inspect guide coverage"),
-            move || store.close(),
+            // One step back where there is one, as in the default UI.
+            move || {
+                if store.read_screen(|s| s.mode == Mode::Audit).unwrap_or(true) {
+                    store.close();
+                } else {
+                    store.back();
+                }
+            },
         ))
         .child(ui_kit::caption(size, move || {
             store

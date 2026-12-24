@@ -24,7 +24,7 @@ import { playerInfoChrome } from "./PlayerInfo";
 import { playerStatusChrome } from "./PlayerStatus";
 import { channelPreviewChrome } from "./ChannelPreview";
 import { renderVodDetail } from "./Vod";
-import { available as galleryAvailable } from "./GuideGallery";
+import { available as galleryAvailable, followLayoutChoice, layoutInUse, layoutNotice } from "./GuideGallery";
 import { screenSelection } from "./ScreenSlot";
 import { Rail, railFrame } from "./Rail";
 import { guideInspectChrome } from "./GuideInspect";
@@ -88,6 +88,7 @@ export async function mountMobileScreens({
   const sendGuideHeader = (command: GuideHeaderCommand) => GuideHeaderPilot.send(command);
   const sendSearch = (command: SearchCommand) => SearchPilot.send(command);
   mount(() => {
+    followLayoutChoice(mainSettings);
     const selection = screenSelection();
     const header = guideHeaderRenderers(
       [guideHeader], sendGuideHeader, [rail], command => RailPilot.navigate(command),
@@ -185,7 +186,8 @@ export async function mountMobileScreens({
         renderRecordings={recordingsChrome}
         primarySettingsOnly={true}
         supportsUiUpdates={uiUpdatesAvailable()}
-        supportsGuides={galleryAvailable()}
+        layout={layoutInUse()}
+        layoutNotice={layoutNotice()}
         recoveryDialog={<View>{() => Confirmation(recoveryDialog(), DialogPilot.sendRecovery)}</View>}
         renderStartupRecovery={startupRecoveryChrome}
         renderSettings={({ surface }) =>

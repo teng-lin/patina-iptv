@@ -10,11 +10,12 @@ function Preview() {
   const sizes = { scale: 1, buttonTextSize: 16, captionTextSize: 14, accent: "#00CCFF" };
   return (
     <View>
-      {DefaultSearchTitle({ text: "Find", fontSize: 26 })}
+      {DefaultSearchTitle({ text: "Find", fontSize: 26, close: button("Close") })}
+      {DefaultSearchTitle({ text: "Plain", fontSize: 26 })}
       {DefaultSearchHint({ text: "Enter words", fontSize: 14 })}
       {DefaultSearchHistoryHeading({ text: "Recent", fontSize: 18 })}
       <View testID="wide">
-        {DefaultSearchControls({ ...sizes, clear: button("Clear"), close: button("Close") })}
+        {DefaultSearchControls({ ...sizes, clear: button("Clear") })}
         {DefaultSearchResultsChrome({
           ...sizes, compact: false, status: "Two matches",
           tabs: [

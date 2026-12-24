@@ -1,5 +1,5 @@
-import { Text, View } from "nsh";
-import { PATINA_THEME } from "./DefaultTheme";
+import { Image, Text, View } from "nsh";
+import { BACK_BUTTON_STYLE, BACK_ICON, BACK_ICON_STYLE, backRowOffset, PATINA_THEME } from "./DefaultTheme";
 
 export type DefaultRemoteEditorProps = Readonly<{
   title: string;
@@ -72,13 +72,24 @@ export function DefaultRemoteEditor(props: DefaultRemoteEditorProps) {
         style={{
           flexDirection: "row",
           alignItems: "center",
-          justifyContent: "space-between",
-          gap: Math.round(12 * scale),
+          gap: 12,
+          ...backRowOffset(scale),
         }}
       >
+        <View
+          testID="tsx-remote-editor-close"
+          accessible
+          role="button"
+          accessibilityLabel={props.closeLabel}
+          onPress={props.onClose}
+          style={BACK_BUTTON_STYLE}
+        >
+          <Image src={BACK_ICON} style={BACK_ICON_STYLE} />
+        </View>
         <Text
           testID="tsx-remote-editor-title"
           style={{
+            flex: 1,
             color: PATINA_THEME.listText,
             fontFamily: "Roboto, sans-serif",
             fontSize: props.titleTextSize,
@@ -87,32 +98,6 @@ export function DefaultRemoteEditor(props: DefaultRemoteEditorProps) {
         >
           {props.title}
         </Text>
-        <View
-          testID="tsx-remote-editor-close"
-          accessible
-          role="button"
-          accessibilityLabel={props.closeLabel}
-          onPress={props.onClose}
-          style={{
-            minHeight: Math.round(48 * scale),
-            paddingHorizontal: Math.round(20 * scale),
-            alignItems: "center",
-            justifyContent: "center",
-            borderRadius: 6,
-            backgroundColor: "#FFFFFF2C",
-          }}
-        >
-          <Text
-            style={{
-              color: PATINA_THEME.listText,
-              fontFamily: "Roboto, sans-serif",
-              fontSize: props.rowTextSize,
-              fontWeight: "500",
-            }}
-          >
-            {props.closeLabel}
-          </Text>
-        </View>
       </View>
 
       <Text

@@ -4,6 +4,7 @@
 
 pub use iptv_presentation::layout::Class;
 
+pub(crate) mod choice;
 mod guide_header;
 mod list_panel;
 mod sports;

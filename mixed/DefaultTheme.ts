@@ -13,6 +13,27 @@ export const SETTINGS_LAYOUT = {
   roundButtonSize: 32,
 } as const;
 
+// The top-left Back control, drawn alike on every page: only an arrow, with
+// the destination or action as its accessibility label. Rust draws the same
+// button (ui_kit::back_chevron, TOUCH and corner_back_left).
+export const BACK_ICON = "data:image/svg+xml," + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4.5L7.5 12l7.5 7.5"/></svg>',
+);
+export const BACK_ICON_STYLE = { width: 26, height: 26 } as const;
+export const BACK_BUTTON_STYLE = {
+  width: 48,
+  height: 48,
+  flexShrink: 0,
+  alignItems: "center",
+  justifyContent: "center",
+  borderRadius: 24,
+  backgroundColor: "rgba(255, 255, 255, 0.086)",
+} as const;
+
+/** A page with 48 by 24 padding still draws its corner arrow at 20, 16. */
+export const backRowOffset = (scale = 1) =>
+  ({ marginLeft: 20 - 48 * scale, marginTop: 16 - 24 * scale });
+
 export const PATINA_THEME = {
   scrim: "rgba(0, 0, 0, 0.56)",
   restingBg: "rgba(255, 255, 255, 0.086)",

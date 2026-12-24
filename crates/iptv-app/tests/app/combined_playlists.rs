@@ -939,7 +939,7 @@ fn combined_browsing_routes_duplicate_keys_favorites_search_and_playback() {
     step(app.press("text:/^Programs/"));
     step(app.wait_for_within("text:/Alpha bulletin/", Duration::from_secs(10)));
     step(app.wait_for("text:/Beta bulletin/"));
-    step(app.press("text:Close"));
+    step(app.press("id:search-screen >> role:button[Close]"));
 
     // Switching back to a source restores its ordinary names and does not
     // leak the other source's favorite, then All playlists remains available.
@@ -2431,7 +2431,7 @@ fn exercise_previous_guide_handoff(home: &super::isolated::Home, action: Previou
         step(app.wait_for_import("text:Refresh now"));
         step(app.back());
         step(app.wait_for_gone("id:playlists-task", Duration::from_secs(5)));
-        step(app.press("id:settings-content >> text:Close"));
+        step(app.press("id:settings-content >> role:button[Close]"));
     }
     crate::browse_fixture::open_add_playlist(&mut app);
     step(app.press("id:wizard-source-type"));

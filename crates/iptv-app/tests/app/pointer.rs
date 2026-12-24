@@ -635,9 +635,12 @@ fn back_navigation_with_mode(home: &crate::isolated::Home, device: Idiom, overla
         step(app.press("id:guide-ui >> role:cell[No information] >> nth=1"));
     }
     step(app.wait_for("id:guide-corner-back >> label:Groups"));
-    if device == Idiom::Desktop {
-        step(app.wait_for("id:guide-corner-back >> text:Groups"));
-    }
+    // Only the arrow shows; where it leads is for screen readers.
+    assert!(
+        !app.screen()
+            .matches("id:guide-corner-back >> text:Groups")
+            .unwrap()
+    );
     step(app.press("id:guide-corner-back >> label:Groups"));
     step(app.press("id:guide-corner-back >> label:Menu"));
     step(app.wait_for("id:navigation-rail >> label:Settings"));

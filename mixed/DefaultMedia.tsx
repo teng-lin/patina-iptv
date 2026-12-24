@@ -313,7 +313,7 @@ export function DefaultMediaBrowse(value: DefaultMediaBrowseProps) {
 
   if (value.part === "navigation") {
     const iconSize = Math.round(26 * value.scale);
-    const closeIconSize = Math.round(24 * value.scale);
+    const closeIconSize = Math.round(26 * value.scale);
     const renderTab = (tab: DefaultMediaTab) => {
       const color = tab.focused ? value.focusedColor : value.color;
       return (
@@ -362,7 +362,8 @@ export function DefaultMediaBrowse(value: DefaultMediaBrowseProps) {
           height: "100%",
           flexShrink: 0,
           backgroundColor: value.panelBg,
-          paddingVertical: Math.round(24 * value.scale),
+          paddingTop: Math.round(16 * value.scale),
+          paddingBottom: Math.round(24 * value.scale),
           gap: Math.round(10 * value.scale),
         }}
       >
@@ -376,8 +377,11 @@ export function DefaultMediaBrowse(value: DefaultMediaBrowseProps) {
             style={{
               width: value.touchSize,
               height: value.touchSize,
+              marginLeft: Math.round(20 * value.scale),
               alignItems: "center",
               justifyContent: "center",
+              borderRadius: value.touchSize / 2,
+              backgroundColor: PATINA_THEME.restingBg,
             }}
           >
             <Image

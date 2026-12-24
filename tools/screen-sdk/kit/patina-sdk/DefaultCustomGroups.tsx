@@ -1,4 +1,5 @@
-import { Scroll, Text, View, type ViewRef } from "nsh";
+import { Image, Scroll, Text, View, type ViewRef } from "nsh";
+import { BACK_BUTTON_STYLE, BACK_ICON, BACK_ICON_STYLE, backRowOffset } from "./DefaultTheme";
 
 export type DefaultCustomGroupsAction = Readonly<{
   id: string;
@@ -47,18 +48,15 @@ export function DefaultCustomGroups(props: DefaultCustomGroupsProps) {
   const secondary = { fontFamily: props.font, color: props.secondary };
   return (
     <View testID="tsx-custom-groups" style={{ gap: props.gap }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: props.gap }}>
-        <Text style={{ ...font, fontSize: props.titleSize, flex: 1, numberOfLines: 1 }}>{props.title}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12,
+        ...(props.close ? backRowOffset(props.closeHeight / 48) : {}) }}>
         {props.close ? (
           <View testID="custom-groups-close" accessible role="button" accessibilityLabel={props.close}
-            accessibilityState={{ disabled }} onPress={disabled ? undefined : props.onClose} style={{
-              minHeight: props.closeHeight, paddingHorizontal: props.closePadding, maxWidth: "100%",
-              alignItems: "center", justifyContent: "center", borderRadius: props.radius,
-              backgroundColor: props.closeBackground,
-            }}>
-            <Text style={{ ...font, fontSize: props.buttonSize, fontWeight: "500" }}>{props.close}</Text>
+            accessibilityState={{ disabled }} onPress={disabled ? undefined : props.onClose} style={BACK_BUTTON_STYLE}>
+            <Image src={BACK_ICON} style={BACK_ICON_STYLE} />
           </View>
         ) : null}
+        <Text style={{ ...font, fontSize: props.titleSize, flex: 1, numberOfLines: 1 }}>{props.title}</Text>
       </View>
       <Text style={{ ...secondary, fontSize: props.captionSize }}>{props.caption}</Text>
       <Text style={{ ...secondary, fontSize: props.bodySize }}>{props.status}</Text>

@@ -250,7 +250,7 @@ export function DefaultSportsPreview(
         >
           <Image
             src={p.backIcon}
-            style={{ width: 22, height: 22, tintColor: "#FFFFFF" }}
+            style={{ width: 26, height: 26, tintColor: "#FFFFFF" }}
           />
         </View>
       ) : null}

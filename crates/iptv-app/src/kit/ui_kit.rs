@@ -62,6 +62,20 @@ pub fn round_back(
     )
 }
 
+/// The ‹ at the top left of a library page. It closes the page, so that
+/// stays its accessibility label.
+pub(crate) fn corner_page_back(size: Scale, on_press: impl Fn() + 'static) -> View {
+    round_icon(
+        move || size.of(TOUCH),
+        || 0.0,
+        || tint(WHITE, RESTING_ALPHA),
+        || rgb(WHITE),
+        back_chevron(),
+        || tr("Close").to_owned(),
+        on_press,
+    )
+}
+
 /// A round ⋯ for pointer and touch: the menu that a remote's Menu key, a
 /// long press or a right-click opens for what it sits beside, so no
 /// action needs a shortcut. `side` across (it may follow the text it sits
@@ -600,7 +614,8 @@ pub(crate) fn screen_kit(kit: crate::kit::facts::Kit, size: Scale) -> View {
         .bg(move || rgb(kit.with_theme(|t| t.background.window)))
 }
 
-/// A screen's top line: its title and a Close button for touch and pointer use.
+/// A screen's top line: the ‹ that closes it, for touch and pointer use, and
+/// its title. The arrow keeps the corner place it has on the other pages.
 pub(crate) fn header_kit(
     kit: crate::kit::facts::Kit,
     touch: crate::kit::facts::TouchHook,
@@ -612,11 +627,23 @@ pub(crate) fn header_kit(
         .flex_row()
         .items_center()
         .gap(move || size.px(12.0))
-        .child(title(size, content).flex_1())
+        .ml(move || corner_offset(kit, size, 20.0 - MARGIN_X))
+        .mt(move || corner_offset(kit, size, 16.0 - MARGIN_Y))
         .child(when(
             move || kit.back_controls(),
-            move || button_kit(kit, touch, size, move || tr("Close"), || false, on_close),
+            move || {
+                corner_page_back(size, move || {
+                    touch.notify();
+                    on_close();
+                })
+            },
         ))
+        .child(title(size, content).flex_1())
+}
+
+/// How far a [`screen_kit`] page's top line moves so its arrow is at 20, 16.
+pub(crate) fn corner_offset(kit: crate::kit::facts::Kit, size: Scale, by: f32) -> Points {
+    size.px(if kit.back_controls() { by } else { 0.0 })
 }
 
 #[cfg(test)]

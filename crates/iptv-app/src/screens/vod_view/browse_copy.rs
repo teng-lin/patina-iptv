@@ -221,7 +221,7 @@ impl Default for VodBrowseFrame {
             source_focused: false,
             show_close: false,
             close_label: String::new(),
-            close_icon: ui_kit::icons::src(ui_kit::icons::Icon::Close),
+            close_icon: ui_kit::back_chevron(),
             close_action: 0,
             nav_expanded: false,
             nav_width: 70.0,

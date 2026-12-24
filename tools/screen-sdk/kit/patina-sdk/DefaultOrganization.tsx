@@ -1,5 +1,5 @@
 import { Text, View, type JSX } from "nsh";
-import { PATINA_THEME } from "./DefaultTheme";
+import { backRowOffset, PATINA_THEME } from "./DefaultTheme";
 
 const EDITOR_FONT = "Roboto, sans-serif";
 
@@ -16,6 +16,7 @@ export interface DefaultOrganizationHeaderProps {
   titleSize: number;
   buttonSize: number;
   captionSize: number;
+  /** The top-left arrow. */
   renderClose?: () => JSX.Element;
 }
 
@@ -29,9 +30,10 @@ export interface DefaultOrganizationControlsProps {
 export function DefaultOrganizationHeader(props: DefaultOrganizationHeaderProps) {
   const scale = props.scale;
   return <View testID="tsx-organization-header" accessibilityElementsHidden={props.covered} style={{ gap: (props.screen ? 12 : 4) * scale }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 12 * scale }}>
-      <Text style={{ flex: 1, fontFamily: EDITOR_FONT, fontSize: props.inline ? props.buttonSize : props.titleSize, color: PATINA_THEME.listText }}>{props.title}</Text>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 12 * scale,
+      ...(props.renderClose ? backRowOffset(scale) : {}) }}>
       {props.renderClose?.()}
+      <Text style={{ flex: 1, fontFamily: EDITOR_FONT, fontSize: props.inline ? props.buttonSize : props.titleSize, color: PATINA_THEME.listText }}>{props.title}</Text>
     </View>
     {props.scope ? <Text style={{ fontFamily: EDITOR_FONT, fontSize: props.buttonSize, color: PATINA_THEME.listText }}>{props.scope}</Text> : null}
     {props.caption ? <Text style={{ fontFamily: EDITOR_FONT, fontSize: props.captionSize, color: PATINA_THEME.secondaryText }}>{props.caption}</Text> : null}

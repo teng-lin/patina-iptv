@@ -2768,8 +2768,12 @@ fn the_empty_state_covers_every_playlist_the_catalog_reads() {
     // Settings closes on the combined guide, which lists the M3U channel
     // too; if the playlist was already active, close Settings before using the
     // navigation rail.
-    if app.screen().matches("text:Close").unwrap() {
-        step(app.press("text:Close"));
+    if app
+        .screen()
+        .matches("id:settings-content >> role:button[Close]")
+        .unwrap()
+    {
+        step(app.press("id:settings-content >> role:button[Close]"));
     }
     step(app.wait_for_gone("text:/^Generated live/", Duration::from_secs(20)));
     step(app.wait_for("text:Generated local live"));

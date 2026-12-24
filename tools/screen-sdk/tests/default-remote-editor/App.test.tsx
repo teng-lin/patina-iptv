@@ -9,6 +9,10 @@ test("remote editor routes binding, cancel, restore and close separately", async
   expect(app.texts()).toContain("Keyboard");
   expect(app.texts()).toContain("Choose a binding");
   expect(app.accessibility(editor + "-close")?.name).toBe("Close");
+  expect(app.texts()).not.toContain("Close");
+  const arrow = app.layout(editor + "-close")!;
+  expect(arrow).toMatchObject({ width: 48, height: 48 });
+  expect(app.layout(editor + "-title")!.x).toBe(arrow.x + 60);
   expect(app.accessibility("id:play")?.name).toBe("Play");
   await app.press("id:play");
   expect(app.texts()).toContain("Listening");

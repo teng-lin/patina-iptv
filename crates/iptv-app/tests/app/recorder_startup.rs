@@ -370,7 +370,7 @@ fn the_first_launch_after_upgrading_runs_nothing_scheduled_and_tells_the_viewer_
     assert!(store.recording_rules().unwrap().iter().all(|r| !r.enabled));
     drop(store);
     // Closing Recordings means the viewer has seen the list.
-    step(app.press("text:Close"));
+    step(app.press("id:recordings-screen >> role:button[Close]"));
     step(app.wait_for_gone("id:recordings-screen", Duration::from_secs(5)));
     step(app.wait_outside(
         "the retired list is dismissed",
