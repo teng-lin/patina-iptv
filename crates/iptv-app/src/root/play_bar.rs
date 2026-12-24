@@ -186,7 +186,8 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
                 }),
                 // A channel plays live, as from the recently watched
                 // list; TV Guide opens the guide over the video, as the
-                // Guide key; Clear empties the list it shows, no more.
+                // Guide key; Clear asks before it empties the list
+                // it shows, no more.
                 live_games: Rc::new(move || crate::root::sports_watch::live_games(owner)),
                 game: Rc::new(move || crate::root::sports_watch::on_screen(owner)),
                 replay_labels: Rc::new(move || crate::root::sports_watch::replay_labels(owner)),
@@ -214,7 +215,10 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
                     }
                     StripPick::Clear => {
                         log::info!("iptv recent strip: clear");
-                        crate::guide::favorites::clear_recent(owner);
+                        crate::root::chooser::open(
+                            owner,
+                            iptv_presentation::chooser::Kind::ClearRecent,
+                        );
                     }
                 }),
             },

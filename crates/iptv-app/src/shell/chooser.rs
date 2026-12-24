@@ -345,6 +345,7 @@ mod tests {
             Some(Kind::Cast),
             Some(Kind::History),
             Some(Kind::RemoveMissing),
+            Some(Kind::ClearRecent),
             Some(Kind::Presented("unknown")),
         ] {
             for count in [2, 65] {

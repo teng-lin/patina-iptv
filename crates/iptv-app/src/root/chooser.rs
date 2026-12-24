@@ -29,6 +29,7 @@ pub(crate) fn build_chooser_store(ui: nsh_core::prelude::Owner, rt: Rc<Runtime>)
     let hooks = ChooserHooks {
         playing_channel: Rc::new(move || crate::root::player::playing_untracked(ui)),
         play_recent: Rc::new(move |channel| crate::root::live_tune::play_recent(ui, channel)),
+        clear_recent: Rc::new(move || crate::guide::favorites::clear_recent(ui)),
         guide_now: Rc::new(move || crate::root::guide::focus_now_untracked(ui)),
         channel_number: Rc::new(move |ch| crate::guide::lists::shown_number(ui, ch)),
         observe_history: Rc::new(move || {
