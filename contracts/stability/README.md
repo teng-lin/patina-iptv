@@ -350,7 +350,7 @@ that the OS schedules a wake or that every caller reaches these sequences.
 
 [Clock](src/Clock.antt) proves the exact future-timestamp predicate and checks both stamps independently. If both writes precede publication, and the consumer samples the same nondecreasing host clock after publication, neither stamp is in the future. [Report](src/Report.antt) shows how any fixed lead can be exceeded. The mutation suite drops the progress check and separately freezes the import stamp. These are model results. The two lineup tests exercise the handoff in Rust with the consumer initially five seconds behind. The assumptions exclude backward host clock jumps and a new publication between synchronization and the read.
 
-The table covers all 16 direct settings in `crates/iptv-app/tests/app`. Each helper entry includes its callers. Recheck affected callers when adding a setting or changing a fixture. A scheduled fixture's lead is a conditional assumption, including on relaunch.
+The table covers all 17 direct settings in `crates/iptv-app/tests/app`. Each helper entry includes its callers. Recheck affected callers when adding a setting or changing a fixture. A scheduled fixture's lead is a conditional assumption, including on relaunch.
 
 | File and setting owner | Clock relationship and review finding |
 | --- | --- |
@@ -361,6 +361,7 @@ The table covers all 16 direct settings in `crates/iptv-app/tests/app`. Each hel
 | `sports_lineup.rs::a_channel_confirmed_from_the_guide_and_the_strip` | The former startup clock could leave Game Check in control. Synchronize after guide publication, before selecting a feed. |
 | `sports_lineup.rs::a_sports_refresh_keeps_the_groups_column_open_in_a_games_guide` | Same startup helper. Keep the subsequent 61 s refresh jump separate. |
 | `sports_nba.rs::home` | Generated evening slot at least 300 s ahead. Import must finish before that slot for verified feeds. |
+| `sports_nba.rs::saturday_game_shows_local_kickoff_without_tuning` | The engine starts on the next Wednesday at 19:15 UTC. The guide import uses host time. In Favorites, wait for the Saturday 8:05 PM (UTC+02:00) label on the expected game, then open its options and wait for the matching panel title. Advance through the switch delay before checking that tune requests and player opens stayed unchanged. |
 | `sports_pl_clubs.rs::home` | Generated morning slot at least 300 s ahead. Reminder relaunches use their own kickoff-relative clock. |
 | `sports_pl_clubs.rs::abandoned_club_fixture_does_not_keep_a_finished_row_or_replay` | Uses the same club launch and scenario-specific status transition. |
 | `sports_pl_hub.rs::home` | Morning slot at least 300 s ahead. Keep the fixture publication wait before clock jumps. |
