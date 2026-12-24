@@ -762,6 +762,15 @@ section chosen in the hub's panel (Settings, Movies, ...) opens over the hub, an
 Back from it returns to the hub's page. On a phone or tablet the corner Back
 button does what Back does and is not shown while the hub's panel has the focus.
 
+In every Sports layout but Classic, a channel nobody verified first shows a
+small **Wrong channel? Switch** notice for six seconds, wherever the game was
+started. It takes no keys, saves nothing and leaves the game **Not verified**.
+Choosing **Switch** opens the question, which then stays until answered. The
+rest of this section describes that question, which Classic asks at once.
+
+The hub's preview shows the playing video at the preview's size, also over a
+guide that uses the video as its backdrop. Full screen gives it the window back.
+
 **Is this <game>?** shows over the video in the corner with **Not sure yet**
 (focused), **Yes, keep watching** and **Try <next channel>** (**No, it
 isn't** with no other channel). The question explains that Yes saves this
