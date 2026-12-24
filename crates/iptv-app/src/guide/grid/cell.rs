@@ -81,6 +81,7 @@ pub(super) fn cell(
     focus: RowFocus,
     now: Memo<i32>,
     (pan, size): (Pan, Scale),
+    #[cfg(feature = "mixed-pilot")] slot: Option<super::row_slot::RowSlot>,
 ) -> impl IntoElement {
     let program = move || {
         let program = programs.with(|ps| ps.get(i).copied())?;
@@ -208,7 +209,28 @@ pub(super) fn cell(
         }
     };
     let begin = move || capture().map_or(Hold::Canceled, Hold::Pressed);
-    appearance::program_cell(size)
+    #[cfg(feature = "mixed-pilot")]
+    let slotted = slot.is_some();
+    #[cfg(not(feature = "mixed-pilot"))]
+    let slotted = false;
+    #[cfg(feature = "mixed-pilot")]
+    if let Some(slot) = slot {
+        slot.add(computed(move || {
+            if empty() {
+                return None;
+            }
+            let ((left, width), (fill, ink, opacity)) = (geometry(), colors.get());
+            Some(super::row_slot::GuideRowCell {
+                left: left + size.of(CELL_GAP) / 2.0,
+                width: (width - size.of(CELL_GAP)).max(0.0),
+                title: title_text(),
+                fill: super::row_slot::css(fill),
+                ink: super::row_slot::css(ink),
+                opacity,
+            })
+        }));
+    }
+    let cell = appearance::program_cell(size)
         .test_id("guide-program")
         .accessible(true)
         .role(AccessibilityRole::Cell)
@@ -300,18 +322,12 @@ pub(super) fn cell(
             }
         })
         .absolute()
-        .top(move || {
-            px(
-                ((crate::kit::guide_appearance::channel_row_height(size) - size.whole(CELL_H))
-                    / 2.0)
-                    .floor(),
-            )
-        })
+        .top(move || px(top(size)))
         .left(move || px(geometry().0 + size.of(CELL_GAP) / 2.0))
         .w(move || px((geometry().1 - size.of(CELL_GAP)).max(0.0)))
         .opacity(move || if empty() { 0.0 } else { colors.get().2 })
         .style_when(empty, |s| s.invisible())
-        .bg(move || rgba(colors.get().0))
+        .bg(move || rgba(if slotted { 0 } else { colors.get().0 }))
         .on_press(move || {
             let Some(p) = program() else { return };
             touch.notify();
@@ -324,8 +340,31 @@ pub(super) fn cell(
             if focus_program(p) {
                 (store.hooks().watch_focused)();
             }
-        })
-        .child(appearance::program_title(size, title_text).text_color(move || rgba(colors.get().1)))
+        });
+    if slotted {
+        cell
+    } else {
+        cell.child(
+            appearance::program_title(size, title_text).text_color(move || rgba(colors.get().1)),
+        )
+    }
+}
+
+/// A cell's place down its row.
+fn top(size: Scale) -> f32 {
+    ((appearance::channel_row_height(size) - size.whole(CELL_H)) / 2.0).floor()
+}
+
+#[cfg(feature = "mixed-pilot")]
+pub(super) fn slot_metrics(size: Scale) -> super::row_slot::GuideRowFrame {
+    super::row_slot::GuideRowFrame {
+        top: top(size),
+        height: size.whole(CELL_H),
+        radius: size.of(appearance::CELL_RADIUS),
+        inset: size.of(appearance::CELL_INSET),
+        font_size: size.text_px(crate::kit::fonts::CELL_TITLE).0,
+        cells: Vec::new(),
+    }
 }
 
 #[cfg(test)]

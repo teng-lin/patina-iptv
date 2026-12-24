@@ -35,7 +35,7 @@ const PRESSES: usize = 24;
 /// Presses before: the list has made the rows it recycles.
 const WARM: usize = 40;
 
-fn playlist(guide: &str) -> String {
+pub(crate) fn playlist(guide: &str) -> String {
     let mut m3u = format!("#EXTM3U url-tvg=\"{guide}\"\n");
     for n in 1..=CHANNELS {
         m3u.push_str(&format!(
@@ -48,7 +48,7 @@ fn playlist(guide: &str) -> String {
 
 /// Half-hour programs from six hours back to twelve on, each channel's
 /// shifted by a few minutes so the rows' cells differ.
-fn guide(now: i64) -> String {
+pub(crate) fn guide(now: i64) -> String {
     let mut xml = String::from("<?xml version=\"1.0\"?><tv>");
     for n in 1..=CHANNELS {
         xml.push_str(&format!(
@@ -76,9 +76,9 @@ fn guide(now: i64) -> String {
 /// The approximate engine, counting what it typesets; it draws colors
 /// from its layouts (as Android's `StaticLayout` engine does).
 #[derive(Clone, Default)]
-struct Counting {
-    prepared: Arc<AtomicUsize>,
-    laid_out: Arc<AtomicUsize>,
+pub(crate) struct Counting {
+    pub(crate) prepared: Arc<AtomicUsize>,
+    pub(crate) laid_out: Arc<AtomicUsize>,
 }
 
 impl TextEngine for Counting {
@@ -112,7 +112,7 @@ struct Mounted {
     opacity: HashMap<NodeId, f32>,
 }
 
-fn kind(item: &MountItem) -> String {
+pub(crate) fn kind(item: &MountItem) -> String {
     let debug = format!("{item:?}");
     debug
         .split(|c: char| !c.is_alphanumeric())

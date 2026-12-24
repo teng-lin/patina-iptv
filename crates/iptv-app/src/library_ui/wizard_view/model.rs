@@ -487,6 +487,10 @@ pub(crate) mod test_support {
             }
         }
 
+        pub(crate) fn store(&self) -> WizardStore {
+            self.model.store
+        }
+
         pub(crate) fn open_source_type(&self) {
             self.model
                 .store

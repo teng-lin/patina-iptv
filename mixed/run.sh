@@ -20,6 +20,7 @@ python3 mixed/retirement.py
 python3 mixed/retirement_test.py
 python3 mixed/parity.py
 python3 mixed/parity_test.py
+python3 mixed/row_bench_test.py
 python3 mixed/build_desktop_test.py
 mkdir -p target/mixed
 cargo test --locked -p iptv-app --features mixed-pilot --test app --no-run --message-format=json >target/mixed/build.jsonl

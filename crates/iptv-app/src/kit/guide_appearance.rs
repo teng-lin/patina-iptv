@@ -12,7 +12,7 @@ use crate::tint;
 pub(crate) const CELL_H: f32 = 46.0;
 pub(crate) const CELL_GAP: f32 = 3.0;
 pub(crate) const CELL_RADIUS: f32 = 4.0;
-const CELL_INSET: f32 = 14.0;
+pub(crate) const CELL_INSET: f32 = 14.0;
 pub(crate) const LOGO_W: f32 = 60.0;
 pub(crate) const LOGO_PAD: f32 = 4.0;
 pub(crate) const NOW_W: f32 = 2.0;

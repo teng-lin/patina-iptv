@@ -72,6 +72,7 @@ coverage or where to exercise the state in a focused test.
 | `playback/video.rs` `SOURCED` | Each mounted player binding contributes its source presence | Mounting or closing one player leaves other players' observations intact | Desktop idle second root |
 | `shell/back.rs` `LEAVE` | Host registers its leave callback | Reuse the host callback | Host exit-confirmation Back |
 | `shell/input.rs` `REPEATS` | Keyboard dispatch test observation | Scope observations to the root that handled the input. The current probe has process-wide last-writer semantics | Desktop two-engine keyboard fixture |
+| `shell/mixed.rs` `ROOT_MOUNTED` | Mixed root mount | Stay set once a bundle showed the main screen. The process runs one bundle | Desktop UI update trial |
 | `stores/backup.rs` `PICKERS_FOR_TEST` | `set_pickers_for_test` | Use the same picker capabilities | Desktop backup and diagnostic export fixtures |
 | `wiring/runtime_owner.rs` `ROOT_STARTED` | First root install | Treat as a process guard against out-of-root fallback, keeping its own `RUNTIME` | Desktop two live runtime owners |
 

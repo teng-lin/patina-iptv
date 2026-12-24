@@ -99,6 +99,8 @@ mod recorder_startup;
 mod recordings;
 mod recordings_transport;
 mod resume_favorites;
+#[cfg(feature = "mixed-pilot")]
+mod row_bench;
 mod screens_look;
 mod search_history;
 mod secret_fields;
@@ -123,6 +125,8 @@ mod tv_shared_controls;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod two_roots;
 mod type_drift;
+#[cfg(feature = "mixed-pilot")]
+mod ui_updates;
 mod vod_empty_compact;
 mod vod_episode_end;
 pub(crate) mod vod_finished_back;
