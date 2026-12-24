@@ -191,13 +191,11 @@ impl VodResultsState {
             VodSearchStatus::Idle
         };
         self.hits.clear();
+        self.active = false;
         self.focused = None;
+        self.remembered = None;
         self.tabs_focused = false;
         self.enter_on_results = false;
-        if !offered {
-            self.active = false;
-            self.remembered = None;
-        }
     }
 
     /// Applies prepared visible hits for the current query.
@@ -347,9 +345,17 @@ impl VodResultsState {
     /// repairs focus/active tab state.
     fn reconcile_visibility(&mut self, mut is_visible: impl FnMut(&Key) -> bool) {
         self.hits.retain(|hit| is_visible(&hit.key));
+        if self
+            .remembered
+            .as_ref()
+            .is_some_and(|key| self.position(key).is_none())
+        {
+            self.remembered = None;
+        }
         if self.hits.is_empty() {
             self.active = false;
             self.focused = None;
+            self.remembered = None;
             self.tabs_focused = false;
             return;
         }
@@ -357,6 +363,7 @@ impl VodResultsState {
             && self.position(focused).is_none()
         {
             self.focused = self.landing();
+            self.remembered = self.focused.clone();
         }
     }
 }
@@ -492,6 +499,14 @@ mod vod_tests {
         state.reconcile_visibility(|key| key != &blocked.key);
         assert_eq!(state.hits.len(), 1);
         assert_eq!(state.focused, Some(allowed.key.clone()));
+        assert_eq!(state.remembered, Some(allowed.key.clone()));
+
+        // Evicting all remaining hits also clears remembered so blocked keys cannot linger.
+        state.reconcile_visibility(|_| false);
+        assert!(state.hits.is_empty());
+        assert!(!state.active);
+        assert_eq!(state.focused, None);
+        assert_eq!(state.remembered, None);
 
         // Failure clears hits and deactivates the tab.
         state.fail_search();
@@ -499,5 +514,21 @@ mod vod_tests {
         assert!(!state.active);
         assert!(!state.has_results());
         assert!(!state.activate_tab(true));
+    }
+
+    #[test]
+    fn superseding_search_clears_stale_active_tab_and_remembered_key() {
+        let mut state = VodResultsState::default();
+        let old = hit(1, Kind::Movie, "m-old", "Starlight");
+        state.finish_search(vec![old.clone()], true);
+        state.set_focus(old.key.clone());
+        assert!(state.active);
+        assert_eq!(state.remembered, Some(old.key.clone()));
+
+        state.begin_search(true);
+        assert!(state.hits.is_empty());
+        assert!(!state.active);
+        assert_eq!(state.focused, None);
+        assert_eq!(state.remembered, None);
     }
 }

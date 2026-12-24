@@ -349,6 +349,7 @@ fn guide_inner(
                 empty_state(store, kit, touch, size).into_element()
             }
         })
+        .child(groups_cue(store, kit))
         .child(hint_card(store, kit));
     // Favorites missing from their playlists' latest updates: a line above
     // the channels, never a row (`missing_favorites`).
@@ -553,6 +554,50 @@ fn empty_state(store: GuideStore, kit: Kit, touch: TouchHook, size: Scale) -> im
                 )
             },
         ))
+}
+
+/// Keep discovery local to this grid. Setting Focus::hint would consume Back.
+fn groups_cue(store: GuideStore, kit: Kit) -> impl IntoElement {
+    let seen = signal(false);
+    effect(move || {
+        if !seen.get() && store.focus_pane() == Pane::Groups {
+            seen.set(true);
+        }
+    });
+    when(
+        move || {
+            if seen.get() || !kit.keys_shown() {
+                return false;
+            }
+            let focus = store.focus();
+            let hooks = store.hooks();
+            focus.pane == Pane::Guide
+                && !focus.hint
+                && focus.cursor == focus.now
+                && store.list_len() > 0
+                && store.facts().game_guide.is_none()
+                && !(hooks.inline_order_open)()
+                && !(hooks.guide_order_open)()
+                && (hooks.groups_hold_available)()
+        },
+        move || {
+            view()
+                .test_id("guide-groups-cue")
+                .absolute()
+                .right(px(16.0))
+                .bottom(px(16.0))
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(RADIUS))
+                .bg(move || tint(kit.with_theme(|t| t.background.alt), 0xF0))
+                .pointer_events(PointerEvents::None)
+                .child(
+                    text(move || format!("{} ◀  ·  {}", tr("Hold"), tr("Groups")))
+                        .text_size(move || crate::kit::scale::tv_hint_size(px(14.0)))
+                        .text_color(rgb(WHITE)),
+                )
+        },
+    )
 }
 
 /// After a group was chosen: what the keys do here, until a key or Back.
@@ -868,6 +913,95 @@ mod tap_tests {
                 .parse()
                 .ok()
         }
+    }
+
+    #[component]
+    fn GroupsCueFixture() -> impl IntoElement {
+        use crate::kit::facts::{InputFacts, ThemeFacts};
+        use crate::stores::guide::{FocusStep, GuideHooks};
+        use iptv_presentation::browse::{Columns, RailItem};
+        use iptv_presentation::guide::Move;
+        use iptv_presentation::lists::{ALL, VisibleEntries};
+
+        let available = signal(true);
+        let list = Rc::new(ChannelList::new(ALL, vec![0, 1]));
+        let store = GuideStore::new(
+            list.clone(),
+            GuideHooks {
+                list_view: Rc::new(move || ListView::new(Rc::new(SyntheticSchedule), list.clone())),
+                groups_hold_available: Rc::new(move || available.get()),
+                ..Default::default()
+            },
+        );
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Keys)),
+        );
+        let step = move |action| {
+            let cols = Columns {
+                entries: VisibleEntries::all(ALL + 1),
+                rail: &[RailItem::Tv],
+                back_to_now: true,
+            };
+            let list = (store.hooks().list_view)();
+            store.step_focus(&cols, &list, action);
+        };
+        view()
+            .w(px(960.0))
+            .h(px(540.0))
+            .child(text("Remap").on_press(move || available.set(false)))
+            .child(text("Reset").on_press(move || available.set(true)))
+            .child(text("Down").on_press(move || step(FocusStep::Navigate(Move::Down))))
+            .child(text("Right").on_press(move || step(FocusStep::Navigate(Move::Right))))
+            .child(text("Back").on_press(move || step(FocusStep::Back)))
+            .child(text("Return").on_press(move || {
+                store.command(GuideCommand::CloseColumns { clear_hint: false });
+            }))
+            .child(text(move || {
+                let focus = store.focus();
+                format!(
+                    "{:?} row={} now={} hint={}",
+                    focus.pane,
+                    focus.channel,
+                    focus.cursor == focus.now,
+                    focus.hint
+                )
+            }))
+            .child(guide(store, kit, TouchHook::new(|| {}), element_ref()))
+    }
+
+    #[test]
+    fn groups_cue_precedes_first_use_without_arming_back_dismissal() {
+        let config =
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<GroupsCueFixture>());
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        let cue = "id:guide-groups-cue";
+        let second_live = "text:Guide row=1 now=true hint=false";
+        app.wait_for(cue).unwrap();
+        app.wait_for("text:Guide row=0 now=true hint=false")
+            .unwrap();
+        app.press("text:Remap").unwrap();
+        app.wait_for_gone(cue, std::time::Duration::from_secs(2))
+            .unwrap();
+        app.press("text:Reset").unwrap();
+        app.wait_for(cue).unwrap();
+        app.press("text:Down").unwrap();
+        app.wait_for(second_live).unwrap();
+        app.press("text:Right").unwrap();
+        app.wait_for("text:Guide row=1 now=false hint=false")
+            .unwrap();
+        app.wait_for_gone(cue, std::time::Duration::from_secs(2))
+            .unwrap();
+        app.press("text:Back").unwrap();
+        app.wait_for(second_live).unwrap();
+        app.wait_for(cue).unwrap();
+        app.press("text:Back").unwrap();
+        app.wait_for("text:Groups row=1 now=true hint=false")
+            .unwrap();
+        app.press("text:Return").unwrap();
+        app.wait_for(second_live).unwrap();
+        app.wait_for_gone(cue, std::time::Duration::from_secs(2))
+            .unwrap();
     }
 
     #[component]

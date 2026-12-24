@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 
 use super::Pan;
 use crate::kit::facts::Kit;
-use crate::kit::fonts::{RULER, SANS};
+use crate::kit::fonts::{RULER, SANS, text_width};
 use crate::kit::guide_appearance::{
     self as appearance, DOT, NowLine, RULER_H, SEPARATOR_H, TICK_INSET,
 };
@@ -61,25 +61,36 @@ pub(super) fn ruler(
             move || button(|| tr("Now")).on_press(move || pan.to_now()),
         )
     };
-    // Enlarged text needs room for localized 12-hour labels (including
-    // the day period). Use hourly ticks rather than ellipsizing minutes.
-    let tick_step = move || {
-        if (store.hooks().font_factor)() > 1.0 {
-            STEP * 2
-        } else {
-            STEP
-        }
-    };
+    // Opening both side panels can leave less than one clock label per
+    // programme slot. Space ticks independently of the programme grid.
+    let minimum_pitch = computed(move || {
+        let measure = text_width(size, RULER, SANS, 400);
+        let style = crate::kit::i18n::clock_style();
+        let time = |hour| iptv_presentation::clock::time(hour * 60_i64 + 30, style);
+        measure(&time(10)).max(measure(&time(12))).ceil() + size.of(TICK_INSET)
+    });
+    let interval = computed(move || {
+        tick_interval(
+            STEP as f32 * pan.scale(),
+            minimum_pitch.get(),
+            (store.hooks().font_factor)() > 1.0,
+        )
+    });
+    let tick_step = move || interval.get();
     let first = move || {
         let step = tick_step();
         pan.band().base.div_euclid(step) * step + step
     };
+    let tick_width = move || (tick_step() as f32 * pan.scale() - size.of(TICK_INSET)).max(0.0);
     let tick = move |i: i32| {
         // The epoch comes with the data; now decides which day is "today".
         appearance::ruler_tick(size, move || {
             (store.hooks().guide_data)();
             store.focus_now();
-            clock(first() + i * tick_step())
+            let label = clock(first() + i * tick_step());
+            tick_label(label, tick_width(), |line| {
+                text_width(size, RULER, SANS, 400)(line)
+            })
         })
         .absolute()
         .left(move || {
@@ -91,7 +102,7 @@ pub(super) fn ruler(
         // which the slide does not move, and a time near the edge came out
         // as "2" or "…" (CoreText, Pango) though it showed on screen. The
         // strip's clip cuts what passes its edge, as the cells' titles.
-        .w(move || px((tick_step() as f32 * pan.scale() - size.of(TICK_INSET)).max(0.0)))
+        .w(move || px(tick_width()))
     };
     let separator =
         move || crate::guide::panels::grid_fill(store, kit.with_theme(|t| t.guide().separator));
@@ -197,19 +208,61 @@ fn date_time(store: GuideStore, kit: Kit, size: Scale, pan: Pan) -> Text {
         (store.hooks().guide_data)();
         let now = store.focus_now();
         let shown = pan.band().base + MARGIN + PAST;
-        let unix = iptv_core::guide::unix_of(&*(store.hooks().catalog)(), shown);
-        format!(
-            "{}  {}",
-            iptv_presentation::clock::date(
-                unix,
-                crate::kit::clock::offset_minutes(unix),
-                crate::kit::i18n::clock_style()
-            ),
-            clock(now)
-        )
+        crate::guide::header::ruler_label(&*(store.hooks().catalog)(), shown, now)
     })
     .number_of_lines(1)
     .font_family(SANS)
     .text_size(move || size.text_px(RULER))
     .text_color(move || rgb(kit.with_theme(|t| t.guide().ruler_date)))
+}
+
+fn tick_interval(slot: f32, minimum: f32, enlarged: bool) -> i32 {
+    if !enlarged && slot >= minimum {
+        STEP
+    } else if slot * 2.0 >= minimum {
+        STEP * 2
+    } else {
+        STEP * 4
+    }
+}
+
+// The presentation clock joins the date and localized time with " · ".
+// Keep the time readable when the date would push it out of the slot.
+fn tick_label(label: String, width: f32, measure: impl FnOnce(&str) -> f32) -> String {
+    if let Some((_, time)) = label.rsplit_once(" · ")
+        && measure(&label) > width
+    {
+        return time.to_owned();
+    }
+    label
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{STEP, tick_interval, tick_label};
+
+    #[test]
+    fn narrow_side_panels_leave_room_for_clock_labels() {
+        assert_eq!(tick_interval(90.0, 90.0, false), STEP);
+        assert_eq!(tick_interval(90.0, 90.0, true), STEP * 2);
+        assert_eq!(tick_interval(55.0, 90.0, false), STEP * 2);
+        assert_eq!(tick_interval(29.0, 60.0, false), STEP * 4);
+    }
+
+    #[test]
+    fn narrow_ticks_keep_the_complete_local_time() {
+        for time in ["12:00 AM", "00:30", "午前1:00"] {
+            let dated = format!("Thu 24 · {time}");
+            assert_eq!(tick_label(dated.clone(), 117.0, |_| 124.0), time);
+            assert_eq!(tick_label(dated.clone(), 124.0, |_| 124.0), dated);
+        }
+    }
+
+    #[test]
+    fn plain_times_need_no_measurement() {
+        assert_eq!(
+            tick_label("11:30 PM".into(), 50.0, |_| unreachable!()),
+            "11:30 PM"
+        );
+    }
 }

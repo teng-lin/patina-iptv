@@ -81,6 +81,8 @@ struct LineupHost {
     wanted: Memo<bool>,
     /// The same renderer draws the whole browsing screen.
     full: Memo<bool>,
+    /// A page over the guide reads its rows. The native grid stays as it is.
+    rows: Memo<bool>,
     /// The height the system's bar takes over the guide.
     top: Memo<f32>,
 }
@@ -154,6 +156,12 @@ impl RulerBinding {
         self.lineup_host
             .get()
             .is_some_and(|host| host.full.get() && host.render.get().is_some())
+    }
+
+    fn rows_wanted(self) -> bool {
+        self.lineup_host
+            .get()
+            .is_some_and(|host| host.rows.get() && host.render.get().is_some())
     }
 
     fn top(self) -> f32 {
@@ -257,6 +265,8 @@ pub(crate) struct Model {
     row_keys: Option<Stored<row_keys::RowKeys>>,
     lineup: Memo<lineup::Lineup>,
     full: Memo<bool>,
+    /// `full`, or a page over the guide that acts on the same rows.
+    listed: Memo<bool>,
 }
 
 impl Model {
@@ -279,6 +289,13 @@ impl Model {
                 && (ruler.independent_order.is_some_and(|own| own.get())
                     || (!(hooks.guide_order_open)() && !(hooks.inline_order_open)()))
         });
+        let listed = computed(move || {
+            let hooks = store.hooks();
+            full.get()
+                || (ruler.rows_wanted()
+                    && !(hooks.guide_order_open)()
+                    && !(hooks.inline_order_open)())
+        });
         Self {
             store,
             program,
@@ -298,9 +315,10 @@ impl Model {
                 hidden,
                 covered,
                 computed(move || keys_shown.get() && ruler.lineup_wanted()),
-                full,
+                listed,
             ),
             full,
+            listed,
         }
     }
 
@@ -317,12 +335,14 @@ impl Model {
         render: Prop<Option<Renderer<pilot::GuideSurface>>>,
         wanted: Memo<bool>,
         full: Memo<bool>,
+        rows: Memo<bool>,
         top: Memo<f32>,
     ) {
         self.ruler.lineup_host.set(Some(LineupHost {
             render,
             wanted,
             full,
+            rows,
             top,
         }));
     }
@@ -418,7 +438,7 @@ impl Model {
                 let hooks = self.store.hooks();
                 let focused = self.program.get_untracked();
                 if !(hooks.inline_order_open)()
-                    && (!self.full.get_untracked()
+                    && (!self.listed.get_untracked()
                         || focused.is_some_and(|(_, _, _, ch, _)| (hooks.parental_allows)(ch)))
                     && ProgramTarget::of(focused, &*(hooks.catalog)()) == Some(target)
                 {
@@ -453,7 +473,7 @@ impl Model {
                 }
             }
             action => {
-                if self.full.get_untracked() {
+                if self.listed.get_untracked() {
                     self.apply_full(action);
                 }
             }

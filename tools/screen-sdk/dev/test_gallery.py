@@ -22,6 +22,8 @@ spec.loader.exec_module(gallery)
 
 CODE = b"export const title = 'Test';\n"
 REQUEST = "Gallery-cinema.js"
+TAG = "guides-v0.2.0-alpha.1"
+RELEASE = gallery.RELEASES + TAG + "/"
 
 
 def digest(data):
@@ -43,12 +45,12 @@ class GalleryTests(unittest.TestCase):
         self.target = self.root / (digest(CODE) + ".js")
         self.manifest = {"id": "lab.cinema", "api": 5, "sha256": digest(CODE)}
         self.item = dict(self.manifest, name="Test-News", file="guide.zip", bytes=len(CODE))
-        self.catalog = {"schema": 1, "plugins": [self.item]}
+        self.catalog = {"schema": 1, "sdk": "sha256:test", "plugins": [self.item]}
         self.members = {"Plugin.js": CODE, "manifest.json": json.dumps(self.manifest)}
         self.enterContext(patch.object(gallery, "URL", "https://gallery.invalid/example.zip"))
         self.enterContext(patch.object(gallery, "ARTIFACT", None))
         self.fetch = self.enterContext(patch("urllib.request.urlopen"))
-        self.enterContext(patch.object(gallery, "RELEASE_ENABLED", False))
+        self.enterContext(patch.object(gallery, "CATALOG", None))
         self.package(zipped(self.members))
 
     def package(self, package):
@@ -62,11 +64,18 @@ class GalleryTests(unittest.TestCase):
         gallery.ARTIFACT = digest(data)
         self.fetch.return_value = io.BytesIO(data)
 
+    def publish(self, **changes):
+        """Pin a release catalog that agrees with the embedded one, plus changes."""
+        source = {"release": TAG, "provenance": {"commit": "0" * 40}, **self.catalog, **changes}
+        data = json.dumps(source).encode()
+        gallery.CATALOG = (TAG, len(data), digest(data))
+        return data
+
     def serve(self, request=REQUEST):
         return gallery.serve(request, self.catalog, self.root)
 
-    def index(self):
-        source = self.serve("Gallery-index.js")
+    def index(self, request="Gallery-index.js"):
+        source = self.serve(request).partition(b"export const release")[0]
         prefix = b"export const entries = "
         self.assertTrue(source.startswith(prefix) and source.endswith(b";"))
         return json.loads(source[len(prefix):-1])
@@ -115,8 +124,10 @@ class GalleryTests(unittest.TestCase):
     def test_index_verifies_each_entry_without_installing(self):
         other = dict(self.item, id="lab.uhf", name="Other", sha256=digest(b"other"))
         self.catalog["plugins"].append(other)
-        rows = [{"id": "cinema", "title": "Test + Pressroom", "installed": False, "updateAvailable": False},
-                {"id": "uhf", "title": "Other", "installed": False, "updateAvailable": False}]
+        rows = [{"id": "cinema", "title": "Test + Pressroom", "installed": False,
+                 "updateAvailable": False, "rollbackAvailable": False},
+                {"id": "uhf", "title": "Other", "installed": False,
+                 "updateAvailable": False, "rollbackAvailable": False}]
         self.assertEqual(self.index(), rows)
         self.assertFalse(self.root.exists())
         self.root.mkdir(parents=True)
@@ -146,7 +157,7 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual(self.serve("Gallery-update-cinema.js"), CODE)
         self.assertEqual(self.serve("Gallery-cached-cinema.js"), CODE)
         self.assertFalse(self.index()[0]["updateAvailable"])
-        self.assertFalse(path.exists())
+        self.assertEqual(path.read_bytes(), old)
         with self.assertRaises(ValueError):
             self.serve("Gallery-update-cinema.js")
         self.fetch.assert_called_once()
@@ -175,15 +186,57 @@ class GalleryTests(unittest.TestCase):
             self.serve("Gallery-update-cinema.js")
         self.assertFalse(self.index()[0]["installed"])
 
-    def test_interrupted_old_file_cleanup_still_prefers_new_pin(self):
+    def test_rollback_restores_previous_offline_until_updated_again(self):
+        path, old = self.previous()
+        self.item.update(version="0.2.0", previousVersion="0.1.0")
+        self.assertEqual(self.index()[0]["installedVersion"], "0.1.0")
+        self.assertNotIn("previousVersion", self.index()[0])
+        self.serve("Gallery-update-cinema.js")
+        self.fetch.side_effect = AssertionError("rollback fetched data")
+        row = self.index()[0]
+        self.assertEqual((row["installedVersion"], row["version"], row["previousVersion"]),
+                         ("0.2.0", "0.2.0", "0.1.0"))
+        self.assertTrue(row["rollbackAvailable"])
+
+        self.assertEqual(self.serve("Gallery-rollback-cinema.js"), old)
+        self.assertEqual(list(self.root.iterdir()), [path])
+        for request in ("Gallery-cached-cinema.js", REQUEST):
+            self.assertEqual(self.serve(request), old)
+        row = self.index()[0]
+        self.assertEqual((row["installed"], row["installedVersion"]), (True, "0.1.0"))
+        self.assertEqual((row["updateAvailable"], row["rollbackAvailable"]), (True, False))
+        with self.assertRaises(ValueError):
+            self.serve("Gallery-rollback-cinema.js")
+        self.assertEqual(path.read_bytes(), old)
+
+        self.fetch.side_effect = None
+        self.artifact(zipped({"guide.zip": self.zip_bytes}))
+        self.assertEqual(self.serve("Gallery-update-cinema.js"), CODE)
+        self.assertTrue(self.index()[0]["rollbackAvailable"])
+
+    def test_refused_rollback_keeps_the_current_guide(self):
+        with self.assertRaises(ValueError):
+            self.serve("Gallery-rollback-cinema.js")
+        self.assertFalse(self.root.exists())
         path, _ = self.previous()
-        with patch.object(Path, "unlink", side_effect=PermissionError):
-            self.assertEqual(self.serve("Gallery-update-cinema.js"), CODE)
+        self.target.write_bytes(CODE)
+        path.write_bytes(b"damaged")
+        for pinned in (True, False):
+            if not pinned:
+                del self.item["previousSha256"]
+            with self.subTest(pinned=pinned), self.assertRaises(ValueError):
+                self.serve("Gallery-rollback-cinema.js")
+            self.assertFalse(self.index()[0]["rollbackAvailable"])
+            self.assertEqual(self.serve("Gallery-cached-cinema.js"), CODE)
+        self.fetch.assert_not_called()
+
+    def test_failed_rollback_does_not_report_success(self):
+        path, _ = self.previous()
+        self.target.write_bytes(CODE)
+        with patch.object(Path, "unlink", side_effect=PermissionError), self.assertRaises(PermissionError):
+            self.serve("Gallery-rollback-cinema.js")
         self.assertTrue(path.exists())
-        self.assertFalse(self.index()[0]["updateAvailable"])
         self.assertEqual(self.serve("Gallery-cached-cinema.js"), CODE)
-        self.serve("Gallery-remove-cinema.js")
-        self.assertEqual(list(self.root.iterdir()), [])
 
     def test_update_rejects_external_asset_and_ambiguous_digest(self):
         path, old = self.previous()
@@ -285,36 +338,36 @@ class GalleryTests(unittest.TestCase):
         self.fetch.assert_not_called()
 
     def test_release_first_then_cache(self):
-        gallery.RELEASE_ENABLED = True
+        self.publish()
         self.fetch.return_value = io.BytesIO(self.zip_bytes)
         self.assertEqual(self.serve(), CODE)
         self.assertEqual(self.serve(), CODE)
         self.fetch.assert_called_once_with(
             "https://github.com/teng-lin/patina-plugins/releases/download/"
-            "guides-v0.1.0-alpha.1/guide.zip", timeout=6)
+            "guides-v0.2.0-alpha.1/guide.zip", timeout=6)
         self.assertTrue(self.fetch.return_value.closed)
 
     def test_release_unavailable_uses_pinned_artifact(self):
-        gallery.RELEASE_ENABLED = True
+        self.publish()
         for failure in (TimeoutError(), urllib.error.URLError("unreachable"),
-                        urllib.error.HTTPError(gallery.RELEASE, 404, "missing", {}, None),
-                        urllib.error.HTTPError(gallery.RELEASE, 503, "offline", {}, None)):
+                        urllib.error.HTTPError(RELEASE, 404, "missing", {}, None),
+                        urllib.error.HTTPError(RELEASE, 503, "offline", {}, None)):
             with self.subTest(failure=failure):
                 self.package(self.zip_bytes)
                 self.fetch.reset_mock()
                 self.fetch.side_effect = [failure, self.fetch.return_value]
                 self.assertEqual(gallery.download(self.item), CODE)
                 self.assertEqual(self.fetch.call_args_list, [
-                    call(gallery.RELEASE + "guide.zip", timeout=6), call(gallery.URL, timeout=20)])
+                    call(RELEASE + "guide.zip", timeout=6), call(gallery.URL, timeout=20)])
 
     def test_release_unavailable_still_checks_artifact(self):
-        gallery.RELEASE_ENABLED = True
+        self.publish()
         self.fetch.side_effect = [TimeoutError(), io.BytesIO(b"wrong artifact")]
         self.rejected(ValueError)
         self.assertEqual(self.fetch.call_count, 2)
 
     def test_release_bad_body_never_falls_back(self):
-        gallery.RELEASE_ENABLED = True
+        self.publish()
         for body in (b"", self.zip_bytes[:-1], b"!" + self.zip_bytes[1:], self.zip_bytes + b"extra"):
             with self.subTest(length=len(body)):
                 self.fetch.reset_mock()
@@ -326,7 +379,7 @@ class GalleryTests(unittest.TestCase):
                 self.fetch.assert_called_once()
 
     def test_release_interrupted_body_never_falls_back(self):
-        gallery.RELEASE_ENABLED = True
+        self.publish()
         response = io.BytesIO()
         self.fetch.side_effect = [response, self.fetch.return_value]
         with patch.object(response, "read", side_effect=TimeoutError):
@@ -335,24 +388,124 @@ class GalleryTests(unittest.TestCase):
         self.fetch.assert_called_once()
 
     def test_release_bad_member_never_falls_back(self):
-        gallery.RELEASE_ENABLED = True
+        self.publish()
         self.package(zipped({**self.members, "Plugin.js": CODE + b"changed"}))
         self.fetch.return_value = io.BytesIO(self.zip_bytes)
         self.rejected(ValueError)
         self.fetch.assert_called_once()
 
     def test_release_certificate_failure_is_terminal(self):
-        gallery.RELEASE_ENABLED = True
+        self.publish()
         self.fetch.side_effect = urllib.error.URLError(ssl.SSLCertVerificationError())
         self.rejected(urllib.error.URLError)
         self.fetch.assert_called_once()
 
     def test_release_invalid_pin_never_fetches(self):
-        gallery.RELEASE_ENABLED = True
+        self.publish()
         for change in ({"file": "../test.zip"}, {"bytes": gallery.MAX_BYTES + 1}):
             with patch.dict(self.item, change):
                 self.rejected(ValueError)
         self.fetch.assert_not_called()
+
+    def test_check_confirms_the_pinned_release_without_installing(self):
+        self.item.update(version="0.2.0-alpha.1", previousSha256=digest(b"old"), previousVersion="0.1.0")
+        published = {k: v for k, v in self.item.items() if not k.startswith("previous")}
+        hidden = dict(published, id="lab.harbor")
+        data = self.publish(plugins=[published, hidden])
+        self.fetch.return_value = io.BytesIO(data)
+        source = self.serve("Gallery-check.js")
+        self.assertTrue(source.endswith(b'export const release = "0.2.0-alpha.1";'))
+        self.fetch.assert_called_once_with(
+            "https://github.com/teng-lin/patina-plugins/releases/download/"
+            "guides-v0.2.0-alpha.1/guides.json", timeout=6)
+        self.assertTrue(self.fetch.return_value.closed)
+        self.assertFalse(self.root.exists())
+        # The index stays offline, with or without a published release.
+        self.assertEqual(self.serve("Gallery-index.js"), source)
+        self.fetch.assert_called_once()
+
+    def test_check_rejects_a_release_that_differs_from_the_embedded_pins(self):
+        newer = dict(self.item, sha256=digest(b"newer"))
+        extra = dict(self.item, id="lab.uhf")
+        for changes in ({"plugins": [newer]}, {"plugins": []}, {"plugins": [self.item, extra]},
+                        {"plugins": [self.item, newer]}, {"release": "guides-v0.3.0"},
+                        {"sdk": "sha256:other"}, {"schema": 2},
+                        {"plugins": [dict(self.item, version="9.0.0")]}):
+            with self.subTest(changes=changes):
+                self.fetch.return_value = io.BytesIO(self.publish(**changes))
+                with self.assertRaises(ValueError):
+                    self.serve("Gallery-check.js")
+        self.assertEqual(self.fetch.call_count, 8)
+        self.assertFalse(self.root.exists())
+
+    def test_failed_check_never_affects_installed_guides(self):
+        path, old = self.previous()
+        data = self.publish()
+        for reply, error in ((TimeoutError(), TimeoutError), (urllib.error.URLError("offline"), OSError),
+                             (io.BytesIO(data[:-1]), ValueError), (io.BytesIO(data + b" "), ValueError),
+                             (io.BytesIO(b"!" + data[1:]), ValueError)):
+            self.fetch.side_effect = [reply]
+            with self.subTest(reply=reply), self.assertRaises(error):
+                self.serve("Gallery-check.js")
+            self.assertEqual(self.serve("Gallery-cached-cinema.js"), old)
+            self.assertTrue(self.index()[0]["updateAvailable"])
+        self.assertEqual(list(self.root.iterdir()), [path])
+
+    def test_check_reads_no_more_than_the_pinned_size(self):
+        data = self.publish()
+        response = io.BytesIO(data + b"x" * 100_000)
+        self.fetch.return_value = response
+        received = []
+
+        def read1(size):
+            received.append(io.BytesIO.read1(response, size))
+            return received[-1]
+
+        with patch.object(response, "read1", side_effect=read1), self.assertRaises(ValueError):
+            self.serve("Gallery-check.js")
+        self.assertEqual(sum(map(len, received)), len(data) + 1)
+
+    def test_check_bounds_a_reply_that_keeps_trickling(self):
+        data = self.publish()
+        response = io.BytesIO(data)
+        clock = iter(range(0, 1000, 5))
+        self.fetch.return_value = response
+        with patch.object(response, "read1", side_effect=lambda _: response.read(1)), \
+                patch.object(gallery.time, "monotonic", side_effect=lambda: next(clock)), \
+                self.assertRaises(TimeoutError):
+            self.serve("Gallery-check.js")
+        self.assertEqual(response.closed, True)
+        self.assertEqual(next(clock), gallery.CATALOG_SECONDS + 5)
+
+    def test_check_is_off_without_a_pin_and_refuses_a_moving_one(self):
+        with self.assertRaises(ValueError):
+            self.serve("Gallery-check.js")
+        self.assertNotIn(b"release", self.serve("Gallery-index.js"))
+        size, sha = self.publish_pin()
+        for pin in (("latest", size, sha), ("main", size, sha), ("guides-v1", size, sha),
+                    (TAG + "/../latest", size, sha), (TAG + "\n", size, sha),
+                    (TAG, gallery.MAX_CATALOG + 1, sha), (TAG, 0, sha), (TAG, size, "")):
+            gallery.CATALOG = pin
+            for request in ("Gallery-check.js", REQUEST):
+                with self.subTest(pin=pin, request=request), self.assertRaises(ValueError):
+                    self.serve(request)
+        self.fetch.assert_not_called()
+
+    def publish_pin(self):
+        self.publish()
+        return gallery.CATALOG[1:]
+
+    def test_shipped_pins_are_valid(self):
+        # A malformed source pin would hide the whole gallery, even offline.
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.release()
+        catalog = json.loads(SCRIPT.with_name("gallery.json").read_bytes())
+        for item in catalog["plugins"]:
+            module.pins(item)
+        for key in ("version", "previousVersion"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                module.pins(dict(self.item, **{key: "latest"}))
 
     def test_outer_digest(self):
         gallery.ARTIFACT = digest(b"another artifact")

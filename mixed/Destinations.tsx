@@ -8,9 +8,11 @@ import {
   Text,
   View,
 } from "nsh";
-import { computed, Overlay, untracked, windowSize } from "nsh";
+import { computed, effect, Overlay, untracked, windowSize } from "nsh";
 import type { GuideHeaderFrame, RailCommand, RailFrame } from "./native";
-import { destinationResult, destinations, palette } from "./ScreenSlot";
+import { destinationResult, destinations, guideTheme, palette } from "./ScreenSlot";
+import { keepFocus, newsEntry, newsFrame, newsOpen } from "./NewsRoute";
+import { Pressroom } from "./Pressroom";
 import type { Destination, DestinationFrame } from "./DestinationSDK";
 import { createServices, type ServiceGrant } from "./CatalogServices";
 import type { CatalogSources } from "./GuideServices";
@@ -48,7 +50,7 @@ function save(key: string, id: string, on: boolean) {
 
 // A package may bring its guide's colors. Unusable ones leave the host's.
 function pageTheme(theme: Destination["theme"]): DestinationFrame["theme"] {
-  if (!theme) return palette;
+  if (!theme || typeof theme !== "object") return palette;
   const { accent, text, muted, background } = theme;
   const usable = [accent, text, muted, background].every(
     (color) => typeof color === "string" && /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(color),
@@ -65,7 +67,10 @@ function page(
   sources?: CatalogSources,
 ) {
   const d = shown.route;
-  const theme = pageTheme(d.theme);
+  // The host's own page, which no package can register.
+  const news = untracked(() => newsEntry(guide().surface)) === d;
+  const focus = news ? keepFocus(shown.live, shown.focusable) : undefined;
+  const theme = pageTheme(news ? untracked(guideTheme) : d.theme);
   const starred = signal<string[]>([]);
   const filter = signal(false);
   const message = signal("");
@@ -97,7 +102,10 @@ function page(
   });
   const service = computed(() => catalog && grant()
     ? createServices(grant, catalog.channels, catalog.media) : undefined);
-  if (!d.source) {
+  if (news) {
+    effect(() => newsOpen(shown.live()));
+    cleanup(() => newsOpen(false));
+  } else if (!d.source) {
     // A page that just closed may still be saving the same list.
     saving
       .then(() => Storage.getItem(key))
@@ -215,6 +223,19 @@ function page(
     return <Text style={{ color: theme.text }}>View unavailable</Text>;
   }
   function content() {
+    if (focus) {
+      const read = newsFrame(guide, shown.live, {
+        theme: () => theme,
+        focusable: focus.focusable,
+        send: (command) => GuideHeaderPilot.send(command),
+        close: closeAll,
+      });
+      return (
+        <ErrorBoundary fallback={unavailable}>
+          {() => untracked(() => Pressroom(read))}
+        </ErrorBoundary>
+      );
+    }
     const { mounted } = d;
     if (typeof mounted === "function") {
       const frame = computed(project);
@@ -256,6 +277,7 @@ function page(
             accessible
             role="button"
             accessibilityLabel="Back"
+            onFocus={focus?.release}
             onPress={shown.back}
             style={{ padding: 12 }}
           >
@@ -307,7 +329,7 @@ export function openDestination(
     // Reinstalled modules are new objects, so their old pages close.
     allowed: (d) => {
       selection(); // A view that failed is announced only here.
-      return destinations().includes(d);
+      return destinations().includes(d) || newsEntry(rail().surface) === d;
     },
     ticket: () => rail().destination,
     open: () => {
@@ -320,13 +342,17 @@ export function openDestination(
       if (held?.action === ticket) RailPilot.closeDestination(held);
     },
   });
+  // Pages of a package open only that package's pages.
   const find = (id: string) =>
     untracked(destinations).find((d) => d.id === id);
   const showing = computed(() => nav.pages().length > 0);
   return {
     open: (id: string, { mount, version }: RailFrame) => {
       const now = untracked(rail);
-      const d = find(id);
+      const d = find(id) ?? untracked(() => {
+        const news = newsEntry(now.surface);
+        return news?.id === id ? news : undefined;
+      });
       if (d && now.mount === mount && now.version === version) nav.open(d);
     },
     dialog: () =>
@@ -371,11 +397,14 @@ export function destinationRows(
   rail: RailFrame,
   open: (id: string, rail: RailFrame) => void,
 ) {
-  const entries = destinations().filter(d => d.source !== "channels" || rail.surface === 0);
+  const news = newsEntry(rail.surface);
+  const entries = destinations().filter(d => d.source !== "channels" || rail.surface === 0)
+    .concat(news ?? []);
   if (!entries.length) return null;
   // Published Pressroom presets use the original News title and route.
   const pressroom = (d: typeof entries[number]) =>
     d.source === "channels" && d.id === "news" && d.title === "News";
+  const newsIcon = (d: typeof entries[number]) => d === news || pressroom(d);
   return (
     <View>
       {entries.map((d) => (
@@ -393,7 +422,7 @@ export function destinationRows(
             paddingHorizontal: rail.padding + (rail.rows[0]?.sideMargin ?? rail.margin),
           }}
         >
-          {pressroom(d) ? (
+          {newsIcon(d) ? (
             <View style={{width:rail.iconSize, height:rail.iconSize, justifyContent:"center"}}>
               <View style={{borderWidth:1.5, borderColor:palette.text, borderRadius:2, padding:3, gap:2}}>
                 <View style={{height:3, backgroundColor:palette.text}} />
@@ -411,7 +440,7 @@ export function destinationRows(
               numberOfLines: 1,
             }}
           >
-            {pressroom(d) ? "Pressroom" : d.source === "channels" ? d.title : "♫ " + d.title}
+            {pressroom(d) ? "Pressroom" : d === news || d.source === "channels" ? d.title : "♫ " + d.title}
           </Text>
         </View>
       ))}

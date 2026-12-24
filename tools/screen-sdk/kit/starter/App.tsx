@@ -6,6 +6,7 @@ import { api, mountedGuide, views } from "./Plugin";
 function Preview() {
   const result = signal("No selection");
   const phase = signal(0);
+  const keys = signal(true);
   const next = { title: "", timeSpan: "" };
   const ctl = { label: "", focused: false, selected: false, destructive: false };
   function frame(name: string, covered = false): Guide {
@@ -24,16 +25,20 @@ function Preview() {
   }
   const frames = [frame("River"), frame("Hill"), frame("Hill", true),
     { ...frame("Empty"), rows: [], emptyMessage: "No scheduled channels" }];
+  const pointerFrames = frames.map(frame => ({ ...frame, keys: false }));
   const fallback = frame("Garden");
   return (
     <View style={{ flex: 1 }}>
       <Text>API {api}</Text>
       <Text>{() => result()}</Text>
+      <View testID="mode" onPress={() => keys.set(!keys())}>
+        <Text>Switch input</Text>
+      </View>
       <View testID="advance" onPress={() => phase.set((phase() + 1) % frames.length)}>
         <Text>Change frame</Text>
       </View>
       <View testID="live" style={{ flex: 1 }}>
-        {mountedGuide(() => frames[phase()])}
+        {mountedGuide(() => keys() ? frames[phase()] : pointerFrames[phase()])}
       </View>
       <View testID="legacy" style={{ flex: 1 }}>{views.guide(fallback)}</View>
     </View>

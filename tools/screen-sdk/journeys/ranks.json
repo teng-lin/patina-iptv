@@ -181,11 +181,15 @@
           ]
         },
         {
-          "claim": "Looking ahead in Patina's guide keeps the playing stream open",
+          "claim": "Looking ahead in the guide keeps the playing stream open",
           "surface": "guide",
           "evidence": [
             {
               "app": "desktop_workflows::guide_lookahead_keeps_the_playing_stream"
+            },
+            {
+              "app": "desktop_workflows::mixed_guide_lookahead_keeps_the_playing_stream",
+              "design": true
             }
           ]
         }
@@ -249,6 +253,9 @@
           "surface": "movies",
           "evidence": [
             {
+              "app": "vod_library::desktop_clicks_through_continue_watching_and_recently_added"
+            },
+            {
               "host": "FILM02.resume-is-its-own-action"
             }
           ]
@@ -257,6 +264,9 @@
           "claim": "Choosing a film in the app opens its details",
           "surface": "movies",
           "evidence": [
+            {
+              "app": "vod_library::desktop_clicks_through_continue_watching_and_recently_added"
+            },
             {
               "app": "vod_library::mixed_collection_pages_and_opens_movie_and_series_details",
               "design": true

@@ -187,20 +187,69 @@ fn start_with_desk_guide(home: crate::isolated::Home, xml: String) -> Fixture {
 #[test]
 fn guide_lookahead_keeps_the_playing_stream() {
     let Some(home) = isolated!() else { return };
-    let now = crate::support::now();
+    check_guide_lookahead(home, None);
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_guide_lookahead_keeps_the_playing_stream() {
+    let Ok(design) = std::env::var("PATINA_TEST_VIEW") else {
+        return;
+    };
+    let Some(home) = isolated!() else { return };
+    check_guide_lookahead(home, Some(&design));
+}
+
+#[cfg(feature = "mixed-pilot")]
+fn check_guide_lookahead(home: crate::isolated::Home, design: Option<&str>) {
+    // A 30-minute step must land inside the second listing even when the
+    // guide rounds the cursor down to a whole minute.
+    let now = crate::support::now() - 15 * 60;
     let current = crate::support::guide(now, &[("desk", "Desk 01", "Generated bulletin")]);
+    // Keep the extra hour step in Built-in inside Later bulletin.
+    let later_hours = if design.is_none() { 2 } else { 1 };
     let xml = format!(
         "{}<programme channel=\"desk\" start=\"{}\" stop=\"{}\"><title>Later bulletin</title></programme></tv>",
         current.strip_suffix("</tv>").unwrap(),
         iptv_epg::format_xmltv_time(now + 1800),
-        iptv_epg::format_xmltv_time(now + 5400),
+        iptv_epg::format_xmltv_time(now + 1800 + later_hours * 3600),
     );
     let mut fixture = start_with_desk_guide(home, xml);
     let app = &mut fixture.app;
     let seen = &fixture.seen;
-    play_then_guide(app, seen, 1);
-    // Both listings can already be in the grid. Only the header proves focus.
-    step(app.wait_for("id:guide-header >> text:Generated bulletin"));
+    // Both listings can already be visible. Match the primary programme in
+    // the station button, never a title in the trailing "Next" description.
+    let later = if let Some(prefix) = design {
+        let row = format!("id:{prefix}-guide-0");
+        step(
+            app.wait_outside("stored guide adopted", Duration::from_secs(20), || {
+                iptv_app::startup::marked("guide window shown")
+            }),
+        );
+        step(app.wait_for(&row));
+        click(app, &row);
+        step(app.run_for(SWITCH_DELAY));
+        seen.wait(app, "selected channel plays", Duration::from_secs(5), |s| {
+            iptv_app::player_has_source(0) && main_stream(s).ends_with("/1.m3u8")
+        });
+        if video_full_screen(app) {
+            step(app.back());
+        }
+        step(app.wait_for(&row));
+        // Back can restore Home. Its preview and the guide share programme
+        // labels, so require the actual timeline before navigating.
+        let open = format!("id:{prefix}-home-guide");
+        if app.screen().matches(&open).unwrap() {
+            click(app, &open);
+        }
+        step(app.wait_for(&format!("id:{prefix}-home-open")));
+        step(app.wait_for(&format!("{row} >> text:Generated bulletin")));
+        "role:button[/^Desk 01[ ,·]+Later bulletin/]"
+    } else {
+        play_then_guide(app, seen, 1);
+        step(app.wait_for("id:guide-header >> text:Generated bulletin"));
+        "id:guide-header >> text:Later bulletin"
+    };
     let playing = seen.wait(app, "live preview", Duration::from_secs(5), |s| {
         iptv_app::player_has_source(0) && main_stream(s).ends_with("/1.m3u8")
     });
@@ -209,26 +258,56 @@ fn guide_lookahead_keeps_the_playing_stream() {
     let opens = iptv_app::player_opens(0);
     let tunes = iptv_app::tune_requests(0);
 
-    step(app.press_key("right"));
-    let later = "id:guide-header >> text:Later bulletin";
+    if let Some(prefix) = design {
+        step(app.press(&format!("id:{prefix}-guide-later")));
+    } else {
+        step(app.press_key("right"));
+    }
     step(app.wait_for(later));
     // Cross the pending switch deadline after the new focus is acknowledged.
     step(app.run_for(SWITCH_DELAY));
     assert!(app.screen().matches(later).unwrap());
-    assert!(
-        app.screen()
-            .matches("id:guide-header >> text:Desk 01")
-            .unwrap()
-    );
+    if design.is_none() {
+        assert!(
+            app.screen()
+                .matches("id:guide-header >> text:Desk 01")
+                .unwrap()
+        );
+    }
     assert!(!video_full_screen(app));
-    assert!(iptv_app::player_has_source(0));
-    assert_eq!(iptv_app::tune_requests(0), tunes);
-    assert_eq!(iptv_app::player_opens(0), opens);
-    seen.never("lookahead replaced or interrupted the stream", |s| {
-        s.player(0) != Some(player)
-            || s.source_changes.get(&player) != Some(&changes)
-            || main_stream(s) != main_stream(&playing)
-    });
+    let assert_stream = || {
+        assert!(iptv_app::player_has_source(0));
+        assert_eq!(iptv_app::tune_requests(0), tunes);
+        assert_eq!(iptv_app::player_opens(0), opens);
+        seen.never("lookahead replaced or interrupted the stream", |s| {
+            s.player(0) != Some(player)
+                || s.source_changes.get(&player) != Some(&changes)
+                || main_stream(s) != main_stream(&playing)
+        });
+    };
+    assert_stream();
+
+    if design.is_none() {
+        // Right can change the programme without moving the ruler far
+        // enough to offer Now. Shift the window by an hour as well.
+        step(app.press_key("shift+right"));
+        let now_button = "id:guide-ui >> role:button[Now]";
+        let current_title = "id:guide-header >> text:Generated bulletin";
+        step(app.wait_for(now_button));
+        assert!(app.screen().matches(later).unwrap());
+        step(app.press(now_button));
+        step(app.wait_for(current_title));
+        step(app.wait_for_gone(now_button, Duration::from_secs(5)));
+        step(app.run_for(SWITCH_DELAY));
+        assert!(app.screen().matches(current_title).unwrap());
+        assert!(!video_full_screen(app));
+        assert_stream();
+
+        // A stale future selection would open details instead of the live preview.
+        step(app.press_key("enter"));
+        assert!(video_full_screen(app), "Enter expands the playing channel");
+        assert_stream();
+    }
 }
 
 /// A controlled desktop fixture with an explicit account stream allowance.

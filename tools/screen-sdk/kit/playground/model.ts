@@ -135,7 +135,7 @@ export function createLab(redraw: () => void) {
       source: "Studio " + (1 + Math.floor(focus / 1000)),
       description: r?.title ? "Synthetic programme · " + r.title : "",
       state: count ? "ready" : "empty",
-      emptyMessage: "No scheduled channels",
+      emptyMessage: count ? "" : "No scheduled channels",
       emptyAction: control("Restore", count ? undefined : () => reset(0)),
       menu: control("Menu"),
       groups: control("Groups"),

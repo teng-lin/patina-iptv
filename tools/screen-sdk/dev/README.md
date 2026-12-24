@@ -86,14 +86,33 @@ entries offline. Removing the active guide switches back to **Built-in**.
 **Update** appears when the cache contains a verified previous version and
 the current version is missing or invalid. It uses the same pinned package
 checks as installation. The host publishes the new file by atomic rename
-before retiring the previous file. A failed fetch, verification or rename
-leaves the previous version available.
+and keeps the previous file. A failed fetch, verification or rename leaves
+the previous version in use.
 
-The current catalog has no previous pins. To offer an update, review the
-previous API 5 guide again and set `previousSha256` on its catalog entry to
-its old JS digest when changing `sha256` and the package and artifact pins.
-Omit that field to revoke trust in the earlier build. The host ignores
-unlisted files and accepts no package URL from the UI.
+The `rollback-<id>` request returns to that previous file offline by removing
+the current one, and the choice survives a restart. It needs both files to be
+cached and verified, so a first install has nothing to roll back to.
+
+To offer an update, review the previous API 5 guide again and set
+`previousSha256` on its catalog entry to its old JS digest when changing
+`sha256` and the package and artifact pins. Omit that field to revoke trust
+in the earlier build. The host ignores unlisted files and accepts no package
+URL from the UI. The optional `version` and `previousVersion` fields are
+labels for Settings. Only digests decide what can run.
+
+### Check a published release
+
+`CATALOG` in [gallery.py](gallery.py) pins one published `guides.json` by exact
+tag, size and SHA-256. It is `None` until a maintainer has verified the public
+assets. Then package downloads try that release first, and the `check` request
+confirms on demand that the release publishes exactly the embedded Cinema and
+UHF pins. The index never contacts the network, and a failed check leaves
+installed guides usable.
+
+The check cannot announce a guide newer than the app's pins. A new guide needs
+an app build that pins it. To pin a release, review its provenance, copy both
+entries verbatim into `gallery.json`, add the previous fields and set `CATALOG`
+in the same change.
 
 This development snapshot pins [the merged gallery build](https://github.com/teng-lin/patina-plugins/actions/runs/51495918708).
 The anonymous download mirror serves the complete 159 KB artifact. The host

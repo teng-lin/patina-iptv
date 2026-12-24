@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 stage=$(mktemp -d)
 trap 'rm -r -- "$stage"' EXIT
-cp ./*.tsx ../../../../mixed/{GuideGallery.tsx,settingsTheme.ts,PluginReload.ts} "$stage/"
+cp ./*.tsx ../../../../mixed/{GuideGallery.tsx,NewsSetting.ts,settingsTheme.ts,PluginReload.ts} "$stage/"
 cd "$stage"
 echo '{"extends":"./.nsh/tsconfig.json","include":["*.ts","*.tsx"]}' >tsconfig.json
 export HOME="$stage"
@@ -11,7 +11,7 @@ export HOME="$stage"
 "${NSH_CLI:-nsh}" test .
 
 mkdir layout
-cp "$OLDPWD"/layout/*.tsx GuideGallery.tsx settingsTheme.ts PluginReload.ts tsconfig.json layout/
+cp "$OLDPWD"/layout/*.tsx GuideGallery.tsx NewsSetting.ts settingsTheme.ts PluginReload.ts tsconfig.json layout/
 cp "$OLDPWD"/../../../../mixed/{SettingsPageView.tsx,native.d.ts} layout/
 python3 -B - "$OLDPWD/../gallery.json" > layout/catalog.ts <<'PY'
 import json
@@ -22,8 +22,9 @@ catalog = Path(sys.argv[1])
 sys.path.insert(0, str(catalog.parent))
 import gallery
 
-entries = json.loads(gallery.serve("Gallery-index.js", json.loads(catalog.read_bytes()),
-                                  Path("cache")).decode().removeprefix("export const entries = ").removesuffix(";"))
+source = gallery.serve("Gallery-index.js", json.loads(catalog.read_bytes()), Path("cache")).decode()
+# A pinned catalog adds a second export after the entries array.
+entries, _ = json.JSONDecoder().raw_decode(source.removeprefix("export const entries = "))
 print("export const entries = " + json.dumps(entries))
 PY
 cd layout

@@ -26,6 +26,27 @@ These APIs describe different extension points. A higher number does not
 automatically include lower ones. The screen launcher accepts one module
 per process. Sports packages have their own catalog and launcher.
 
+## Ask an agent to improve the existing UI
+
+Start with a frequent task. The [viewer walkthrough](../tools/screen-sdk/kit/starter/AGENTS.md)
+is copied into each scaffolded guide. Give it to the agent with a brief like this.
+
+> I use Patina’s Built-in guide with a TV remote. I like scanning many channels
+> at once. I lose my place when I look ahead during a match. Ask me one question
+> at a time about the last time that happened. Show me the existing route and
+> one small change using the same listings. Let me try both before you build
+> the rest. Keep the stream playing and preserve Back. Tell me what you tested
+> on the actual device and what you simulated.
+
+Replace the device, task and preference with the viewer’s own. If they want
+a new layout, open the local [schedule and details comparison](../tools/screen-sdk/kit/starter/guide-review.html)
+in a browser to explore density. The sample uses generated channels. Verify
+the real actions against [Patina’s interaction rules](interaction.md).
+
+For a guide, try the [native design gallery](../tools/screen-sdk/kit/gallery/README.md).
+The [design reference](../tools/screen-sdk/kit/DESIGN.md) covers component behavior,
+palette inheritance, discoverability and a repeatable before/after review.
+
 ## First project — a Movies shelf
 
 **1.** [Build the split desktop host once](../tools/screen-sdk/README.md#build-the-host-once).

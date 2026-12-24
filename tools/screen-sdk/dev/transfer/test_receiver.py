@@ -1,6 +1,8 @@
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 import io
 import json
+import socket
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -57,10 +59,133 @@ class Transfer(unittest.TestCase):
                 f"Content-Type: {mime}\r\nX-Pair: {token or self.pair.code}\r\n"
                 f"Content-Length: {len(body) if length is None else length}\r\n{extra}\r\n")
         conn = Memory(head.encode() + body)
-        r.Handler(conn, (peer, 1234), SimpleNamespace(authority=HOST, pair=self.pair))
+        address = "" if self.pair.phone and peer == "127.0.0.1" else (peer, 1234)
+        r.Handler(conn, address, SimpleNamespace(authority=HOST, pair=self.pair))
         self.assertEqual(int(conn.output.split()[1]), status, conn.output[:120])
         self.assertNotIn(self.pair.code.encode(), conn.output)
         return conn.output
+
+    def test_phone_forward(self):
+        # Substitute an isolated loopback bridge for the phone's SSH local forward.
+        def relay(listener, path):
+            with listener.accept()[0] as browser, socket.socket(socket.AF_UNIX) as tv:
+                browser.settimeout(10)
+                tv.settimeout(10)
+                tv.connect(path)
+                while data := browser.recv(4096):
+                    tv.sendall(data)
+                tv.shutdown(socket.SHUT_WR)
+                while data := tv.recv(4096):
+                    browser.sendall(data)
+
+        for guide in ("lab.cinema", "lab.uhf"):
+            item = dict(self.item, id=guide)
+            pair = r.Pair({"schema": 1, "plugins": [item]}, None, self.approve, phone=True)
+            with r.phone_receiver(pair) as server, socket.socket() as listener:
+                path = server.server_address
+                self.assertEqual(server.socket.family, socket.AF_UNIX)
+                self.assertTrue(server.authority.startswith("127.0.0.1:"))
+                self.assertEqual(Path(path).parent.stat().st_mode & 0o777, 0o700)
+                listener.bind(("127.0.0.1", 0))
+                listener.listen()
+                listener.settimeout(10)
+                server.timeout = 10
+                with ThreadPoolExecutor(2) as pool:
+                    for method, route, body in (("GET", "/", ""), ("POST", "/suggest", guide)):
+                        receive = pool.submit(server.handle_request)
+                        forward = pool.submit(relay, listener, path)
+                        conn = http.client.HTTPConnection(*listener.getsockname(), timeout=10)
+                        try:
+                            conn.request(method, route, body, {
+                                "Host": server.authority, "Origin": "http://" + server.authority,
+                                "Content-Type": "text/plain", "X-Pair": pair.code,
+                            })
+                            conn.sock.shutdown(socket.SHUT_WR)
+                            response = conn.getresponse()
+                            data = response.read()
+                            self.assertNotIn(pair.code.encode(), data)
+                            if method == "GET":
+                                self.assertEqual(response.status, 200)
+                                self.assertIn(guide.encode(), data)
+                                self.assertIn(b"/suggest", data)
+                                self.assertNotIn(b"type=file", data)
+                            else:
+                                self.assertEqual(response.status, 201)
+                        finally:
+                            conn.close()
+                        forward.result()
+                        receive.result()
+            self.assertFalse(Path(path).exists())
+            self.assertFalse(pair.live())
+            self.assertEqual(pair.selection, r.ENABLED[guide])
+            self.approve.assert_called_once_with(item)
+            self.approve.reset_mock()
+            self.assertFalse(self.root.exists())
+
+    def test_phone_is_id_only(self):
+        self.pair = r.Pair(self.catalog, None, self.approve, phone=True)
+        opts = dict(route="POST /suggest", mime="text/plain", body=b"lab.cinema")
+        self.request(403)
+        for change in (dict(origin="wrong.invalid"), dict(host="wrong.invalid"), dict(peer="192.0.2.8"),
+                       dict(extra="X-Pair: 000000000000\r\n"), dict(mime="application/zip"),
+                       dict(route="POST /suggest?install=true")):
+            self.request(403, **(opts | change))
+        self.assertTrue(self.pair.live())
+        with patch.object(r, "verify") as verify, patch.object(r, "save") as save:
+            self.request(201, **opts)
+            self.request(403, **opts)
+            verify.assert_not_called()
+            save.assert_not_called()
+        self.approve.assert_called_once_with(self.item)
+
+    def test_phone_invalid_suggestions_consume_code(self):
+        for body in (b"lab.harbor", b"lab.uhf", b"lab.cinema\n", b"lab.cinem", b"lab.cinema\0",
+                     b"../uhf", b"\xff" * 10, self.raw, b"lab.cinema?url=x"):
+            with self.subTest(body=body[:20]):
+                self.pair = r.Pair(self.catalog, None, self.approve, phone=True)
+                self.request(403, route="POST /suggest", mime="text/plain", body=body)
+                self.assertFalse(self.pair.live())
+                self.assertIsNone(self.pair.selection)
+        self.approve.assert_not_called()
+
+    def test_phone_decline_and_deadline(self):
+        for decision in (False, True):
+            self.pair = r.Pair(self.catalog, None, self.approve, phone=True)
+
+            def decide(item):
+                if decision:
+                    self.pair.expires = 0
+                return decision
+
+            self.approve.side_effect = decide
+            self.request(403, route="POST /suggest", mime="text/plain", body=b"lab.cinema")
+            self.assertFalse(self.pair.live())
+            self.assertIsNone(self.pair.selection)
+        self.assertEqual(self.approve.call_count, 2)
+
+    def test_phone_limits_before_read(self):
+        with self.assertRaises(ValueError):
+            r.Pair(self.catalog, self.root, self.approve, phone=True)
+        stream = Mock()
+        pair = r.Pair(self.catalog, None, self.approve, phone=True)
+        self.assertFalse(pair.accept(pair.code, stream, len(self.raw)))
+        self.assertFalse(pair.live())
+        pair = r.Pair(self.catalog, None, self.approve, phone=True)
+        pair.code = "abcdef123456"
+        for _ in range(5):
+            self.assertFalse(pair.accept("000000000000", stream, 7))
+        self.assertFalse(pair.accept(pair.code, stream, 7))
+        stream.read.assert_not_called()
+        self.approve.assert_not_called()
+
+    def test_phone_requires_unique_enabled_catalog_entry(self):
+        for plugins in ([self.item, self.item], [dict(self.item, api=6)],
+                        [dict(self.item, id="lab.harbor")]):
+            self.pair = r.Pair({"schema": 1, "plugins": plugins}, None, self.approve, phone=True)
+            body = plugins[0]["id"].encode()
+            self.request(403, route="POST /suggest", mime="text/plain", body=body)
+            self.assertIsNone(self.pair.selection)
+        self.approve.assert_not_called()
 
     def test_browser_and_replay(self):
         page = self.request(200, route="GET /", body=b"")

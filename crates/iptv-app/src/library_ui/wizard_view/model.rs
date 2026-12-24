@@ -92,12 +92,14 @@ impl Model {
     }
 
     pub(crate) fn paint_focus(self, frame: &mut WizardFrame) {
-        let keys_shown = self.kit.is_none_or(|kit| kit.keys_shown());
+        let succeeded = matches!(self.step, Some((WizardScreen::Succeeded, _)));
+        let show = !(succeeded && self.covered.is_some_and(|cover| cover.get()))
+            && self.kit.is_none_or(|kit| super::show_focus(kit, succeeded));
         for row in &mut frame.rows {
-            row.focused &= keys_shown;
+            row.focused &= show;
         }
         for action in &mut frame.actions {
-            action.focused &= keys_shown;
+            action.focused &= show;
         }
     }
 

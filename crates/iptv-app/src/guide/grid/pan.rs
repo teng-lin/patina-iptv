@@ -28,6 +28,16 @@ use nsh_core::prelude::*;
 /// One display frame, for the first step of a fling.
 const FRAME_S: f32 = 1.0 / 60.0;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wheel {
+    Idle,
+    /// Linux can deliver a notch before its first animated offset.
+    Pending,
+    Active,
+    /// Ignore remaining offsets until rest or another horizontal input.
+    Interrupted,
+}
+
 /// The panned view, shared by the grid's parts (`Copy`).
 #[derive(Clone, Copy)]
 pub(crate) struct Pan {
@@ -52,8 +62,8 @@ pub(crate) struct Pan {
     fling: Stored<u32>,
     /// Horizontal displacement and timestamp of the last horizontal move.
     last_drag_move: Stored<(f32, Option<f64>)>,
-    /// A wheel scroll is under way (`wheel.rs`).
-    wheeling: Stored<bool>,
+    /// The horizontal scroll session (`wheel.rs`).
+    wheeling: Stored<Wheel>,
 }
 
 fn timeline_bounds(store: GuideStore, focus: &Focus) -> (i32, i32) {
@@ -90,7 +100,7 @@ impl Pan {
             away: signal(false),
             fling: stored(0),
             last_drag_move: stored((0.0, None)),
-            wheeling: stored(false),
+            wheeling: stored(Wheel::Idle),
         };
         pan.follow_focus();
         effect(move || {
@@ -145,12 +155,10 @@ impl Pan {
             let bounds = timeline_bounds(store, &focus);
             let target = (window, store.navigation_revision());
             let changed = followed.with(|prior| std::mem::replace(prior, target) != target);
-            let follow = self.wheeling.with(|wheeling| {
-                if changed {
-                    *wheeling = false;
-                }
-                !*wheeling
-            });
+            if changed {
+                self.interrupt_wheel();
+            }
+            let follow = self.wheeling.with(|w| *w != Wheel::Active);
             self.model.with(|m| {
                 m.set_span(span);
                 m.set_bounds(bounds);
@@ -166,7 +174,7 @@ impl Pan {
     /// it moves), the slide, the Now button.
     fn show(&self) {
         let (view, moving) = self.model.with(|m| (m.view(), m.moving()));
-        let moving = moving || self.wheeling.with(|w| *w);
+        let moving = moving || self.wheeling.with(|w| *w == Wheel::Active);
         let mut band = self.band.get_untracked();
         if band.follow(view) {
             self.band.set(band);
@@ -234,6 +242,7 @@ impl Pan {
 
     /// The platform found a horizontal drag: it pans from here.
     fn grabbed(&self) {
+        self.interrupt_wheel();
         self.touch.notify();
         self.anchor();
         (self.store.hooks().browse_dragged)();
@@ -305,17 +314,49 @@ impl Pan {
         });
     }
 
+    fn interrupt_wheel(&self) {
+        self.wheeling.with(|w| {
+            if *w != Wheel::Idle {
+                *w = if crate::host::LINUX {
+                    Wheel::Interrupted
+                } else {
+                    Wheel::Idle
+                };
+            }
+        });
+    }
+
+    pub(super) fn observe_wheel(&self) {
+        if self.model.with(|m| m.dragging()) {
+            self.wheeling.with(|w| *w = Wheel::Interrupted);
+        } else {
+            self.wheeling.with(|w| {
+                if *w != Wheel::Active {
+                    *w = Wheel::Pending;
+                }
+            });
+        }
+    }
+
     /// A wheel or touchpad scrolled `dx` dp sideways (positive: later).
-    pub(super) fn wheeled(&self, dx: f32) {
+    pub(super) fn wheeled(&self, dx: f32, momentum: bool) {
         let ppm = self.ppm();
         if self.model.with(|m| m.dragging()) {
             return;
         }
-        if !self.wheeling.with(|w| *w) {
+        let wheel = self.wheeling.with(|w| *w);
+        // Frozen offsets must not change pointer mode or restart a pan.
+        if wheel == Wheel::Interrupted || (momentum && wheel != Wheel::Active) {
+            return;
+        }
+        if !momentum {
+            (self.store.hooks().pointer_input)();
+        }
+        if wheel != Wheel::Active {
             self.anchor();
         }
         (self.store.hooks().browse_dragged)();
-        self.wheeling.with(|w| *w = true);
+        self.wheeling.with(|w| *w = Wheel::Active);
         self.fling.with(|g| *g += 1);
         if self.model.with(|m| m.wheel(dx, ppm)) {
             self.show();
@@ -324,7 +365,7 @@ impl Pan {
 
     /// The wheel's scroll rested: as a pan does.
     pub(super) fn settle_wheel(&self) {
-        if self.wheeling.with(|w| std::mem::replace(w, false)) {
+        if self.wheeling.with(|w| std::mem::replace(w, Wheel::Idle)) == Wheel::Active {
             self.settle();
         }
     }
@@ -475,13 +516,17 @@ mod tests {
             .child(text(move || verified.get()))
             .child(text("Wheel earlier").on_press(move || {
                 verified.set("");
-                pan.wheeled(-600.0);
+                pan.wheeled(-600.0, false);
                 wheel_window.with(|saved| *saved = window());
+            }))
+            .child(text("Glide earlier").on_press(move || {
+                pan.wheeled(-120.0, true);
+                verified.set("Glide delivered");
             }))
             .child(text("Finish scrolling").on_press(move || pan.settle_wheel()))
             .child(text("Wheel later").on_press(move || {
                 let earlier = window();
-                pan.wheeled(300.0);
+                pan.wheeled(300.0, false);
                 let later = window();
                 wheel_window.with(|saved| *saved = later);
                 verified.set(if later > earlier {
@@ -502,6 +547,47 @@ mod tests {
             .child(text("Now").on_press(move || pan.to_now()))
             .child(text("Shift Left").on_press(move || {
                 super::super::keys::apply(store, iptv_nav::Action::HourBack);
+            }))
+            .child(text("Back to groups").on_press(move || {
+                let before = store.focus_untracked();
+                let cols = Columns {
+                    entries: VisibleEntries::all(0),
+                    rail: &[RailItem::Tv],
+                    back_to_now: true,
+                };
+                let view = (store.hooks().list_view)();
+                assert_eq!(
+                    store.step_focus(&cols, &view, FocusStep::Back),
+                    Outcome::Moved
+                );
+                let after = store.focus_untracked();
+                assert_ne!(before.pane, after.pane);
+                assert_eq!(before.window, after.window);
+            }))
+            .child(text("Cancel drag").on_press(move || {
+                pan.grabbed();
+                // Drag back to the original window. Settlement does not
+                // change focus, so only the grab can retire the wheel.
+                let expected = store.focus_untracked().window;
+                let dx = (window() - expected) as f32 * pan.ppm();
+                assert!(pan.model.with(|m| m.drag(dx, 0.0, pan.ppm())));
+                pan.canceled();
+                pan.wheeled(-120.0, true);
+                pan.settle_wheel();
+                if window() == expected && store.focus_untracked().window == expected {
+                    verified.set("Drag kept its window");
+                }
+            }))
+            .child(text("Trailing notch").on_press(move || {
+                let expected = store.focus_untracked().window;
+                pan.wheeled(-120.0, false);
+                assert_eq!(window(), expected);
+                pan.observe_wheel();
+                pan.wheeled(-120.0, false);
+                pan.settle_wheel();
+                if window() < expected && store.focus_untracked().window == window() {
+                    verified.set("Fresh notch committed");
+                }
             }))
             .child(text("Down").on_press(move || {
                 let before = store.focus_untracked();
@@ -557,17 +643,53 @@ mod tests {
         app.wait_for("text:Navigation kept its window").unwrap();
     }
 
-    #[test]
-    fn down_follows_the_new_row_before_the_wheel_settles() {
+    fn wheel_in_progress() -> crate::test_support::headless::Headless {
         let root = nsh_core::element::Root::of::<WheelFixture>();
-        let mut app =
-            crate::test_support::headless::Headless::start(nsh_engine::EngineConfig::new(root))
-                .unwrap();
+        let mut app = crate::test_support::headless::Headless::start_controlled(
+            nsh_engine::EngineConfig::new(root),
+        )
+        .unwrap();
         app.wait_for("text:Wheel earlier").unwrap();
         app.press("text:Wheel earlier").unwrap();
         app.wait_for("text:View earlier than Now").unwrap();
+        app
+    }
+
+    #[test]
+    fn back_to_groups_interrupts_a_wheel_even_at_now() {
+        let mut app = wheel_in_progress();
+        app.press("text:Back to groups").unwrap();
+        app.wait_for("text:View at Now").unwrap();
+        app.press("text:Verify navigation").unwrap();
+        app.wait_for("text:Navigation kept its window").unwrap();
+    }
+
+    #[test]
+    fn a_canceled_drag_does_not_return_control_to_the_old_wheel() {
+        let mut app = wheel_in_progress();
+        app.press("text:Cancel drag").unwrap();
+        app.wait_for("text:Drag kept its window").unwrap();
+    }
+
+    #[test]
+    fn down_ignores_a_trailing_notch_but_accepts_fresh_input_before_rest() {
+        if !crate::host::LINUX {
+            return;
+        }
+        let mut app = wheel_in_progress();
         app.press("text:Down").unwrap();
         app.wait_for("text:View at Now").unwrap();
+        app.press("text:Trailing notch").unwrap();
+        app.wait_for("text:Fresh notch committed").unwrap();
+    }
+
+    #[test]
+    fn down_follows_the_new_row_before_the_wheel_settles() {
+        let mut app = wheel_in_progress();
+        app.press("text:Down").unwrap();
+        app.wait_for("text:View at Now").unwrap();
+        app.press("text:Glide earlier").unwrap();
+        app.wait_for("text:Glide delivered").unwrap();
         app.press("text:Verify navigation").unwrap();
         app.wait_for("text:Navigation kept its window").unwrap();
     }

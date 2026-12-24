@@ -19,18 +19,48 @@ export type ActionProps = Readonly<{
   children?: JSX.Element;
 }>;
 
-function action(props: ActionProps, kind: "button" | "card" | "channel") {
+function action(props: ActionProps, kind: "button" | "card" | "channel", playing?: () => boolean) {
   const theme = props.theme;
   const button = kind === "button";
   const card = kind === "card";
   const enabled = () => !!props.command();
   const selected = () => !!props.selected?.();
+  const focusColor = () => theme().focusRing ?? theme().accent;
+  // Keep the same space while a mark is off so programme columns stay aligned.
+  function mark(state: "playing" | "selected", visible?: () => boolean) {
+    if (!visible) return null;
+    return (
+      <View style={{ width: theme().bodySize + theme().gap, flexShrink: 0, justifyContent: "center" }}>
+        {() => visible() ? (
+          <Text testID={props.testID + "-" + state} style={{
+            fontSize: theme().bodySize, textAlign: "center",
+            color: theme()[state] ?? theme().accent,
+          }}>{state === "playing" ? "▶" : "✓"}</Text>
+        ) : null}
+      </View>
+    );
+  }
+  const content = props.children ?? (
+    <View style={{
+      flex: 1, minWidth: 0, justifyContent: card ? "flex-end" : "center",
+      paddingHorizontal: button ? theme().gap : theme().inset,
+      paddingBottom: card ? theme().gap : 0,
+    }}>
+      <Text style={{
+        fontSize: card ? theme().titleSize : theme().bodySize,
+        fontWeight: button || selected() ? "700" : "500",
+        color: enabled() ? theme().text : theme().muted,
+        textAlign: button ? "center" : "left",
+        numberOfLines: button ? 1 : 2, textOverflow: "ellipsis",
+      }}>{props.label()}</Text>
+    </View>
+  );
   return (
     <View
       testID={props.testID + "-surface"}
       hoverStyle={enabled() ? { backgroundColor: theme().hover } : undefined}
       activeStyle={enabled() ? { backgroundColor: theme().pressed } : undefined}
-      focusWithinStyle={{ outlineWidth: 2, outlineColor: theme().accent, outlineOffset: -2 }}
+      focusWithinStyle={{ outlineWidth: 2, outlineColor: focusColor(), outlineOffset: -2 }}
       style={{
         flex: 1, minWidth: 0, minHeight: 0, overflow: "hidden",
         backgroundColor: theme().surface, borderRadius: theme().radius,
@@ -42,29 +72,23 @@ function action(props: ActionProps, kind: "button" | "card" | "channel") {
         command={props.command}
         selected={props.selected}
       >
-        {props.children ?? (
-          <View style={{
-            flex: 1, minWidth: 0, justifyContent: card ? "flex-end" : "center",
-            paddingHorizontal: button ? theme().gap : theme().inset,
-            paddingBottom: card ? theme().gap : 0,
-          }}>
-            <Text style={{
-              fontSize: card ? theme().titleSize : theme().bodySize,
-              fontWeight: button || selected() ? "700" : "500",
-              color: enabled() ? theme().text : theme().muted,
-              textAlign: button ? "center" : "left",
-              numberOfLines: button ? 1 : 2, textOverflow: "ellipsis",
-            }}>{props.label()}</Text>
+        {kind === "channel" && (playing || props.selected) ? (
+          <View style={{ flex: 1, minWidth: 0, flexDirection: "row" }}>
+            {mark("playing", playing)}
+            {mark("selected", props.selected)}
+            <View style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>{content}</View>
           </View>
-        )}
+        ) : content}
       </OfferButton>
       {/* An inset ring keeps custom content, the hit area and the row pitch fixed. */}
       <View
+        testID={props.focused?.() ? props.testID + "-focus" : undefined}
         accessibilityElementsHidden
         style={{
           position: "absolute", left: 0, right: 0, top: 0, bottom: 0, pointerEvents: "none",
           borderRadius: theme().radius, borderWidth: props.focused?.() ? 3 : 1,
-          borderColor: props.focused?.() || selected() ? theme().accent : theme().border,
+          borderColor: props.focused?.() ? focusColor()
+            : kind !== "channel" && selected() ? theme().accent : theme().border,
         }}
       />
     </View>
@@ -79,8 +103,10 @@ export function Card(props: ActionProps) {
   return action(props, "card");
 }
 
-export function ChannelTile(props: ActionProps) {
-  return action(props, "channel");
+/** Include localized playback status in label. Only supply selected for independent selection.
+ * Each supplied state getter reserves bodySize + gap before the content, even when false. */
+export function ChannelTile(props: ActionProps & { readonly playing?: () => boolean }) {
+  return action(props, "channel", props.playing);
 }
 
 /**

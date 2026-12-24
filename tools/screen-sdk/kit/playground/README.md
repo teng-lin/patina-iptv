@@ -9,6 +9,8 @@ python3 -B playground/launch.py starter/Plugin.tsx
 python3 -B playground/launch.py path/to/Plugin.tsx --interactive
 ```
 
+For Linux interactive mode, the pinned CLI expects `$NSH_RUNTIME/linux/nsh-linux-host`. With a local release build, use a temporary runtime directory with a `linux` symlink to the build's `target/release` directory. The headless check needs only the CLI and compiler.
+
 Both commands check the SDK digest, type-check the entry and run the headless
 scenarios. The second also opens the NSH development host after the tests pass.
 Use only trusted, self-contained API 5 guides with `views.guide`. If present,

@@ -14,7 +14,6 @@ use nsh_core::prelude::*;
 use super::super::{PREVIEW_MARGIN, channel_labels, left, program_description, span};
 use super::lineup::{GuideLineupNext, GuideLineupRow};
 use super::{Action, Model, ProgramTarget};
-use crate::clock;
 use crate::kit::i18n::tr;
 
 fn hex_rgb(color: u32) -> String {
@@ -194,7 +193,7 @@ impl Model {
 
         let focused = self.program.get();
         let catalog = (hooks.catalog)();
-        let full = self.full.get();
+        let full = self.listed.get();
         let mut lineup = if full {
             self.lineup.get()
         } else {
@@ -310,16 +309,7 @@ impl Model {
             .get()
             .unwrap_or_else(|| now - PAST - MARGIN);
         let shown = band_base + MARGIN + PAST;
-        let unix = iptv_core::guide::unix_of(&*catalog, shown);
-        let ruler_date_time = format!(
-            "{}  {}",
-            iptv_presentation::clock::date(
-                unix,
-                crate::kit::clock::offset_minutes(unix),
-                crate::kit::i18n::clock_style()
-            ),
-            clock(now)
-        );
+        let ruler_date_time = super::super::ruler_label(&*catalog, shown, now);
         let guide_order_open = (hooks.guide_order_open)();
         let (ruler_now_label, ruler_now) = if !guide_order_open && self.ruler.away.get() && !covered
         {

@@ -8,6 +8,12 @@ export type Theme = Palette & Readonly<{
   hover: string;
   pressed: string;
   danger: string;
+  // Optional on legacy themes. createTheme resolves all five foreground marks.
+  focusRing?: string;
+  playing?: string;
+  selected?: string;
+  live?: string;
+  nowIndicator?: string;
   radius: number;
   gap: number;
   inset: number;
@@ -100,6 +106,23 @@ function complete(t: Partial<Theme>): t is Theme {
     && [theme.background, theme.surface, theme.hover, theme.pressed].every(fill => legible(theme, fill));
 }
 
+// Resolve after the fills so an override never changes an existing surface.
+// The fallback colors already pass legible() against every fill.
+function withMarks(theme: Theme, tokens: Partial<Theme>, strict: boolean): Required<Theme> | undefined {
+  const marks = {
+    focusRing: theme.accent, playing: theme.accent, selected: theme.text,
+    live: theme.danger, nowIndicator: theme.accent,
+  };
+  const fills = [theme.background, theme.surface, theme.hover, theme.pressed];
+  for (const key of Object.keys(marks) as (keyof typeof marks)[]) {
+    const value = tokens[key];
+    if (value === undefined) continue;
+    if (opaque(value) && fills.every(fill => contrast(value, fill) >= 3)) marks[key] = value;
+    else if (strict) return undefined;
+  }
+  return { ...theme, ...marks };
+}
+
 function derive(palette: Palette, overrides: Partial<Theme>): Theme {
   function color(key: typeof colors[number], fallback: string) {
     const value = overrides[key];
@@ -145,8 +168,10 @@ function derive(palette: Palette, overrides: Partial<Theme>): Theme {
 // Copy only public fields. Never freeze or retain a caller's options object.
 function copyTokens(source: Partial<Theme>): Partial<Theme> {
   const { background, text, muted, accent, onAccent, surface, border, hover, pressed, danger,
+    focusRing, playing, selected, live, nowIndicator,
     radius, gap, inset, bodySize, titleSize, target, motionMs } = source;
   return { background, text, muted, accent, onAccent, surface, border, hover, pressed, danger,
+    focusRing, playing, selected, live, nowIndicator,
     radius, gap, inset, bodySize, titleSize, target, motionMs };
 }
 
@@ -156,20 +181,21 @@ function copyTokens(source: Partial<Theme>): Partial<Theme> {
  * again. Replacement is atomic and falls back to inheritance on any error.
  * Sizes are logical points. Motion is opt-in and respects system settings.
  */
-export function createTheme(read: () => Palette, options?: () => ThemeOptions): () => Theme {
+export function createTheme(read: () => Palette, options?: () => ThemeOptions): () => Required<Theme> {
   const palette = computed<Palette>(previous => {
     const { background, text, muted, accent } = read();
     return previous && previous.background === background && previous.text === text
       && previous.muted === muted && previous.accent === accent
       ? previous : { background, text, muted, accent };
   });
-  return computed<Theme>(previous => {
+  return computed<Required<Theme>>(previous => {
     const config = options?.();
     const mode = config?.mode;
     const tokens = mode === "extend" || mode === "replace" ? copyTokens(config?.tokens ?? {}) : {};
-    const theme = mode === "replace" && complete(tokens)
-      ? tokens
-      : derive(palette(), mode === "extend" ? tokens : {});
+    const replacement = mode === "replace" && complete(tokens)
+      ? withMarks(tokens, tokens, true) : undefined;
+    const overrides = mode === "extend" ? tokens : {};
+    const theme = replacement ?? withMarks(derive(palette(), overrides), overrides, false)!;
     const result = theme.motionMs && reduceMotion() ? { ...theme, motionMs: 0 } : theme;
     if (previous && (Object.keys(result) as (keyof Theme)[]).every(k => previous[k] === result[k])) {
       return previous;

@@ -391,10 +391,13 @@ export function guideHeaderRenderers(
     lineup: (lease: GuideSurface) => {
       const read = frames[lease.surface];
       if (!read) return null;
-      const full = computed(() => {
+      // Share one lease check across the projection, services and all logos.
+      // Only entering or leaving full view should remount the slot.
+      const active = computed(() => {
         const f = read();
-        return ownsFrame(f, lease) && !!f.full?.active;
+        return ownsFrame(f, lease) && f.full?.active ? f : undefined;
       });
+      const full = computed(() => !!active());
       return (
         <View
           testID="tsx-guide-lineup"
@@ -407,7 +410,7 @@ export function guideHeaderRenderers(
           {() => {
             if (full())
               return liveView(
-                () => full() ? read() : undefined,
+                active,
                 (f, action) => sendAction(f, action, send),
                 rails?.[lease.surface],
                 press,

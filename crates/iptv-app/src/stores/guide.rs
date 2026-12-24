@@ -200,6 +200,7 @@ pub(crate) struct GuideHooks {
     pub(crate) guide_order_open: Rc<dyn Fn() -> bool>,
     pub(crate) open_menu: Rc<dyn Fn()>,
     pub(crate) key_stats: Rc<dyn Fn() -> crate::Stats>,
+    pub(crate) groups_hold_available: Rc<dyn Fn() -> bool>,
     pub(crate) open_groups: Rc<dyn Fn()>,
     #[cfg(feature = "mixed-screens")]
     pub(crate) add_playlist: Option<Rc<dyn Fn()>>,
@@ -284,6 +285,7 @@ impl Default for GuideHooks {
             guide_order_open: Rc::new(|| false),
             open_menu: Rc::new(|| {}),
             key_stats: Rc::new(crate::Stats::default),
+            groups_hold_available: Rc::new(|| false),
             open_groups: Rc::new(|| {}),
             #[cfg(feature = "mixed-screens")]
             add_playlist: None,
@@ -573,7 +575,7 @@ impl GuideStore {
 
     pub(crate) fn step_focus(&self, cols: &Columns, view: &ListView, step: FocusStep) -> Outcome {
         batch(|| {
-            let direction = matches!(step, FocusStep::Navigate(_));
+            let navigation = matches!(step, FocusStep::Navigate(_) | FocusStep::Back);
             let group_input = matches!(step, FocusStep::TapEntry(_) | FocusStep::PreviewList(_));
             let mut out = Outcome::None;
             self.focus.update(|f| {
@@ -611,7 +613,7 @@ impl GuideStore {
             if (group_input && out != Outcome::None) || out == Outcome::Committed {
                 self.opening.with(|o| *o = Opening::Settled);
             }
-            if direction && out != Outcome::None {
+            if navigation && out != Outcome::None {
                 self.note_navigation();
             }
             out
@@ -654,9 +656,10 @@ impl GuideStore {
             GuideCommand::SelectGroup(entry) => {
                 self.focus.update(|f| f.group = entry);
             }
-            GuideCommand::OpenGroups => {
+            GuideCommand::OpenGroups => batch(|| {
                 self.focus.update(Focus::open_groups);
-            }
+                self.note_navigation();
+            }),
             GuideCommand::CloseColumns { clear_hint } => {
                 self.focus.update(|f| {
                     f.close_columns();

@@ -217,6 +217,28 @@ pub(super) fn cell(
             ..Default::default()
         })
         .label(label)
+        // Repeated titles keep their accessible name. Describe the full slot
+        // even when the visible portion is clipped by the timeline.
+        .accessibility_description(move || {
+            use crate::kit::clock::{date_only, label, time_only};
+            use iptv_core::guide::unix_of;
+
+            let (Some(ch), Some(p)) = (channel.get(), program()) else {
+                return String::new();
+            };
+            let hooks = store.hooks();
+            (hooks.guide_data)();
+            let catalog = (hooks.catalog)();
+            let name = (hooks.channel_label)(catalog.channel_name(ch));
+            let start = unix_of(&*catalog, p.start);
+            let end = unix_of(&*catalog, p.end);
+            format!(
+                "{name} · {} · {} – {}",
+                date_only(start),
+                time_only(start),
+                label(end, start)
+            )
+        })
         // Scroll views can delay PressDown. Remember the first touch before
         // that delay, and use PressDown for hosts that only send presses.
         .on_touch(move |event: &TouchEvent| match event.phase {
@@ -304,4 +326,59 @@ pub(super) fn cell(
             }
         })
         .child(appearance::program_title(size, title_text).text_color(move || rgba(colors.get().1)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kit::clock::{date_only, label, time_only};
+    use crate::kit::facts::{InputFacts, ThemeFacts};
+    use crate::stores::guide::GuideHooks;
+    use iptv_core::guide::{SyntheticSchedule, unix_of};
+    use iptv_presentation::lists::{ChannelList, ListView};
+    use std::rc::Rc;
+
+    #[component]
+    fn SameTitleGuide() -> impl IntoElement {
+        // Both synthetic channels start Show 0 at minute zero, with different ends.
+        let list = Rc::new(ChannelList::new(0, vec![0, 63]));
+        let store = GuideStore::new(
+            list.clone(),
+            GuideHooks {
+                list_view: Rc::new(move || ListView::new(Rc::new(SyntheticSchedule), list.clone())),
+                ..Default::default()
+            },
+        );
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Pointer)),
+        );
+        view().w(px(1280.)).h(px(720.)).child(super::super::guide(
+            store,
+            kit,
+            TouchHook::new(|| {}),
+            element_ref(),
+        ))
+    }
+
+    #[test]
+    fn same_name_cells_keep_their_name_and_describe_channel_and_time() {
+        let config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<SameTitleGuide>());
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        let start = unix_of(&SyntheticSchedule, 0);
+        for (index, channel, end) in [(0, 1, 120), (1, 64, 30)] {
+            let cell = format!("role:cell[Show 0] >> nth={index}");
+            app.wait_for(&cell).unwrap();
+            let expected = format!(
+                "Channel {channel} · {} · {} – {}",
+                date_only(start),
+                time_only(start),
+                label(unix_of(&SyntheticSchedule, end), start)
+            );
+            assert_eq!(
+                app.screen().accessibility_description(&cell).unwrap(),
+                Some(expected)
+            );
+        }
+    }
 }

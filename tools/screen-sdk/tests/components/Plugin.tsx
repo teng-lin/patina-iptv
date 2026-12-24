@@ -12,7 +12,8 @@ export function mountedGuide(read: () => Guide) {
     <View style={{ height: theme().target }}>
       {!guide.covered() && first.visible() ? (
         <ChannelTile theme={theme} testID="first" command={first.select}
-          label={first.channel} focused={first.focused} selected={first.playing} />
+          label={() => (first.playing() ? "Playing · " : "") + first.channel()}
+          focused={first.focused} playing={first.playing} />
       ) : null}
     </View>
   );

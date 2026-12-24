@@ -67,6 +67,12 @@ export interface VirtualGuideSource {
   at(index: number): VirtualRow;
   /** Optional focused logical row index (-1 or undefined when none). */
   readonly focusIndex?: number;
+  /**
+   * Identity of the focused row, for a source whose window slides under a
+   * steady focusIndex. When given, a new identity centers the row. A
+   * layout hint only: it never selects a row or authorizes a command.
+   */
+  readonly focusId?: string;
   /** When true, all interactive row offers retire immediately and scrolling locks. */
   readonly covered?: boolean;
   /** Optional host-owned page/edge callbacks (no new loader or mock authority). */
@@ -169,6 +175,102 @@ export function virtualSourceFromGuide(
   });
 }
 
+export interface GuideWindow {
+  /** Feed this to VirtualGuide. It has no edge callbacks, so layout and scrolling send nothing. */
+  readonly source: () => VirtualGuideSource;
+  /**
+   * The host's current commands: one row, or one page of nine clamped at the
+   * ends. Send one per input and read it again for the next. Undefined means
+   * the move is unavailable now: at that end of the list, or while the guide
+   * is covered or its columns are open.
+   */
+  readonly rowUp: () => Command | undefined;
+  readonly rowDown: () => Command | undefined;
+  readonly pageUp: () => Command | undefined;
+  readonly pageDown: () => Command | undefined;
+  /** Changes when the guide is covered or uncovered, or its columns open or close. */
+  readonly epoch: () => number;
+}
+
+export type GuideMove = "rowUp" | "rowDown" | "pageUp" | "pageDown";
+
+/**
+ * Walks a lineup of any length through the host's sliding window of rows.
+ * Opt in with explicit controls for the four commands. Each one moves the
+ * viewer's real guide selection, so none runs on mount, scroll or cleanup.
+ * Rows keep their cells by rowKey, and the focused row stays in view.
+ */
+export function createGuideWindow(read: () => Guide): GuideWindow {
+  // The prefixes keep a host token from matching a position.
+  const adapted = virtualSourceFromGuide(read, {
+    keyOf: (row, index) => (row.rowKey ? `row:${row.rowKey}` : `slot:${index}`),
+  });
+  const source = computed<VirtualGuideSource>(() => {
+    const rows = adapted();
+    const focused = read().rows[rows.focusIndex ?? -1];
+    return {
+      ...rows,
+      focusId: focused && (focused.rowKey
+        ? `row:${focused.rowKey}`
+        : `slot:${rows.focusIndex}:${focused.channel}`),
+    };
+  });
+  const offer = (name: "rowUp" | "rowDown" | "rowsUp" | "rowsDown") => () => {
+    const frame = read();
+    return frame.covered || frame.columnsOpen ? undefined : frame[name];
+  };
+  const blocked = computed(() => read().covered || read().columnsOpen);
+  let epochs = 0;
+  const epoch = computed(() => {
+    blocked();
+    return ++epochs;
+  });
+  return Object.freeze({
+    source,
+    epoch,
+    rowUp: offer("rowUp"),
+    rowDown: offer("rowDown"),
+    pageUp: offer("rowsUp"),
+    pageDown: offer("rowsDown"),
+  });
+}
+
+/**
+ * A control for one move. Unlike OfferButton it keeps its view, and so the
+ * keyboard's place, while the window moves. That is safe only because a move
+ * is relative: a press sends the command offered when it completes. A press
+ * begun before a cover is dropped with the view. Place it in a sized parent.
+ */
+export function GuideMoveButton(props: {
+  window: GuideWindow;
+  move: GuideMove;
+  label: () => string;
+  testID: string;
+  children?: JSX.Element;
+}): JSX.Element {
+  const command = () => props.window[props.move]();
+  return (
+    <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+      <View accessibilityElementsHidden style={{ flex: 1, pointerEvents: "none" }}>
+        {props.children}
+      </View>
+      <Each of={[props.window.epoch()]} key={(epoch) => epoch}>
+        {() => (
+          <View
+            testID={props.testID}
+            accessible
+            role="button"
+            accessibilityLabel={props.label()}
+            accessibilityState={{ disabled: !command() }}
+            onPress={() => command()?.()}
+            style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0 }}
+          />
+        )}
+      </Each>
+    </View>
+  );
+}
+
 function defaultRowPresentation(slot: VirtualRowSlot): JSX.Element {
   return (
     <View
@@ -219,6 +321,7 @@ export function VirtualGuide(props: VirtualGuideProps): JSX.Element {
   let liveMounted = 0;
   let listRef: ListRef | null = null;
   let lastRevealedFocus = -1;
+  let lastFocusId: string | undefined;
 
   // Build a lazy ReadonlyListSource so 10,000+ rows never allocate or scan an array.
   const listSource = computed<ReadonlyListSource<RowEntry>>(() => {
@@ -252,6 +355,15 @@ export function VirtualGuide(props: VirtualGuideProps): JSX.Element {
     const focus = src.focusIndex ?? -1;
     if (src.covered || focus < 0 || focus >= src.length) {
       lastRevealedFocus = -1;
+      lastFocusId = undefined;
+      return;
+    }
+    if (src.focusId !== undefined) {
+      // The index can stay the same while the row changes, so go by identity.
+      // The visible range may still describe the rows before the move.
+      if (!listRef || src.focusId === lastFocusId) return;
+      lastFocusId = src.focusId;
+      listRef.scrollToIndex({ index: focus, animated: false, viewPosition: 0.5 });
       return;
     }
     if (focus === lastRevealedFocus) return;
@@ -320,6 +432,7 @@ export function VirtualGuide(props: VirtualGuideProps): JSX.Element {
       ref={(node: ListRef) => {
         listRef = node;
         lastRevealedFocus = -1;
+        lastFocusId = undefined;
         revealFocusIfNeeded();
       }}
       testID={props.testID ?? "patina-virtual-guide"}

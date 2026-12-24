@@ -24,6 +24,7 @@ assert os.listdir("/sys/class/net") and {l.split(":")[0].strip() for l in open("
 if sys.argv[1] == "--list":
     print("\\n".join(n + ": test" for n in names)); sys.exit()
 name = sys.argv[-1]
+print("test", name, "...")
 if name != "m::empty":
     open(os.path.join(os.environ["IPTV_RS_TEST_TIMINGS"], name.replace("::", "-") + ".txt"), "w").write("1")
 if name == "m::hang":
@@ -85,6 +86,34 @@ class Manifest(unittest.TestCase):
 
 
 class Judgement(unittest.TestCase):
+    def test_lookahead_requires_the_design_playback_trial_in_every_repeat(self):
+        ranks = {rank["id"]: rank for rank in qualify.manifest()}
+        check = ranks["GUIDE02"]["checks"][-1]
+        stock = "desktop_workflows::guide_lookahead_keeps_the_playing_stream"
+        mixed = "desktop_workflows::mixed_guide_lookahead_keeps_the_playing_stream"
+        good = {"status": PASS, "test": mixed, "reason": "", "drew": ["guide"]}
+        for status, second in [(PASS, good), (UNPROVEN, {**good, "drew": ["movies"]}),
+                               (FAIL, {**good, "status": FAIL, "reason": "retuned"})]:
+            app = {("stock", stock): {**good, "test": stock}, ("demo", mixed): qualify.agree([good, second])}
+            self.assertEqual(qualify.settle(check, "demo", {"guide"}, app, {})[0], status)
+            self.assertEqual(qualify.settle(check, "stock", set(), app, {})[0], PASS)
+
+    def test_stock_movie_details_and_resume_do_not_prove_a_replacement(self):
+        film = next(rank for rank in qualify.manifest() if rank["id"] == "FILM02")
+        name = "vod_library::desktop_clicks_through_continue_watching_and_recently_added"
+        app = {("stock", name): {"status": PASS, "test": name, "reason": ""}}
+        mixed = "vod_library::mixed_collection_pages_and_opens_movie_and_series_details"
+        app["demo", mixed] = {"status": PASS, "test": mixed, "reason": "", "drew": ["shows"]}
+        for check in film["checks"][1:]:
+            self.assertEqual(qualify.settle(check, "stock", set(), app, {})[0], PASS)
+            self.assertEqual(qualify.settle(check, "demo", {"movies"}, app, {})[0], UNPROVEN)
+
+    def test_another_scenarios_success_log_cannot_prove_movie_opening(self):
+        output = "test m::guide ... ok\n" + qualify.DREW + "movies\n" + OK
+        for name, expected in [("m::guide", PASS), ("m::movie", UNPROVEN), ("m::guid", UNPROVEN)]:
+            record = qualify.app_record("demo", name, "trial.log", 0, output, True, DEMO, 1)
+            self.assertEqual(record["status"], expected)
+
     def test_a_pass_needs_a_started_scenario_and_a_drawn_design(self):
         self.assertEqual(qualify.judge(0, OK, True, None)[0], PASS)
         self.assertEqual(qualify.judge(0, OK, False, None)[0], UNPROVEN)
@@ -244,7 +273,7 @@ class Running(unittest.TestCase):
             def trial(name, design, turn):
                 label = design["name"] if design else "stock"
                 log = qualify.log_name(label, name, turn)
-                output = (qualify.DREW + "guide\n" if design and turn == 1 else "") + OK
+                output = f"test {name} ... ok\n" + (qualify.DREW + "guide\n" if design and turn == 1 else "") + OK
                 (out / log).write_text(output, encoding="utf-8")
                 return qualify.app_record(label, name, log, 0, output, True, design, 1)
 

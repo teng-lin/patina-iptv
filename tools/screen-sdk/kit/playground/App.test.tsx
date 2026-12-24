@@ -49,6 +49,7 @@ test("only current offers can select and the large guide keeps nine slots", () =
   const lab = createLab(() => {});
   const press = (id: string) => lab.controls.find(c => c.id === id)!.run();
   const read = lab.read;
+  expect(read().emptyMessage).toBe("");
   const retired = read().rows[0].select!;
   press("next");
   retired();
@@ -60,6 +61,7 @@ test("only current offers can select and the large guide keeps nine slots", () =
   expect(typeof read().rows[2].select).toBe("undefined");
   press("data");
   expect(read().rows.length).toBe(0);
+  expect(read().emptyMessage).toBe("No scheduled channels");
   read().emptyAction.run!();
   expect(read().channel).toBe("Cedar 1");
   press("data");

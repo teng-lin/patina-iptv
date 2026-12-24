@@ -37,6 +37,22 @@ fn secondary() -> Rgba {
     tint(WHITE, TEXT_SECONDARY_ALPHA)
 }
 
+/// Keep the date of the schedule in view. Today's clock belongs beside
+/// today's date only. The timeline already labels the browsed hours.
+pub(super) fn ruler_label(catalog: &dyn Schedule, shown: i32, now: i32) -> String {
+    use crate::kit::clock::offset_minutes;
+    use iptv_presentation::clock::day_at;
+    let at = iptv_core::guide::unix_of(catalog, shown);
+    let current = iptv_core::guide::unix_of(catalog, now);
+    let offset = offset_minutes(at);
+    let day = crate::kit::clock::date_only(at);
+    if day_at(at, offset) == day_at(current, offset_minutes(current)) {
+        format!("{day}  {}", crate::kit::clock::time_only(current))
+    } else {
+        day
+    }
+}
+
 /// The focused program: data version (a schedule swap re-renders even on
 /// equal minutes), now, row, catalog channel, program. `None` on an
 /// empty list.
@@ -631,7 +647,7 @@ fn header_shell(
                 .child(preview_ring(store, kit))
                 .child(when(
                     move || corner_back_shown(store, kit),
-                    move || corner_back(store, kit, touch),
+                    move || corner_back(store, kit, touch, size),
                 )),
         )
 }
@@ -650,45 +666,80 @@ use crate::kit::ui_kit::corner_back_left;
 /// the full-screen player keeps its ‹: one step of the chain a remote's
 /// Back and Left walk, the guide to its groups, the groups to the rail
 /// with its names (Search, Settings).
-fn corner_back(store: GuideStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
+fn corner_back(store: GuideStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
+    use crate::kit::{
+        fonts::{CAPTION, text_width},
+        ui_kit::{TOUCH, back_chevron},
+    };
     let groups = move || store.focus().layout_pane() == Pane::Guide;
+    let label = move || {
+        if store.facts().game_guide.is_some() {
+            tr("Back")
+        } else if groups() {
+            tr("Groups")
+        } else {
+            tr("Menu")
+        }
+    };
+    let left =
+        move || corner_back_left(safe_area().left.0, (store.hooks().guide_header)().preview.0);
+    // Keep the same 48-point chevron target on narrow previews. Add the
+    // destination only when it fits without covering the preview center.
+    let caption = computed(move || {
+        let (width, height) = (store.hooks().guide_header)().preview;
+        if store.facts().game_guide.is_some() || height < 2.0 * TOUCH {
+            return false;
+        }
+        let extra = text_width(size, CAPTION, SANS, 500)(label()) + 14.0;
+        left() + TOUCH + extra <= PREVIEW_MARGIN + width / 2.0
+            && size.text_scaled(CAPTION) * font_scale() <= TOUCH / 1.5
+    });
     view()
         .test_id("guide-corner-back")
         .absolute()
-        // The player's ‹ is 20 and 16 points in from the safe area: the
-        // header is below the top inset (no ancestor pads the sides), and
-        // the part of the leading one over the preview (an iPad window's
-        // controls) moves the ‹ along it clear of them, never past the
-        // preview's right edge.
-        .left(move || {
-            px(corner_back_left(
-                safe_area().left.0,
-                (store.hooks().guide_header)().preview.0,
-            ))
-        })
+        .left(move || px(left()))
         .top(px(16.0))
-        .child(crate::kit::ui_kit::round_back(
-            crate::kit::ui_kit::TOUCH,
-            0.0,
-            move || crate::tint(kit.with_theme(|t| t.background.panel), 0xE0),
-            move || {
-                if store.facts().game_guide.is_some() {
-                    tr("Back")
-                } else if groups() {
-                    tr("Groups")
-                } else {
-                    tr("Menu")
-                }
-            },
-            move || {
-                touch.notify();
-                if groups() || store.facts().game_guide.is_some() {
-                    (store.hooks().open_groups)();
-                } else {
-                    (store.hooks().open_rail)();
-                }
-            },
-        ))
+        .child(
+            view()
+                .role(AccessibilityRole::Button)
+                .label(move || label().to_owned())
+                .h(px(TOUCH))
+                .flex_row()
+                .items_center()
+                .rounded(px(TOUCH / 2.0))
+                .bg(move || tint(kit.with_theme(|t| t.background.panel), 0xE0))
+                .on_press(move || {
+                    touch.notify();
+                    if groups() || store.facts().game_guide.is_some() {
+                        (store.hooks().open_groups)();
+                    } else {
+                        (store.hooks().open_rail)();
+                    }
+                })
+                .child(
+                    view()
+                        .size(px(TOUCH))
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            svg(back_chevron())
+                                .size(px((TOUCH * 0.55).round()))
+                                .text_color(rgb(WHITE)),
+                        ),
+                )
+                .child(when(
+                    move || caption.get(),
+                    move || {
+                        text(label)
+                            .font_family(SANS)
+                            .font_weight(MEDIUM)
+                            .text_size(move || size.text_px(CAPTION))
+                            .text_color(rgb(WHITE))
+                            .number_of_lines(1)
+                            .pr(px(14.0))
+                    },
+                )),
+        )
 }
 
 #[cfg(test)]
@@ -748,6 +799,24 @@ mod description_regressions {
         combined::{CombinedSchedule, SourceSchedule},
     };
     use std::rc::Rc;
+
+    #[test]
+    fn only_todays_ruler_includes_the_live_clock() {
+        use crate::kit::clock::{date_only, time_only};
+        use iptv_core::guide::unix_of;
+        let guide = schedule(1_700_000_000, None);
+        let now = unix_of(&guide, 0);
+        assert_eq!(
+            super::ruler_label(&guide, 0, 0),
+            format!("{}  {}", date_only(now), time_only(now))
+        );
+        for shown in [-2880, 2880] {
+            assert_eq!(
+                super::ruler_label(&guide, shown, 0),
+                date_only(unix_of(&guide, shown))
+            );
+        }
+    }
 
     fn schedule(now: i64, description: Option<&str>) -> EpgSchedule {
         let key = ChannelKey::new("synthetic-shared-key");
@@ -1099,6 +1168,7 @@ mod description_regressions {
                             }))
                         }),
                         computed(move || wanted.get()),
+                        computed(|| false),
                         computed(|| false),
                         computed(|| 0.0),
                     );

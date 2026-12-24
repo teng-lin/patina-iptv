@@ -56,7 +56,9 @@ export function createGuideInput(read: () => Guide, owner: () => WheelOwner = de
       return cancel();
     }
     const horizontal = e.modifiers.shift || Math.abs(x) > Math.abs(y);
-    const distance = horizontal && x ? x : y;
+    // Shift redirects vertical motion to time. Preserve its distance even
+    // when a touchpad reports a small sideways delta in the opposite direction.
+    const distance = horizontal && Math.abs(x) >= Math.abs(y) ? x : y;
     if (!distance) return;
     const f = read();
     const row = distance > 0 ? f.rowDown : f.rowUp;

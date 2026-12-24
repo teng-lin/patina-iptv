@@ -15,6 +15,14 @@ pub(crate) use crate::stores::guide::{
 };
 use crate::stores::window::WindowSet;
 
+fn left_opens_groups(map: &iptv_nav::Keymap) -> bool {
+    use iptv_nav::{Action, Context, Press, RemoteKey};
+    matches!(
+        map.resolve(Context::Guide, RemoteKey::Left, Press::Long),
+        Some(Action::ShowGroups | Action::ToggleGroups)
+    )
+}
+
 fn hooks(owner: Owner) -> GuideHooks {
     GuideHooks {
         #[cfg(feature = "mixed-screens")]
@@ -99,6 +107,17 @@ fn hooks(owner: Owner) -> GuideHooks {
         guide_order_open: Rc::new(move || crate::root::organization::guide_order_open(owner)),
         open_menu: Rc::new(move || crate::wiring::navigation::open_menu(owner)),
         key_stats: Rc::new(move || crate::root::chrome::stats(owner)),
+        groups_hold_available: Rc::new(move || {
+            use crate::shell::input::{self, InputOwner};
+            if !crate::kit::scale::tv()
+                || !input::holds(iptv_nav::RemoteKey::Left)
+                || input::owner(owner) != InputOwner::Pane(Pane::Guide)
+            {
+                return false;
+            }
+            crate::root::shared::settings_version(owner);
+            left_opens_groups(&crate::shell::keymap::keymap())
+        }),
         open_groups: Rc::new(move || {
             if !crate::guide::lists::back_from_game_guide(owner) {
                 crate::guide::lists::open_groups(owner);
@@ -473,6 +492,19 @@ mod group_preview_tests {
     use crate::stores::window::FixtureStores;
     use iptv_presentation::lists::{ALL, FIRST_GROUP, Opening};
     use nsh_core::element::{Runtime, create_root};
+
+    #[test]
+    fn groups_cue_tracks_long_left() {
+        use iptv_nav::{Keymap, remap::checked_binding};
+        let mut map = Keymap::tv();
+        assert!(left_opens_groups(&map));
+        map.set_override(checked_binding("player", "left", true, "ignore").unwrap());
+        assert!(left_opens_groups(&map));
+        map.set_override(checked_binding("guide", "left", true, "ignore").unwrap());
+        assert!(!left_opens_groups(&map));
+        map.clear_overrides();
+        assert!(left_opens_groups(&map));
+    }
 
     #[test]
     fn group_preview_follows_the_mounted_list_without_subscribing() {

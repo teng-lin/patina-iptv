@@ -6,6 +6,8 @@ export function createGuide(read: () => Guide) {
   const time = computed(() => read().time);
   const count = computed(() => read().rows.length);
   const covered = computed(() => read().covered);
+  // Keep the browsed item for details when the pointer or a finger takes over.
+  const showKeys = computed(() => read().keys && !read().covered && !read().columnsOpen);
   const focusIndex = computed(() => read().rows.findIndex(row => row.focused));
 
   // Own the field memos here, not in the first (possibly transient) row caller.
@@ -34,6 +36,7 @@ export function createGuide(read: () => Guide) {
       channel: () => fields()[index]?.channel() ?? "",
       title: () => fields()[index]?.title() ?? "",
       focused: () => fields()[index]?.focused() ?? false,
+      keyFocused: () => showKeys() && (fields()[index]?.focused() ?? false),
       playing: () => fields()[index]?.playing() ?? false,
       nextTitle: () => fields()[index]?.nextTitle() ?? "",
       select: () => offer("select"),

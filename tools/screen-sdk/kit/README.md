@@ -1,5 +1,9 @@
 # Verify and package an API 5 guide
 
+Read the [viewer walkthrough for coding agents](starter/AGENTS.md) before designing a guide. The scaffold copies it into each new project.
+
+Try the [Patina design system](DESIGN.md). Run `python3 -B design.py components` here for the offline reference. After setting up the preview tools, run `python3 -B design.py preview --interactive` to try the [component gallery](gallery/README.md).
+
 Use Python 3.10+, Bash, the NSH CLI built from `24aaed6cad66d4456cbaae5145694dd9c1aafae0` and the matching TypeScript 7.0.2 compiler. Use only trusted project files and tools. The preview runs project code.
 
 See the [component recipes](RECIPES.md) and [guide playground](playground/README.md) after verifying the starter.
@@ -27,6 +31,15 @@ python3 -B "$KIT/verify.py" my-guide local.my-guide my-view
 Edit `my-guide/Plugin.tsx` and repeat the second command with a fresh output path. The verifier stages only `Plugin.tsx`, `App.tsx`, `App.test.tsx` and the project's pinned `patina-sdk` copy with the kit's standard preview configuration. Generated files stay in temporary storage. Keep helper components in `Plugin.tsx`. The API 5 module must export literal `api = 5` and a `views` object. Preserve the snapshot entry point when adding a mounted renderer.
 
 Success prints one SHA-256 digest to stdout. Keep that digest separately for the host. Diagnostics go to stderr. The output folder contains `Plugin.js` and `manifest.json`. The sibling `my-view.nsh.sources.json` records module inputs. The verifier refuses existing outputs. A matching digest identifies the bytes and does not certify the code.
+
+The default `--template starter` creates a station list. Choose `--template timeline` for a compact one-hour schedule with a time ruler. Each station tile owns selection. The programme cells display the host’s current and next listings when timing offsets are available. The synthetic starter frame supplies an untimed title so you can also check the fallback.
+
+```sh
+python3 -B "$KIT/scaffold.py" my-schedule --template timeline --verify
+python3 -B "$KIT/verify.py" my-schedule local.my-schedule my-schedule-view
+```
+
+The first command type checks and tests the new project with the configured offline tools. The second verifies and packages it.
 
 ## Resolve common failures
 

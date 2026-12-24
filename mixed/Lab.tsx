@@ -23,6 +23,7 @@ import { channelPreviewChrome } from "./ChannelPreview";
 import { playlistsHeaderChrome, playlistsModalChrome } from "./Playlists";
 import { guideHeaderRenderers } from "./GuideHeader";
 import { recordingsChrome } from "./Recordings";
+import { withNews } from "./NewsRoute";
 import { DesktopRail, railFrame } from "./Rail";
 import { remoteEditorChrome } from "./RemoteEditor";
 import { Confirmation } from "./Confirmation";
@@ -190,7 +191,7 @@ mount(() => {
     <>
       <Window id="tsx-root-mixed-screens-v1" open={false}>{null}</Window>
       <MixedRoot
-        customSurfaces={selectedScreens()}
+        customSurfaces={withNews(selectedScreens())}
         renderBackup={renderBackup}
         renderCustomGroups={customGroupsChrome}
         deviceSync={<View testID="tsx-device-sync" style={{ flex: 1 }}>{() => DeviceSync(deviceSyncMain())}</View>}

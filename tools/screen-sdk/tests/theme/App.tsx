@@ -10,9 +10,17 @@ function Preview() {
   const theme = createTheme(palette, options);
   const first = theme();
   const serial = ++mounts;
+  const {focusRing, playing, selected, live, nowIndicator, ...legacy} = first;
+  const marks = {focusRing:"#fff",playing:"#0ff",selected:"#ff0",live:"#f88",nowIndicator:"#afa"};
   const choices: Record<string, ThemeOptions> = {
     extend:{mode:"extend",tokens:{gap:20,motionMs:180}},
     replace:{mode:"replace",tokens:{...first,gap:12}},
+    legacy:{mode:"replace",tokens:{...legacy,gap:15}},
+    marks:{mode:"extend",tokens:marks},
+    custom:{mode:"replace",tokens:{...first,...marks}},
+    dim:{mode:"replace",tokens:{...first,focusRing:"#606060"}},
+    faint:{mode:"replace",tokens:{...first,playing:first.surface}},
+    transparent:{mode:"replace",tokens:{...first,live:"#ffffff00"}},
     partial:{mode:"replace",tokens:{gap:37}},
     unreadable:{mode:"replace",tokens:{...first,text:first.surface,gap:13}},
     alpha:{mode:"replace",tokens:{...first,border:"#ffffffe0",gap:14}},

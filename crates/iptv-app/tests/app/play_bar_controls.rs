@@ -136,20 +136,9 @@ fn with_bar_prepared(
     if home_row.is_none() {
         step(app.open_guide_groups());
     }
-    // The phone's narrow guide cuts the name short, and shorter once the
-    // channel plays.
-    let (first, second) = if shape.size.0 < 400.0 {
-        (
-            "id:guide-ui >> text:/^Loca/",
-            "id:guide-ui >> text:/^Lo\\.\\.$/",
-        )
-    } else {
-        (
-            "id:guide-ui >> text:/Local A$/",
-            "id:guide-ui >> text:/Local A$/",
-        )
-    };
-    step(app.press(home_row.as_deref().unwrap_or(first)));
+    // The visible name may shorten again when the playing marker appears.
+    let channel = "id:guide-row >> label:Local A";
+    step(app.press(home_row.as_deref().unwrap_or(channel)));
     step(app.wait_outside("the generated channel opens", WAIT, || {
         iptv_app::player_has_source(0)
     }));
@@ -159,7 +148,7 @@ fn with_bar_prepared(
             "Home opens the channel directly"
         );
     } else {
-        step(app.press(second));
+        step(app.press(channel));
     }
     if shape.idiom == Idiom::Tv {
         step(app.press_key("m"));

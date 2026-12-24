@@ -26,11 +26,11 @@ export function mountedGuide(read: () => Guide) {
   const input = createGuideInput(read);
   const rows = Array.from({ length: 9 }, (_, i) => {
     const slot = guide.row(i);
-    const label = () => [slot.channel(), slot.title()].filter(Boolean).join(" · ");
+    const label = () => [slot.playing() ? "Playing" : "", slot.channel(), slot.title()].filter(Boolean).join(" · ");
     return () => !guide.covered() && slot.visible() ? (
       <View style={{ height: theme().target + 12, flexShrink: 0 }}>
         <ChannelTile theme={theme} testID={"station-" + i}
-          label={label} command={slot.select} focused={slot.focused} />
+          label={label} command={slot.select} focused={slot.keyFocused} playing={slot.playing} />
       </View>
     ) : null;
   });
@@ -102,6 +102,33 @@ function listGuide(read: () => Guide) {
 ```
 
 The adapter exposes only rows supplied by the host. For a large catalog supply a `VirtualGuideSource` with `length`, lazy `at(index)`, `focusIndex` and `covered`. Give each row a unique stable key scoped to this catalog. Keep height plus gap fixed. `onVisibleRangeChange` reports inclusive bounds. Edge callbacks can request pages from the owner. A custom `renderRow` draws inside the existing select button.
+
+### Past the ninth row
+
+The host sends nine positions around the viewer's row and slides them as that row moves. Append this helper to the virtual list above and use it in place of `listGuide`.
+
+```tsx
+import { createGuideWindow, GuideMoveButton, type GuideMove } from "patina-sdk";
+
+function longGuide(read: () => Guide) {
+  const page = createGuideWindow(read);
+  const input = createGuideInput(read);
+  const move = (name: GuideMove, label: string) => <View style={{ width: 96, height: 44 }}>
+    <GuideMoveButton window={page} move={name} label={() => label} testID={name}><Text>{label}</Text></GuideMoveButton>
+  </View>;
+  return <View style={{ flex: 1 }}>
+    <View style={{ flexDirection: "row" }}>
+      {move("pageUp", "Page up")}{move("rowUp", "Up")}{move("rowDown", "Down")}{move("pageDown", "Page down")}
+    </View>
+    {() => read().covered ? null : !page.source().length
+      ? <Text>{read().emptyMessage}</Text>
+      : <VirtualGuide source={page.source} rowHeight={60} rowGap={4}
+          scrollable={input.scrollable} onRowWheel={input.wheel} />}
+  </View>;
+}
+```
+
+Each press moves the viewer's real selection by one row or nine and tunes nothing. A button is disabled when its move is unavailable. Do not infer the end from the row count or the focused index. The focused row is centered after every move.
 
 For a manually retained slice, `createRetainedRows(read, { id, offer })` separates outer `viewKey` from inner `offerKey`. Use an opaque host identity when available. Omit `offer` unless the token changes with every command change. Never use a visual key as authorization. Retire actions under cover.
 

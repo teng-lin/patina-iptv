@@ -20,8 +20,8 @@ const nameOf = (channel: string) => (channel.trim() ? channel : "Unnamed station
 const scheduled = (row?: Station) => row?.state === "title" && !!row.title;
 
 function status(row?: Station) {
+  if (row?.playing) return row.select ? "PLAYING" : "PLAYING · UNAVAILABLE";
   if (!row?.select) return "UNAVAILABLE";
-  if (row.playing) return "PLAYING";
   if (scheduled(row)) return row.live ? "LIVE" : "SCHEDULED";
   return row.state === "loading" ? "LOADING" : "NO LISTING";
 }
@@ -79,15 +79,15 @@ export function createNewsGuide(accessory?: () => JSX.Element | null) {
             <ChannelTile
               theme={theme}
               command={slot.select}
-              focused={slot.focused}
-              selected={slot.playing}
+              focused={slot.keyFocused}
+              playing={slot.playing}
               testID={"trial-select-" + index}
               label={label}
             >
               <View style={{ flex: 1, flexDirection: "row", gap: theme().gap }}>
                 <View
                   style={{
-                    width: stationWidth(),
+                    width: stationWidth() - theme().bodySize - theme().gap,
                     paddingLeft: theme().gap,
                     flexDirection: "row",
                     alignItems: "center",

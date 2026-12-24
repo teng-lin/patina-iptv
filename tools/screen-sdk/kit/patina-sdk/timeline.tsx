@@ -66,7 +66,7 @@ export function TimelineRuler(props: Scale) {
         ));
       }}
       <View testID={id(props, "cursor")} style={{ position: "absolute", bottom: 0, height: 5,
-        width: 5, borderRadius: 3, left: scale().percent(scale().lead), backgroundColor: props.theme().accent }} />
+        width: 5, borderRadius: 3, left: scale().percent(scale().lead), backgroundColor: props.theme().nowIndicator ?? props.theme().accent }} />
     </View>
   );
 }
@@ -122,7 +122,7 @@ export function TimelineRow(props: Scale & { row: () => Station | undefined }) {
         </>;
       }}
       <View testID={id(props, "cursor")} style={{ position: "absolute", top: 0, height: 7,
-        width: 2, left: scale().percent(scale().lead), backgroundColor: props.theme().accent }} />
+        width: 2, left: scale().percent(scale().lead), backgroundColor: props.theme().nowIndicator ?? props.theme().accent }} />
     </View>
   );
 }

@@ -1,3 +1,4 @@
+import { restoreNews } from "./NewsSetting";
 import { mount, signal, Text, View } from "nsh";
 import { startGallery } from "./GuideGallery";
 import { SettingsPagesLayout } from "./SettingsPageView";
@@ -10,9 +11,10 @@ function Fixture() {
   const read = () => ({surface:0, mount:1, form:"pages", pages:[], rows:[], title:"Settings",
     textFactor:factor(), close:42, hint:"", panelBg:"#222222"}) as unknown as Frame;
   function start(installed: boolean) {
+    void restoreNews();
     void startGallery(async request => {
       const id = request.replace(/-[0-9]+$/, "");
-      if (id === "index") return {entries:entries.map(e => ({...e,installed,updateAvailable:installed}))};
+      if (id === "index") return {release:installed ? "2.0" : undefined, entries:entries.map(e => ({...e,installed,updateAvailable:installed}))};
       if (id.startsWith("remove-")) return {removed:true};
       return {api:5,id:id.replace("update-", "")};
     }, (value,hooks) => {

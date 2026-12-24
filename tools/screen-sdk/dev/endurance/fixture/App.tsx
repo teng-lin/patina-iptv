@@ -111,7 +111,9 @@ mount(() => {
   const report = signal("{}");
   // Work that grows with every guide mounted so far, and keeps nothing.
   const pileUp = () => { if (fault === "pile-up") for (let i = 0; i < guideMounts; i++) beat.set(beat() + 1); };
-  keymap.bind("down", () => { pileUp(); if (fault !== "lose-key" || host.counts.moves !== 30) host.move(1); }, { scope: "app" });
+  // Far too small for the resident memory limit to see. memory.py must.
+  const leakKey = () => { if (fault === "leak-keys") hoard.push(new Uint8Array(1 << 10)); };
+  keymap.bind("down", () => { pileUp(); leakKey(); if (fault !== "lose-key" || host.counts.moves !== 30) host.move(1); }, { scope: "app" });
   keymap.bind("up", () => host.move(-1), { scope: "app" });
   const actions: Record<string, () => void> = {
     ...Object.fromEntries(["broken","refused","offline"].map(id => [id, () => { failure = id; }])),
