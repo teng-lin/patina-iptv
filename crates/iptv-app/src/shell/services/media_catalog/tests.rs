@@ -494,7 +494,7 @@ fn a_lineup_that_arrives_during_a_read_of_blocks_needs_its_own() {
         let reads = f.host.refreshes.get();
         // Never both, however the reads fall: the first knew no block.
         let shown = signal(false);
-        let _watch = f.root.run(|| {
+        f.root.run(|| {
             effect(move || {
                 let now = Sessions::<Model>::frame(0).get();
                 if now.recordings.items.iter().any(|r| r.title == "Match") {

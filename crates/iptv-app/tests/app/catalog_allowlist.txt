@@ -13,6 +13,7 @@
 # Debug-only module identifiers and diagnostics reported to the developer console.
 iptv-app/src/host/native/plugin_reload.rs	Plugin.js
 iptv-app/src/host/native/plugin_reload.rs	PluginReload-{}.js
+iptv-app/src/host/native/plugin_reload.rs	another engine owns the session
 iptv-app/src/host/native/plugin_reload.rs	not a reload
 iptv-app/src/host/native/plugin_reload.rs	reload session closed
 iptv-app/src/host/native/plugin_reload.rs	the build is not UTF-8
