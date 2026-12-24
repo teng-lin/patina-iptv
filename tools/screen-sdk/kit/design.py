@@ -22,7 +22,19 @@ def sections(filename):
 class InterviewParser(argparse.ArgumentParser):
     def error(self, message):
         # argparse normally repeats unrecognized arguments, including pasted text.
-        super().error("Use only the choices in personalize --help. No private data is needed.")
+        super().error(f"Use only the choices in {self.prog} --help. No private data is needed.")
+
+
+def ask(cli, question, choices):
+    try:
+        answer = ""
+        while not answer:
+            answer = input(f"{question} ({'/'.join(choices)}) ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        cli.exit(2, "\nInterview cancelled. Nothing changed.\n")
+    if answer not in choices:
+        cli.error("invalid choice")
+    return answer
 
 
 def personalize(argv):
@@ -36,27 +48,16 @@ def personalize(argv):
     cli.add_argument("--preview", choices=layouts, help="choose the starting layout")
     args = cli.parse_args(argv)
 
-    def ask(question, choices):
-        try:
-            answer = ""
-            while not answer:
-                answer = input(f"{question} ({'/'.join(choices)}) ").strip().lower()
-        except (EOFError, KeyboardInterrupt):
-            cli.exit(2, "\nInterview cancelled. Nothing changed.\n")
-        if answer not in choices:
-            cli.error("invalid choice")
-        return answer
-
     print("Use only the listed choices. No account or playlist needed.")
-    priority = args.priority or ask("Compare channels or read one programme?", priorities)
-    mode = args.input or ask("Which input do you use most?", modes)
+    priority = args.priority or ask(cli, "Compare channels or read one programme?", priorities)
+    mode = args.input or ask(cli, "Which input do you use most?", modes)
     print("A · Schedule — see more rows and compare what comes next.")
     print("B · Details — see the focused title and next start time above fewer rows.")
     if priority == "compare":
         print("Start with Schedule to compare the next shows across rows.")
     else:
         print("Start with Details to read a long title without opening a dialog.")
-    choice = args.preview or ask("Which preview should open first?", layouts)
+    choice = args.preview or ask(cli, "Which preview should open first?", layouts)
     page = ROOT / "starter/guide-review.html"
     if not page.is_file():
         cli.exit(1, "Restore starter/guide-review.html from the kit.\n")
@@ -78,6 +79,9 @@ def personalize(argv):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in ("interview", "build"):
+        import design_studio
+        return design_studio.main(argv, InterviewParser, ask)
     if argv[:1] == ["personalize"]:
         return personalize(argv[1:])
     if argv[:1] == ["audit"]:
@@ -100,6 +104,8 @@ def main(argv=None):
     preview = commands.add_parser("preview", help="run gallery or trusted API 5 guide in NSH")
     preview.add_argument("entry", nargs="?", type=Path, default=ROOT / "gallery/Guide.tsx")
     preview.add_argument("--interactive", action="store_true", help="open the NSH development host")
+    commands.add_parser("interview", help="generate two personalized mockups and native previews")
+    commands.add_parser("build", help="verify and package the viewer's chosen mockup")
     commands.add_parser("personalize", help="choose a guide preview with a short offline interview")
     commands.add_parser("audit", help="validate a journey report or print --example")
     args = cli.parse_args(argv)

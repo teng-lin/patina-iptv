@@ -18,19 +18,35 @@ Read the brief and existing answers first. Start with the first unanswered quest
 
 Stop asking when you can summarize the task, input, expected outcome and exit in one sentence. If the viewer asks for an immediate draft, use explicit, reversible assumptions. Never ask them to choose an SDK primitive. Do not ask for a provider password or use a personal profile for a mockup.
 
-### Use the offline comparison for a schedule or details decision
+### Generate the alternatives and wait for a choice
 
-With the kit available, run `python3 -B "$KIT/design.py" personalize`.
-Pass known answers with `--priority compare` or `--priority read` and
-`--input keyboard`, `mouse`, `touch` or `remote`. Ask only for missing answers.
-Let the viewer choose the first layout after hearing both tradeoffs. Supply
-`--preview schedule` or `--preview details` if they already chose. Use only
-the listed words. Keep private notes, account details and playlists out of the CLI.
+For an installable guide, translate the viewer’s own words into the four
+choices below. Ask only about missing decisions, one per turn. Use the
+viewer's last example to explain each tradeoff.
 
-Open the printed local link and try the task in section 3. The page simulates
-both layouts and saves nothing. Close it to discard the trial. Ask what helped
-and record any wrong turn before suggesting a change. A preview choice gives
-no permission to install or apply a guide. For an approved gallery trial,
+- Is comparing channels or reading one listing more important? Use
+  `--priority compare` or `--priority read`.
+- Which control do they actually use? Set `--input remote`, `keyboard`,
+  `touch` or `mouse`.
+- Would they give up a row for larger text? Use `--density compact` or `large`.
+- Keep the app colors by default with `--accent system`. Offer `mint` or
+  `amber` if they want a different highlight.
+
+Run `python3 -B "$KIT/design.py" interview my-study` with those flags.
+Keep free-form notes and private data out of the command. For a quick
+unsaved comparison only, `design.py personalize` still works.
+
+Show both printed links or walk through the two generated native previews.
+Ask the viewer to find what follows doubles on Field 2 while North plays.
+Observe the first wrong turn. Ask which design to keep and why. The browser
+simulates playback. Confirm the layout with the printed native preview
+command when possible. If neither works, revise the brief and try again.
+A recommendation or first-opened link is never a selection.
+
+Once the viewer chooses, run the printed build command with LAYOUT replaced
+by `schedule` or `details`. Hand over the project, view and pin. Verify the
+actual host controls in section 3. Report any missing device checks.
+A preview choice gives no permission to install or apply a guide. For an approved gallery trial,
 use a disposable profile, note the active guide and verify the route back to
 Built-in before switching. Apply saves a choice. Restore the previous guide
 after comparison and confirm **Active**. If the viewer wants to keep Built-in,
