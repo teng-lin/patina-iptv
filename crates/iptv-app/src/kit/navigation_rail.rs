@@ -252,11 +252,11 @@ impl RailFrame {
         focused: impl Fn(RailItem) -> bool,
         selected: impl Fn(RailItem) -> bool,
     ) -> Self {
-        let rows = ITEMS
+        let rows = items
             .iter()
-            .enumerate()
-            .filter(|(_, item)| items.contains(item))
-            .map(|(action, &item)| {
+            .map(|&item| {
+                let action = ITEMS.iter().position(|&known| known == item);
+                let action = action.expect("every panel item has a command");
                 let (focused, selected) = (focused(item), selected(item));
                 let touch = touch_sports(item, expanded);
                 RailRow {
