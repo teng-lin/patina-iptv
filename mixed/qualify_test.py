@@ -16,6 +16,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import qualify
@@ -142,6 +143,56 @@ class MixedQualificationRunnerTests(unittest.TestCase):
             self.assertFalse(result["ok"])
             target = next(r for r in result["test_suites"] if r["path"] == "mixed/build_desktop_test.py")
             self.assertEqual(target["status"], "failed")
+
+    def test_failing_suite_and_check_print_their_full_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._stage_stub_repo(Path(tmp))
+            (root / "mixed" / "build_desktop_test.py").write_text(
+                "import sys, unittest\n"
+                "class Boom(unittest.TestCase):\n"
+                "    def test_errors(self):\n"
+                "        print('suite stdout detail')\n"
+                "        raise OSError('suite root cause')\n"
+                "if __name__ == '__main__': unittest.main()\n",
+                encoding="utf-8",
+            )
+            (root / "mixed" / "parity.py").write_text(
+                "import sys\nprint('check stdout detail')\n"
+                "print('check root cause', file=sys.stderr)\n"
+                "print('check last line', file=sys.stderr)\nraise SystemExit(1)\n",
+                encoding="utf-8",
+            )
+            (root / "mixed" / "parity_test.py").write_text(
+                STUB_PASSING_SUITE.replace("self.assertTrue(True)", "print('passing suite noise')"),
+                encoding="utf-8",
+            )
+            details = (
+                "suite stdout detail", "test_errors", "Traceback (most recent call last)",
+                "OSError: suite root cause", "FAILED (errors=1)",
+                "check stdout detail", "check root cause", "check last line",
+            )
+            result = qualify.run_qualification(root, host_os="Linux")
+
+        # Render the same completed run in both formats.
+        with mock.patch.object(qualify, "run_qualification", return_value=result):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = qualify.main([])
+            self.assertEqual(rc, 1)
+            for detail in details:
+                self.assertIn(detail, err.getvalue())
+            self.assertIn("FAIL: mixed/build_desktop_test.py: FAILED (errors=1)", err.getvalue())
+            self.assertNotIn("passing suite noise", out.getvalue() + err.getvalue())
+
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = qualify.main(["--json"])
+            self.assertEqual(rc, 1)
+            report = json.loads(out.getvalue())
+            outputs = "".join(r.get("output", "") for r in report["test_suites"] + report["live_checks"])
+            for detail in details:
+                self.assertIn(detail, outputs)
+            self.assertNotIn("passing suite noise", outputs)
 
     def test_negative_control_failing_live_check_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

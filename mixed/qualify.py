@@ -162,6 +162,15 @@ def _discover_mixed_tests(repo_root: Path) -> set[str]:
     return found
 
 
+def _full_output(proc: subprocess.CompletedProcess[str]) -> str:
+    return "\n".join(part.rstrip() for part in (proc.stdout, proc.stderr) if part.strip())
+
+
+def _failure_summary(path: str, proc: subprocess.CompletedProcess[str]) -> str:
+    lines = _full_output(proc).splitlines()
+    return f"{path}: {lines[-1] if lines else f'exited with code {proc.returncode}'}"
+
+
 def _run_test_suite(repo_root: Path, spec: TestSuiteSpec) -> dict[str, Any]:
     target = repo_root / spec.path
     if not target.is_file():
@@ -191,6 +200,7 @@ def _run_test_suite(repo_root: Path, spec: TestSuiteSpec) -> dict[str, Any]:
             "status": "zero-tests",
             "tests_run": 0,
             "error": f"{spec.path} executed 0 tests",
+            "output": _full_output(proc),
         }
     if proc.returncode != 0:
         return {
@@ -200,9 +210,8 @@ def _run_test_suite(repo_root: Path, spec: TestSuiteSpec) -> dict[str, Any]:
             "status": "failed",
             "tests_run": tests_run,
             "returncode": proc.returncode,
-            "error": (proc.stderr or proc.stdout).strip().splitlines()[-1]
-            if (proc.stderr or proc.stdout).strip()
-            else f"exited with code {proc.returncode}",
+            "error": _failure_summary(spec.path, proc),
+            "output": _full_output(proc),
         }
     return {
         "path": spec.path,
@@ -239,9 +248,8 @@ def _run_live_check(repo_root: Path, spec: CommandCheckSpec) -> dict[str, Any]:
             "platforms": list(spec.platforms),
             "status": "failed",
             "returncode": proc.returncode,
-            "error": (proc.stderr or proc.stdout).strip().splitlines()[-1]
-            if (proc.stderr or proc.stdout).strip()
-            else f"exited with code {proc.returncode}",
+            "error": _failure_summary(spec.path, proc),
+            "output": _full_output(proc),
         }
     return {
         "id": spec.id,
@@ -362,6 +370,13 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"      tested_fixtures: {', '.join(h['tested_fixtures']) or 'none'}")
             print(f"      unrun_host_gates: {h['unrun_host_gates']}")
+        # Keep the report ahead of the failure details when CI merges both streams.
+        sys.stdout.flush()
+        for r in result["test_suites"] + result["live_checks"]:
+            if r.get("output"):
+                print(f"----- output of {r['path']} ({r['status']}) -----", file=sys.stderr)
+                print(r["output"], file=sys.stderr)
+                print(f"----- end of {r['path']} -----", file=sys.stderr)
         if result["errors"]:
             for err in result["errors"]:
                 print(f"FAIL: {err}", file=sys.stderr)
