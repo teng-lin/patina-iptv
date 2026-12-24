@@ -38,9 +38,9 @@ pub(crate) fn hint(
         (Shown::Controls, _) if remote => tr("◀ ▶ move   OK choose   Menu or Back hide"),
         (Shown::Controls, _) => tr("◀ ▶ move   Enter choose   M or Esc hide"),
         (Shown::Info, _) => match seek {
-            Some("left_right") if remote => tr("◀ ▶ seek (hold: faster)   OK play or pause"),
+            Some("left_right") if remote => tr("◀ ▶ seek (hold: faster)   OK more controls"),
             Some("left_right") => tr("◀ ▶ seek   Enter play or pause"),
-            Some("down_up") if remote => tr("▼ ▲ seek (hold: faster)   OK play or pause"),
+            Some("down_up") if remote => tr("▼ ▲ seek (hold: faster)   OK more controls"),
             Some("down_up") => tr("▼ ▲ seek   Enter play or pause"),
             Some(_) => tr("⏪ ⏩ seek"),
             None => "",
@@ -66,6 +66,11 @@ mod tests {
             "no long presses"
         );
         assert!(hint(k, Shown::Card, false, None).contains("M more controls"));
+        // OK over a replay opens the play bar (docs/interaction.md).
+        for keys in ["left_right", "down_up"] {
+            let info = hint(r, Shown::Info, false, Some(keys));
+            assert!(info.contains("OK more controls"), "{info}");
+        }
         // A replay's card alone names its seek keys; nothing over the banner.
         assert!(hint(r, Shown::Info, false, Some("left_right")).starts_with("◀ ▶ seek"));
         assert!(hint(r, Shown::Info, false, Some("down_up")).starts_with("▼ ▲ seek"));
@@ -86,7 +91,7 @@ mod tests {
         assert_eq!(info("transport"), "⏪ ⏩ seek");
         assert_eq!(
             hint(Profile::Remote, Shown::Info, false, Some("down_up")),
-            "▼ ▲ seek (hold: faster)   OK play or pause"
+            "▼ ▲ seek (hold: faster)   OK more controls"
         );
         assert_eq!(
             quick_label(QuickAction::Multiview, false, true),

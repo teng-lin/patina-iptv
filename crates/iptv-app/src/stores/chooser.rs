@@ -188,6 +188,8 @@ type PendingMissingRemoval = (String, Vec<(SourceId, String)>);
 pub(crate) struct ChooserHooks {
     pub(crate) playing_channel: Rc<dyn Fn() -> Option<usize>>,
     pub(crate) play_recent: Rc<dyn Fn(usize)>,
+    /// Empties the recently watched channels, once the viewer said Yes.
+    pub(crate) clear_recent: Rc<dyn Fn()>,
     pub(crate) guide_now: Rc<dyn Fn() -> i32>,
     /// The number before a channel's name; none while numbers are hidden.
     pub(crate) channel_number: Rc<dyn Fn(usize) -> Option<u32>>,
@@ -206,6 +208,7 @@ pub(crate) fn title(kind: Kind) -> &'static str {
         Kind::AirPlay => tr("Cast to TV"),
         Kind::Leave => tr("Close Patina?"),
         Kind::RemoveMissing => tr("Remove missing favorites?"),
+        Kind::ClearRecent => tr("Clear recently watched"),
     }
 }
 
@@ -309,7 +312,7 @@ impl ChooserStore {
                 (labels, keys, playing_row.unwrap_or(0))
             }
             Kind::RemoveMissing => (Vec::new(), Vec::new(), 0),
-            Kind::Leave => (
+            Kind::Leave | Kind::ClearRecent => (
                 vec![tr("No").to_owned(), tr("Yes").to_owned()],
                 Vec::new(),
                 0,
@@ -449,11 +452,17 @@ impl ChooserStore {
                 | Kind::AirPlay
                 | Kind::Presented(_)
                 | Kind::Leave
-                | Kind::RemoveMissing => false,
+                | Kind::RemoveMissing
+                | Kind::ClearRecent => false,
             };
             let is_action = matches!(
                 c.kind,
-                Kind::Cast | Kind::AirPlay | Kind::Presented(_) | Kind::Leave | Kind::RemoveMissing
+                Kind::Cast
+                    | Kind::AirPlay
+                    | Kind::Presented(_)
+                    | Kind::Leave
+                    | Kind::RemoveMissing
+                    | Kind::ClearRecent
             );
             Some(ChooserRow {
                 label,
@@ -842,6 +851,11 @@ impl ChooserStore {
             Kind::Leave => {
                 if index == 1 {
                     port.leave_app();
+                }
+            }
+            Kind::ClearRecent => {
+                if index == 1 {
+                    (hooks.clear_recent)();
                 }
             }
             Kind::RemoveMissing => {

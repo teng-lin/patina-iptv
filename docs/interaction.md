@@ -696,6 +696,8 @@ captures the arrows and OK while it shows, so they never zap or seek behind it.
 
 The remote skips unavailable controls; the advanced strip names the reason where
 one applies (for example "Picture in picture · Play a channel first").
+While a recording starts or stops, Record keeps its place and the focus, and
+waits. On a TV, a paused picture shows **Paused** unless the bar or the card does.
 
 While a game plays (Sports), the browsing group ends with **Live games**, one
 press Left from the initial Play/pause focus on a TV remote. The label is
@@ -941,7 +943,7 @@ text and screen readers.
 | Key | Tap | Hold |
 |---|---|---|
 | Left / Right | The previous or next item, stopping at TV guide and at Clear | Repeats |
-| OK | On a channel, plays it live and closes the strip; on TV guide, the guide over the video; on Clear, empties the list | The play bar |
+| OK | On a channel, plays it live and closes the strip; on TV guide, the guide over the video; on Clear, asks before it empties the list | The play bar |
 | Up / Down | – (the strip stays) | – |
 | Ch+ / Ch− | Channel up / down; the strip stays and follows the new channel | Repeats |
 | Menu | Hides the strip | – |
@@ -961,9 +963,9 @@ details. The strip hides after the play bar's delay without
 input, and with the bar. A replay, a recording, a movie or an episode has no
 strip: there Hold OK opens the play bar.
 
-Clear empties exactly the list on screen, in one press and without a
-confirmation: the recently watched live channels (`watch_history`, live
-rows) of the playlists the strip lists, the playlist shown or, in a
+Clear asks first ("Clear recently watched", No focused, then Yes): it cannot
+be undone, and Right held ends on it. Yes empties exactly the list on screen:
+the recently watched live channels (`watch_history`, live rows) of the playlists the strip lists, the playlist shown or, in a
 combined guide, every playlist it combines (`Runtime::clear_recent_channels`,
 `Store::clear_live_history`). Right held and the guide's Recently watched
 group show that same list, so they empty too. It keeps everything else: the

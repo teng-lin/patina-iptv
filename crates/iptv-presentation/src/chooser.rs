@@ -14,6 +14,8 @@ pub enum Kind {
     /// Keep or Remove before removing the favorites missing from their
     /// playlists' latest updates (the removal's value names them).
     RemoveMissing,
+    /// No or Yes before emptying the recently watched channels.
+    ClearRecent,
 }
 
 /// What the host is asking of a presented choice list.

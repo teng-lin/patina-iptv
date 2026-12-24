@@ -279,7 +279,7 @@ fn buttons(store: MultiviewStore, kit: Kit, touch: TouchHook, size: Scale) -> Ve
             size,
             tr("Close"),
             move || focused(store, Pane::Close),
-            move || store.picker_command(PickerCommand::Close),
+            move || store.picker_command(PickerCommand::Dismiss),
         )
         .into_element(),
     ]
