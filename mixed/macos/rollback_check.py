@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Install the current and previous UI from two local DMGs over one disposable profile.
 
-Runs the packaged apps in the logged-in session, outside the headless test kit,
-and drives them through accessibility actions sent to their process ID. The
+Runs the packaged executables in the logged-in session. dyld loads ax_agent.m into
+each process to read the AppKit accessibility tree and perform its actions, so
+no pointer or keyboard event reaches the desktop and a locked screen works. The
 applications folder, home, preferences and keychain are temporary. A sandbox
 denies the real profile, the real keychains and every network except loopback.
 
@@ -25,6 +26,7 @@ import plistlib
 import re
 import runpy
 import secrets
+import select
 import shutil
 import subprocess
 import sys
@@ -152,11 +154,17 @@ def keychain_state():
             for args in (["list-keychains"], ["default-keychain"])]
 
 
+def link_handler():
+    script = ('ObjC.import("AppKit"); const u = $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL('
+              '$.NSURL.URLWithString("patina://check")); u.isNil() ? "none" : ObjC.unwrap(u.path)')
+    return run("osascript", "-l", "JavaScript", "-e", script).strip()
+
+
 def create_keychain(home, hashes):
     env = app_environment(home)
     (home / "Library/Preferences").mkdir(parents=True)
     (home / "Library/Keychains").mkdir()
-    path = home / "Library/Keychains/login.keychain-db"
+    path = home / "Library/Keychains/patina-check.keychain-db"
     password = secrets.token_hex(16)
 
     def security(*args):
@@ -179,7 +187,7 @@ def create_keychain(home, hashes):
 @contextlib.contextmanager
 def playlist_server():
     body = (f'#EXTM3U\n#EXTINF:-1 tvg-id="synthetic" group-title="Synthetic",{CHANNEL}\n'
-            "http://127.0.0.1:9/synthetic.ts\n").encode()
+            "http://stream.example.com/synthetic.ts\n").encode()
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
@@ -243,15 +251,46 @@ class Session:
     def settings(self):
         return json.loads((self.data / "settings.json").read_text(encoding="utf-8"))
 
-    def ui(self, command, *args):
-        result = subprocess.run([str(self.driver), str(self.process.pid), command, *args],
-                                capture_output=True, text=True, timeout=45)
-        if result.returncode:
-            tree = subprocess.run([str(self.driver), str(self.process.pid), "dump"],
-                                  capture_output=True, text=True, timeout=45).stdout
-            (self.logs / "failure-tree.txt").write_text(tree, encoding="utf-8")
-            raise RuntimeError(f"{command} {args}: {result.stderr.strip()} (see failure-tree.txt)")
-        return result.stdout.strip()
+    def request(self, **request):
+        self.requests.write(json.dumps(request) + "\n")
+        self.requests.flush()
+        if not select.select([self.replies], [], [], 10)[0]:
+            raise RuntimeError(f"the app did not answer {request}")
+        reply = self.replies.readline()
+        if not reply:
+            raise RuntimeError(f"the app exited during {request}")
+        return json.loads(reply)
+
+    def ui(self, op, label="", role="", text=""):
+        """Wait for a control by its accessible name, then act on it once."""
+        prefix = label.endswith("*")
+        request = {"op": op, "label": label.removesuffix("*"), "prefix": prefix, "role": role, "text": text}
+        deadline = time.monotonic() + 10
+        while True:
+            reply = self.request(**request)
+            if reply["found"]:
+                if not reply.get("done", True):
+                    raise RuntimeError(f"{op} refused for {label!r} {reply.get('why', '')}")
+                return
+            if time.monotonic() > deadline:
+                tree = self.request(op="dump")["tree"]
+                (self.logs / "failure-tree.txt").write_text(
+                    "".join(f"{' ' * depth}{role} {names}\n" for depth, role, names in tree), encoding="utf-8")
+                raise RuntimeError(f"timeout: {op} {label!r} (see failure-tree.txt)")
+            time.sleep(0.05)
+
+    @contextlib.contextmanager
+    def agent(self):
+        """Pipes inherited by the app. Its accessibility agent answers on them."""
+        app_in, ours_out = os.pipe()
+        ours_in, app_out = os.pipe()
+        with open(ours_out, "w", encoding="utf-8") as self.requests, open(ours_in, encoding="utf-8") as self.replies:
+            try:
+                yield app_in, app_out
+            finally:
+                for descriptor in (app_in, app_out):
+                    with contextlib.suppress(OSError):
+                        os.close(descriptor)
 
     def phase(self, name, expected_sha, actions, final):
         binary = executable(self.target)
@@ -259,10 +298,15 @@ class Session:
             raise RuntimeError(f"{name}: unexpected installed executable")
         path = self.logs / f"{name}.log"
         started = time.monotonic()
-        with path.open("w") as log:
+        with path.open("w") as log, self.agent() as descriptors:
+            # env sets the variable last: macOS strips DYLD_* from its own tools.
             self.process = subprocess.Popen(
-                ["sandbox-exec", "-f", str(self.profile), str(binary)],
-                env=app_environment(self.home), cwd=self.home, stdout=log, stderr=subprocess.STDOUT)
+                ["sandbox-exec", "-f", str(self.profile), "/usr/bin/env",
+                 f"DYLD_INSERT_LIBRARIES={self.driver}", str(binary)],
+                env=dict(app_environment(self.home), PATINA_CHECK_AGENT_FDS="%d,%d" % descriptors),
+                pass_fds=descriptors, cwd=self.home, stdout=log, stderr=subprocess.STDOUT)
+            for descriptor in descriptors:
+                os.close(descriptor)
             try:
                 def ready():
                     if self.process.poll() is not None:
@@ -295,12 +339,14 @@ class Session:
 
 def import_playlist(url):
     def actions(ui):
-        ui.ui("press", "*", "Add a playlist*")
-        ui.ui("set", "AXTextField", "Playlist link*", url)
-        ui.ui("press", "AXButton", "Add playlist")
-        ui.ui("wait", "*", "1 channel in 1 group*")
-        ui.ui("press", "AXButton", "Watch")
-        ui.ui("wait", "*", CHANNEL + "*")
+        ui.ui("press", "Add a playlist*")
+        ui.ui("press", "Playlist link")
+        ui.ui("type", "http://*", "AXTextField", url)
+        ui.ui("press", "Done")
+        ui.ui("press", "Add playlist")
+        ui.ui("wait", "1 channel in 1 group*")
+        ui.ui("press", "Watch")
+        ui.ui("wait", CHANNEL + "*")
     return actions
 
 
@@ -309,22 +355,22 @@ def settings_actions(phase, before, after):
 
     def actions(ui):
         # The channel proves this package decrypted and read the stored library.
-        ui.ui("wait", "*", CHANNEL + "*")
-        ui.ui("press", "*", "Settings")
-        ui.ui("press", "*", "Appearance")
-        ui.ui("wait", "*", "Accent color · Amber")
-        ui.ui("press", "*", label.format(before))
-        ui.ui("wait", "*", f"◀  {before} %  ▶")
+        ui.ui("wait", CHANNEL + "*")
+        ui.ui("press", "Settings")
+        ui.ui("press", "Appearance")
+        ui.ui("wait", "Accent color · Amber")
+        ui.ui("press", label.format(before))
+        ui.ui("wait", f"◀  {before} %  ▶")
         if after == before:
-            ui.ui("press", "*", "Cancel")
-            ui.ui("wait", "*", label.format(before))
+            ui.ui("press", "Cancel")
+            ui.ui("wait", label.format(before))
             return
-        ui.ui("press", "*", "+")
-        ui.ui("wait", "*", f"◀  {after} %  ▶")
+        ui.ui("press", "+")
+        ui.ui("wait", f"◀  {after} %  ▶")
         if ui.settings()["global"][KEY] != before:
             raise RuntimeError(f"{phase}: the draft was saved before Keep")
-        ui.ui("press", "*", "Keep")
-        ui.ui("wait", "*", label.format(after))
+        ui.ui("press", "Keep")
+        ui.ui("wait", label.format(after))
         wait_until(lambda: ui.settings()["global"][KEY] == after, f"{phase} saved value")
     return actions
 
@@ -368,11 +414,10 @@ def main():
     before = keychain_state()
     with tempfile.TemporaryDirectory(prefix="patina-macos-rollback-") as temporary:
         work = Path(temporary).resolve()
-        driver = work / "ax_driver"
-        run("swiftc", "-O", "-o", driver, ROOT / "mixed/macos/ax_driver.swift", timeout=180)
-        if subprocess.run([driver, "trusted"], timeout=30).returncode:
-            raise RuntimeError("Allow Accessibility control for the terminal that runs this check")
-        handler = run(driver, "handler", "patina://check")
+        driver = work / "ax_agent.dylib"
+        run("clang", "-dynamiclib", "-fobjc-arc", "-Wall", "-Werror", "-framework", "AppKit",
+            "-o", driver, ROOT / "mixed/macos/ax_agent.m", timeout=120)
+        handler = link_handler()
         images = {"mixed-screens": args.current_dmg.resolve(), "previous-tsx": args.previous_dmg.resolve()}
         evidence = {"mixed-screens": args.current_evidence.resolve(),
                     "previous-tsx": args.previous_evidence.resolve()}
@@ -412,9 +457,9 @@ def main():
                         "LaunchServices.framework/Support/lsregister")
             for app in (target, *apps.values()):
                 subprocess.run([register, "-u", str(app)], capture_output=True, timeout=60)
-            subprocess.run(["security", "delete-keychain", str(home / "Library/Keychains/login.keychain-db")],
+            subprocess.run(["security", "delete-keychain", str(home / "Library/Keychains/patina-check.keychain-db")],
                            env=app_environment(home), capture_output=True, timeout=30)
-        if keychain_state() != before or run(driver, "handler", "patina://check") != handler:
+        if keychain_state() != before or link_handler() != handler:
             raise RuntimeError("The run changed the user's keychain list or link handler")
     revision = run("git", "rev-parse", "HEAD", cwd=ROOT).strip()
     (logs / "report.json").write_text(json.dumps(build_report(packages, phases, revision), indent=2) + "\n",
