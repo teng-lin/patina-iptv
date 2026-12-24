@@ -22,10 +22,10 @@ class Failure(Exception):
 
 
 class Device:
-    def __init__(self, serial, avd, server_log):
+    def __init__(self, serial, avd, server_log, owned="w336"):
         # Never a physical device: an emulator serial whose AVD name is ours.
-        if not re.fullmatch(r"emulator-\d+", serial) or not avd.startswith("w336"):
-            raise SystemExit("refusing: needs an emulator serial and a w336* AVD name")
+        if not re.fullmatch(r"emulator-\d+", serial) or not avd.startswith(owned):
+            raise SystemExit(f"refusing: needs an emulator serial and a {owned}* AVD name")
         self.serial, self.server_log = serial, Path(server_log)
         actual = self.adb("emu", "avd", "name").splitlines()[0].strip()
         if actual != avd:
@@ -134,6 +134,10 @@ class Device:
     def ask(self, line):
         """One command to the on-device agent, one answer."""
         if self.agent is None:
+            # Android serves one such agent: an interrupted run may have left its own.
+            left = [line.split()[0] for line in self.sh("ps -A -o PID,ARGS").splitlines() if line.endswith("/system/bin Replay")]
+            if left:
+                self.sh("kill -9 " + " ".join(left))
             self.agent = subprocess.Popen(["adb", "-s", self.serial, "shell", "-T", f"CLASSPATH={DEX} exec app_process /system/bin Replay"],
                                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             if self.agent.stdout.readline().strip() != b"ready":
