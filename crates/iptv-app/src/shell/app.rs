@@ -2054,7 +2054,10 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
         });
         effect(move || {
             let (active, shelf) = owner.get();
-            if !active || shelf {
+            // The player takes the layout off the screen. A television's Back from it
+            // returns to the page the viewer came from.
+            let kept = !active && crate::mixed::custom_surface("guide-controls");
+            if (!active && !kept) || shelf {
                 guide_store.command(crate::stores::guide::GuideCommand::TimelinePage(false));
             }
             guide_store.command(crate::stores::guide::GuideCommand::Shelf(

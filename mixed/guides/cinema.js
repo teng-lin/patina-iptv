@@ -2100,19 +2100,48 @@ function tvGuide(read) {
 		return __nsh_hv70;
 	})();
 	const title = (f, row) => gListing(row).title || (f.state === "loading" ? "Getting your channels" : row ? "Live now" : f.emptyMessage || "No channels here");
+	const name = (f, row, large, wide) => row ? (() => {
+		const __nsh_hv73 = element("text");
+		prop(__nsh_hv73, "testID", "cinema-tv-title");
+		prop(__nsh_hv73, "style", {
+			...tOne,
+			marginTop: large > 40 ? 10 : 4,
+			fontSize: large,
+			lineHeight: large + (large > 40 ? 6 : 8),
+			fontWeight: "800",
+			color: gText
+		});
+		insert(__nsh_hv73, () => title(f, row));
+		return __nsh_hv73;
+	})() : (() => {
+		const __nsh_hv74 = element("text");
+		prop(__nsh_hv74, "testID", "cinema-tv-title");
+		prop(__nsh_hv74, "style", {
+			marginTop: 8,
+			width: wide,
+			fontSize: 24,
+			lineHeight: 32,
+			fontWeight: "700",
+			color: gText,
+			numberOfLines: 3,
+			textOverflow: "ellipsis"
+		});
+		insert(__nsh_hv74, () => title(f, row));
+		return __nsh_hv74;
+	})();
 	const about = (f, row) => gListing(row).title ? f.description : row ? "No programme times for this channel." : "";
 	const card = (f, row, i) => {
 		const on = row.focused && lit() === "cards", ahead = tAhead(f) ?? 0, a = row.startOffsetMinutes, b = row.endOffsetMinutes;
 		const part = row.live && a !== void 0 && b !== void 0 && b > a ? Math.max(0, Math.min(1, (-ahead - a) / (b - a))) : 0;
 		return (() => {
-			const __nsh_hv73 = element("view");
-			prop(__nsh_hv73, "testID", "cinema-tv-card-" + i);
-			prop(__nsh_hv73, "accessible", true);
-			bindProp(__nsh_hv73, "role", () => row.select ? "button" : void 0);
-			bindProp(__nsh_hv73, "accessibilityLabel", () => gJoin([row.channel, gListing(row).title]));
-			bindProp(__nsh_hv73, "onPress", () => row.select);
-			bindProp(__nsh_hv73, "onLongPress", () => row.menu);
-			bindProp(__nsh_hv73, "style", () => ({
+			const __nsh_hv75 = element("view");
+			prop(__nsh_hv75, "testID", "cinema-tv-card-" + i);
+			prop(__nsh_hv75, "accessible", true);
+			bindProp(__nsh_hv75, "role", () => row.select ? "button" : void 0);
+			bindProp(__nsh_hv75, "accessibilityLabel", () => gJoin([row.channel, gListing(row).title]));
+			bindProp(__nsh_hv75, "onPress", () => row.select);
+			bindProp(__nsh_hv75, "onLongPress", () => row.menu);
+			bindProp(__nsh_hv75, "style", () => ({
 				width: 186,
 				height: 88,
 				flexShrink: 0,
@@ -2125,47 +2154,47 @@ function tvGuide(read) {
 				borderWidth: row.focused && !on ? 2 : 0,
 				borderColor: "#FFFFFF99"
 			}));
-			const __nsh_hv74 = element("view");
-			prop(__nsh_hv74, "style", {
+			const __nsh_hv76 = element("view");
+			prop(__nsh_hv76, "style", {
 				flexDirection: "row",
 				alignItems: "center",
 				gap: 7,
 				height: 20
 			});
-			const __nsh_hv75 = element("text");
-			bindProp(__nsh_hv75, "style", () => ({
+			const __nsh_hv77 = element("text");
+			bindProp(__nsh_hv77, "style", () => ({
 				...tOne,
 				flex: 1,
 				fontSize: 14,
 				color: ink(on, gMuted)
 			}));
-			insert(__nsh_hv75, () => row.channel);
-			append(__nsh_hv74, __nsh_hv75);
-			insert(__nsh_hv74, () => logo(row, 28, 20), __nsh_hv75);
-			insert(__nsh_hv74, () => row.playing ? (() => {
-				const __nsh_hv76 = element("text");
-				bindProp(__nsh_hv76, "style", () => ({
+			insert(__nsh_hv77, () => row.channel);
+			append(__nsh_hv76, __nsh_hv77);
+			insert(__nsh_hv76, () => logo(row, 28, 20), __nsh_hv77);
+			insert(__nsh_hv76, () => row.playing ? (() => {
+				const __nsh_hv78 = element("text");
+				bindProp(__nsh_hv78, "style", () => ({
 					fontSize: 12,
 					color: ink(on)
 				}));
-				const __nsh_hv77 = text("▶");
-				append(__nsh_hv76, __nsh_hv77);
-				return __nsh_hv76;
+				const __nsh_hv79 = text("▶");
+				append(__nsh_hv78, __nsh_hv79);
+				return __nsh_hv78;
 			})() : null);
-			const __nsh_hv78 = element("text");
-			bindProp(__nsh_hv78, "style", () => ({
+			const __nsh_hv80 = element("text");
+			bindProp(__nsh_hv80, "style", () => ({
 				...tOne,
 				marginTop: 9,
 				fontSize: 16,
 				fontWeight: "600",
 				color: ink(on)
 			}));
-			insert(__nsh_hv78, () => gListing(row).title || "Live now");
-			append(__nsh_hv73, __nsh_hv74);
-			append(__nsh_hv73, __nsh_hv78);
-			insert(__nsh_hv73, () => part ? (() => {
-				const __nsh_hv79 = element("view");
-				prop(__nsh_hv79, "style", {
+			insert(__nsh_hv80, () => gListing(row).title || "Live now");
+			append(__nsh_hv75, __nsh_hv76);
+			append(__nsh_hv75, __nsh_hv80);
+			insert(__nsh_hv75, () => part ? (() => {
+				const __nsh_hv81 = element("view");
+				prop(__nsh_hv81, "style", {
 					position: "absolute",
 					left: 12,
 					right: 12,
@@ -2174,17 +2203,17 @@ function tvGuide(read) {
 					borderRadius: 2,
 					backgroundColor: on ? "#090C1340" : "#FFFFFF33"
 				});
-				const __nsh_hv80 = element("view");
-				bindProp(__nsh_hv80, "style", () => ({
+				const __nsh_hv82 = element("view");
+				bindProp(__nsh_hv82, "style", () => ({
 					width: `${100 * part}%`,
 					height: 3,
 					borderRadius: 2,
 					backgroundColor: ink(on)
 				}));
-				append(__nsh_hv79, __nsh_hv80);
-				return __nsh_hv79;
+				append(__nsh_hv81, __nsh_hv82);
+				return __nsh_hv81;
 			})() : null);
-			return __nsh_hv73;
+			return __nsh_hv75;
 		})();
 	};
 	const picture = (f) => {
@@ -2195,35 +2224,13 @@ function tvGuide(read) {
 		};
 		return [
 			(() => {
-				const __nsh_hv81 = element("view");
-				prop(__nsh_hv81, "style", {
+				const __nsh_hv83 = element("view");
+				prop(__nsh_hv83, "style", {
 					...paint,
 					left: 0,
 					right: 0,
 					top: 0,
 					height: y
-				});
-				return __nsh_hv81;
-			})(),
-			(() => {
-				const __nsh_hv82 = element("view");
-				prop(__nsh_hv82, "style", {
-					...paint,
-					left: 0,
-					width: x,
-					top: y,
-					height
-				});
-				return __nsh_hv82;
-			})(),
-			(() => {
-				const __nsh_hv83 = element("view");
-				prop(__nsh_hv83, "style", {
-					...paint,
-					left: x + width,
-					right: 0,
-					top: y,
-					height
 				});
 				return __nsh_hv83;
 			})(),
@@ -2232,16 +2239,38 @@ function tvGuide(read) {
 				prop(__nsh_hv84, "style", {
 					...paint,
 					left: 0,
-					right: 0,
-					top: y + height,
-					bottom: 0
+					width: x,
+					top: y,
+					height
 				});
 				return __nsh_hv84;
 			})(),
 			(() => {
 				const __nsh_hv85 = element("view");
-				prop(__nsh_hv85, "testID", "cinema-tv-picture");
 				prop(__nsh_hv85, "style", {
+					...paint,
+					left: x + width,
+					right: 0,
+					top: y,
+					height
+				});
+				return __nsh_hv85;
+			})(),
+			(() => {
+				const __nsh_hv86 = element("view");
+				prop(__nsh_hv86, "style", {
+					...paint,
+					left: 0,
+					right: 0,
+					top: y + height,
+					bottom: 0
+				});
+				return __nsh_hv86;
+			})(),
+			(() => {
+				const __nsh_hv87 = element("view");
+				prop(__nsh_hv87, "testID", "cinema-tv-picture");
+				prop(__nsh_hv87, "style", {
 					position: "absolute",
 					left: x,
 					top: y,
@@ -2251,26 +2280,26 @@ function tvGuide(read) {
 					justifyContent: "flex-end",
 					backgroundColor: playing ? void 0 : tQuiet
 				});
-				insert(__nsh_hv85, () => playing && row ? (() => {
-					const __nsh_hv86 = element("view");
-					prop(__nsh_hv86, "style", {
+				insert(__nsh_hv87, () => playing && row ? (() => {
+					const __nsh_hv88 = element("view");
+					prop(__nsh_hv88, "style", {
 						paddingHorizontal: 10,
 						paddingTop: 14,
 						paddingBottom: 5,
 						backgroundImage: "linear-gradient(to top, #090C13E0 0%, #090C1300 100%)"
 					});
-					const __nsh_hv87 = element("text");
-					prop(__nsh_hv87, "style", {
+					const __nsh_hv89 = element("text");
+					prop(__nsh_hv89, "style", {
 						...tOne,
 						fontSize: 14,
 						fontWeight: "600",
 						color: gText
 					});
-					insert(__nsh_hv87, () => "▶ " + row.channel);
-					append(__nsh_hv86, __nsh_hv87);
-					return __nsh_hv86;
+					insert(__nsh_hv89, () => "▶ " + row.channel);
+					append(__nsh_hv88, __nsh_hv89);
+					return __nsh_hv88;
 				})() : null);
-				return __nsh_hv85;
+				return __nsh_hv87;
 			})()
 		];
 	};
@@ -2279,29 +2308,18 @@ function tvGuide(read) {
 		const start = Math.max(0, Math.min(at - 2, f.rows.length - 4)), push = lit() === "menu" ? 168 : 0;
 		const next = row?.next.title ? "Next  " + gJoin([row.next.timeSpan.split(/[–-]/)[0].trim(), row.next.title]) : "";
 		return (() => {
-			const __nsh_hv88 = element("view");
-			prop(__nsh_hv88, "testID", "cinema-tv-front");
-			prop(__nsh_hv88, "style", { flex: 1 });
-			const __nsh_hv89 = element("view");
-			prop(__nsh_hv89, "style", {
+			const __nsh_hv90 = element("view");
+			prop(__nsh_hv90, "testID", "cinema-tv-front");
+			prop(__nsh_hv90, "style", { flex: 1 });
+			const __nsh_hv91 = element("view");
+			prop(__nsh_hv91, "style", {
 				position: "absolute",
 				left: 104 + push,
 				top: 104,
 				width: 640
 			});
-			const __nsh_hv90 = element("text");
-			prop(__nsh_hv90, "testID", "cinema-tv-title");
-			prop(__nsh_hv90, "style", {
-				marginTop: 10,
-				fontSize: 46,
-				lineHeight: 52,
-				fontWeight: "800",
-				color: gText,
-				...tOne
-			});
-			insert(__nsh_hv90, () => title(f, row));
-			const __nsh_hv91 = element("text");
-			prop(__nsh_hv91, "style", {
+			const __nsh_hv92 = element("text");
+			prop(__nsh_hv92, "style", {
 				marginTop: 8,
 				width: 520,
 				fontSize: 17,
@@ -2310,46 +2328,45 @@ function tvGuide(read) {
 				numberOfLines: 2,
 				textOverflow: "ellipsis"
 			});
-			insert(__nsh_hv91, () => about(f, row));
-			append(__nsh_hv89, __nsh_hv90);
-			append(__nsh_hv89, __nsh_hv91);
-			insert(__nsh_hv89, () => row ? eyebrow(f, row) : null, __nsh_hv90);
-			insert(__nsh_hv89, () => next ? (() => {
-				const __nsh_hv92 = element("text");
-				prop(__nsh_hv92, "testID", "cinema-tv-next");
-				prop(__nsh_hv92, "style", {
+			insert(__nsh_hv92, () => about(f, row));
+			append(__nsh_hv91, __nsh_hv92);
+			insert(__nsh_hv91, [() => row ? eyebrow(f, row) : null, () => name(f, row, 46, 560)], __nsh_hv92);
+			insert(__nsh_hv91, () => next ? (() => {
+				const __nsh_hv93 = element("text");
+				prop(__nsh_hv93, "testID", "cinema-tv-next");
+				prop(__nsh_hv93, "style", {
 					...tOne,
 					marginTop: 8,
 					fontSize: 16,
 					color: gMuted
 				});
-				insert(__nsh_hv92, next);
-				return __nsh_hv92;
+				insert(__nsh_hv93, next);
+				return __nsh_hv93;
 			})() : null);
-			const __nsh_hv93 = element("view");
-			prop(__nsh_hv93, "style", {
+			const __nsh_hv94 = element("view");
+			prop(__nsh_hv94, "style", {
 				position: "absolute",
 				left: 104 + push,
 				top: row ? 318 : 240,
 				right: 0
 			});
-			insert(__nsh_hv93, () => buttons());
-			append(__nsh_hv88, __nsh_hv89);
-			append(__nsh_hv88, __nsh_hv93);
-			insert(__nsh_hv88, () => picture(f), __nsh_hv89);
-			insert(__nsh_hv88, [() => row ? (() => {
-				const __nsh_hv94 = element("view");
-				prop(__nsh_hv94, "style", {
+			insert(__nsh_hv94, () => buttons());
+			append(__nsh_hv90, __nsh_hv91);
+			append(__nsh_hv90, __nsh_hv94);
+			insert(__nsh_hv90, () => picture(f), __nsh_hv91);
+			insert(__nsh_hv90, [() => row ? (() => {
+				const __nsh_hv95 = element("view");
+				prop(__nsh_hv95, "style", {
 					position: "absolute",
 					left: 104 + push,
 					top: 372,
 					flexDirection: "row",
 					gap: 10
 				});
-				insert(__nsh_hv94, () => f.rows.slice(start).map((r, i) => card(f, r, start + i)));
-				return __nsh_hv94;
+				insert(__nsh_hv95, () => f.rows.slice(start).map((r, i) => card(f, r, start + i)));
+				return __nsh_hv95;
 			})() : null, () => rail()]);
-			return __nsh_hv88;
+			return __nsh_hv90;
 		})();
 	};
 	const parts = (row, lead, ahead) => {
@@ -2379,9 +2396,9 @@ function tvGuide(read) {
 		const cell = (p) => {
 			const a = Math.max(0, p.a), b = Math.min(tSpan, p.b), on = onRow && p.first, width = (b - a) * tMinute - 4;
 			return (() => {
-				const __nsh_hv95 = element("view");
-				bindProp(__nsh_hv95, "testID", () => "cinema-tv-cell-" + i + (p.first ? "" : "-" + Math.round(a)));
-				bindProp(__nsh_hv95, "style", () => ({
+				const __nsh_hv96 = element("view");
+				bindProp(__nsh_hv96, "testID", () => "cinema-tv-cell-" + i + (p.first ? "" : "-" + Math.round(a)));
+				bindProp(__nsh_hv96, "style", () => ({
 					position: "absolute",
 					left: tGrid + a * tMinute,
 					top,
@@ -2393,9 +2410,9 @@ function tvGuide(read) {
 					paddingHorizontal: 10,
 					backgroundColor: fill(on, p.old ? tQuiet : tCell)
 				}));
-				insert(__nsh_hv95, [() => !on && p.live && now > a ? (() => {
-					const __nsh_hv96 = element("view");
-					prop(__nsh_hv96, "style", {
+				insert(__nsh_hv96, [() => !on && p.live && now > a ? (() => {
+					const __nsh_hv97 = element("view");
+					prop(__nsh_hv97, "style", {
 						position: "absolute",
 						left: 0,
 						top: 0,
@@ -2403,54 +2420,54 @@ function tvGuide(read) {
 						width: (now - a) * tMinute,
 						backgroundColor: "#1F2C43"
 					});
-					return __nsh_hv96;
+					return __nsh_hv97;
 				})() : null, () => width > 60 ? (() => {
-					const __nsh_hv97 = element("text");
-					bindProp(__nsh_hv97, "style", () => ({
+					const __nsh_hv98 = element("text");
+					bindProp(__nsh_hv98, "style", () => ({
 						...tOne,
 						fontSize: 16,
 						fontWeight: on ? "700" : "500",
 						color: ink(on, p.old ? gMuted : gText)
 					}));
-					insert(__nsh_hv97, () => (p.a < 0 ? "‹ " : "") + p.title);
-					return __nsh_hv97;
+					insert(__nsh_hv98, () => (p.a < 0 ? "‹ " : "") + p.title);
+					return __nsh_hv98;
 				})() : width > 14 ? (() => {
-					const __nsh_hv98 = element("text");
-					bindProp(__nsh_hv98, "style", () => ({
+					const __nsh_hv99 = element("text");
+					bindProp(__nsh_hv99, "style", () => ({
 						marginLeft: -4,
 						fontSize: 16,
 						color: ink(on, gMuted)
 					}));
-					const __nsh_hv99 = text("·");
-					append(__nsh_hv98, __nsh_hv99);
-					return __nsh_hv98;
+					const __nsh_hv100 = text("·");
+					append(__nsh_hv99, __nsh_hv100);
+					return __nsh_hv99;
 				})() : null]);
-				return __nsh_hv95;
+				return __nsh_hv96;
 			})();
 		};
 		return (() => {
-			const __nsh_hv100 = element("view");
-			prop(__nsh_hv100, "testID", "cinema-tv-row");
-			prop(__nsh_hv100, "accessible", true);
-			bindProp(__nsh_hv100, "role", () => row.select ? "button" : void 0);
-			bindProp(__nsh_hv100, "accessibilityLabel", () => gJoin([
+			const __nsh_hv101 = element("view");
+			prop(__nsh_hv101, "testID", "cinema-tv-row");
+			prop(__nsh_hv101, "accessible", true);
+			bindProp(__nsh_hv101, "role", () => row.select ? "button" : void 0);
+			bindProp(__nsh_hv101, "accessibilityLabel", () => gJoin([
 				row.channel,
 				gListing(row).title,
 				gListing(row).timeSpan,
 				row.playing ? "Playing" : ""
 			]));
-			bindProp(__nsh_hv100, "onPress", () => row.select);
-			bindProp(__nsh_hv100, "onLongPress", () => row.menu);
-			prop(__nsh_hv100, "style", {
+			bindProp(__nsh_hv101, "onPress", () => row.select);
+			bindProp(__nsh_hv101, "onLongPress", () => row.menu);
+			prop(__nsh_hv101, "style", {
 				position: "absolute",
 				left: 0,
 				right: 0,
 				top: 0,
 				height: 0
 			});
-			const __nsh_hv101 = element("view");
-			prop(__nsh_hv101, "testID", "cinema-tv-name-" + i);
-			bindProp(__nsh_hv101, "style", () => ({
+			const __nsh_hv102 = element("view");
+			prop(__nsh_hv102, "testID", "cinema-tv-name-" + i);
+			bindProp(__nsh_hv102, "style", () => ({
 				position: "absolute",
 				left: tLeft,
 				top,
@@ -2463,8 +2480,8 @@ function tvGuide(read) {
 				gap: 9,
 				backgroundColor: fill(onName, tQuiet)
 			}));
-			const __nsh_hv102 = element("text");
-			bindProp(__nsh_hv102, "style", () => ({
+			const __nsh_hv103 = element("text");
+			bindProp(__nsh_hv103, "style", () => ({
 				flex: 1,
 				numberOfLines: 2,
 				textOverflow: "ellipsis",
@@ -2473,24 +2490,24 @@ function tvGuide(read) {
 				fontWeight: "600",
 				color: ink(onName)
 			}));
-			insert(__nsh_hv102, () => row.channel);
-			append(__nsh_hv101, __nsh_hv102);
-			insert(__nsh_hv101, () => logo(row, 28, 20), __nsh_hv102);
-			insert(__nsh_hv101, () => row.playing ? (() => {
-				const __nsh_hv103 = element("text");
-				bindProp(__nsh_hv103, "style", () => ({
+			insert(__nsh_hv103, () => row.channel);
+			append(__nsh_hv102, __nsh_hv103);
+			insert(__nsh_hv102, () => logo(row, 28, 20), __nsh_hv103);
+			insert(__nsh_hv102, () => row.playing ? (() => {
+				const __nsh_hv104 = element("text");
+				bindProp(__nsh_hv104, "style", () => ({
 					fontSize: 12,
 					color: ink(onName)
 				}));
-				const __nsh_hv104 = text("▶");
-				append(__nsh_hv103, __nsh_hv104);
-				return __nsh_hv103;
+				const __nsh_hv105 = text("▶");
+				append(__nsh_hv104, __nsh_hv105);
+				return __nsh_hv104;
 			})() : null);
-			append(__nsh_hv100, __nsh_hv101);
-			insert(__nsh_hv100, [() => cells.map(cell), () => !cells.some((p) => p.first) ? (() => {
-				const __nsh_hv105 = element("view");
-				prop(__nsh_hv105, "testID", "cinema-tv-cell-" + i);
-				bindProp(__nsh_hv105, "style", () => ({
+			append(__nsh_hv101, __nsh_hv102);
+			insert(__nsh_hv101, [() => cells.map(cell), () => !cells.some((p) => p.first) ? (() => {
+				const __nsh_hv106 = element("view");
+				prop(__nsh_hv106, "testID", "cinema-tv-cell-" + i);
+				bindProp(__nsh_hv106, "style", () => ({
 					position: "absolute",
 					left: tGrid,
 					top,
@@ -2501,47 +2518,36 @@ function tvGuide(read) {
 					width: Math.max(120, (cells.length ? Math.min(...cells.map((p) => p.a)) : tSpan) * tMinute - 4),
 					backgroundColor: fill(onRow, tQuiet)
 				}));
-				const __nsh_hv106 = element("text");
-				bindProp(__nsh_hv106, "style", () => ({
+				const __nsh_hv107 = element("text");
+				bindProp(__nsh_hv107, "style", () => ({
 					...tOne,
 					fontSize: 16,
 					fontWeight: "500",
 					color: ink(onRow, gMuted)
 				}));
-				insert(__nsh_hv106, () => row.state === "title" && row.title ? row.title : "No programme times");
-				append(__nsh_hv105, __nsh_hv106);
-				return __nsh_hv105;
+				insert(__nsh_hv107, () => row.state === "title" && row.title ? row.title : "No programme times");
+				append(__nsh_hv106, __nsh_hv107);
+				return __nsh_hv106;
 			})() : null]);
-			return __nsh_hv100;
+			return __nsh_hv101;
 		})();
 	};
 	const guidePage = () => {
-		const f = read(), row = here(), at = Math.max(0, f.rows.findIndex((r) => r.focused)), push = lit() === "menu" ? 224 : 0;
+		const f = read(), row = here(), at = Math.max(0, f.rows.findIndex((r) => r.focused)), push = lit() === "menu" || f.columnsOpen && !row ? 224 : 0;
 		const start = Math.max(0, Math.min(at - 3, f.rows.length - 7)), rows = f.rows.slice(start, start + 8);
 		const minute = tMinuteOf(f.time), lead = (minute ?? 0) % 30, ahead = tAhead(f), now = ahead === void 0 ? -1 : lead - ahead, inside = now >= 0 && now < 90;
 		const day = /·/.test(f.time) ? f.time.slice(0, f.time.lastIndexOf("·")).trim() : "";
 		return (() => {
-			const __nsh_hv107 = element("view");
-			prop(__nsh_hv107, "testID", "cinema-tv-page");
-			prop(__nsh_hv107, "style", { flex: 1 });
 			const __nsh_hv108 = element("view");
-			prop(__nsh_hv108, "style", {
+			prop(__nsh_hv108, "testID", "cinema-tv-page");
+			prop(__nsh_hv108, "style", { flex: 1 });
+			const __nsh_hv109 = element("view");
+			prop(__nsh_hv109, "style", {
 				position: "absolute",
 				left: tLeft + push,
 				top: tTop,
 				width: 640 - push
 			});
-			const __nsh_hv109 = element("text");
-			prop(__nsh_hv109, "testID", "cinema-tv-title");
-			prop(__nsh_hv109, "style", {
-				...tOne,
-				marginTop: 4,
-				fontSize: 30,
-				lineHeight: 38,
-				fontWeight: "800",
-				color: gText
-			});
-			insert(__nsh_hv109, () => title(f, row));
 			const __nsh_hv110 = element("text");
 			prop(__nsh_hv110, "style", {
 				fontSize: 16,
@@ -2551,9 +2557,8 @@ function tvGuide(read) {
 				textOverflow: "ellipsis"
 			});
 			insert(__nsh_hv110, () => about(f, row));
-			append(__nsh_hv108, __nsh_hv109);
-			append(__nsh_hv108, __nsh_hv110);
-			insert(__nsh_hv108, () => eyebrow(f, row), __nsh_hv109);
+			append(__nsh_hv109, __nsh_hv110);
+			insert(__nsh_hv109, [() => eyebrow(f, row), () => name(f, row, 30, Math.min(560, 630 - push))], __nsh_hv110);
 			const __nsh_hv111 = element("view");
 			bindProp(__nsh_hv111, "style", () => ({
 				position: "absolute",
@@ -2649,10 +2654,10 @@ function tvGuide(read) {
 					return __nsh_hv117;
 				})() : null
 			]);
-			append(__nsh_hv107, __nsh_hv108);
-			append(__nsh_hv107, __nsh_hv111);
-			insert(__nsh_hv107, () => picture(f), __nsh_hv108);
-			insert(__nsh_hv107, [() => rail(), () => f.columnsOpen ? (() => {
+			append(__nsh_hv108, __nsh_hv109);
+			append(__nsh_hv108, __nsh_hv111);
+			insert(__nsh_hv108, () => picture(f), __nsh_hv109);
+			insert(__nsh_hv108, [() => rail(), () => f.columnsOpen && row ? (() => {
 				const __nsh_hv118 = element("view");
 				prop(__nsh_hv118, "style", {
 					...mFill,
@@ -2660,7 +2665,7 @@ function tvGuide(read) {
 				});
 				return __nsh_hv118;
 			})() : null]);
-			return __nsh_hv107;
+			return __nsh_hv108;
 		})();
 	};
 	return (() => {
