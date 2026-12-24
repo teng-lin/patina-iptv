@@ -34,6 +34,8 @@ pub(crate) mod recording_host;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod simulator_entitlements;
 pub(crate) mod transport;
+#[cfg(any(feature = "ui-ota", feature = "mixed-pilot"))]
+pub mod ui_updates;
 
 use std::path::PathBuf;
 
@@ -449,6 +451,9 @@ pub mod exports {
     ))]
     pub use super::keep_awake::held_for_test as recording_inhibitor_held_for_test;
     pub use super::platform_data::exit_background_recorder_launch;
+    /// Signed UI packages, for the desktop host that is built to take them.
+    #[cfg(any(feature = "ui-ota", feature = "mixed-pilot"))]
+    pub use super::ui_updates;
     /// Use a fresh explicit synthetic profile without changing the process home.
     #[cfg(feature = "test-support")]
     pub use super::platform_data::install_test_data_dir;

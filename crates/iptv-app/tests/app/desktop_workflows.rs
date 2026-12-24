@@ -5564,6 +5564,7 @@ fn mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet() {
         step(app.wait_for("id:screens-startup-rejected >> text:/Reinstall Patina/"));
         step(app.wait_for(&format!("id:screens-startup-rejected >> text:{missing}")));
         assert!(!app.screen().matches("id:app-ui").unwrap());
+        assert!(!iptv_app::mixed::root_mounted());
         assert!(!home.data_dir().join("iptv.sqlite").exists());
         return;
     }
@@ -5611,6 +5612,8 @@ fn mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet() {
     // Positive: TSX header, status summary, hint, close button, and native scrolling list all mount.
     step(app.wait_for("id:tsx-playlists >> id:playlists-pilot-header"));
     if gate.as_deref() == Some("present") {
+        // A UI update that gets this far is kept.
+        assert!(iptv_app::mixed::root_mounted());
         return;
     }
 
