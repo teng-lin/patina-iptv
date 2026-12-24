@@ -108,6 +108,18 @@ pub(super) fn experience_home() -> Option<String> {
     None
 }
 
+/// What to press for the first row of a loaded design. The row's own view can
+/// be the button, or hold a button that is replaced with each offer.
+pub(super) fn first_row_button(app: &Headless, design: &str) -> String {
+    let row = format!("id:{design}-guide-0");
+    let inner = format!("{row} >> role:button >> nth=0");
+    if app.screen().matches(&inner).unwrap() {
+        inner
+    } else {
+        row
+    }
+}
+
 pub(super) fn focus_guide(mut fixture: Fixture) -> Fixture {
     // Home already focuses the first channel. Right would select its neighbour.
     if experience_home().is_some() {

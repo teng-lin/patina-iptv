@@ -14,6 +14,8 @@ SPEC = importlib.util.spec_from_file_location("sdk_ci", ROOT / "tools/screen-sdk
 sdk = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(sdk)
 PASS = "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 50 filtered out\n"
+# Atlas, the backdrop's one Sports case, withdrawal, Beacon and builtin.
+LAYOUTS = PASS + PASS.replace("3 passed", "1 passed") + PASS * 3
 PROVIDER = ("test host::native::provider::tests::credential_only_reaches_an_exact_get_including_query ... ok\n"
             + PASS.replace("3 passed", "1 passed"))
 
@@ -23,7 +25,7 @@ class ScreenSdkGate(unittest.TestCase):
         select = runpy.run_path(str(ROOT / "tools/ci/validation-plan.py"))["select"]
         for path in ("tools/screen-sdk/ci.py", "tools/screen-sdk/test.sh", "tools/screen-sdk/build.sh",
                      "tools/screen-sdk/launch_view.py", "tools/screen-sdk/test_launch_view.py",
-                     "tools/screen-sdk/Atlas.tsx", "tools/screen-sdk/Plugin.tsx", "mixed/ProviderSDK.ts",
+                     "tools/screen-sdk/Atlas.tsx", "tools/screen-sdk/Backdrop.tsx", "tools/screen-sdk/Plugin.tsx", "mixed/ProviderSDK.ts",
                      "crates/iptv-app/src/host/native/provider.rs"):
             with self.subTest(path=path):
                 self.assertTrue(select([path])["host"])
@@ -43,7 +45,7 @@ class ScreenSdkGate(unittest.TestCase):
                   patch.object(sdk, "kit_tests") as kit,
                   patch.object(sdk.subprocess, "run") as run):
                 run.side_effect = [subprocess.CompletedProcess([], 0, stdout=text)
-                                   for text in ("", PASS * 4, PROVIDER)]
+                                   for text in ("", LAYOUTS, PROVIDER)]
                 sdk.main(manifest)
         launcher.assert_called_once_with()
         self.assertEqual(kit.call_args.args[0]["NSH_CLI"], "/pinned/nsh")
@@ -64,8 +66,8 @@ class ScreenSdkGate(unittest.TestCase):
                        PROVIDER.replace("0 ignored", "1 ignored")):
             with self.assertRaises(RuntimeError):
                 sdk.check_provider(output)
-        for output in ("", PASS * 3, PASS * 3 + zero, PASS * 4 + zero,
-                       PASS * 3 + PASS.replace("0 ignored", "1 ignored")):
+        for output in ("", PASS * 3, PASS * 4, PASS * 5, PASS + zero + PASS * 3, LAYOUTS + zero,
+                       LAYOUTS.replace("0 ignored", "1 ignored", 1)):
             with self.assertRaises(RuntimeError):
                 sdk.check_layouts(output)
         with (patch("builtins.print"),

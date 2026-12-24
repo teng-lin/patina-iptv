@@ -155,6 +155,10 @@ pub struct Frame {
     pub message: String,
     pub range: String,
     pub save: String,
+    /// The keys are on the UI update control below the pages and rows.
+    pub updates_focused: bool,
+    /// Changes when OK presses that control.
+    pub updates_request: u32,
 }
 
 // Only display data crosses the runtime. Commands are resolved against the same
@@ -438,6 +442,7 @@ impl Model {
                 });
             }
             f.message = store.footer_text();
+            (f.updates_focused, f.updates_request) = store.updates_control();
             let focused_row = store.focused_row();
             for (i, row) in self.rows.get().into_iter().enumerate() {
                 let is_heading = row.kind == SettingsRowKind::Heading;

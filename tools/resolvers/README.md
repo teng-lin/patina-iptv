@@ -108,6 +108,9 @@ in-app correction work without the CLI or a model.
 
 ## Verification
 
+To measure how rules and model hints affect matching, see the
+[evaluation](evaluation.md).
+
 Run `python3 -B -m unittest discover -s tools/resolvers` for the offline SDK
 and mocked model tests. Run `cargo test -p iptv-core resolver::` and
 `cargo test -p iptv-runtime --lib sports::fixture_links::broadcasters`

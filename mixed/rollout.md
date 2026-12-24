@@ -12,7 +12,9 @@ The [Default example](../tools/screen-sdk/examples/default/README.md) uses the
 same public TSX components as the built-in presentation. In production
 `patina_embedded_ui` builds, Rust omits duplicate presentation code for the
 missing-favorites banner, player status and information, recording and VOD
-controls, Guide inspection and repair, backup review and playlist controls.
+controls, Guide inspection and repair, backup review, playlist controls and the
+Add playlist wizard's Welcome and Source type pages. The wizard's form, progress
+and result pages keep their Rust copies because `renderSetupSteps` is optional.
 Shared lists, editors, video and command validation still run in the host.
 Required bindings are checked at startup. If a required renderer disappears
 later, its open surface shows the existing unavailable message.
@@ -83,7 +85,7 @@ The package checks install software. Use disposable runners. For a manual Linux 
 
 ## Maintain the snapshot
 
-The [manifest](../tools/ci/previous-tsx/manifest.json) records the source revision, NSH revision and uncompressed digests. The project pins the manifest digest in [verified_ui.py](../tools/ci/verified_ui.py). Restore into an empty stage to inspect the exact bytes offline.
+The [manifest](../tools/ci/previous-tsx/manifest.json) records the source revision, NSH revision and uncompressed digests. The project pins the manifest digest in [verified_ui.py](../tools/ci/verified_ui.py). The current pin is the last `develop/0.3.0` revision before the Default views were added, so it contains none of them. Restore into an empty stage to inspect the exact bytes offline.
 
 ```sh
 python3 tools/ci/verified_ui.py restore linux target/rollback/linux/bundle.js

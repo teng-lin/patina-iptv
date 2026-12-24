@@ -1,0 +1,10 @@
+# Fictional schedule. id, league, state (pre/in), kickoff minutes from now, away, home, home network, away network
+1001	nba	in	-30	atl	bos	Harborline Sports	Peachgrove Sports
+1002	nba	pre	180	den	lal	Palmgate Sports	Milehigh Arena TV
+1003	nba	pre	1500	chi	mia	-	Lakefront Sports
+1004	nba	pre	1620	gsw	phi	Keystone Arena TV	-
+2001	nfl	in	-60	gb	chi	Meridian One	Meridian One
+2002	nfl	pre	1440	kc	buf	Meridian Two	Meridian Two
+2003	nfl	pre	2880	dal	phi	-	-
+3001	premier-league	pre	300	363	359	Crownfield Sports	Crownfield Sports
+3002	premier-league	pre	1800	364	382	-	-

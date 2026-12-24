@@ -56,6 +56,15 @@ impl FakeSearchPort {
         port.history.replace(Some(history));
         port
     }
+
+    /// Every query finds this one program.
+    #[cfg(all(test, feature = "mixed-pilot"))]
+    pub(crate) fn with_program(hit: ProgramHit) -> Self {
+        Self {
+            program: Some(hit),
+            ..Self::default()
+        }
+    }
 }
 
 impl SearchPort for FakeSearchPort {

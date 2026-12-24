@@ -225,10 +225,16 @@ pub(crate) fn header_now() -> (f32, f32, f32) {
 
 /// The rectangle the video layer occupies in guide mode (x, y, width,
 /// height): the preview, below the status bar. A backdrop guide has the whole
-/// plane unless it asks for the preview.
-pub(crate) fn preview_rect() -> (f32, f32, f32, f32) {
+/// plane unless it asks for the preview, and only while it is the page: the
+/// Sports hub over it has a preview of its own, in the usual place.
+pub(crate) fn preview_rect(owner: Owner) -> (f32, f32, f32, f32) {
+    #[cfg(not(feature = "mixed-screens"))]
+    let _ = owner;
     #[cfg(feature = "mixed-screens")]
-    if crate::wiring::navigation::guide_backdrop() && !crate::wiring::navigation::guide_corner() {
+    if crate::wiring::navigation::guide_backdrop()
+        && !crate::wiring::navigation::guide_corner()
+        && !crate::root::sports::visible(owner)
+    {
         let size = crate::kit::viewport::size();
         return (0.0, 0.0, size.width.0, size.height.0);
     }

@@ -66,6 +66,8 @@ pub fn app_source(
         platform::set_ui_sets(vec![
             nsh_base::registry(),
             iptv_app::mixed::screens_registry(),
+            #[cfg(feature = "mixed-pilot")]
+            iptv_app::mixed::row_bench_registry(),
         ]);
         Ok(platform::AppSource::Bundle(platform::Bundle::source(
             payload,

@@ -135,6 +135,7 @@ class MixedSettingsSmokeTests(unittest.TestCase):
         self.assertEqual(len(calls), 8)
         self.assertEqual(calls[0][0][1:], ["check", "mixed/Lab.tsx"])
         self.assertEqual(calls[1][0][1:3], ["build", "mixed/Lab.tsx"])
+        self.assertEqual(calls[2][0][3:], [*smoke.POSITIVE_TSX_SETTINGS_TESTS, *smoke.CURRENT_UI_TESTS])
         # Positive Screens TSX run sets PATINA_LAB_SLOTS=1 and clears PATINA_NATIVE_SETTINGS.
         tsx_env = calls[2][1]
         self.assertIn("PATINA_MIXED_BUNDLE", tsx_env)
@@ -163,6 +164,8 @@ class MixedSettingsSmokeTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         nsh_cmds = [argv for argv, _ in calls if argv[0].endswith("/nsh")]
         self.assertEqual(len(nsh_cmds), 1)
+        # The pinned previous UI cannot pass tests of newer behavior.
+        self.assertEqual(calls[0][0][3:], [*smoke.POSITIVE_TSX_SETTINGS_TESTS])
         self.assertIn("fallback-src/Lab.tsx", nsh_cmds[0][2])
 
     def test_run_smoke_fails_closed_when_negative_controls_break(self) -> None:

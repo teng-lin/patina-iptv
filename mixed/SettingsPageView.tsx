@@ -1,6 +1,6 @@
 import { UiUpdates, uiUpdatesAvailable } from "./UiUpdates";
 import { available, Gallery } from "./GuideGallery";
-import { windowSize, cleanup, effect, signal, Scroll, Text, View, type JSX, type ScrollRef, type ViewRef } from "nsh";
+import { windowSize, cleanup, computed, effect, signal, Scroll, Text, View, type JSX, type ScrollRef, type ViewRef } from "nsh";
 
 import type { Frame, Item } from "./native";
 import { PATINA_THEME, SETTINGS_LAYOUT } from "./settingsTheme";
@@ -169,6 +169,8 @@ export function SettingsPagesLayout(props: {
   const gallery = signal(false);
   const narrow = () => read().surface === 0 && available() && windowSize().width < 540;
   const shortGallery = () => gallery() && windowSize().height < 500;
+  // A new frame must not remount the panel. It would drop the press the frame carries.
+  const updates = computed(() => read().surface === 0 && !gallery() && uiUpdatesAvailable());
   const closeLabel = () => read().closeLabel || "Close";
   let live = true;
   cleanup(() => { live = false; });
@@ -246,7 +248,8 @@ export function SettingsPagesLayout(props: {
           {rowsFor(read(), sender)}
         </View>}
 
-        {() => read().surface === 0 && !gallery() && uiUpdatesAvailable() ? <UiUpdates /> : null}
+        {() => updates()
+          ? <UiUpdates focused={() => read().updatesFocused} request={() => read().updatesRequest} /> : null}
         {() => shortGallery() ? null : <View
           style={{
             height: SETTINGS_LAYOUT.footerHeight * Math.max(1, read().textFactor),

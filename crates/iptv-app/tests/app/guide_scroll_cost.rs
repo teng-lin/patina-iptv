@@ -35,7 +35,7 @@ const PRESSES: usize = 24;
 /// Presses before: the list has made the rows it recycles.
 const WARM: usize = 40;
 
-fn playlist(guide: &str) -> String {
+pub(crate) fn playlist(guide: &str) -> String {
     let mut m3u = format!("#EXTM3U url-tvg=\"{guide}\"\n");
     for n in 1..=CHANNELS {
         m3u.push_str(&format!(
@@ -48,7 +48,7 @@ fn playlist(guide: &str) -> String {
 
 /// Half-hour programs from six hours back to twelve on, each channel's
 /// shifted by a few minutes so the rows' cells differ.
-fn guide(now: i64) -> String {
+pub(crate) fn guide(now: i64) -> String {
     let mut xml = String::from("<?xml version=\"1.0\"?><tv>");
     for n in 1..=CHANNELS {
         xml.push_str(&format!(
@@ -76,9 +76,9 @@ fn guide(now: i64) -> String {
 /// The approximate engine, counting what it typesets; it draws colors
 /// from its layouts (as Android's `StaticLayout` engine does).
 #[derive(Clone, Default)]
-struct Counting {
-    prepared: Arc<AtomicUsize>,
-    laid_out: Arc<AtomicUsize>,
+pub(crate) struct Counting {
+    pub(crate) prepared: Arc<AtomicUsize>,
+    pub(crate) laid_out: Arc<AtomicUsize>,
 }
 
 impl TextEngine for Counting {
@@ -112,7 +112,7 @@ struct Mounted {
     opacity: HashMap<NodeId, f32>,
 }
 
-fn kind(item: &MountItem) -> String {
+pub(crate) fn kind(item: &MountItem) -> String {
     let debug = format!("{item:?}");
     debug
         .split(|c: char| !c.is_alphanumeric())
@@ -233,4 +233,117 @@ fn a_down_press_mounts_little_and_the_guide_draws_no_empty_cells_or_layers() {
     assert!(of("Create") < 1.0, "rows are recycled, not made: {report}");
     assert_eq!(layers, 0, "no view drawn through a layer: {report}");
     assert!(drawn <= 1300, "empty slots are not drawn: {report}");
+}
+
+/// What scrolling the Search results costs, by key and by wheel. Forty live
+/// programs give every row two lines and a badge. Run it without a bundle for
+/// the native rows and with one for the TSX rows, then compare the printed
+/// lines. Only the counts are bounded here, because a shared runner's times
+/// are not repeatable.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn search_results_recycle_rows_while_scrolling_by_key_and_wheel() {
+    use crate::desktop_workflows::{channel, start_with_desk_guide};
+    const RESULTS: usize = 40;
+    const STEPS: usize = 24;
+
+    let Some(home) = isolated!() else { return };
+    let names: Vec<_> = (1..=RESULTS)
+        .map(|i| {
+            (
+                format!("d{i}"),
+                channel(i),
+                format!("Generated bulletin {i:02}"),
+            )
+        })
+        .collect();
+    let listed: Vec<_> = names
+        .iter()
+        .map(|(id, name, title)| (id.as_str(), name.as_str(), title.as_str()))
+        .collect();
+    let xml = crate::support::guide(crate::support::now(), &listed);
+    let mut fixture = start_with_desk_guide(home, xml);
+    let app = &mut fixture.app;
+    let step = |r: Result<(), String>| r.unwrap_or_else(|e| panic!("{e}"));
+    let tsx = crate::desktop_workflows::tsx_search_rows();
+    step(app.press_key("mod+f"));
+    step(app.type_text("id:search-field", "Generated"));
+    step(app.run_for(Duration::from_millis(200)));
+    let programs = "id:search-screen >> role:tab[/^Programs · 40$/]";
+    step(app.wait_for(programs));
+    step(app.press(programs));
+    let row = |i: usize| format!("id:search-result >> text:Generated bulletin {i:02}");
+    step(app.wait_for(&row(1)));
+    assert_eq!(
+        app.screen()
+            .matches("id:search-result >> id:tsx-search-row")
+            .unwrap(),
+        tsx,
+        "the measured rows are the ones the mode names"
+    );
+
+    let mounted = crate::recorded::Recorded::<Mounted>::default();
+    let into = mounted.clone();
+    app.observe(move |_, batch| {
+        into.record(|m| {
+            for item in batch.items.iter().filter(|_| m.counting) {
+                *m.kinds.entry(kind(item)).or_default() += 1;
+            }
+        });
+    });
+    // Warm the cells the list recycles, in both directions.
+    for key in ["down", "up"] {
+        for _ in 0..RESULTS - 1 {
+            step(app.press_key(key));
+        }
+    }
+    let measure = |app: &mut Headless, name: &str, act: &dyn Fn(&mut Headless, bool)| {
+        mounted.record(|m| {
+            *m = Mounted {
+                counting: true,
+                ..Mounted::default()
+            }
+        });
+        let mut times = Vec::new();
+        for forward in [true, false] {
+            for _ in 0..STEPS {
+                let started = std::time::Instant::now();
+                act(app, forward);
+                times.push(started.elapsed());
+            }
+        }
+        times.sort();
+        let kinds = mounted
+            .wait(app, "scroll changes", Duration::ZERO, |m| {
+                !m.kinds.is_empty()
+            })
+            .kinds;
+        let per = |k: &str| kinds.get(k).copied().unwrap_or(0) as f32 / times.len() as f32;
+        eprintln!(
+            "SEARCH_SCROLL {} {name} median_us={} p95_us={} per step {:?}",
+            if tsx { "tsx" } else { "native" },
+            times[times.len() / 2].as_micros(),
+            times[times.len() * 95 / 100].as_micros(),
+            kinds
+                .keys()
+                .map(|k| (k.as_str(), per(k)))
+                .collect::<Vec<_>>()
+        );
+        (per("Create"), per("Text"))
+    };
+    let by_key = measure(app, "key", &|app, forward| {
+        step(app.press_key(if forward { "down" } else { "up" }));
+    });
+    let by_wheel = measure(app, "wheel", &|app, forward| {
+        let delta = if forward { 54.0 } else { -54.0 };
+        step(app.wheel(
+            "id:search-screen",
+            nsh_core::geometry::Point::new(px(0.0), px(delta)),
+        ));
+    });
+    // A step reveals about one row: its three texts, plus the two rows whose
+    // focus colors swap. More means a step repaints rows that did not change.
+    for (name, (_, texts)) in [("key", by_key), ("wheel", by_wheel)] {
+        assert!(texts <= 12.0, "{name} repaints {texts} texts a step");
+    }
 }

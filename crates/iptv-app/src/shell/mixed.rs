@@ -3,6 +3,7 @@ mod chooser;
 mod confirmation;
 mod custom_groups;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 mod backup;
 mod cast_pairing;
 mod catalogs;
@@ -126,6 +127,9 @@ pub struct MixedRootProps {
     pub render_play_bar_header:
         Prop<Option<Renderer<crate::playback::play_bar::info::PlayBarHeaderFrame>>>,
     pub render_settings: Prop<Option<Renderer<SettingsSurface>>>,
+    /// The primary Settings shows a UI update control that follows
+    /// `updatesFocused` and `updatesRequest`. Older bundles have none.
+    pub supports_ui_updates: Prop<Option<bool>>,
     /// Mobile entries bind Settings and surface-indexed slots only on the primary surface.
     pub primary_settings_only: Prop<Option<bool>>,
     pub render_backup: Prop<Option<Renderer<backup_view::model::BackupFrame>>>,
@@ -308,7 +312,16 @@ fn install_root_props(props: MixedRootProps) {
 #[cfg(feature = "test-support")]
 pub use crate::test_support::pages::configure_settings_preview;
 
+static ROOT_MOUNTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether this process ever mounted the main screen from a UI that supplies
+/// its required renderers. A UI update is kept only after that.
+pub fn root_mounted() -> bool {
+    ROOT_MOUNTED.load(Ordering::Acquire)
+}
+
 fn mount_root(props: MixedRootProps) -> impl IntoElement {
+    ROOT_MOUNTED.store(true, Ordering::Release);
     provide_context(crate::kit::presentation::Finish::from(
         props.surface_colors.get_untracked(),
     ));
@@ -414,6 +427,39 @@ pub fn NativeGuideGrid() -> impl IntoElement {
         .child(child)
         .into_element()
 }
+/// Benchmark only: the native grid with its program cells painted by
+/// `render_row`. In a UI set of its own, so no shipped export changes.
+#[cfg(feature = "mixed-pilot")]
+#[derive(Debug, Clone, PartialEq, Props)]
+pub struct GuideRowBenchProps {
+    pub render_row: Prop<Option<Renderer<crate::guide::grid::row_slot::GuideRowFrame>>>,
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[component]
+pub fn GuideRowBench(props: GuideRowBenchProps) -> impl IntoElement {
+    // Both arms load one bundle, so the engine and its script cost the same.
+    let slot = std::env::var("PATINA_GUIDE_ROW_ARM").is_ok_and(|arm| arm == "slot");
+    global::<crate::guide::grid::row_slot::Installed>().set(
+        crate::guide::grid::row_slot::Installed(slot.then_some(props.render_row)),
+    );
+    let Some(child) = native_child::<Guide>() else {
+        return view().into_element();
+    };
+    view()
+        .flex_1()
+        .test_id("native-guide-host")
+        .child(child)
+        .into_element()
+}
+
+#[cfg(feature = "mixed-pilot")]
+pub fn row_bench_registry() -> Registry {
+    let mut r = Registry::ui_set("patina/row-bench");
+    r.register::<GuideRowBench>();
+    r
+}
+
 #[component]
 pub fn NativeCastPinInput() -> impl IntoElement {
     let Some(child) = native_child::<CastPinInput>() else {
@@ -851,6 +897,15 @@ pub(crate) fn tracked_settings_renderer(
     surface: usize,
 ) -> Option<Prop<Option<Renderer<SettingsSurface>>>> {
     tracked_surface_route(surface, |props| props.render_settings)
+}
+/// Whether this surface's Settings shows a UI update control the keys can reach.
+pub(crate) fn shows_ui_updates(surface: usize) -> bool {
+    surface == 0
+        && global::<Option<MixedRootProps>>().with(|props| {
+            props
+                .as_ref()
+                .is_some_and(|props| props.supports_ui_updates.get() == Some(true))
+        })
 }
 pub(crate) use sports::bind as bind_sports;
 pub(crate) fn sports_renderers() -> Option<crate::screens::sports_view::SportsRenderers> {
