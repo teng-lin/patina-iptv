@@ -108,6 +108,7 @@ test("immediate display failure cannot mark the broken download active or instal
   const { app, press, confirm, row, trace } = await start("broken");
   await confirm("gallery-uhf");
   trace("/uhf/apply-uhf/apply-builtin");
+  await app.waitFor("text:first-builtin");
   row("builtin", "Active");
   row("uhf", "Download & apply");
   expect(app.texts()).toContain("Guide could not display. Previous guide restored.");

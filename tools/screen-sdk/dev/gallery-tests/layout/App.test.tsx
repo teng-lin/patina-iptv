@@ -6,9 +6,9 @@ const gallery="id:guide-gallery", builtin="id:gallery-builtin";
 const toggle="id:guide-plugins", close="id:close";
 const key="patina.guide-gallery.v1";
 
-async function enter(width:number,height:number,factor:number,installed=false){
+async function enter(width:number,height:number,factor:number,installed:boolean|"tv"=false){
   const app=await open("./App.tsx",{width,height,platform:"linux",clock:{time:0}});
-  await app.press(installed ? "id:installed" : "id:empty");
+  await app.press(installed==="tv" ? "id:tv" : installed ? "id:installed" : "id:empty");
   await app.waitFor("text:ready");
   if(factor>1) await app.press("id:scale");
   await app.hover(toggle);
@@ -189,4 +189,34 @@ test("News in the rail is an independent opt-in setting with keyboard and pointe
   expect(app.storage()["patina.news-rail.v1"]).toBe("off");
   expect(app.count(toggleNews+" >> text:Off")).toBe(1);
   expect(app.count(first+" >> text:Download & apply")).toBe(1);
+});
+
+for (const id of ["cinema","uhf"]) {
+  test("remote returns to "+id+" after Built-in recovery",async()=>{
+    const app=await enter(1280,720,1,"tv");
+    if(id==="uhf") await app.keyboard.press("down");
+    await app.keyboard.press("enter");
+    expect(app.storage()[key]).toBe(id);
+    await app.clock!.runFor(1000);
+    await app.waitFor("text:/Previous guide restored/");
+    expect(app.enabled(builtin)).toBe(false);
+    await app.keyboard.press("enter");
+    expect(app.storage()[key]).toBe(id);
+    await app.keyboard.press("enter");
+    expect(app.storage()[key]).toBe("builtin");
+    await app.keyboard.press("enter");
+    expect(app.storage()[key]).toBe(id);
+  });
+}
+
+test("late Built-in recovery preserves a move to UHF",async()=>{
+  const app=await enter(1280,720,1,"tv");
+  await app.keyboard.press("enter");
+  expect(app.storage()[key]).toBe("cinema");
+  await app.keyboard.press("down");
+  await app.clock!.runFor(1000);
+  await app.waitFor("text:/Previous guide restored/");
+  expect(app.storage()[key]).toBe("builtin");
+  await app.keyboard.press("enter");
+  expect(app.storage()[key]).toBe("uhf");
 });

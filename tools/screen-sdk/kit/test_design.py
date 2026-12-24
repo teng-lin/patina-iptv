@@ -42,6 +42,21 @@ class DesignTests(unittest.TestCase):
         self.assertNotIn("Which input", result.stdout)
         self.assertLess(result.stdout.index("Start with Details"), result.stdout.index("Which preview"))
 
+    def test_personalize_blank_answer_repeats_only_the_current_question(self):
+        result = self.cli("personalize", answers="compare\nremote\n\n  \ndetails\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("Which input"), 1)
+        self.assertEqual(result.stdout.count("Which preview"), 3)
+        self.assertIn("controls remote", result.stdout)
+        self.assertIn("#panel", result.stdout)
+        self.assertNotIn("#grid", result.stdout)
+
+    def test_personalize_blank_then_eof_never_accepts_the_recommendation(self):
+        result = self.cli("personalize", answers="compare\nremote\n\n")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Interview cancelled", result.stderr)
+        self.assertNotIn("file://", result.stdout)
+
     def test_personalize_rejects_private_text_and_incomplete_interview(self):
         for args, answers in ((["--priority", "private-example"], ""),
                               (["--private-example"], ""), ([], "private-example\n"),

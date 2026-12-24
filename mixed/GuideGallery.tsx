@@ -1,4 +1,4 @@
-import { cleanup, signal, Storage, Scroll, Text, View, windowSize, type ViewRef } from "nsh";
+import { cleanup, effect, signal, Storage, Scroll, Text, View, windowSize, type ViewRef } from "nsh";
 import { PATINA_THEME as colors } from "./settingsTheme";
 import { newsAvailable, newsEnabled, setNews } from "./NewsSetting";
 import type { Hooks } from "./PluginReload";
@@ -55,8 +55,11 @@ export async function startGallery(load: Load, install: Install) {
   let rollback = original;
   let revision = {};
   let write = Promise.resolve();
-  const remember = (id: string) => {
-    const pending: Promise<void> = write.then(() => Storage.setItem(key, id)).catch(() => {
+  const remember = (id: string, owner?: object) => {
+    const pending: Promise<void> = write.then(() => {
+      // A later draw can fail before the first draw's queued save runs.
+      if (!owner || owner === revision) return Storage.setItem(key, id);
+    }).catch(() => {
       if (write === pending) status.set("Could not save this choice for next time.");
     });
     write = pending;
@@ -70,7 +73,7 @@ export async function startGallery(load: Load, install: Install) {
       if (revision !== mine || accepted) return;
       accepted = true;
       confirmed = choice;
-      remember(restorable(choice));
+      remember(restorable(choice), mine);
       if (restoring) void load("ready").catch(() => {});
     };
     const failed = () => {
@@ -243,6 +246,15 @@ export function Gallery() {
   let initial = true;
   let live = true;
   cleanup(() => { live = false; });
+  // A late display failure can restore the focused guide outside press().
+  let previous = active();
+  effect(() => {
+    const current = active();
+    if (current !== previous && !busy() && focus() === current) {
+      nodes.get(previous)?.focus();
+    }
+    previous = current;
+  });
   function move(direction: string) {
     const rows = [builtin, ...entries()].map(e => actions(e)
       .filter(a => a !== "apply" || e.id !== active()).map(a => key(e, a)))

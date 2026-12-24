@@ -43,6 +43,16 @@ nav{gap:6px}button{padding:8px 11px}
 #rows{scrollbar-width:thin;scrollbar-color:#607482 #101d25;max-height:clamp(145px,calc(100dvh - 436px),400px)}
 #detail:not([hidden])~#rows{max-height:clamp(145px,calc(100dvh - 594px),360px)}
 @media(max-width:650px){#rows{max-height:clamp(144px,calc(100dvh - 426px),360px)}#detail:not([hidden])~#rows{max-height:clamp(120px,calc(100dvh - 544px),300px)}#hint{display:none}footer{justify-content:center}#ok{min-width:0}footer button{padding-inline:9px}#detail{padding:12px;margin:10px 0}.status{font-size:14px;gap:4px;padding-bottom:10px}}
+@media(max-height:420px) and (min-width:520px){
+main{padding:6px 12px}header{gap:4px}header small{display:none}
+h1{font-size:20px;margin:0}header+ p{margin:2px 0;font-size:14px}
+section{padding:8px 12px;margin:4px 0}.status{padding-bottom:3px}
+footer{margin-top:4px}#hint,.labels{display:none}
+#rows{margin-top:4px;max-height:clamp(80px,calc(100dvh - 218px),170px)}
+#detail{padding:4px 8px;margin:4px 0;font-size:14px}
+#detail h2{font-size:16px;margin:0}#detail p{margin:0}
+#detail:not([hidden])~#rows{max-height:clamp(68px,calc(100dvh - 288px),120px)}
+}
 </style>
 <main>
 <header><div><small>Patina / Viewer study</small><h1>Find what follows the match.</h1></div>
