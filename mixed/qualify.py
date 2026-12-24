@@ -66,6 +66,7 @@ TEST_SUITES: tuple[TestSuiteSpec, ...] = (
     ),
     TestSuiteSpec("mixed/build_desktop_test.py", "script-fixture", ("linux", "macos", "windows")),
     TestSuiteSpec("mixed/macos/package_test.py", "script-fixture", ("macos",)),
+    TestSuiteSpec("mixed/macos/rollback_check_test.py", "script-fixture", ("macos",)),
     TestSuiteSpec("mixed/linux/package_check_test.py", "script-fixture", ("linux",)),
     TestSuiteSpec("mixed/linux/interaction_check_test.py", "script-fixture", ("linux",)),
     TestSuiteSpec("mixed/linux/rollback_check_test.py", "script-fixture", ("linux",)),
