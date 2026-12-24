@@ -595,3 +595,205 @@ fn live_affiliate_precedes_other_feeds_even_in_the_same_league() {
         assert!(priority(None, Some("KQZX-TV"), None) < priority(None, Some("KLTR-TV"), None));
     }
 }
+
+fn network_channel(id: &str, name: &str) -> SportsChannel {
+    let mut row = channel(id, name);
+    row.epg_name = Some("KQZX-DT".into());
+    row
+}
+
+fn ranked_for(
+    records: Vec<fixtures::FixtureRecord>,
+    rows: &[SportsChannel],
+    preferred: &BTreeMap<TeamKey, Identity>,
+    rules: &BTreeMap<ChannelRef, Vec<Binding>>,
+    plays: &[(&str, u32)],
+) -> Vec<String> {
+    let schedule = observed(records);
+    let plays = plays
+        .iter()
+        .map(|(id, count)| (channel(id, "").key, *count))
+        .collect();
+    let viewer = Viewer {
+        preferred,
+        rules,
+        plays: &plays,
+    };
+    let hints = collect_for_viewer(
+        games(&schedule, 1_000),
+        guide_window(),
+        rows,
+        &[],
+        viewer,
+        &mut Vec::new(),
+    );
+    current(hints, &schedule, 1_000)
+        .into_iter()
+        .map(|choice| {
+            assert_eq!(choice.option.status, WatchStatus::Possible);
+            assert!(choice.proof().is_err());
+            choice.option.channel.channel
+        })
+        .collect()
+}
+
+#[test]
+fn a_watched_channel_survives_the_limit_but_never_joins_unmatched() {
+    let mut rows: Vec<_> = (0..=MAX_PER_GAME)
+        .map(|n| network_channel(&format!("feed-{n}"), &format!("Generated Feed Name {n}x")))
+        .collect();
+    rows.push(channel("unrelated", "Unrelated"));
+    let last = format!("feed-{MAX_PER_GAME}");
+    let game = || vec![fixture("generated-game", 1_600)];
+    let none = BTreeMap::new();
+    let plain = ranked_for(game(), &rows, &none, &BTreeMap::new(), &[]);
+    assert_eq!(plain.len(), MAX_PER_GAME);
+    assert!(!plain.contains(&last));
+    let plays = [(last.as_str(), 2), ("unrelated", 90), ("not-in-lineup", 90)];
+    let watched = ranked_for(game(), &rows, &none, &BTreeMap::new(), &plays);
+    assert_eq!(watched.len(), MAX_PER_GAME);
+    assert_eq!(watched[0], last);
+    assert!(!watched.iter().any(|id| id == "unrelated"));
+}
+
+#[test]
+fn choices_and_a_channel_named_for_the_game_precede_watch_history() {
+    let game = || vec![team_fixture("one", 1_600)];
+    let team = team_fixture("one", 1_600).event.participants[0].key.clone();
+    let rows = [
+        grouped("home", "EPL", "Quillhaven United"),
+        grouped("away", "EPL", "Mossgate"),
+        channel(
+            "slot",
+            "Premier League 8: Quillhaven United vs Mossgate City",
+        ),
+    ];
+    let plays = [("away", 50)];
+    let none = BTreeMap::new();
+    assert_eq!(
+        ranked_for(game(), &rows, &none, &BTreeMap::new(), &plays),
+        ["slot", "away", "home"]
+    );
+    let pinned = [(
+        team,
+        Identity {
+            source: 1,
+            incarnation: rows[0].source_incarnation.clone(),
+            channel: "home".into(),
+        },
+    )]
+    .into();
+    assert_eq!(
+        ranked_for(game(), &rows, &pinned, &BTreeMap::new(), &plays),
+        ["home", "slot", "away"]
+    );
+    let rule = |priority| {
+        let binding = Binding {
+            subject: iptv_core::sports::mappings::Subject {
+                source: 1,
+                incarnation: rows[1].source_incarnation.clone(),
+                item: Item::Channel("away".into()),
+            },
+            target: Target::League(LeagueKey("premier-league".into())),
+            priority,
+        };
+        [(rows[1].key.clone(), vec![binding])].into()
+    };
+    assert_eq!(
+        ranked_for(game(), &rows, &none, &rule(Priority::Ignore), &plays),
+        ["slot", "home"]
+    );
+}
+
+#[test]
+fn a_watched_edition_survives_quality_deduplication() {
+    let rows = [
+        grouped("sd", "EPL", "Mossgate SD"),
+        grouped("hd", "EPL", "Mossgate 4K"),
+    ];
+    let game = || vec![team_fixture("one", 1_600)];
+    let none = BTreeMap::new();
+    assert_eq!(
+        ranked_for(game(), &rows, &none, &BTreeMap::new(), &[]),
+        ["hd"]
+    );
+    assert_eq!(
+        ranked_for(game(), &rows, &none, &BTreeMap::new(), &[("sd", 1)]),
+        ["sd"]
+    );
+}
+
+#[test]
+fn usual_language_and_region_order_matches_only_when_most_watched_channels_agree() {
+    let mut game = fixture("generated-game", 1_600);
+    game.broadcasts[0].language = None;
+    game.broadcasts[0].region = None;
+    let rows = [
+        network_channel("a-plain", "Generated Alpha"),
+        network_channel("b-spanish", "Generated Beta Spanish"),
+        network_channel("c-canada", "CA | Generated Gamma"),
+        channel("watched-es", "Generated Uno Spanish"),
+        channel("watched-ca", "CA | Generated Dos"),
+        channel("watched-plain", "Generated Tres"),
+    ];
+    let none = BTreeMap::new();
+    let order = |plays: &[(&str, u32)]| {
+        ranked_for(vec![game.clone()], &rows, &none, &BTreeMap::new(), plays)
+    };
+    let plain = ["a-plain", "b-spanish", "c-canada"];
+    assert_eq!(order(&[]), plain);
+    assert_eq!(order(&[("watched-es", 1)])[0], "b-spanish");
+    assert_eq!(order(&[("watched-ca", 1)])[0], "c-canada");
+    // One labeled channel cannot outvote an unlabeled one, however often played.
+    assert_eq!(order(&[("watched-es", 90), ("watched-plain", 1)]), plain);
+}
+
+#[test]
+fn a_game_that_starts_during_the_read_keeps_its_hints_until_it_ends() {
+    let scheduled = fixture("generated-game", 1_600);
+    let rows = [channel("affiliate", "KQZX-DT")];
+    let recheck = |status, now| {
+        let before = observed(vec![scheduled.clone()]);
+        let mut after = scheduled.clone();
+        after.event.status = status;
+        let hints = collect(games(&before, 1_000), guide_window(), &rows, &[]);
+        assert_eq!(hints.len(), 1);
+        current(hints, &observed(vec![after]), now)
+    };
+    let live = recheck(EventStatus::Live, 1_000);
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].option.status, WatchStatus::Possible);
+    for status in [
+        EventStatus::Final,
+        EventStatus::Canceled,
+        EventStatus::Postponed,
+        EventStatus::Unknown,
+    ] {
+        assert!(recheck(status, 1_000).is_empty());
+    }
+    // A stale Live report does not outlast the game's slot.
+    assert!(recheck(EventStatus::Live, 8_800).is_empty());
+}
+
+#[test]
+fn a_live_game_and_a_later_one_in_the_same_league_keep_their_own_channels() {
+    let mut live = fixture("now", 950);
+    live.event.status = EventStatus::Live;
+    let mut later = fixture("later", 2_000);
+    later.broadcasts[0].affiliate = Some("KLTR-TV".into());
+    let mut over = fixture("over", -7_000);
+    over.event.status = EventStatus::Live;
+    let rows = [channel("live", "KQZX-DT"), channel("next", "KLTR-DT")];
+    // Heavy play of the later game's station adds nothing to the live game,
+    // and the expired one gets no channel.
+    assert_eq!(
+        ranked_for(
+            vec![later, live, over],
+            &rows,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &[("next", 99)]
+        ),
+        ["live", "next"]
+    );
+}

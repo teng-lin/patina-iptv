@@ -271,6 +271,8 @@ fn read_profile(
         let plan = super::FeedPlan {
             preferred: prefs.team_channels,
             channels,
+            // The coverage report describes the lineup, not viewing habits.
+            plays: BTreeMap::new(),
         };
         let (mut snapshot, hints) = super::project_guide(
             evidence,

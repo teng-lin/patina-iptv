@@ -227,21 +227,35 @@ fn loading_club_keeps_visible_focus_when_fixtures_arrive() {
         }),
     );
     assert_eq!(premier_league_fixture_requests(), 1);
+    let before = iptv_app::sports_hub_current_reads();
+    let guide = iptv_app::hold_sports_read_after(0);
     open_rail_item(app, "Sports hub");
+    step(
+        app.wait_outside("the first browse guide answer is parked", WAIT, || {
+            guide.wait_entered(Duration::ZERO)
+        }),
+    );
+    // Only the browse request can advance the count while its guide is held.
+    step(app.wait_outside(
+        "first browse reaches the provider while the guide is parked",
+        WAIT,
+        || premier_league_fixture_requests() >= 2,
+    ));
+    guide.release();
+    step(
+        app.wait_outside("the browse guide becomes reusable", WAIT, || {
+            iptv_app::sports_hub_current_reads() > before
+        }),
+    );
     // The guide has no league fixtures it could project on its own.
     wait_selected(app, "role:button[Loading matches…]");
     assert!(!app.shows("Sports guide coverage is unavailable"));
-    step(
-        app.wait_outside("first browse reaches the provider", WAIT, || {
-            premier_league_fixture_requests() >= 2
-        }),
-    );
     crate::sports_ui::leave_the_hub(app);
     let published = iptv_app::sports_hub_publishes();
     let requests = premier_league_fixture_requests();
     open_rail_item(app, "Sports hub");
-    // The provider starts after local discovery. Withhold its answer so we
-    // can distinguish a redundant guide scan from matching new fixtures.
+    // Withhold the schedule so we can distinguish a redundant guide scan
+    // from matching new fixtures.
     step(app.wait_outside("resume the missing schedule", WAIT, || {
         premier_league_fixture_requests() > requests
     }));
