@@ -5,6 +5,60 @@ All notable changes to Patina IPTV are recorded here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version
 is below 1.0, a minor release may change behavior.
 
+## [0.3.0-beta.2] - 2026-12-24
+
+### Added
+
+- Desktop users can choose the Cinema or UHF guide in Settings. <!-- #1468 -->
+- A tool for guide authors compares two layouts built from a viewer's answers
+  and packages the chosen one as a working plugin. <!-- #1442 -->
+
+### Changed
+
+- The Default interface now ships as a built-in experience made from the same
+  UI components available to plugin authors. <!-- #1445 -->
+- With Groups open, the TV Guide keeps the next half hour in view when its
+  time span allows. <!-- #1442 -->
+- Sports recognizes more team feeds and regional broadcasts, respects your
+  channel preferences and makes suggested mappings easier to
+  correct. <!-- #1446 -->
+- A guide design drawn over live video can keep the picture in a corner
+  preview, including while Sports is open over it. <!-- #1454 -->
+
+### Fixed
+
+- The guide picker restores remote focus after a failed switch, and Favorites
+  keeps channels with matching names separate when the guide supplies distinct
+  keys. <!-- #1441 -->
+- Sports no longer suggests a numbered channel for the next game while the
+  current one is still running. <!-- #1452 -->
+- With installed designs, Back leaves a full-screen Movies or Shows page
+  without stopping at hidden panes, and no longer lays the side menu over a
+  guide that shows its own destinations. <!-- #1454 -->
+- Rolling back the interface now returns to the version before the new default
+  screens. <!-- #1457 -->
+- The unverified-game notice now goes away by itself, and video fits the Sports
+  preview. <!-- #1461 -->
+
+<!-- skipped:
+#1447 CI: iOS packaging
+#1448 test diagnostics
+#1449 portable resolver rules the app does not use yet
+#1450 macOS package rollback rehearsal
+#1451 iOS simulator rollback qualification
+#1453 tests: headless Settings coverage against TSX Settings
+#1455 Sports matching evaluation tool
+#1456 Search row styling for a renderer the app does not use yet
+#1458 developer tool that ranks channels for a game
+#1459 Android rollback package comparison
+#1460 Linux package rollback rehearsal
+#1463 recovery for the opt-in UI update build, which releases do not enable
+#1464 retired setup pages left out of embedded builds, and a test benchmark
+#1465 test tooling: Android input replay baseline
+#1466 CI: lint failure
+#1467 CI: architecture test failure
+-->
+
 ## [0.3.0-beta.1] - 2026-12-24
 
 ### Added
@@ -2112,6 +2166,7 @@ First public release, for Android TV and tablets, Linux and macOS.
 - Packages: a signed Android APK, Linux `.deb`, `.rpm`, pacman package and
   AppImage, and an ad hoc signed macOS disk image.
 
+[0.3.0-beta.2]: https://github.com/teng-lin/patina-iptv/compare/v0.3.0-beta.1...v0.3.0-beta.2
 [0.3.0-beta.1]: https://github.com/teng-lin/patina-iptv/compare/v0.3.0-alpha.2...v0.3.0-beta.1
 [0.2.5-beta.6]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.5...v0.2.5-beta.6
 [0.2.5-beta.5]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.4...v0.2.5-beta.5
