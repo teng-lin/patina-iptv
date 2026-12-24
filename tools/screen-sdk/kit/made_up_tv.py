@@ -9,12 +9,14 @@ SHOWS = ("Open Water", "Workshop", "Night Train", "City Finals", "The Long Road 
 CHANNELS = 24
 
 
-def playlist(base):
-    lines = [f'#EXTM3U url-tvg="{base}/schedule.xml"']
+def playlist():
+    # Patina refuses private addresses inside a playlist. The schedule link is given
+    # separately, and .test names never lead anywhere.
+    lines = ["#EXTM3U"]
     for n in range(CHANNELS):
         group = "Made-up A" if n < CHANNELS // 2 else "Made-up B"
         lines += [f'#EXTINF:-1 tvg-id="made-up-{n}" group-title="{group}",{NAMES[n % len(NAMES)]} {n + 1}',
-                  f"{base}/no-video/{n}"]
+                  f"https://stream.example.test/{n}.m3u8"]
     return "\n".join(lines) + "\n"
 
 
@@ -36,7 +38,7 @@ def schedule(now):
 
 @contextlib.contextmanager
 def serve(now=None):
-    """Yield the playlist link. Only this computer can open it, and only while this runs."""
+    """Yield the playlist and schedule links. Only this computer can open it, and only while this runs."""
     pages = {}
 
     class Handler(BaseHTTPRequestHandler):
@@ -52,12 +54,12 @@ def serve(now=None):
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         base = f"http://127.0.0.1:{server.server_port}"
-        pages["/tv.m3u"] = playlist(base).encode()
+        pages["/tv.m3u"] = playlist().encode()
         pages["/schedule.xml"] = schedule(now or datetime.now(timezone.utc)).encode()
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            yield base + "/tv.m3u"
+            yield base + "/tv.m3u", base + "/schedule.xml"
         finally:
             server.shutdown()
             thread.join()

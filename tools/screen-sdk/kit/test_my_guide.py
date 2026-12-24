@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import signal
 import subprocess
 import sys
 import tarfile
@@ -27,6 +28,8 @@ import toolchain
 KIT = Path(__file__).resolve().parent
 ANSWERS = {"priority": "compare", "input": "keyboard", "density": "large", "accent": "mint"}
 pinned = unittest.skipUnless(os.environ.get("NSH_TSC") and os.environ.get("NSH_CLI"), "requires pinned offline NSH")
+browser = unittest.skipUnless((Path(os.environ.get("NSH_CLI", "")).parent.parent / "runtime/web/nsh.js").is_file(),
+                              "requires the pinned browser runtime")
 
 
 def sha(data):
@@ -219,15 +222,17 @@ class Conversation(Folder):
 class MadeUpTv(unittest.TestCase):
     def test_every_channel_has_something_on_now_and_next(self):
         now = datetime(2026, 1, 2, 23, 45, tzinfo=timezone.utc)
-        with made_up_tv.serve(now) as link:
+        with made_up_tv.serve(now) as (link, schedule):
             self.assertTrue(link.startswith("http://127.0.0.1:"))
             with urllib.request.urlopen(link, timeout=30) as page:
                 playlist = page.read().decode()
-            with urllib.request.urlopen(re.search('url-tvg="([^"]+)"', playlist)[1], timeout=30) as page:
+            with urllib.request.urlopen(schedule, timeout=30) as page:
                 tv = ET.fromstring(page.read())
             with self.assertRaises(urllib.error.HTTPError) as missing:
                 urllib.request.urlopen(link.replace("tv.m3u", "../etc/hostname"), timeout=30)
             missing.exception.close()
+        # Patina rejects a playlist that itself names a private address.
+        self.assertNotIn("127.0.0.1", playlist)
         ids = re.findall('tvg-id="([^"]+)"', playlist)
         self.assertEqual(len(ids), made_up_tv.CHANNELS)
         stamp = now.strftime("%Y%m%d%H%M%S +0000")
@@ -274,10 +279,8 @@ class Working(Folder):
         self.assertFalse((guide / "view-3").exists())
         self.assertEqual([view[0] for view in my_guide.views(guide)], [1, 2])
 
-    @unittest.skipUnless((Path(os.environ.get("NSH_CLI", "")).parent.parent / "runtime/web/nsh.js").is_file(),
-                         "requires the pinned browser runtime")
-    def test_browser_preview_shows_a_saved_edit_and_closes_on_enter(self):
-        entry = self.folder / "design/schedule.tsx"
+    def preview(self, entry):
+        """Start a browser preview. Return its process and a wait for a line it prints."""
         env = {key: value for key, value in os.environ.items() if key not in ("DISPLAY", "WAYLAND_DISPLAY")}
         preview = subprocess.Popen([sys.executable, "-B", KIT / "playground/launch.py", entry, "--browser"],
                                    env=env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -287,12 +290,13 @@ class Working(Folder):
         def read():
             for line in preview.stdout:
                 lines.put(line)
+            lines.put(None)
 
         reader = threading.Thread(target=read, daemon=True)
         reader.start()
 
         def stop():
-            preview.kill()
+            preview.terminate()
             preview.wait(30)
             reader.join(30)
             preview.stdout.close()
@@ -306,9 +310,17 @@ class Working(Folder):
                     seen.append(lines.get(timeout=60))
                 except queue.Empty:
                     self.fail(f"no {pattern!r} in {seen}")
+                if seen[-1] is None:
+                    self.fail(f"the preview ended before {pattern!r}: {seen}")
                 if found := re.search(pattern, seen[-1]):
                     return found
 
+        return preview, expect
+
+    @browser
+    def test_browser_preview_shows_a_saved_edit_and_closes_on_enter(self):
+        entry = self.folder / "design/schedule.tsx"
+        preview, expect = self.preview(entry)
         url = expect(r"Your guide is at (http://127\.0\.0\.1:\d+/)")[1]
         with urllib.request.urlopen(url, timeout=30) as page:
             self.assertIn(b"nsh", page.read())
@@ -324,6 +336,15 @@ class Working(Folder):
         with self.assertRaises(OSError):
             urllib.request.urlopen(url, timeout=5)
 
+    @browser
+    def test_closing_the_terminal_stops_the_server(self):
+        preview, expect = self.preview(self.folder / "design/schedule.tsx")
+        url = expect(r"Your guide is at (http://\S+)")[1]
+        preview.send_signal(signal.SIGHUP)
+        self.assertEqual(preview.wait(30), 128 + signal.SIGHUP)
+        with self.assertRaises(OSError):
+            urllib.request.urlopen(url, timeout=5)
+
 
 class Preview(Folder):
     def test_a_cli_without_the_pinned_browser_runtime_is_refused(self):
@@ -332,7 +353,7 @@ class Preview(Folder):
         import launch
         cli = self.root / "bin/nsh"
         with patch.object(launch.subprocess, "Popen") as started, self.assertRaisesRegex(SystemExit, "my_guide.py tools"):
-            launch.browser(str(cli), self.root / "Plugin.tsx", self.root, {})
+            launch.browser(str(cli), self.root / "Plugin.tsx", self.root, {}, [])
         started.assert_not_called()
 
 

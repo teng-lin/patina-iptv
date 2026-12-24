@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -46,12 +47,22 @@ def show_url(line):
         webbrowser.open(url)
 
 
-def browser(cli, entry, project, env):
-    """Serve the guide to this computer's browser until Enter, Ctrl+C or the server ends."""
+def browser(cli, entry, project, env, seen):
+    """Serve the guide to this computer's browser until Enter, Ctrl+C or the server ends.
+
+    seen holds the stamps read before the first copy, so no edit since then is missed.
+    """
     if not (Path(cli).parent.parent / "runtime/web/nsh.js").is_file():
         # Otherwise NSH would download that runtime itself, without this kit's pin.
         raise SystemExit("The browser preview needs the downloaded tools. Unset NSH_CLI and run my_guide.py tools.")
-    server = subprocess.Popen([cli, "dev", "App.tsx", "--target", "web", "--host", "127.0.0.1"],
+    def closed(number, _frame):
+        raise SystemExit(128 + number)
+
+    # Closing the terminal must stop the server too.
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, closed)
+    # Port 0: the system assigns one. NSH's own search can pick a port another preview is about to take.
+    server = subprocess.Popen([cli, "dev", "App.tsx", "--target", "web", "--host", "127.0.0.1", "--port", "0"],
                               cwd=project, env=env, text=True, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
@@ -64,7 +75,7 @@ def browser(cli, entry, project, env):
 
     reader = threading.Thread(target=relay, daemon=True)
     reader.start()
-    seen, typing = stamps(entry), True
+    typing = True
     try:
         while server.poll() is None:
             if typing:
@@ -77,8 +88,9 @@ def browser(cli, entry, project, env):
                     server.wait(0.3)
                 except subprocess.TimeoutExpired:
                     pass
-            if stamps(entry) != seen:
-                seen = stamps(entry)
+            now = stamps(entry)
+            if now != seen:
+                seen = now
                 try:
                     restage(entry, project)
                 except (OSError, ValueError) as error:
@@ -126,6 +138,7 @@ def main():
         for name in ("nsh.json", "tsconfig.json"):
             shutil.copyfile(KIT / "starter" / name, project / name)
 
+        seen = stamps(entry)
         stage(entry, project / "Plugin.tsx")
         shutil.copytree(
             KIT / "patina-sdk",
@@ -151,7 +164,7 @@ def main():
         run("test", [cli, "test", "App.test.tsx"], project, env)
 
         if args.browser:
-            browser(cli, entry.absolute(), project, env)
+            browser(cli, entry.absolute(), project, env, seen)
         elif args.interactive:
             subprocess.run(
                 [cli, "dev", "App.tsx"],

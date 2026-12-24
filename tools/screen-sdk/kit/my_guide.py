@@ -194,9 +194,11 @@ def try_in_app(folder, app):
            "Patina opens with a temporary, empty profile that is deleted when you close it.",
            {"yes": "I trust this guide, open it", "no": "Do not open it"}) == "no":
         raise Stop
-    with made_up_tv.serve() as link:
-        print(f"\nIn Patina choose Add a playlist and paste this link to made-up channels:\n  {link}\n"
-              "They have a schedule but no video. Close Patina when you are done.", flush=True)
+    with made_up_tv.serve() as (channels, schedule):
+        print("\nIn Patina choose Add a playlist and paste these links to made-up channels.\n"
+              f"  Playlist link:  {channels}\n"
+              f"  Guide link:     {schedule}   (under Name and guide link)\n"
+              "The channels have a schedule but no video. Close Patina when you are done.", flush=True)
         return subprocess.call([sys.executable, "-B", launcher, "--package", package, "--expect-sha256",
                                 pin.read_text(encoding="utf-8").strip(), "--trust-local", "--",
                                 sys.executable, "-B", disposable, "--app", app])
