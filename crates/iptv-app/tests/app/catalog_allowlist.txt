@@ -683,3 +683,71 @@ iptv-app/src/host/native/provider.rs	route retired
 iptv-app/src/screens/channels_view.rs	empty
 iptv-app/src/screens/channels_view.rs	groups
 iptv-app/src/screens/channels_view.rs	title
+# Signed UI package state and refusals. They go to the log; NSH logs a failed trial's message.
+iptv-app/src/host/native/ui_updates.rs	it is for another channel
+iptv-app/src/host/native/ui_updates.rs	missing channel id
+iptv-app/src/host/native/ui_updates.rs	missing package roots
+iptv-app/src/host/native/ui_updates.rs	missing shipped build
+iptv-app/src/host/native/ui_updates.rs	the UI never showed its main screen
+iptv-app/src/host/native/ui_updates.rs	the embedded UI is as new
+iptv-app/src/host/native/ui_updates.rs	trust state: {damage}, and it has no copy
+iptv-app/src/host/native/ui_updates.rs	trust state: {damage}, its copy: {error}
+# Folded city names that match a team's market in guide text.
+iptv-core/src/sports/leagues.rs	dc washington
+iptv-core/src/sports/leagues.rs	fort lauderdale
+iptv-core/src/sports/leagues.rs	fort worth
+iptv-core/src/sports/leagues.rs	green bay
+iptv-core/src/sports/leagues.rs	kansas city
+iptv-core/src/sports/leagues.rs	las vegas
+iptv-core/src/sports/leagues.rs	los angeles
+iptv-core/src/sports/leagues.rs	new orleans
+iptv-core/src/sports/leagues.rs	new york
+iptv-core/src/sports/leagues.rs	saint paul
+iptv-core/src/sports/leagues.rs	san francisco
+iptv-core/src/sports/leagues.rs	san jose
+iptv-core/src/sports/leagues.rs	st paul
+iptv-core/src/sports/leagues.rs	st petersburg
+iptv-core/src/sports/leagues.rs	washington d c
+iptv-core/src/sports/leagues.rs	washington dc
+# Game finder reasons and answers. Only the find_game developer example prints them.
+iptv-runtime/src/sports/finder.rs	No channel has enough evidence for this game.
+iptv-runtime/src/sports/finder.rs	No team named "{name}" was found.
+iptv-runtime/src/sports/finder.rs	That game has finished.
+iptv-runtime/src/sports/finder.rs	That game is postponed or canceled.
+iptv-runtime/src/sports/finder.rs	Those names fit more than one game. Use full team names.
+iptv-runtime/src/sports/finder.rs	Those teams don't play each other in this period.
+iptv-runtime/src/sports/finder.rs	a reviewed rule suggests it for this team
+iptv-runtime/src/sports/finder.rs	commentary language: {language}
+iptv-runtime/src/sports/finder.rs	it is a {team} channel
+iptv-runtime/src/sports/finder.rs	its name mentions something else
+iptv-runtime/src/sports/finder.rs	no guide listing at kickoff
+iptv-runtime/src/sports/finder.rs	the channel is named for this game
+iptv-runtime/src/sports/finder.rs	the date in its name matches
+iptv-runtime/src/sports/finder.rs	the guide is out of date
+iptv-runtime/src/sports/finder.rs	the guide lists a game from this league at kickoff, without teams
+iptv-runtime/src/sports/finder.rs	the guide lists something else
+iptv-runtime/src/sports/finder.rs	the guide lists this game at kickoff
+iptv-runtime/src/sports/finder.rs	the guide may belong to another station
+iptv-runtime/src/sports/finder.rs	the guide names one of the teams at kickoff
+iptv-runtime/src/sports/finder.rs	the listing starts long before kickoff
+iptv-runtime/src/sports/finder.rs	these names are also used in another league
+iptv-runtime/src/sports/finder.rs	you assigned this channel
+iptv-runtime/src/sports/finder.rs	{network} has the game and no other around that time
+iptv-runtime/src/sports/finder.rs	{network} has the game, and this is its {city} station
+iptv-runtime/src/sports/finder.rs	{network} has {games} games around that time and the local market decides which one airs
+iptv-runtime/src/sports/finder.rs	{network} has {games} games around that time. The local market decides which one airs, and none of your {channels} {network} stations can be matched to this game.
+# Input errors and the source name of the find_game developer example.
+iptv-runtime/src/sports/finder/files.rs	Playlist file
+iptv-runtime/src/sports/finder/files.rs	cannot start the schedule client
+iptv-runtime/src/sports/finder/files.rs	no schedule is available
+iptv-runtime/src/sports/finder/files.rs	the finder opens no profile
+iptv-runtime/src/sports/finder/files.rs	the guide can't be read
+iptv-runtime/src/sports/finder/files.rs	the period is empty
+iptv-runtime/src/sports/finder/files.rs	the period is too long
+iptv-runtime/src/sports/finder/files.rs	the playlist has no channels
+iptv-runtime/src/sports/finder/files.rs	the playlist is too large
+# State codes the finder matches in channel names.
+iptv-runtime/src/sports/finder/names.rs	 AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY 
+# Fixture source and region names of the test-only finder benchmark.
+iptv-runtime/src/sports/finder/benchmark.rs	Lineup
+iptv-runtime/src/sports/finder/benchmark.rs	National
