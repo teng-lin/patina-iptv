@@ -152,9 +152,26 @@ public final class Replay {
         return (int) (count * 50000L / px.length);
     }
 
+    /** The bounds of the first visible node with this ID, or null. */
+    static Rect named(AccessibilityNodeInfo n, String id) {
+        if (n == null) return null;
+        String own = n.getViewIdResourceName();
+        if (own != null && own.endsWith(id) && n.isVisibleToUser()) {
+            Rect b = new Rect();
+            n.getBoundsInScreen(b);
+            return b;
+        }
+        for (int i = 0; i < n.getChildCount(); i++) {
+            Rect found = named(n.getChild(i), id);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
     /**
      * Waits until the picture has not changed and Android has reported no change for QUIET ms. A tile that goes on
-     * changing in most samples for two seconds is video: it no longer counts, and its bounds are reported. Reports that
+     * changing in most samples for two seconds is video: it no longer counts, and its bounds are reported. The app's
+     * video view counts as one tile, because a moving shape in it touches other tiles all the time. Reports that
      * change nothing on the picture for two seconds do not count either. LIMIT ms ends the wait.
      */
     static JSONObject still(UiAutomation ui, long quiet, long limit) throws Exception {
@@ -163,6 +180,8 @@ public final class Replay {
         java.util.ArrayDeque<boolean[]> recent = new java.util.ArrayDeque<>();
         java.util.ArrayDeque<Long> times = new java.util.ArrayDeque<>();
         int columns = 0, rows = 0, samples = 0;
+        Rect player = null;
+        long lookedAt = began;
         while (true) {
             android.graphics.Bitmap shot = ui.takeScreenshot();
             if (shot == null) throw new IllegalStateException("no screenshot");
@@ -190,11 +209,27 @@ public final class Replay {
                 times.poll();
                 recent.poll();
             }
+            if (at - lookedAt >= 1500) { // still changing: is it the video?
+                player = named(ui.getRootInActiveWindow(), "video-player");
+                lookedAt = now();
+            }
+            boolean[] inside = new boolean[columns * rows];
+            int busy = 0;
+            if (player != null) {
+                for (int i = 0; i < inside.length; i++)
+                    inside[i] = Rect.intersects(player, new Rect(i % columns * TILE, i / columns * TILE, (i % columns + 1) * TILE, (i / columns + 1) * TILE));
+                for (boolean[] sample : recent) {
+                    boolean any = false;
+                    for (int i = 0; i < sample.length && sample.length == inside.length; i++) any |= inside[i] && sample[i];
+                    if (any) busy++;
+                }
+            }
+            boolean playing = recent.size() >= 5 && at - times.peek() >= 1500 && busy * 10 >= recent.size() * 6;
             int left = columns, top = rows, right = -1, bottom = -1;
             for (int i = 0; i < changed.length; i++) {
                 int count = 0;
                 for (boolean[] sample : recent) if (sample[i]) count++;
-                boolean live = recent.size() >= 5 && at - times.peek() >= 1500 && count * 10 >= recent.size() * 6;
+                boolean live = recent.size() >= 5 && at - times.peek() >= 1500 && count * 10 >= recent.size() * 6 || playing && inside[i];
                 if (live) {
                     left = Math.min(left, i % columns);
                     right = Math.max(right, i % columns);

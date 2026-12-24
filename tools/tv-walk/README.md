@@ -116,7 +116,8 @@ was made for the Built-in layout.
 "Settled" means the app logged the key, then for 0.4 s neither the picture nor
 Android's change events moved, and the picture was still the same after the tree
 was read. A region that keeps changing for two seconds counts as video and is
-ignored. If this takes over 12 s, the step is marked unsettled.
+ignored; while a video fills the screen, a change of the controls over it can be
+missed. If this takes over 12 s, the step is marked unsettled.
 
 `python3 tools/ci/test-tv-walk.py` checks every judgement against a faulty and a
 sound example, without an emulator. An emulator run is not a check on a real TV.
