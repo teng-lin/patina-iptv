@@ -245,6 +245,8 @@ class ArtifactIdentity(unittest.TestCase):
 
 
 class RendererSelection(unittest.TestCase):
+    config = {"id": "org.example.synthetic", "schemes": ["synthetic"], "name": "Synthetic"}
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -274,10 +276,15 @@ class RendererSelection(unittest.TestCase):
 
     def test_previous_restores_the_pinned_pair_without_the_compiler(self):
         with mock.patch.object(build_ios, "run", side_effect=AssertionError("compiled")):
-            bundle = build_ios.select_bundle("previous-tsx", None, self.scratch, {})
+            bundle = build_ios.select_bundle("previous-tsx", None, self.scratch, self.config)
         pinned = build_ios.verified_files("ios")
         self.assertEqual((bundle / "bundle.js").read_bytes(), pinned["js"])
         self.assertEqual((bundle / "bundle.nshc").read_bytes(), pinned["nshc"])
+        # The package copies this directory, and the runner needs its identity.
+        self.assertEqual(
+            json.loads((bundle / "app.json").read_text()),
+            {"id": "org.example.synthetic", "schemes": ["synthetic"]},
+        )
 
     def test_current_renderer_compiles_the_checkout(self):
         with mock.patch.object(build_ios, "bundle_ui") as compile_ui:
@@ -288,7 +295,7 @@ class RendererSelection(unittest.TestCase):
         compile_ui.assert_called_once_with("cli", self.scratch, {})
 
     def test_previous_payload_must_match_the_pin(self):
-        bundle = build_ios.select_bundle("previous-tsx", None, self.scratch, {})
+        bundle = build_ios.select_bundle("previous-tsx", None, self.scratch, self.config)
         app = self.app(bundle, "previous-tsx")
         build_ios.check_payload(app, bundle, "org.example.synthetic", "previous-tsx")
         for name in ("bundle.js", "bundle.nshc"):

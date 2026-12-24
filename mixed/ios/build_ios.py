@@ -165,6 +165,9 @@ def select_bundle(renderer, cli, staging, config):
     # Never compile the archived JavaScript again. Restore the pinned pair.
     bundle = staging / "bundle"
     restore("ios", bundle / "bundle.js")
+    # The archive holds only the pair. Give the runner the identity file that
+    # `nsh build` writes beside a compiled bundle.
+    (bundle / "app.json").write_text(json.dumps({key: config[key] for key in ("id", "schemes")}))
     check_bundle(bundle)
     return bundle
 
