@@ -66,7 +66,7 @@ pub(crate) fn layer(
                 }))
                 .child(when(
                     move || editing.get(),
-                    move || entry::sheet(store, kit, touch),
+                    move || entry::sheet(store, kit, touch, covered),
                 ))
         },
     )
@@ -158,7 +158,7 @@ pub(crate) fn mixed_layer(
                 }))
                 .child(when(
                     move || editing.get(),
-                    move || entry::sheet(store, kit, touch),
+                    move || entry::sheet(store, kit, touch, covered),
                 ))
         },
     )

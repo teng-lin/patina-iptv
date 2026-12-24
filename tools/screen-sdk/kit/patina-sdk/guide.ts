@@ -29,7 +29,7 @@ export function createGuide(read: () => Guide) {
     // accessors to an offer-keyed control, never dispatch by index on release.
     function offer(key: "select" | "menu"): Command | undefined {
       const frame = read();
-      return frame.covered ? undefined : frame.rows[index]?.[key];
+      return frame.covered || frame.columnsOpen ? undefined : frame.rows[index]?.[key];
     }
     return Object.freeze({
       visible: () => fields()[index] !== undefined,

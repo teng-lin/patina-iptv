@@ -611,6 +611,7 @@ fn menu_layer<const PLAYLIST: bool>(
             list.scroll_to_index(i as u32, percentage(0.5), px(0.0), false);
         }
     });
+    let layer_open = move || open() || store.is_description_open();
     let menu_opacity = move || if open() { 1.0_f32 } else { 0.0 };
     let native_body = move || {
         view()
@@ -738,18 +739,10 @@ fn menu_layer<const PLAYLIST: bool>(
         .flex_row()
         // The description popover is in it and shows without the menu.
         .test_id("menu-layer")
-        .accessibility_elements_hidden(move || {
-            (!open() && !store.is_description_open()) || layer_covered()
-        })
-        .opacity(move || {
-            if open() || store.is_description_open() {
-                1.0_f32
-            } else {
-                0.0
-            }
-        })
+        .accessibility_elements_hidden(move || !layer_open() || layer_covered())
+        .opacity(move || if layer_open() { 1.0_f32 } else { 0.0 })
         .pointer_events(move || {
-            if open() {
+            if layer_open() {
                 PointerEvents::Auto
             } else {
                 PointerEvents::None
@@ -1315,10 +1308,34 @@ fn description(
             touch.notify();
             store.close();
         })
+        // Keep the exit reachable even when a long synopsis scrolls.
+        .child(when(
+            move || shown() && ui_kit::touch_surface() && !description_hidden(),
+            move || {
+                ui_kit::button_kit(
+                    kit,
+                    touch,
+                    size,
+                    move || tr("Close"),
+                    || false,
+                    move || {
+                        if !description_hidden() {
+                            store.close();
+                        }
+                    },
+                )
+                .test_id("description-close")
+                .min_h(px(ui_kit::TOUCH))
+                .bg(move || rgb(kit.with_theme(|t| t.background.alt)))
+                .flex_shrink(0.0)
+            },
+        ))
         .child(
             scrolling
                 .view()
                 .test_id("description-scroll")
+                .flex_shrink(1.0)
+                .min_h(px(0.0))
                 .max_h(percentage(1.0))
                 .max_w(percentage(1.0))
                 .w(px(480.0))

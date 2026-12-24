@@ -573,12 +573,18 @@ fn groups_cue(store: GuideStore, kit: Kit) -> impl IntoElement {
             let hooks = store.hooks();
             focus.pane == Pane::Guide
                 && !focus.hint
-                && focus.cursor == focus.now
                 && store.list_len() > 0
                 && store.facts().game_guide.is_none()
                 && !(hooks.inline_order_open)()
                 && !(hooks.guide_order_open)()
                 && (hooks.groups_hold_available)()
+                && {
+                    // Left can land at the live listing's start. Match Back's
+                    // return_to_now check even when that minute isn't now.
+                    (hooks.guide_data)();
+                    focus.program(&(hooks.list_view)()).airing(focus.now)
+                        == iptv_core::guide::Airing::Live
+                }
         },
         move || {
             view()
@@ -603,6 +609,11 @@ fn groups_cue(store: GuideStore, kit: Kit) -> impl IntoElement {
 /// After a group was chosen: what the keys do here, until a key or Back.
 fn hint_card(store: GuideStore, kit: Kit) -> impl IntoElement {
     let shown = move || store.focus().hint && kit.keys_shown();
+    let groups_hold = computed(move || {
+        matches!(crate::kit::input::PROFILE, iptv_nav::Profile::Remote)
+            && shown()
+            && (store.hooks().groups_hold_available)()
+    });
     view()
         .absolute()
         .right(px(16.0))
@@ -616,7 +627,7 @@ fn hint_card(store: GuideStore, kit: Kit) -> impl IntoElement {
         .opacity(move || if shown() { 1.0_f32 } else { 0.0 })
         .pointer_events(PointerEvents::None)
         .children((0..4).map(|i| {
-            text(move || hint_lines()[i])
+            text(move || hint_lines(groups_hold.get())[i])
                 .text_size(px(13.0))
                 .text_color(rgb(WHITE))
         }))
@@ -624,13 +635,17 @@ fn hint_card(store: GuideStore, kit: Kit) -> impl IntoElement {
 
 /// What the keys do in the guide: a remote's, or a desktop keyboard's
 /// (`iptv_nav::Profile`).
-fn hint_lines() -> [&'static str; 4] {
+fn hint_lines(groups_hold: bool) -> [&'static str; 4] {
     match crate::kit::input::PROFILE {
         iptv_nav::Profile::Remote => [
             tr("◀  ·  earlier programs, then groups"),
-            tr("◀ in the groups  ·  search"),
-            tr("Hold ◀  ·  groups      Search  ·  search"),
+            if groups_hold {
+                tr("Hold ◀  ·  groups      Search  ·  search")
+            } else {
+                tr("◀ in the groups  ·  search")
+            },
             tr("Hold OK  ·  menu"),
+            tr("Back to close"),
         ],
         iptv_nav::Profile::Keyboard if crate::host::MACOS => [
             tr("◀  ·  earlier programs, then groups"),
@@ -953,6 +968,8 @@ mod tap_tests {
             .child(text("Reset").on_press(move || available.set(true)))
             .child(text("Down").on_press(move || step(FocusStep::Navigate(Move::Down))))
             .child(text("Right").on_press(move || step(FocusStep::Navigate(Move::Right))))
+            .child(text("Left").on_press(move || step(FocusStep::Navigate(Move::Left))))
+            .child(text("Choose").on_press(move || step(FocusStep::Ok)))
             .child(text("Back").on_press(move || step(FocusStep::Back)))
             .child(text("Return").on_press(move || {
                 store.command(GuideCommand::CloseColumns { clear_hint: false });
@@ -1002,6 +1019,52 @@ mod tap_tests {
         app.wait_for(second_live).unwrap();
         app.wait_for_gone(cue, std::time::Duration::from_secs(2))
             .unwrap();
+    }
+
+    #[test]
+    fn left_back_to_the_live_listing_restores_the_cue_and_back_opens_groups() {
+        let config =
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<GroupsCueFixture>());
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        let cue = "id:guide-groups-cue";
+        app.wait_for(cue).unwrap();
+        app.press("text:Down").unwrap();
+        app.wait_for("text:Guide row=1 now=true hint=false")
+            .unwrap();
+        app.press("text:Right").unwrap();
+        app.wait_for("text:Guide row=1 now=false hint=false")
+            .unwrap();
+        app.wait_for_gone(cue, std::time::Duration::from_secs(2))
+            .unwrap();
+        // Stepping left returns to the current minute within the live programme.
+        app.press("text:Left").unwrap();
+        app.wait_for(cue).unwrap();
+        app.wait_for("text:Guide row=1 now=true hint=false")
+            .unwrap();
+        app.press("text:Back").unwrap();
+        app.wait_for("text:Groups row=1 now=true hint=false")
+            .unwrap();
+    }
+
+    #[test]
+    fn only_the_post_selection_card_takes_a_back_press() {
+        let config =
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<GroupsCueFixture>());
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        let cue = "id:guide-groups-cue";
+        let groups = "text:Groups row=0 now=true hint=false";
+        app.wait_for(cue).unwrap();
+        app.press("text:Back").unwrap();
+        app.wait_for(groups).unwrap();
+        app.wait_for_gone(cue, std::time::Duration::from_secs(2))
+            .unwrap();
+        app.press("text:Choose").unwrap();
+        app.wait_for("text:Guide row=0 now=true hint=true").unwrap();
+        app.press("text:Back").unwrap();
+        app.wait_for("text:Guide row=0 now=true hint=false")
+            .unwrap();
+        app.press("text:Back").unwrap();
+        app.wait_for(groups).unwrap();
     }
 
     #[component]

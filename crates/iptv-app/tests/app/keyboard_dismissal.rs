@@ -165,3 +165,40 @@ fn multiview_picker_blurs_after_the_floating_keyboard_is_hidden() {
         "the first Down focuses the filtered channel"
     );
 }
+
+#[test]
+fn wizard_backdrop_hides_keyboard_but_keeps_the_draft_until_done_or_cancel() {
+    use nsh_core::{Point, ROOT_ID, ViewKind, prelude::px};
+
+    let Some(_home) = isolated!() else { return };
+    let mut app = crate::cov_data::start();
+    step(app.wait_for_first_run_wizard("id:wizard-welcome"));
+    step(app.press("id:wizard-welcome-add"));
+    let row = "id:wizard-field-PlaylistUrl";
+    let backdrop = "id:wizard-entry-backdrop";
+    let url = "https://example.test/list.m3u";
+    for action in ["Cancel", "Done"] {
+        step(app.press(row));
+        step(app.wait_for(backdrop));
+        let field = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|node| node.kind == ViewKind::Input && !node.hidden)
+            .expect("wizard URL input");
+        let input = format!("view:{}", field.id);
+        assert_eq!(app.screen().input_field_text(&input).unwrap(), Some(""));
+        step(app.type_text(&input, url));
+        assert_eq!(app.screen().input_field_text(&input).unwrap(), Some(url));
+        app.clear_commands();
+        step(app.press_at(backdrop, Point::new(px(8.0), px(8.0))));
+        assert!(
+            unfocused(&app, ROOT_ID),
+            "outside tap requests IME dismissal"
+        );
+        assert_eq!(app.screen().input_field_text(&input).unwrap(), Some(url));
+        step(app.press(&format!("text:{action}")));
+        step(app.wait_for_gone(backdrop, Duration::from_secs(3)));
+    }
+    step(app.wait_for(&format!("{row} >> text:{url}")));
+}

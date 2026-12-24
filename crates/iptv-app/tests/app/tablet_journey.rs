@@ -531,7 +531,10 @@ fn touch_alone_plays_a_channel_and_a_past_program_and_returns() {
     if mixed {
         step(app.wait_for("id:description-layer >> id:tsx-description-card >> text:Gala Evening"));
     }
+    step(app.wait_for("id:description-layer >> role:button[Close]"));
+    reachable(&app, "description-close", LANDSCAPE, 0.0, "future program");
     step(app.back());
+    step(app.wait_for_gone("id:description-close", WAIT));
     step(app.wait_for_gone("id:description-layer >> text:Gala Evening", WAIT));
     crate::personalization::group(&mut app, "Favorites");
     step(app.wait_for_gone("id:guide-row", WAIT));

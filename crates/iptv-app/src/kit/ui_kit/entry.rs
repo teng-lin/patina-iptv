@@ -85,6 +85,16 @@ pub(crate) fn panel_kit(
     touch: crate::kit::facts::TouchHook,
     sheet: KitSheet,
 ) -> View {
+    panel_with_backdrop(kit, touch, sheet, None)
+}
+
+/// Keep the backdrop behind the card so input and button taps stay independent.
+pub(crate) fn panel_with_backdrop(
+    kit: crate::kit::facts::Kit,
+    touch: crate::kit::facts::TouchHook,
+    sheet: KitSheet,
+    backdrop: Option<View>,
+) -> View {
     let KitSheet {
         label,
         placeholder,
@@ -103,7 +113,7 @@ pub(crate) fn panel_kit(
     let on_submit = done.clone();
     let size = Scale::new();
     let (outer, card) = frame_kit(kit, size);
-    outer.child(
+    outer.children(backdrop).child(
         card.child(ui_kit::title(size, label))
             .child(
                 sheet_field_kit(kit, size)

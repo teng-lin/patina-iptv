@@ -38,13 +38,25 @@ enum Wheel {
     Interrupted,
 }
 
+/// With the side columns open, budget room for a title per half hour.
+/// Zoom only the drawing and input scale. Keeping the navigation span
+/// preserves the window on return and prevents a pan past its last page.
+fn display_span(configured: i32, columns: bool, width: f32) -> i32 {
+    const SLOT_DP: f32 = 144.0;
+    if !columns || width <= 0.0 {
+        return configured;
+    }
+    let slots = (width / SLOT_DP).floor().clamp(2.0, 12.0) as i32;
+    configured.min(slots * 30)
+}
+
 /// The panned view, shared by the grid's parts (`Copy`).
 #[derive(Clone, Copy)]
 pub(crate) struct Pan {
     store: GuideStore,
     touch: TouchHook,
     model: Stored<Timeline>,
-    /// The program area's width (dp): [`VISIBLE`] minutes span it.
+    /// The measured program area in dp and the minutes drawn across it.
     width: Signal<f32>,
     span: Memo<i32>,
     /// The minutes the rows hold cells for, and the minute a cell's start
@@ -92,7 +104,10 @@ impl Pan {
             touch,
             model: stored(model),
             width,
-            span: computed(move || store.focus().visible),
+            span: computed(move || {
+                let focus = store.focus();
+                display_span(focus.visible, focus.columns_shown(), width.get())
+            }),
             band: signal(band),
             clip: signal(focus.window),
             offset: animated_value(0.0),
@@ -105,6 +120,7 @@ impl Pan {
         pan.follow_focus();
         effect(move || {
             width.get();
+            pan.span.get();
             pan.show();
         });
         pan
@@ -442,6 +458,32 @@ mod tests {
     use iptv_presentation::guide::Move;
     use iptv_presentation::lists::{ALL, ChannelList, ListView, VisibleEntries};
     use std::rc::Rc;
+
+    #[test]
+    fn side_columns_fit_whole_half_hours_without_changing_the_preference() {
+        assert_eq!(display_span(150, true, 233.0), 60);
+        assert_eq!(display_span(150, true, 432.0), 90);
+        assert_eq!(display_span(150, true, 900.0), 150);
+        assert_eq!(display_span(240, false, 233.0), 240);
+        assert_eq!(display_span(60, true, 900.0), 60);
+        assert_eq!(display_span(150, true, 0.0), 150);
+    }
+
+    #[test]
+    fn narrow_grid_drags_and_wheels_one_slot_each_way() {
+        let ppm = 240.0 / display_span(150, true, 240.0) as f32;
+        let mut timeline = Timeline::new(120, (0, 600));
+        for (delta, minute) in [(120.0, 150), (-120.0, 120)] {
+            timeline.grab();
+            assert!(timeline.drag(-delta, 0.0, ppm));
+            assert!(!timeline.release(0.0, ppm));
+            assert_eq!(timeline.window(), minute);
+        }
+        for (delta, minute) in [(120.0, 150), (-120.0, 120)] {
+            assert!(timeline.wheel(delta, ppm));
+            assert_eq!(timeline.window(), minute);
+        }
+    }
 
     fn synthetic_pan(guide_data: Rc<dyn Fn() -> u64>) -> Pan {
         let list = Rc::new(ChannelList::build(ALL, &SyntheticSchedule, &[], &[]));

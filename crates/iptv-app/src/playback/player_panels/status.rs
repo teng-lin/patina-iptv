@@ -36,6 +36,34 @@ enum Status {
     },
 }
 
+// Compact previews omit the detail line. Promote only known app messages
+// that explain the failure better than the generic error category.
+fn primary_failure_message(
+    kind: &iptv_core::playback::ErrorKind,
+    detail: &str,
+) -> Option<&'static str> {
+    if *kind == iptv_core::playback::ErrorKind::Unavailable {
+        // The guide resolver passes already localized text.
+        for message in [
+            tr("Guide time changed. Choose the program again."),
+            tr("Program guide could not be loaded"),
+        ] {
+            if detail == message {
+                return Some(message);
+            }
+        }
+    }
+    match detail {
+        "Emby sign-in expired. Edit the source and enter your password again." => Some(tr(
+            "Emby sign-in expired. Edit the source and enter your password again.",
+        )),
+        "Cannot reach the Emby server. Check the connection and try again." => Some(tr(
+            "Cannot reach the Emby server. Check the connection and try again.",
+        )),
+        _ => None,
+    }
+}
+
 fn status_of(store: PanelsStore) -> Status {
     let hooks = store.hooks();
     let protect = hooks.score_privacy.clone();
@@ -95,15 +123,7 @@ fn status_of(store: PanelsStore) -> Status {
             try_channel,
             startup_channel,
         } => {
-            let emby_message = match detail.as_str() {
-                "Emby sign-in expired. Edit the source and enter your password again." => Some(tr(
-                    "Emby sign-in expired. Edit the source and enter your password again.",
-                )),
-                "Cannot reach the Emby server. Check the connection and try again." => Some(tr(
-                    "Cannot reach the Emby server. Check the connection and try again.",
-                )),
-                _ => None,
-            };
+            let primary = primary_failure_message(&kind, &detail);
             Status::Failed {
                 title: trf(
                     "Can't play {name}",
@@ -123,11 +143,11 @@ fn status_of(store: PanelsStore) -> Status {
                             .into(),
                     )],
                 ),
-                message: emby_message
+                message: primary
                     .map(str::to_owned)
                     .unwrap_or_else(|| failure_message(&kind, catch_up, account_limit)),
                 detail: match (attempts, retrying) {
-                    _ if emby_message.is_some() => String::new(),
+                    _ if primary.is_some() => String::new(),
                     (_, true) => trf(
                         "{detail} · still trying",
                         &[("detail", detail_text(&detail).as_str().into())],
@@ -780,4 +800,29 @@ pub(crate) fn mixed_status(
             }),
         )
         .into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::primary_failure_message;
+    use crate::kit::i18n::tr;
+    use iptv_core::playback::ErrorKind;
+
+    #[test]
+    fn guide_recovery_reaches_the_message_even_when_preview_omits_detail() {
+        for detail in [
+            tr("Guide time changed. Choose the program again."),
+            tr("Program guide could not be loaded"),
+        ] {
+            assert_eq!(
+                primary_failure_message(&ErrorKind::Unavailable, detail),
+                Some(detail)
+            );
+            assert_eq!(primary_failure_message(&ErrorKind::Network, detail), None);
+        }
+        assert_eq!(
+            primary_failure_message(&ErrorKind::Unavailable, "no stream"),
+            None
+        );
+    }
 }

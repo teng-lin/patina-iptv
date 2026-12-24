@@ -1361,12 +1361,16 @@ impl Screen {
                 .iter()
                 .position(|n| Some(*n) == self.season)
                 .unwrap_or(0);
-            self.season = seasons
+            let season = seasons
                 .get(
                     (at as isize + delta).clamp(0, seasons.len().saturating_sub(1) as isize)
                         as usize,
                 )
                 .copied();
+            if season == self.season {
+                return;
+            }
+            self.season = season;
             self.episode = d
                 .episodes
                 .iter()

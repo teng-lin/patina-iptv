@@ -12,10 +12,47 @@ KIT = Path(__file__).resolve().parent
 
 
 class DesignTests(unittest.TestCase):
-    def cli(self, *args):
+    def cli(self, *args, answers=""):
         with tempfile.TemporaryDirectory() as cwd:
             return subprocess.run([sys.executable, "-B", KIT / "design.py", *args],
-                                  cwd=cwd, text=True, capture_output=True, timeout=30)
+                                  cwd=cwd, input=answers, text=True, capture_output=True, timeout=30)
+
+    def test_personalize_recommends_but_respects_viewer_choice(self):
+        for priority, mode, recommendation, choice, fragment in (
+            ("compare", "remote", "Schedule", "details", "panel"),
+            ("read", "touch", "Details", "schedule", "grid"),
+        ):
+            result = self.cli("personalize", "--priority", priority, "--input", mode,
+                              "--preview", choice)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("A · Schedule", result.stdout)
+            self.assertIn("B · Details", result.stdout)
+            self.assertIn("Start with " + recommendation, result.stdout)
+            self.assertIn((KIT / "starter/guide-review.html").as_uri() + "#" + fragment, result.stdout)
+            self.assertIn("controls " + mode, result.stdout)
+            self.assertIn("Trial", result.stdout)
+            self.assertIn("Rollback", result.stdout)
+            self.assertIn("Built-in", result.stdout)
+            self.assertIn("PATINA_GUIDE_SAFE_MODE=1", result.stdout)
+
+    def test_personalize_prompts_only_for_missing_answers(self):
+        result = self.cli("personalize", "--input", "keyboard", answers="read\ndetails\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("#panel", result.stdout)
+        self.assertNotIn("Which input", result.stdout)
+        self.assertLess(result.stdout.index("Start with Details"), result.stdout.index("Which preview"))
+
+    def test_personalize_rejects_private_text_and_incomplete_interview(self):
+        for args, answers in ((["--priority", "private-example"], ""),
+                              (["--private-example"], ""), ([], "private-example\n"),
+                              ([], "compare\nmouse\n")):
+            result = self.cli("personalize", *args, answers=answers)
+            self.assertEqual(result.returncode, 2)
+            output = result.stdout + result.stderr
+            self.assertTrue("Interview cancelled" in output or "No private data" in output)
+            self.assertNotIn("private-example", output)
+            self.assertNotIn("Traceback", output)
+            self.assertNotIn("file://", output)
 
     def test_component_reference_matches_public_controls(self):
         documented = set(design.sections("DESIGN.md")) - {"Themes", "Patterns", "Tokens"}

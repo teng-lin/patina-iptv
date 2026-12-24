@@ -6,12 +6,17 @@ use iptv_presentation::wizard::Shown;
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
-use crate::kit::ui_kit::entry::{KitSheet, panel_kit};
+use crate::kit::ui_kit::entry::{KitSheet, panel_with_backdrop};
 use crate::kit::wizard_words as words;
 use crate::stores::wizard::WizardStore;
 
 /// The sheet; made when entry starts, so its input exists only then.
-pub(crate) fn sheet(store: WizardStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
+pub(crate) fn sheet(
+    store: WizardStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + 'static,
+) -> impl IntoElement {
     let Some(field) = store.editing_field() else {
         return view();
     };
@@ -20,7 +25,21 @@ pub(crate) fn sheet(store: WizardStore, kit: Kit, touch: TouchHook) -> impl Into
     } else {
         KeyboardType::Default
     };
-    panel_kit(
+    // A late tap must not blur a covering sheet or a new edit of the same field.
+    let covered = stored(covered);
+    let backdrop = view()
+        .absolute()
+        .inset_0()
+        .test_id("wizard-entry-backdrop")
+        .on_press(move || {
+            if covered.try_with(|covered| covered()) == Some(false)
+                && store.editing_field() == Some(field)
+            {
+                touch.notify();
+                crate::kit::input::dismiss_keyboard();
+            }
+        });
+    panel_with_backdrop(
         kit,
         touch,
         KitSheet {
@@ -34,5 +53,6 @@ pub(crate) fn sheet(store: WizardStore, kit: Kit, touch: TouchHook) -> impl Into
             done: Rc::new(move || store.commit_editing()),
             cancel: Rc::new(move || store.cancel_editing()),
         },
+        Some(backdrop),
     )
 }
