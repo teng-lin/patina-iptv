@@ -292,17 +292,21 @@ mod recording;
 /// test runs in a child process of its own, as the app scenarios do. Export
 /// `IPTV_TEST_QUERY_DEADLINE` (for example `=real`) to keep the deadline.
 fn without_query_deadline(test: &str, run: impl FnOnce()) {
+    in_child_without_query_deadline(&format!("sports_journeys::{test}"), run);
+}
+
+/// The same for a test elsewhere in this harness, by its full name.
+pub(super) fn in_child_without_query_deadline(name: &str, run: impl FnOnce()) {
     use iptv_runtime::inspection::QUERY_DEADLINE_ENV;
     const CHILD: &str = "IPTV_SPORTS_JOURNEYS_SCENARIO";
-    let name = format!("sports_journeys::{test}");
-    if std::env::var(CHILD).as_deref() == Ok(name.as_str()) {
+    if std::env::var(CHILD).as_deref() == Ok(name) {
         run();
         return;
     }
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
     command
-        .args([name.as_str(), "--exact", "--nocapture"])
-        .env(CHILD, &name);
+        .args([name, "--exact", "--nocapture"])
+        .env(CHILD, name);
     if std::env::var_os(QUERY_DEADLINE_ENV).is_none() {
         command.env(QUERY_DEADLINE_ENV, "off");
     }

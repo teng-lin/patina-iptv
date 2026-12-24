@@ -1,0 +1,72 @@
+[
+ {
+  "kind": "sport",
+  "scope": "nba",
+  "group": "Team feeds",
+  "channel": "Boston Basketball HD",
+  "target": "nba:bos"
+ },
+ {
+  "kind": "sport",
+  "scope": "nba",
+  "group": "Team feeds",
+  "channel": "Lakers Gamecast",
+  "target": "nba:lal"
+ },
+ {
+  "kind": "sport",
+  "scope": "nba",
+  "group": "Team feeds",
+  "channel": "Philly 76ers Local",
+  "target": "nba:phi"
+ },
+ {
+  "kind": "sport",
+  "scope": "nba",
+  "group": "Team feeds",
+  "channel": "Miami Heat Regional",
+  "target": "nba:mia"
+ },
+ {
+  "kind": "sport",
+  "scope": "nba",
+  "group": "Team feeds",
+  "channel": "Bulls Gamecast",
+  "target": "nba:chi"
+ },
+ {
+  "kind": "sport",
+  "scope": "nba",
+  "group": "Team feeds",
+  "channel": "Warriors Gamecast",
+  "target": "nba:gsw"
+ },
+ {
+  "kind": "sport",
+  "scope": "nfl",
+  "group": "Gridiron feeds",
+  "channel": "Packers Radio Vision",
+  "target": "nfl:gb"
+ },
+ {
+  "kind": "sport",
+  "scope": "nfl",
+  "group": "Gridiron feeds",
+  "channel": "Kansas City Football",
+  "target": "nfl:kc"
+ },
+ {
+  "kind": "sport",
+  "scope": "nfl",
+  "group": "Gridiron feeds",
+  "channel": "Bills Mafia Channel",
+  "target": "nfl:buf"
+ },
+ {
+  "kind": "sport",
+  "scope": "nfl",
+  "group": "Gridiron feeds",
+  "channel": "Cowboys Gamecast",
+  "target": "nfl:dal"
+ }
+]
