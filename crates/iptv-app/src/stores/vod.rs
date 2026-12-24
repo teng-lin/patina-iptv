@@ -273,6 +273,9 @@ pub(crate) struct VodHooks {
     pub(crate) open_playlist_on_demand: Rc<dyn Fn(SourceId)>,
     pub(crate) source_vods: Rc<dyn Fn(Kind) -> Vec<SourceVod>>,
     pub(crate) navigation_offered: Rc<dyn Fn() -> (bool, bool)>,
+    /// Whether an installed page draws this whole library. It shows neither
+    /// the category pane nor the rail, so Back must not stop at them.
+    pub(crate) full_page: Rc<dyn Fn(Kind) -> bool>,
 }
 
 impl Default for VodHooks {
@@ -300,6 +303,7 @@ impl Default for VodHooks {
             open_playlist_on_demand: Rc::new(|_| {}),
             source_vods: Rc::new(|_| Vec::new()),
             navigation_offered: Rc::new(|| (true, false)),
+            full_page: Rc::new(|_| false),
         }
     }
 }
@@ -991,7 +995,8 @@ impl VodStore {
         if (deps.hooks.vod_playing_none)() {
             deps.port.parental_content_closed();
         }
-        let outcome = self.edit(Screen::back);
+        let full = (deps.hooks.full_page)(self.screen.with_untracked(|s| s.query.kind));
+        let outcome = self.edit(|s| if full { s.back_from_full_page() } else { s.back() });
         (deps.hooks.enforce_parental)();
         match outcome {
             BackOutcome::Closed => {

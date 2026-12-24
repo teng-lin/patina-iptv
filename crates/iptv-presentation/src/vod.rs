@@ -1534,6 +1534,16 @@ impl Screen {
         }
     }
 
+    /// Back on a page that draws the whole library: details and search still
+    /// close first, then the library itself, with no pane between.
+    pub fn back_from_full_page(&mut self) -> BackOutcome {
+        if self.details.is_none() && !self.search_open {
+            self.close();
+            return BackOutcome::Closed;
+        }
+        self.back()
+    }
+
     fn traverse_back(&mut self, pending_catalog: bool) {
         self.preview = None;
         self.pending_down = None;

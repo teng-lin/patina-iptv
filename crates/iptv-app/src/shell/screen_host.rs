@@ -36,3 +36,4 @@ impl ScreenHost {
 
 mod recordings;
 mod vod;
+pub(crate) use vod::full_library;
