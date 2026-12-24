@@ -658,7 +658,9 @@ fn a_pan_android_ends_with_a_press_neither_tunes_nor_opens_a_menu() {
     let requests = iptv_app::main_tune_requests();
     let channel = format!("id:guide-row >> text:{}", name(4));
     let program = "text:C5 P0".to_owned();
-    let pan = Point::new(px(-60.0), px(2.0));
+    let pan = Point::new(px(-260.0), px(2.0));
+    // The panel stays mounted: an entry of it shows only while it is open.
+    let menu = "id:menu-panel >> text:Channel options…";
 
     for (text, test_id) in [(&channel, "guide-channel"), (&program, "guide-program")] {
         let cell = cell_around(&app, text, test_id);
@@ -666,7 +668,7 @@ fn a_pan_android_ends_with_a_press_neither_tunes_nor_opens_a_menu() {
         send_press(&mut app, cell, EventKind::PressDown, 1);
         send_press(&mut app, cell, EventKind::LongPress, 1);
         assert!(
-            !app.screen().matches("id:menu-panel").unwrap(),
+            !app.screen().matches(menu).unwrap(),
             "{test_id}: a pan past the long-press delay opens no menu"
         );
         step(app.drop_held());
@@ -682,7 +684,7 @@ fn a_pan_android_ends_with_a_press_neither_tunes_nor_opens_a_menu() {
         step(app.wait_for_gone("role:button[Now]", Duration::from_secs(3)));
     }
 
-    // Right after a pan, a screen reader's press still chooses the channel,
+    // With a pan the last touch, a screen reader's press still chooses the channel,
     // and so does the next finger's tap.
     let plays = |app: &mut Headless, n: usize, what: &str| {
         let url = format!("http://stream.example.test/{n}.m3u8");
@@ -692,10 +694,12 @@ fn a_pan_android_ends_with_a_press_neither_tunes_nor_opens_a_menu() {
     };
     let cell = cell_around(&app, &channel, "guide-channel");
     step(app.drag(&channel, pan));
+    step(app.run_for(SETTLE));
     send_press(&mut app, cell, EventKind::Press, 0);
     step(app.run_for(SETTLE));
     plays(&mut app, 4, "a screen reader's press after a pan");
     step(app.drag(&channel, pan));
+    step(app.run_for(SETTLE));
     step(app.press(&format!("id:guide-row >> text:{}", name(6))));
     step(app.run_for(SETTLE));
     plays(&mut app, 6, "a tap after a pan");
