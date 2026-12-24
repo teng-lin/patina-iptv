@@ -57,9 +57,11 @@ fn tapped_row(view: &ListView, key: Option<&str>) -> Option<usize> {
 const CHANNEL_SHARE: f32 = 0.36;
 const CHANNEL_MIN: f32 = 234.0;
 const CHANNEL_MAX: f32 = 576.0;
-/// Cells a row can hold: about 12 per window of programs, across the
-/// band.
-const MAX_CELLS: usize = 40;
+/// Cells every row keeps: about 12 per window of programs, across the
+/// band. A row with more (short) programs adds a cell for each.
+const CELLS: usize = 17;
+/// The same for a window wider than the usual band.
+const WIDE_CELLS: usize = 40;
 const WHITE: u32 = 0xFFFFFF;
 
 /// The channel column's width now (reactive: the window's size).
@@ -743,6 +745,15 @@ fn row(
             (store.hooks().catalog)().programs_between(ch, base, pan.minutes())
         })
     });
+    // The focus can reach every program, so each has a cell to show it.
+    let cell_count = computed(move || {
+        let kept = if pan.minutes() > iptv_presentation::guide::timeline::BAND {
+            WIDE_CELLS
+        } else {
+            CELLS
+        };
+        programs.with(Vec::len).max(kept)
+    });
     // The focused program's start when this row has the focus (a memo
     // per row: a key moving the focus re-runs the cells of the two rows
     // it leaves and enters only, not every row's).
@@ -792,16 +803,11 @@ fn row(
         .absolute()
         .inset_0()
         .bind_translate_x(&pan.offset())
-        .children((0..17).map(cell))
-        .child(when(
-            move || pan.minutes() > iptv_presentation::guide::timeline::BAND,
-            move || {
-                view()
-                    .absolute()
-                    .inset_0()
-                    .pointer_events(PointerEvents::BoxNone)
-                    .children((17..MAX_CELLS).map(cell))
-            },
+        .children((0..CELLS).map(cell))
+        .child(each(
+            move || (CELLS..cell_count.get()).collect::<Vec<_>>(),
+            |i| *i,
+            move |i, _| cell(i.get_untracked()),
         ));
     #[cfg(feature = "mixed-pilot")]
     let cells = match slot {
@@ -954,6 +960,117 @@ mod tap_tests {
             key.strip_prefix(&format!("synthetic:{}:", self.version))?
                 .parse()
                 .ok()
+        }
+    }
+
+    /// Five-minute programs, back to back.
+    struct ShortPrograms;
+
+    impl Schedule for ShortPrograms {
+        fn channel_count(&self) -> usize {
+            SyntheticSchedule.channel_count()
+        }
+        fn group_count(&self) -> usize {
+            SyntheticSchedule.group_count()
+        }
+        fn group_start(&self, group: usize) -> usize {
+            SyntheticSchedule.group_start(group)
+        }
+        fn program_at(&self, _channel: usize, minute: i32) -> iptv_core::guide::Program {
+            let start = minute.div_euclid(5) * 5;
+            iptv_core::guide::Program {
+                start,
+                end: start + 5,
+            }
+        }
+        fn programs_between(
+            &self,
+            channel: usize,
+            from: i32,
+            minutes: i32,
+        ) -> Vec<iptv_core::guide::Program> {
+            (from.div_euclid(5) * 5..from + minutes)
+                .step_by(5)
+                .map(|minute| self.program_at(channel, minute))
+                .collect()
+        }
+        fn catchup_days(&self, _channel: usize) -> u8 {
+            0
+        }
+        fn channel_name(&self, channel: usize) -> String {
+            SyntheticSchedule.channel_name(channel)
+        }
+        fn group_label(&self, group: usize) -> iptv_core::guide::GroupName {
+            SyntheticSchedule.group_label(group)
+        }
+        fn listing(
+            &self,
+            _channel: usize,
+            program: iptv_core::guide::Program,
+        ) -> Option<iptv_core::guide::Listing> {
+            Some(iptv_core::guide::Listing::Title(format!(
+                "Bulletin {}",
+                program.start
+            )))
+        }
+    }
+
+    #[component]
+    fn ShortProgramsGrid() -> impl IntoElement {
+        use crate::kit::facts::{InputFacts, ThemeFacts};
+        use crate::stores::guide::{FocusStep, GuideHooks};
+        use iptv_presentation::browse::{Columns, RailItem};
+        use iptv_presentation::guide::Move;
+        use iptv_presentation::lists::{ALL, VisibleEntries};
+
+        let list = Rc::new(ChannelList::new(ALL, vec![0]));
+        let store = GuideStore::new(
+            list.clone(),
+            GuideHooks {
+                catalog: Rc::new(|| Rc::new(ShortPrograms)),
+                list_view: Rc::new(move || ListView::new(Rc::new(ShortPrograms), list.clone())),
+                ..Default::default()
+            },
+        );
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Keys)),
+        );
+        view()
+            .w(px(960.0))
+            .h(px(540.0))
+            .child(text("Right").on_press(move || {
+                let cols = Columns {
+                    entries: VisibleEntries::all(ALL + 1),
+                    rail: &[RailItem::Tv],
+                    back_to_now: true,
+                };
+                let list = (store.hooks().list_view)();
+                store.step_focus(&cols, &list, FocusStep::Navigate(Move::Right));
+            }))
+            .child(guide(store, kit, TouchHook::new(|| {}), element_ref()))
+    }
+
+    fn short_programs() -> crate::test_support::headless::Headless {
+        let mut config =
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<ShortProgramsGrid>());
+        config.viewport = nsh_core::Size::new(px(960.0), px(540.0));
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        app.wait_for("role:cell[Bulletin 0]").unwrap();
+        app
+    }
+
+    #[test]
+    fn right_through_short_programs_always_focuses_a_drawn_cell() {
+        let mut app = short_programs();
+        for step in 1..=40 {
+            app.press("text:Right").unwrap();
+            let cell = format!("role:cell[Bulletin {}]", step * 5);
+            app.wait_for(&cell).unwrap_or_else(|e| panic!("{e}"));
+            assert!(
+                app.screen().accessibility_state(&cell).unwrap().selected,
+                "{cell} has the focus"
+            );
         }
     }
 

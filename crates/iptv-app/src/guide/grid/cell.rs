@@ -7,7 +7,7 @@
 //! - a cell reads its row's focus only ([`RowFocus`]): a move re-runs the
 //!   cells of the two rows it leaves and enters;
 //! - a slot without a program is invisible, so the platform does not
-//!   draw it (a row has [`super::MAX_CELLS`] slots, most rows use a few);
+//!   draw it (a row keeps [`super::CELLS`] slots, most rows use a few);
 //! - a past program the row cannot replay is dimmed by colors mixed
 //!   with the window's, as the dimmed group would show on it, rather than
 //!   by the view's opacity, which Android draws through an offscreen layer
