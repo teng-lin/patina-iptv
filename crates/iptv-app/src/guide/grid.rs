@@ -1043,6 +1043,7 @@ mod tap_tests {
                 let cols = Columns {
                     entries: VisibleEntries::all(ALL + 1),
                     rail: &[RailItem::Tv],
+                    menu: iptv_presentation::browse::SectionMenu::Patina,
                     back_to_now: true,
                 };
                 let list = (store.hooks().list_view)();
