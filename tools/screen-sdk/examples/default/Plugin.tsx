@@ -1,4 +1,9 @@
 import {
+  DefaultChannelPreview,
+  DefaultChooser,
+  DefaultCustomGroups,
+  DefaultFavoritesHeader,
+  DefaultFavoritesMenu,
   DefaultConfirmation,
   DefaultGameCheck,
   DefaultInfo,
@@ -43,6 +48,11 @@ import {
 
 export const api = 7;
 export const presentation = {
+  DefaultChannelPreview,
+  DefaultChooser,
+  DefaultCustomGroups,
+  DefaultFavoritesHeader,
+  DefaultFavoritesMenu,
   DefaultConfirmation,
   DefaultGameCheck,
   DefaultInfo,

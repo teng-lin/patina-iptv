@@ -131,7 +131,7 @@ Run `python3 -B tools/screen-sdk/test_launch_view.py` for launcher checks. Run t
 tools/screen-sdk/test.sh
 ```
 
-To reuse an existing build, pass the mixed-pilot app test executable and the split desktop bundle as the two arguments. The script verifies the requested tests exist, supplies the opt-in environment and checks Atlas, withdrawal, Beacon, built-in controls and all 39 Default presentation roles. The [CI runner](ci.py) also verifies provider relay behavior. These examples do not certify third-party packages.
+To reuse an existing build, pass the mixed-pilot app test executable and the split desktop bundle as the two arguments. The script verifies the requested tests exist, supplies the opt-in environment and checks Atlas, withdrawal, Beacon, built-in controls and all 44 Default presentation roles. The [CI runner](ci.py) also verifies provider relay behavior. These examples do not certify third-party packages.
 
 ## API 6 destination experiment
 

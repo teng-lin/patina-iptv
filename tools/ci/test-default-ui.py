@@ -24,6 +24,15 @@ class Parity(unittest.TestCase):
                 shutil.copyfile(default_ui.ROOT / "kit/patina-sdk" / name, sdk / name)
             for name in default_ui.FILES:
                 shutil.copyfile(sdk / name, host / name)
+            entry = Path("examples/default/Plugin.tsx")
+            (root / entry).parent.mkdir(parents=True)
+            shutil.copyfile(default_ui.ROOT / entry, root / entry)
+            shutil.copyfile(default_ui.ROOT.parents[1] / "mixed/BundledDefault.ts", host / "BundledDefault.ts")
+            bundled = host / "BundledDefault.ts"
+            bundled.write_text(bundled.read_text().replace("DefaultChooser,", ""))
+            with self.assertRaisesRegex(ValueError, "BundledDefault"):
+                default_ui.check(root)
+            shutil.copyfile(default_ui.ROOT.parents[1] / "mixed/BundledDefault.ts", bundled)
             css = root / "DefaultSettings.css"
             shutil.copyfile(default_ui.ROOT / css.name, css)
             # The SDK must still sync after the native Settings view retires.

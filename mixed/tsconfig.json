@@ -1,5 +1,5 @@
 {
   "extends": "./.nsh/tsconfig.json",
   "include": ["**/*.ts", "**/*.tsx"],
-  "exclude": ["test-fixtures/plugin-pages"]
+  "exclude": ["test-fixtures/plugin-pages", "test-fixtures/ui-updates"]
 }

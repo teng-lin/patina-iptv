@@ -59,7 +59,7 @@ manage remove
 
 ## Customize and verify
 
-[Plugin.tsx](Plugin.tsx) supplies all 39 functions in `DefaultPresentation`.
+[Plugin.tsx](Plugin.tsx) supplies all 44 functions in `DefaultPresentation`.
 To change one, replace its value in the table and retain its props and
 action bindings. Review the resulting source and approve a new digest for
 your own build. The host accepts one complete renderer table per engine.

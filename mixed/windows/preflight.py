@@ -97,7 +97,12 @@ SHARED_TSX_SOURCES = (
 SCREENS_TSX_SOURCES = (
     *SHARED_TSX_SOURCES,
     "Lab.tsx",
+    "BundledDefault.ts",
+    "DefaultChannelPreview.tsx",
+    "DefaultChooser.tsx",
     "DefaultConfirmation.tsx",
+    "DefaultCustomGroups.tsx",
+    "DefaultFavorites.tsx",
     "DefaultGameCheck.tsx",
     "DefaultGuide.tsx",
     "DefaultInfo.tsx",

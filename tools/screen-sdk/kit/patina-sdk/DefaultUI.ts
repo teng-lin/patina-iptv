@@ -1,4 +1,8 @@
+export * from "./DefaultChannelPreview";
+export * from "./DefaultChooser";
 export * from "./DefaultConfirmation";
+export * from "./DefaultCustomGroups";
+export * from "./DefaultFavorites";
 export * from "./DefaultGameCheck";
 export * from "./DefaultGuide";
 export * from "./DefaultInfo";
@@ -22,3 +26,7 @@ export * from "./DefaultSports";
 export * from "./DefaultStatus";
 export * from "./DefaultTheme";
 export * from "./DefaultToast";
+
+type Components = typeof import("./DefaultUI");
+export type DefaultPresentation = Pick<Components,
+  Extract<keyof Components, `Default${string}` | `renderDefault${string}`>>;

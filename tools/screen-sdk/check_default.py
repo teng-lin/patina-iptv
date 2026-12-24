@@ -10,6 +10,14 @@ SDK = Path(__file__).resolve().parent
 KIT = SDK / "kit"
 EXAMPLE = SDK / "examples/default"
 CASES = {
+    "touch_zap::channel_preview_copy_follows_swipe_and_list_lifetimes":
+        ['DefaultChannelPreview'],
+    "desktop_workflows::a_secondary_chooser_reopens_its_child_and_applies_the_focused_choice":
+        ['DefaultChooser'],
+    "cov_settings_screen::favorites_bulk_removal_keeps_other_lists":
+        ['DefaultFavoritesHeader', 'DefaultFavoritesMenu'],
+    "desktop_workflows::mixed_peer_remote_editor_and_custom_groups_isolate_and_reopen":
+        ['DefaultCustomGroups'],
     "backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library":
         ['DefaultLibrary'],
     "desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet":
@@ -68,7 +76,7 @@ def trace(source):
     roles = {role for names in CASES.values() for role in names}
     start, table = source.split("export const presentation = {")
     body, end = table.split("} satisfies DefaultPresentation")
-    if sorted(s.strip() for s in body.split(",") if s.strip()) != sorted(roles) or len(roles) != 39:
+    if sorted(s.strip() for s in body.split(",") if s.strip()) != sorted(roles) or len(roles) != 44:
         raise ValueError("Update the Default journey matrix for the public renderer list")
     return start + """
 function trace<F extends (...args: any[]) => unknown>(name: string, draw: F): F {
