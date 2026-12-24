@@ -19,7 +19,7 @@ test = false
 # without test-support, fixture ports or input injection.
 mixed-screens = ["dep:nsh-engine", "nsh-platform-linux/js", "nsh-platform-macos/js", "nsh-platform-windows/js"]
 ui-ota = ["mixed-screens", "nsh-engine/updater", "nsh-platform-linux/net", "nsh-platform-windows/net"]
-mixed-pilot = ["mixed-screens", "nsh-core/declarations", "nsh-engine/js", "test-support"]
+mixed-pilot = ["mixed-screens", "nsh-core/declarations", "nsh-engine/js", "nsh-engine/updater", "test-support"]
 # Linux development builds include the separately built engine.
 vpn = []
 # Opt-in desktop lab. Every provider request requires the Patina gateway.

@@ -1086,3 +1086,55 @@ fn offered_keys_leave_out_what_the_app_hides() {
         ["playlists.add", "playlists.update_all", "playlists.sort"]
     );
 }
+
+#[test]
+fn the_update_control_is_below_both_panes() {
+    let s = Settings::new();
+    let mut screen = Screen::opened(PAGES, "epg", &ctx(&s));
+    let place = |screen: &Screen| (screen.page().key, screen.pane(), screen.focus());
+
+    // Without a control the last page and the last row still stop the focus.
+    press(&mut screen, &s, &[Key::PageDown, Key::Down]);
+    assert_eq!(place(&screen), ("other", Pane::Pages, None));
+
+    screen.set_updates(true);
+    assert_eq!(place(&screen), ("other", Pane::Pages, None));
+    assert_eq!(press(&mut screen, &s, &[Key::Down]), Effect::None);
+    assert_eq!(place(&screen), ("other", Pane::Updates, None));
+    assert_eq!(press(&mut screen, &s, &[Key::Ok]), Effect::PressUpdates);
+    // It is the end of the list, and OK leaves the focus on it.
+    press(&mut screen, &s, &[Key::Down, Key::Right, Key::Menu]);
+    assert_eq!(screen.pane(), Pane::Updates);
+    press(&mut screen, &s, &[Key::Up]);
+    assert_eq!(place(&screen), ("other", Pane::Pages, None));
+
+    // From the rows, Up returns to the row the focus left.
+    screen.tap_page(2);
+    press(&mut screen, &s, &[Key::Right]);
+    let mut last = place(&screen);
+    let steps = screen.rows(&ctx(&s)).len();
+    for _ in 0..steps {
+        press(&mut screen, &s, &[Key::Down]);
+        if screen.pane() == Pane::Updates {
+            break;
+        }
+        assert_ne!(place(&screen), last, "each Down moves on");
+        last = place(&screen);
+    }
+    assert_eq!((last.1, screen.pane()), (Pane::Rows, Pane::Updates));
+    assert!(screen.focused_row(&ctx(&s)).is_none());
+    press(&mut screen, &s, &[Key::Up]);
+    assert_eq!(place(&screen), last);
+
+    // Back goes to the pages first, and only then closes.
+    press(&mut screen, &s, &[Key::Down]);
+    assert_eq!(press(&mut screen, &s, &[Key::Back]), Effect::None);
+    assert_eq!(screen.pane(), Pane::Pages);
+    assert_eq!(press(&mut screen, &s, &[Key::Back]), Effect::Close);
+
+    // A control that goes takes the focus with it.
+    press(&mut screen, &s, &[Key::PageDown, Key::Down]);
+    assert_eq!(screen.pane(), Pane::Updates);
+    screen.set_updates(false);
+    assert_eq!(screen.pane(), Pane::Pages);
+}

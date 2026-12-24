@@ -400,6 +400,10 @@ export interface Frame {
   message: string;
   range: string;
   save: string;
+  /** The keys are on the UI update control below the pages and rows. */
+  updatesFocused: boolean;
+  /** Changes when OK presses that control. */
+  updatesRequest: number;
 }
 
 export interface GameCheckCommand {
@@ -2128,6 +2132,8 @@ export interface MixedRootProps extends ComponentHostProps {
   peerPlayBar3?: JSX.Element;
   renderPlayBarHeader?: (value: PlayBarHeaderFrame) => JSX.Element;
   renderSettings?: (value: SettingsSurface) => JSX.Element;
+  /** The primary Settings shows a UI update control that follows `updatesFocused` and `updatesRequest`. Older bundles have none. */
+  supportsUiUpdates?: boolean | null;
   /** Mobile entries bind Settings and surface-indexed slots only on the primary surface. */
   primarySettingsOnly?: boolean | null;
   renderBackup?: (value: BackupFrame) => JSX.Element;
