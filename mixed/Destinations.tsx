@@ -342,29 +342,45 @@ export function destinationRows(
 ) {
   const entries = destinations().filter(d => d.source !== "channels" || rail.surface === 0);
   if (!entries.length) return null;
+  // Published Pressroom presets use the original News title and route.
+  const pressroom = (d: typeof entries[number]) =>
+    d.source === "channels" && d.id === "news" && d.title === "News";
   return (
     <View>
       {entries.map((d) => (
         <View
           accessible
           role="button"
-          accessibilityLabel={d.title}
+          accessibilityLabel={pressroom(d) ? "Pressroom" : d.title}
           testID={"destination-" + d.id}
           onPress={() => open(d.id, rail)}
           style={{
             height: rail.rows[0]?.height || 44,
-            justifyContent: "center",
-            paddingHorizontal: rail.padding + rail.margin,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: rail.gap,
+            paddingHorizontal: rail.padding + (rail.rows[0]?.sideMargin ?? rail.margin),
           }}
         >
+          {pressroom(d) ? (
+            <View style={{width:rail.iconSize, height:rail.iconSize, justifyContent:"center"}}>
+              <View style={{borderWidth:1.5, borderColor:palette.text, borderRadius:2, padding:3, gap:2}}>
+                <View style={{height:3, backgroundColor:palette.text}} />
+                <View style={{height:1, backgroundColor:palette.text}} />
+                <View style={{height:1, width:"65%", backgroundColor:palette.text}} />
+              </View>
+            </View>
+          ) : null}
           <Text
             style={{
+              flex: 1,
               color: palette.text,
+              fontFamily: rail.fontFamily,
               fontSize: rail.textSize,
               numberOfLines: 1,
             }}
           >
-            {d.source === "channels" ? d.title : "♫ " + d.title}
+            {pressroom(d) ? "Pressroom" : d.source === "channels" ? d.title : "♫ " + d.title}
           </Text>
         </View>
       ))}

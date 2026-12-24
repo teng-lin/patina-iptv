@@ -86,6 +86,7 @@ for (const custom of [false, true])
     expect(app.count("id:destination-news")).toBe(0);
     await app.press("id:peer");
     expect(app.shows(title)).toBe(true);
+    expect(app.shows("Pressroom")).toBe(true);
     await app.press("id:destination-news");
     expect(app.shows("Local news")).toBe(true);
     await app.press("id:close");

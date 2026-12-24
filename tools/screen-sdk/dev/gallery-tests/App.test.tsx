@@ -48,6 +48,7 @@ test("failed download preserves current selection and retry installs once", asyn
   await press("gallery-second-news");
   await press("accept");
   row("second-news", "Active");
+  expect(app.shows("Close Settings. Press Esc until the left menu opens, then click Pressroom and choose a group.")).toBe(true);
   trace("/first/apply-first/second-news/second-news/apply-second-news");
   await press("read");
   await app.waitFor("text:saved-second-news");

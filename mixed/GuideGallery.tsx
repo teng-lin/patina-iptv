@@ -72,7 +72,9 @@ export async function startGallery(load: Load, install: Install) {
       if (entry !== builtin && (module as {api?: number})?.api !== 5) throw Error("Invalid guide");
       if (!apply(entry === builtin ? original : {id: entry.id, module}, confirmed)) return;
       entries.set(entries().map(e => e.id === entry.id ? {...e, installed: true} : e));
-      status.set(entry.title + " is active. Close Settings to view it.");
+      status.set(entry.id.endsWith("-news")
+        ? "Close Settings. Press Esc until the left menu opens, then click Pressroom and choose a group."
+        : entry.title + " is active. Close Settings to view it.");
     } catch {
       if (!loaded && entry.installed)
         entries.set(entries().map(e => e.id === entry.id ? {...e, installed: false} : e));
@@ -92,7 +94,8 @@ function row(entry: Entry) {
   const action = () => chosen() ? "Active" : busy() === entry.id ? "Working…" :
     entry.installed ? "Apply" : "Download & apply";
   const details = entry === builtin ? "Restore the original Patina interface" :
-    entry.id.endsWith("-news") ? (entry.id === "default-news" ? "News" : "Guide, library, recordings and News") + " · Browse groups and tune stations" :
+    entry.id === "default-news" ? "Keeps the default guide. Open Pressroom in the left menu to save this choice." :
+    entry.id.endsWith("-news") ? "Guide, library and recordings. Open Pressroom in the left menu." :
     entry.id === "cinema" || entry.id === "uhf" ? "Guide, movies, shows and recordings" :
     "Live TV guide";
   return (
