@@ -558,13 +558,13 @@ fn one_shot_action(
     overlay: Option<Overlay>,
 ) -> bool {
     // Info and Program details open and close the details: a held key
-    // must not do both.
+    // must not do both. Filter repeated Select on overlays here so a fresh
+    // press still reaches the focused control through its normal release.
     matches!(
         action,
         Action::ShowMenu | Action::ToggleFavorite | Action::ShowInfo | Action::ShowDetails
     ) || (action == Action::Select
-        && (matches!(overlay, Some(Overlay::AppUpdate | Overlay::AppUpdateNotice))
-            || (mode == ViewMode::Guide && context == Context::Guide)))
+        && (overlay.is_some() || (mode == ViewMode::Guide && context == Context::Guide)))
 }
 
 pub(crate) fn bind(ui: nsh_core::prelude::Owner) -> InputScope {
@@ -1140,9 +1140,7 @@ fn key_event(
 }
 
 /// Keep a key that changes the details or opens the strip with that surface
-/// until release, even when a timer decides its long press. OK on an overlay
-/// acts once per press: held, it must not also answer the confirmation it
-/// opened or act on what closing the overlay exposed.
+/// until release, even when a timer decides its long press.
 fn act_and_consume(
     ui: nsh_core::prelude::Owner,
     nav: &Rc<RefCell<Nav>>,
@@ -1153,13 +1151,10 @@ fn act_and_consume(
     held: bool,
 ) {
     let before = details_on_top(ui);
-    let chose = action == Action::Select
-        && untracked(|| crate::wiring::navigation::top_overlay(ui)).is_some();
     act(ui, key, press, action, repeat);
     if held
         && crate::root::chrome::is_alive(ui)
-        && (chose
-            || before != details_on_top(ui)
+        && (before != details_on_top(ui)
             || matches!(action, Action::ShowDetails | Action::ShowRecent))
     {
         nav.borrow().consume(key);

@@ -922,9 +922,14 @@ fn combined_browsing_routes_duplicate_keys_favorites_search_and_playback() {
         Duration::from_secs(10),
         |screen| screen.count("id:search-result >> text:/Shared$/").unwrap() == 2,
     ));
+    // The channel name stays unsuffixed. The secondary line distinguishes
+    // the two sources even when both stations have the same name.
+    for rank in [1, 2] {
+        step(app.wait_for(&format!("id:search-result >> text:/^Feed {rank} of 2/")));
+    }
     assert!(
         !app.screen()
-            .matches("id:search-result >> text:/ · (Alpha|Beta)/")
+            .matches("id:search-result >> text:/Shared · (Alpha|Beta)/")
             .unwrap()
     );
     step(app.clear("id:search-field"));
