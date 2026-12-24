@@ -71,7 +71,14 @@ An expiration during a game prevents that suggestion from appearing in the
 first place. Replay and event-slot exclusions still apply. Saved channel and
 group assignments take precedence. The aggregate coverage report intentionally
 omits private resolver hints. Only Sports consumes rules in the app today.
-News and Movie are reference implementations of the portable intent contract.
+
+News and Movie searches follow the same contract in the portable core, through
+`Resolver::candidates`. It returns positions in an eligible lineup, never a
+stream. It skips channels and groups the viewer excluded, channels that share
+the same provider labels, and expired rules. Other matching channels are still
+returned. It can't tell that a provider reused a channel, so give temporary
+rules an expiry. It doesn't search for games, and no app screen runs these
+searches yet.
 
 ## Optional model assistance
 
