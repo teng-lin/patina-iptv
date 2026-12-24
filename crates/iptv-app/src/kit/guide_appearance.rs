@@ -131,7 +131,8 @@ pub(crate) enum Look {
 }
 
 /// A cell's background and title colors (`0xRRGGBBAA`) and opacity, for
-/// `look`, dimmed or not, on the guide's colors `g` (the window color
+/// `look`, dimmed or not (the focused cell never is: the highlight must stay
+/// easy to find), on the guide's colors `g` (the window color
 /// `window` under them), opaque or over video (`overlay`, the cells' alpha
 /// then).
 pub(crate) fn colors(
@@ -141,6 +142,7 @@ pub(crate) fn colors(
     window: u32,
     overlay: Option<u8>,
 ) -> (u32, u32, f32) {
+    let dim = dim && !matches!(look, Look::Focused);
     let (cell, title) = match look {
         Look::Focused => (FOCUSED_CELL, with_alpha(FOCUSED_TEXT, 0xFF)),
         Look::Lit => (g.row_cell, with_alpha(BRIGHT_TEXT, 0xFF)),
@@ -204,7 +206,7 @@ mod tests {
         let t = Theme::default();
         let (g, window) = (t.guide(), t.background.window);
         let a = (PAST_DIM * 255.0).round() as u8;
-        for look in [Look::Focused, Look::Lit, Look::Rest] {
+        for look in [Look::Lit, Look::Rest] {
             let (cell, title, opacity) = colors(look, false, &g, window, None);
             let (dim_cell, dim_title, dim_opacity) = colors(look, true, &g, window, None);
             assert_eq!((opacity, dim_opacity), (1.0, 1.0), "{look:?}: no layer");
@@ -221,6 +223,18 @@ mod tests {
         assert_eq!(rest.1, with_alpha(WHITE, TEXT_SECONDARY_ALPHA));
         let focused = colors(Look::Focused, false, &g, window, None);
         assert_eq!(focused.1, with_alpha(FOCUSED_TEXT, 0xFF));
+    }
+
+    #[test]
+    fn the_focused_cell_is_as_bright_on_an_ended_program() {
+        let t = Theme::default();
+        let (g, window) = (t.guide(), t.background.window);
+        for overlay in [None, Some(0xC0)] {
+            assert_eq!(
+                colors(Look::Focused, true, &g, window, overlay),
+                colors(Look::Focused, false, &g, window, overlay),
+            );
+        }
     }
 
     #[test]
