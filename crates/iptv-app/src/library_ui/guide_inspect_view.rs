@@ -11,9 +11,11 @@ use iptv_presentation::library::guide_inspect::{Mode, Row};
 use nsh_core::{element::input, prelude::*};
 
 use crate::kit::facts::{Kit, TouchHook};
+use crate::kit::fonts::{LIST_ITEM, LIST_SECONDARY};
 use crate::kit::guide_source::inspection_error_text;
 use crate::kit::i18n::{clock_style, tr};
 use crate::kit::list_rows::{self, Mark, ROW_TWO};
+use crate::kit::presentation::{DisplayRow, paint};
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 use crate::stores::guide_inspect::GuideInspectStore;
@@ -226,21 +228,53 @@ fn interactive_body(
                             false,
                         )
                     };
+                    // Re-evaluate the row kind when a cell is recycled. Candidate
+                    // text can contain raw XMLTV IDs, and names come from providers.
+                    let current = computed(row);
+                    let name = move || {
+                        current.with(|r| r.as_ref().map(|r| title(store, r)).unwrap_or_default())
+                    };
+                    let description = move || {
+                        current.with(|r| r.as_ref().map(|r| detail(store, r)).unwrap_or_default())
+                    };
+                    let native_name =
+                        move || ui_kit::label(size, name).text_color(move || mark().text());
+                    let native_detail = move || {
+                        ui_kit::detail(size, description).text_color(move || mark().secondary())
+                    };
                     list_rows::row(size, ROW_TWO, mark)
                         .role(AccessibilityRole::Button)
                         .test_id("guide-inspection-row")
-                        .child(
-                            ui_kit::label(size, move || {
-                                row().map(|r| title(store, &r)).unwrap_or_default()
-                            })
-                            .text_color(move || mark().text()),
-                        )
-                        .child(
-                            ui_kit::detail(size, move || {
-                                row().map(|r| detail(store, &r)).unwrap_or_default()
-                            })
-                            .text_color(move || mark().secondary()),
-                        )
+                        .label(name)
+                        .accessibility_description(description)
+                        .child(dynamic(move || match current.get() {
+                            Some(Row::Channel(_) | Row::Candidate(_)) | None => {
+                                native_name().into_element()
+                            }
+                            Some(action) => paint(
+                                move || DisplayRow {
+                                    role: "guide-inspection-action".into(),
+                                    title: title(store, &action),
+                                    focused: mark() == Mark::Focused,
+                                    font_size: size.text_px(LIST_ITEM).0,
+                                    ..Default::default()
+                                },
+                                native_name,
+                            ),
+                        }))
+                        .child(dynamic(move || match current.get() {
+                            Some(channel @ Row::Channel(_)) => paint(
+                                move || DisplayRow {
+                                    role: "guide-inspection-coverage".into(),
+                                    title: detail(store, &channel),
+                                    focused: mark() == Mark::Focused,
+                                    font_size: size.text_px(LIST_SECONDARY).0,
+                                    ..Default::default()
+                                },
+                                native_detail,
+                            ),
+                            _ => native_detail().into_element(),
+                        }))
                         .on_press(move || {
                             touch.notify();
                             if let Some(row) = row() {

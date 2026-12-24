@@ -49,6 +49,7 @@ const {
   DialogPilot,
   FavoritesPilot,
   GuideHeaderPilot,
+  RailPilot,
   GuideSourcesPilot,
   MultiviewPilot,
   NativeCastPinInput,
@@ -168,6 +169,8 @@ mount(() => {
   const guideHeader = guideHeaderRenderers(
     [guideHeaderMain, guideHeaderPeer, guideHeaderPeer2, guideHeaderPeer3],
     sendGuideHeader,
+    [mainRail, peerRail, peerRail2, peerRail3],
+    command => RailPilot.navigate(command),
   );
   const activate = (frame: ReturnType<typeof toast>) =>
     NotificationsPilot.activateToast(frame.surface, frame.mount, frame.revision);
@@ -299,7 +302,7 @@ mount(() => {
         peerUpdates3={<View testID="tsx-update-panel-3" style={{flex:1,width:"100%"}}>{updatesFor(peerUpdates3)}</View>}
         renderRemoteEditor={remoteEditorChrome}
         gameCheck={<View testID="tsx-game-check" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, pointerEvents: "box-none" }}>{() => GameCheck(gameCheckMain())}</View>}
-        toast={<View style={{maxWidth: "100%", pointerEvents: "box-none"}}>{() => Toast(toast(), activate)}</View>}
+        toast={<View testID="tsx-toast-host" style={{maxWidth: "100%", pointerEvents: "box-none"}}>{() => Toast(toast(), activate)}</View>}
         peerToast={<View style={{maxWidth: "100%", pointerEvents: "box-none"}}>{() => Toast(peerToast(), activate)}</View>}
         peerToast2={<View style={{maxWidth: "100%", pointerEvents: "box-none"}}>{() => Toast(peerToast2(), activate)}</View>}
         peerToast3={<View style={{maxWidth: "100%", pointerEvents: "box-none"}}>{() => Toast(peerToast3(), activate)}</View>}

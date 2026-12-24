@@ -57,6 +57,8 @@ pub(crate) trait ChannelsListPort {
     fn current_entry(&self) -> usize;
     fn current_list_untracked(&self) -> Rc<Rows>;
     fn channel_target(&self, row: usize) -> Option<ChannelTarget>;
+    fn catalog_target(&self, channel: usize) -> Option<ChannelTarget>;
+    fn resolve_target(&self, target: &ChannelTarget) -> Option<usize>;
     fn channel_row(&self, row: usize) -> Option<ChannelRowFact>;
     fn channel_logo(&self, row: usize) -> String;
     fn preview_info(&self, row: usize) -> Option<PreviewInfoFact>;
@@ -83,10 +85,57 @@ pub(crate) struct ChannelsListHooks {
     pub(crate) on_drag: Rc<dyn Fn()>,
 }
 
+/// A closed list keeps identities only. The playing channel can be outside the list.
+struct BrowsePosition {
+    entry: EntryTarget,
+    focused: ChannelTarget,
+    playing: Option<ChannelTarget>,
+}
+
+impl BrowsePosition {
+    fn capture(
+        port: &dyn ChannelsListPort,
+        state: ChannelList,
+        playing: Option<usize>,
+    ) -> Option<Self> {
+        let focused = port.channel_target(state.row)?;
+        let entry = port.entry_row(port.current_entry()).0;
+        let playing = match playing {
+            Some(channel) => Some(port.catalog_target(channel)?),
+            None => None,
+        };
+        Some(Self {
+            entry,
+            focused,
+            playing,
+        })
+    }
+
+    fn restore(&self, port: &dyn ChannelsListPort, playing: Option<usize>) -> Option<usize> {
+        let current = port.entry_row(port.current_entry()).0;
+        // Group ordinals can move. Built-in lists have no key and use fixed ordinals.
+        if current.source != self.entry.source
+            || current.group_key != self.entry.group_key
+            || (current.group_key.is_none() && current.entry != self.entry.entry)
+        {
+            return None;
+        }
+        let previous = match &self.playing {
+            Some(target) => Some(port.resolve_target(target)?),
+            None => None,
+        };
+        if previous != playing {
+            return None;
+        }
+        port.resolve_target(&self.focused)
+    }
+}
+
 /// Per-window store for the full-screen channel list.
 #[derive(Clone, Copy)]
 pub(crate) struct ChannelsListStore {
     state: Signal<Option<ChannelList>>,
+    position: Stored<Option<BrowsePosition>>,
     preview_generation: Stored<u64>,
     port: Stored<Rc<dyn ChannelsListPort>>,
     hooks: Stored<ChannelsListHooks>,
@@ -96,6 +145,7 @@ impl ChannelsListStore {
     pub(crate) fn new(port: impl ChannelsListPort + 'static, hooks: ChannelsListHooks) -> Self {
         Self {
             state: signal(None),
+            position: stored(None),
             preview_generation: stored(0),
             port: stored(Rc::new(port) as Rc<dyn ChannelsListPort>),
             hooks: stored(hooks),
@@ -227,10 +277,30 @@ impl ChannelsListStore {
         (hooks.hide_panels)();
         let list = port.current_list_untracked();
         let from = (hooks.pick_from)().or_else(|| (hooks.playing_channel)());
-        self.state.set(Some(ChannelList::open(mode, from, &list)));
+        let mut state = ChannelList::open(mode, from, &list);
+        if !untracked(|| (hooks.is_picking_multiview)())
+            && let Some(position) = self.position.with(Option::take)
+            && let Some(channel) = untracked(|| position.restore(&*port, from))
+        {
+            state.follow(channel, &list);
+        }
+        self.state.set(Some(state));
     }
 
     pub(crate) fn close(self) {
+        let hooks = self.hooks();
+        if let Some(state) = self.state.get_untracked()
+            && !untracked(|| (hooks.is_picking_multiview)())
+        {
+            let position = untracked(|| {
+                BrowsePosition::capture(&*self.port(), state, (hooks.playing_channel)())
+            });
+            self.position.with(|slot| *slot = position);
+        }
+        self.dismiss();
+    }
+
+    fn dismiss(self) {
         self.state.set(None);
         (self.hooks().on_list_closed)();
     }
@@ -426,7 +496,7 @@ impl ChannelsListStore {
             Outcome::Close => self.close(),
             Outcome::Play(channel) if (hooks.is_picking_multiview)() => {
                 if (hooks.on_multiview_picked)(channel) {
-                    self.close();
+                    self.dismiss();
                 }
             }
             Outcome::Play(channel) => {
@@ -542,8 +612,14 @@ mod tests {
             Rc::new(self.list.borrow().clone())
         }
         fn channel_target(&self, row: usize) -> Option<ChannelTarget> {
+            self.catalog_target(self.list.borrow().channel(row)?)
+        }
+        fn resolve_target(&self, target: &ChannelTarget) -> Option<usize> {
+            let ch = target.key.strip_prefix("station:")?.parse().ok()?;
+            (self.catalog_target(ch)? == *target).then_some(ch)
+        }
+        fn catalog_target(&self, ch: usize) -> Option<ChannelTarget> {
             let change = self.refresh?.get();
-            let ch = self.list.borrow().channel(row)?;
             Some(ChannelTarget {
                 key: format!("station:{ch}"),
                 identity: Some(iptv_core::live::Identity {
@@ -582,19 +658,27 @@ mod tests {
     fn open_select_plays_and_close_notifies_multiview() {
         let rt = nsh_core::element::Runtime::default();
         let _entered = rt.enter();
-        let port = Rc::new(FakePort::default());
+        let playing = Rc::new(Cell::new(Some(10)));
         let played = Rc::new(RefCell::new(Vec::new()));
         let closed = Rc::new(Cell::new(0usize));
 
-        let (owner, store) = create_root(|| {
-            ChannelsListStore::new(
+        let (owner, (store, port, refresh)) = create_root(|| {
+            let refresh = signal(Change::Stable);
+            let port = Rc::new(FakePort {
+                refresh: Some(refresh),
+                ..Default::default()
+            });
+            let store = ChannelsListStore::new(
                 Rc::clone(&port),
                 ChannelsListHooks {
                     is_fullscreen: Rc::new(|| true),
                     is_accessibility_hidden: Rc::new(|| false),
                     hide_panels: Rc::new(|| {}),
                     pick_from: Rc::new(|| None),
-                    playing_channel: Rc::new(|| Some(10)),
+                    playing_channel: {
+                        let playing = Rc::clone(&playing);
+                        Rc::new(move || playing.get())
+                    },
                     is_picking_multiview: Rc::new(|| false),
                     on_list_closed: {
                         let closed = Rc::clone(&closed);
@@ -613,7 +697,8 @@ mod tests {
                     open_channel_menu: Rc::new(|_| {}),
                     on_drag: Rc::new(|| {}),
                 },
-            )
+            );
+            (store, port, refresh)
         });
 
         let scale_reads = Cell::new(0);
@@ -642,7 +727,55 @@ mod tests {
         assert!(!store.is_open());
         assert_eq!(closed.get(), 1);
 
+        check_reopen(store, &port, &playing, refresh);
         owner.dispose();
+    }
+
+    fn check_reopen(
+        store: ChannelsListStore,
+        port: &FakePort,
+        playing: &Cell<Option<usize>>,
+        refresh: Signal<Change>,
+    ) {
+        // The play hook only recorded the request. Playback is still on 10.
+        let reopen = |channels, expected| {
+            *port.list.borrow_mut() = Rows::new(ALL, channels);
+            store.open(ListMode::Overlay);
+            assert_eq!(store.state().map(|state| state.row), Some(expected));
+        };
+        reopen(vec![10, 30, 20], 2);
+        store.back();
+        playing.set(Some(30));
+        reopen(vec![10, 30, 20], 1);
+        store.key(Action::MoveDown);
+        store.back();
+        refresh.set(Change::ReplaceSource);
+        reopen(vec![10, 30, 20], 1);
+
+        // Playback at the first row, then outside the group.
+        for channel in [100, 30] {
+            store.back();
+            playing.set(Some(channel));
+            reopen((100..2100).collect(), 0);
+            for _ in 0..3 {
+                store.key(Action::PageDown);
+            }
+            store.back();
+            reopen((100..2100).collect(), 24);
+        }
+        store.back();
+        reopen((125..2100).collect(), 0);
+        store.back();
+        reopen(Vec::new(), 0);
+
+        // Even a shared channel must not carry focus into another list.
+        store.back();
+        reopen(vec![10, 20], 0);
+        store.key(Action::MoveDown);
+        store.back();
+        *port.list.borrow_mut() = Rows::new(iptv_presentation::lists::FAVORITES, vec![10, 20]);
+        store.open(ListMode::Preview);
+        assert_eq!(store.state().map(|state| state.row), Some(0));
     }
 
     /// What the list asked of other features, in order.

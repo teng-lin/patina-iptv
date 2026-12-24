@@ -201,6 +201,7 @@ pub(crate) fn rows(store: MultiviewStore, kit: Kit, size: Scale) -> Vec<AnyEleme
 
 pub fn panel(kit: Kit, rows: impl FnOnce(Scale) -> Vec<AnyElement>) -> View {
     let size = Scale::new();
+    let style = crate::kit::presentation::finish();
     // A band down the right edge that takes no presses itself: beside the
     // panel they reach the tiles.
     view()
@@ -215,8 +216,8 @@ pub fn panel(kit: Kit, rows: impl FnOnce(Scale) -> Vec<AnyElement>) -> View {
                 .test_id("multiview-menu")
                 .w(move || size.px(PANEL_W))
                 .p(move || size.px(PAD))
-                .rounded(move || size.px(CORNER))
-                .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
+                .rounded(move || size.px(style.radius(CORNER)))
+                .bg(move || rgb(style.panel(kit.with_theme(|t| t.background.panel))))
                 .pointer_events(PointerEvents::Auto)
                 // Between the rows: nothing (not the tile under it).
                 .on_press(|| {})

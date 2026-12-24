@@ -1,14 +1,11 @@
-//! NSH transport for the Wizard ordinary layout screens (`Empty` welcome and
-//! `ChooseType` Add Playlist picker).
-//!
-//! Reuses [`super::session::Sessions`] for per-surface mount leases,
-//! monotonic frame versions, and stale-command rejection.
+//! Versioned wizard commands and the native-only field group. The group
+//! receives a mount lease, never field values from the renderer.
 
 use crate::kit::facts::TouchHook;
 use crate::library_ui::wizard_view::model::{Model, WizardFrame, WizardProjection};
 use nsh_core::prelude::*;
 
-use super::session::{Panel, Sessions, Stamp};
+use super::session::{NativeView, Panel, Sessions, Stamp};
 
 #[derive(JsObject)]
 pub struct WizardCommand {
@@ -42,6 +39,31 @@ impl Panel for Model {
             ..p.frame.clone()
         }
     }
+}
+
+impl NativeView for Model {
+    fn native_visible(self) -> bool {
+        self.offers_fields()
+    }
+
+    fn render_native(self, current: impl Fn() -> bool + 'static) -> AnyElement {
+        self.render_fields(current)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Props)]
+pub struct NativeWizardFieldsProps {
+    pub surface: Prop<u32>,
+    pub mount: Prop<u32>,
+}
+
+#[component]
+pub fn NativeWizardFields(props: NativeWizardFieldsProps) -> impl IntoElement {
+    dynamic(move || {
+        let surface = props.surface.get() as usize;
+        let mount = props.mount.get();
+        untracked(|| Sessions::<Model>::render_native(surface, mount))
+    })
 }
 
 pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) -> Memo<WizardFrame> {
@@ -85,6 +107,59 @@ mod tests {
 
     fn current_frame(surface: u32) -> WizardFrame {
         Sessions::<Model>::frame(surface).get_untracked()
+    }
+
+    #[test]
+    fn form_lease_rejects_covered_commands_and_expires_on_source_picker() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let harness = WizardHarness::open_first_run();
+        assert!(
+            harness
+                .model
+                .apply(crate::library_ui::wizard_view::model::Action::Tap(
+                    iptv_presentation::wizard::Target::AddPlaylist,
+                ))
+        );
+        let screen = harness.screen().expect("form");
+        let (touch, touches) = WizardHarness::touch_hook();
+        let covered = harness.owner.run(|| {
+            let covered = signal(false);
+            bind(
+                0,
+                harness
+                    .model
+                    .with_step(screen, touch)
+                    .with_cover(move || covered.get()),
+                touch,
+            );
+            covered
+        });
+        let form = current_frame(0);
+        assert_eq!(form.screen_id, "wizard-form");
+        assert!(form.rows.is_empty());
+        assert_eq!(form.actions[0].id, "wizard-submit");
+        let back = |frame: &WizardFrame| {
+            dispatch(WizardCommand {
+                surface: frame.surface,
+                mount: frame.mount,
+                version: frame.version,
+                action: frame.actions[1].action,
+            })
+        };
+        covered.set(true);
+        assert!(!back(&form));
+        let blocked = current_frame(0);
+        assert!(blocked.actions.iter().all(|a| a.disabled));
+        assert!(!back(&blocked));
+        covered.set(false);
+        assert!(!back(&form));
+        let fresh = current_frame(0);
+        harness.open_source_type();
+        assert!(!current_frame(0).open);
+        assert!(!back(&fresh));
+        assert_eq!(touches.get(), 0);
+        harness.dispose();
     }
 
     #[test]

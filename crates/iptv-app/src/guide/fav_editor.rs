@@ -10,6 +10,7 @@ use nsh_core::prelude::*;
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{CAPTION, LIST_ITEM, SANS, TITLE};
 use crate::kit::list_rows::{self, Mark, ROW};
+use crate::kit::presentation::{DisplayRow, paint};
 use crate::kit::scale::Scale;
 use crate::stores::favorites_editor::{FavoritesEditorStore, Interaction};
 use crate::theme::LIST_TEXT;
@@ -145,20 +146,30 @@ fn editor(
                     }
                 }
             })
-            .child(
-                text(move || if starred() { "★" } else { "☆" })
-                    .w(move || size.px(LIST_ITEM + 4.0))
-                    .text_size(move || size.text_px(LIST_ITEM))
-                    .text_color(move || {
-                        if starred() && mark() != Mark::Focused {
-                            rgb(kit.with_theme(|t| t.accent.light))
-                        } else if starred() {
-                            mark().text()
-                        } else {
-                            mark().secondary()
-                        }
-                    }),
-            )
+            // The channel name and target stay in the native list.
+            .child(view().w(move || size.px(LIST_ITEM + 4.0)).child(paint(
+                move || DisplayRow {
+                    role: "favorite".into(),
+                    title: if starred() { "★" } else { "☆" }.into(),
+                    selected: starred(),
+                    focused: focused(),
+                    font_size: size.text_px(LIST_ITEM).0,
+                    ..Default::default()
+                },
+                move || {
+                    text(move || if starred() { "★" } else { "☆" })
+                        .text_size(move || size.text_px(LIST_ITEM))
+                        .text_color(move || {
+                            if starred() && mark() != Mark::Focused {
+                                rgb(kit.with_theme(|t| t.accent.light))
+                            } else if starred() {
+                                mark().text()
+                            } else {
+                                mark().secondary()
+                            }
+                        })
+                },
+            )))
             .child(
                 list_rows::name(size, move || {
                     entry.with(|r| r.as_ref().map_or_else(String::new, |r| r.name.clone()))

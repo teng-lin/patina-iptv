@@ -3147,6 +3147,17 @@ fn mixed_timeline_drawer_restores_the_game_and_preview() {
 }
 
 #[cfg(feature = "mixed-pilot")]
+fn open_mixed_sports(app: &mut Headless) {
+    if std::env::var_os("PATINA_TEST_TOP_NAV").is_some()
+        || crate::personalization::experience_home().is_some()
+    {
+        crate::desktop_workflows::open_window_rail_item(app, "id:app-ui", "Sports hub");
+    } else {
+        open_rail_item(app, "Sports hub");
+    }
+}
+
+#[cfg(feature = "mixed-pilot")]
 fn sports_navigation_case(name: &str, timeline: bool) {
     if std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
         || std::env::var_os("PATINA_LAB_SLOTS").is_none()
@@ -3171,7 +3182,7 @@ fn sports_navigation_case(name: &str, timeline: bool) {
         crate::headless::configure_mobile_editor(config)
     });
     let app = &mut fixture.app;
-    open_rail_item(app, "Sports hub");
+    open_mixed_sports(app);
     if let Ok(marker) = std::env::var("PATINA_TEST_SPORTS_EXPECT") {
         step(app.wait_for(&format!("id:{marker}")));
     }
@@ -3306,7 +3317,7 @@ fn mixed_spotlight_renders_events_and_routes_score_visibility() {
         crate::headless::configure_mobile_editor,
     );
     let app = &mut fixture.app;
-    open_rail_item(app, "Sports hub");
+    open_mixed_sports(app);
     if let Ok(marker) = std::env::var("PATINA_TEST_SPORTS_EXPECT") {
         step(app.wait_for(&format!("id:{marker}")));
     }
@@ -3445,7 +3456,7 @@ fn mixed_matchday_switch_hint_expires_without_blocking_player_details() {
         config.environment.idiom = nsh_core::platform::Idiom::Tv
     });
     let app = &mut fixture.app;
-    open_rail_item(app, "Sports hub");
+    open_mixed_sports(app);
     if let Ok(marker) = std::env::var("PATINA_TEST_SPORTS_EXPECT") {
         step(app.wait_for(&format!("id:{marker}")));
     }
@@ -3545,16 +3556,26 @@ fn tries_both_candidates_then_opens_the_same_games_guide(
     let server = streams();
     let mut fixture = launch_candidates(&server, home, |_| {});
     let app = &mut fixture.app;
-    open_rail_item(app, "Sports hub");
+    open_mixed_sports(app);
     if let Ok(marker) = std::env::var("PATINA_TEST_SPORTS_EXPECT") {
         step(app.wait_for(&format!("id:{marker}")));
     }
     step(app.wait_for("id:sports-focused-event >> text:/[Nn][Oo][Rr][Tt][Hh][Pp][Oo][Rr][Tt]/"));
     if board {
         step(app.press("id:sports-corner-back"));
-        step(app.wait_for("id:matchday-groups"));
-        step(app.press_key("right"));
-        step(app.wait_for_gone("id:matchday-groups", WAIT));
+        if let Some(prefix) = crate::personalization::experience_home() {
+            step(app.wait_for(&format!("id:{prefix}-home-focus")));
+            step(app.wait_for_gone("id:sports-desk", WAIT));
+            step(app.wait_for_gone("id:matchday-groups", WAIT));
+            open_mixed_sports(app);
+            step(app.wait_for(
+                "id:sports-focused-event >> text:/[Nn][Oo][Rr][Tt][Hh][Pp][Oo][Rr][Tt]/",
+            ));
+        } else {
+            step(app.wait_for("id:matchday-groups"));
+            step(app.press_key("right"));
+            step(app.wait_for_gone("id:matchday-groups", WAIT));
+        }
     }
     step(app.press_key(if matchday == "centre" {
         "down"
@@ -3674,7 +3695,7 @@ fn remote_browses_then_watches_without_menu(test_name: &'static str, matchday: &
         config.environment.idiom = nsh_core::platform::Idiom::Tv;
     });
     let app = &mut fixture.app;
-    open_rail_item(app, "Sports hub");
+    open_mixed_sports(app);
     if let Ok(marker) = std::env::var("PATINA_TEST_SPORTS_EXPECT") {
         step(app.wait_for(&format!("id:{marker}")));
     }
@@ -3688,9 +3709,19 @@ fn remote_browses_then_watches_without_menu(test_name: &'static str, matchday: &
             "id:sports-centre"
         }));
         step(app.back());
-        step(app.wait_for("id:matchday-groups"));
-        step(app.remote_tap(RemoteKey::Right));
-        step(app.wait_for_gone("id:matchday-groups", WAIT));
+        if let Some(prefix) = crate::personalization::experience_home() {
+            step(app.wait_for(&format!("id:{prefix}-home-focus")));
+            step(app.wait_for_gone("id:sports-desk", WAIT));
+            step(app.wait_for_gone("id:matchday-groups", WAIT));
+            open_mixed_sports(app);
+            step(app.wait_for(
+                "id:sports-focused-event >> text:/[Nn][Oo][Rr][Tt][Hh][Pp][Oo][Rr][Tt]/",
+            ));
+        } else {
+            step(app.wait_for("id:matchday-groups"));
+            step(app.remote_tap(RemoteKey::Right));
+            step(app.wait_for_gone("id:matchday-groups", WAIT));
+        }
     }
     if matchday == "centre" {
         step(app.remote_tap(RemoteKey::Right));
@@ -3734,7 +3765,7 @@ fn mixed_sports_renders_events_and_routes_score_visibility() {
         crate::headless::configure_mobile_editor,
     );
     let app = &mut fixture.app;
-    open_rail_item(app, "Sports hub");
+    open_mixed_sports(app);
 
     // The native timeline and preview are shared by both header implementations.
     step(app.wait_for("id:sports-preview"));
@@ -3803,7 +3834,7 @@ fn mixed_sports_renders_header_status_and_routes_hub_controls() {
     let server = streams();
     let mut fixture = launch(&server, home, true, &[]);
     let app = &mut fixture.app;
-    open_rail_item(app, "Sports hub");
+    open_mixed_sports(app);
 
     // Focused event status header renders inside TSX Sports beside native preview and timeline.
     step(app.wait_for("id:sports-preview"));

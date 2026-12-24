@@ -16,8 +16,10 @@ mod words;
 use state::{Act, Item, Layer};
 
 use crate::kit::facts::{Kit, TouchHook};
+use crate::kit::fonts::{CAPTION, LIST_ITEM, LIST_SECONDARY};
 use crate::kit::i18n::{tr, trf};
 use crate::kit::list_rows::{self, Mark, ROW_TWO};
+use crate::kit::presentation::{DisplayRow, paint};
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit::entry;
 use crate::kit::ui_kit::{self, ERROR, ROW_THREE, TOUCH};
@@ -262,11 +264,10 @@ fn row(
     // reading the item at the place gives what this row shows.
     let index = move || at.index();
     let item_and_line = move || store.item_at(index());
-    let title = move || match item_and_line() {
-        Some((_, Some(l))) => format!("{}.  {}", index() + 1, words::title(&l.source)),
-        Some((Item::Add, None)) => tr("+ Add a guide source").to_owned(),
-        Some((Item::Reuse, None)) => tr("+ Use an existing guide source").to_owned(),
-        Some((Item::Update, None)) => {
+    let action_title = move |action: Item| match action {
+        Item::Add => tr("+ Add a guide source").to_owned(),
+        Item::Reuse => tr("+ Use an existing guide source").to_owned(),
+        Item::Update => {
             if store
                 .view()
                 .is_some_and(|v| matches!(v.update_status, GuideStatusFact::Failed { .. }))
@@ -276,23 +277,30 @@ fn row(
                 tr("Update the guide now").to_owned()
             }
         }
-        Some((Item::Clear, None)) => tr("Delete stored guide data").to_owned(),
-        Some((Item::Inspect, None)) => tr("Inspect guide coverage").to_owned(),
+        Item::Clear => tr("Delete stored guide data").to_owned(),
+        Item::Inspect => tr("Inspect guide coverage").to_owned(),
         _ => String::new(),
     };
-    let summary = move || match item_and_line() {
-        Some((_, Some(l))) => words::origin(&l.source),
-        Some((Item::Add, None)) => tr("An XMLTV link (.xml or .xml.gz)").to_owned(),
-        Some((Item::Reuse, None)) => {
-            tr("Pick a guide source already added to another playlist").to_owned()
-        }
-        Some((Item::Update, None)) => tr("Downloads every source switched on").to_owned(),
-        Some((Item::Inspect, None)) => tr("Compare guide channels and program samples").to_owned(),
-        Some((Item::Clear, None)) => {
+    let action_summary = |action: Item| match action {
+        Item::Add => tr("An XMLTV link (.xml or .xml.gz)").to_owned(),
+        Item::Reuse => tr("Pick a guide source already added to another playlist").to_owned(),
+        Item::Update => tr("Downloads every source switched on").to_owned(),
+        Item::Inspect => tr("Compare guide channels and program samples").to_owned(),
+        Item::Clear => {
             tr("Delete this playlist’s stored programs; keep its channels and guide sources")
                 .to_owned()
         }
         _ => String::new(),
+    };
+    let title = move || match item_and_line() {
+        Some((_, Some(l))) => format!("{}.  {}", index() + 1, words::title(&l.source)),
+        Some((action, None)) => action_title(action),
+        None => String::new(),
+    };
+    let summary = move || match item_and_line() {
+        Some((_, Some(l))) => words::origin(&l.source),
+        Some((action, None)) => action_summary(action),
+        None => String::new(),
     };
     let status = move || match item_and_line() {
         Some((_, Some(l))) => {
@@ -318,6 +326,13 @@ fn row(
     let is_source = move || matches!(item_and_line(), Some((_, Some(_))));
     let is_on = move || matches!(item_and_line(), Some((_, Some(l))) if l.source.enabled);
     list_rows::row(size, ROW_THREE, mark)
+        .label(move || {
+            [title(), summary(), status().0, switched()]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ")
+        })
         .test_id("guide-source-row")
         .role(move || {
             if is_source() {
@@ -351,34 +366,99 @@ fn row(
         .child(
             view()
                 .flex_1()
+                // Even a masked origin can contain a path. Keep the source's
+                // title and origin native, including when a cell is recycled.
                 .child(
-                    ui_kit::label(size, title).text_color(move || match (mark(), enabled()) {
-                        (Mark::Focused, true) => Mark::Focused.text(),
-                        (Mark::Focused, false) => Mark::Focused.disabled(),
-                        (_, true) => rgb(LIST_TEXT),
-                        (_, false) => tint(WHITE, 0x80),
+                    when(is_source, move || {
+                        view()
+                            .child(ui_kit::label(size, title).text_color(move || {
+                                match (mark(), enabled()) {
+                                    (Mark::Focused, true) => Mark::Focused.text(),
+                                    (Mark::Focused, false) => Mark::Focused.disabled(),
+                                    (_, true) => rgb(LIST_TEXT),
+                                    (_, false) => tint(WHITE, 0x80),
+                                }
+                            }))
+                            .child(
+                                ui_kit::detail(size, summary)
+                                    .text_color(move || mark().secondary()),
+                            )
+                    })
+                    .otherwise(move || {
+                        paint(
+                            move || {
+                                let action = item_and_line()
+                                    .and_then(|(item, line)| line.is_none().then_some(item));
+                                DisplayRow {
+                                    role: "guide-source-action".into(),
+                                    title: action.map(action_title).unwrap_or_default(),
+                                    detail: action.map(action_summary).unwrap_or_default(),
+                                    destructive: matches!(action, Some(Item::Clear)),
+                                    focused: mark() == Mark::Focused,
+                                    font_size: size.text_px(LIST_ITEM).0,
+                                    detail_size: size.text_px(LIST_SECONDARY).0,
+                                    ..Default::default()
+                                }
+                            },
+                            move || {
+                                view()
+                                    .child(
+                                        ui_kit::label(size, title)
+                                            .text_color(move || mark().text()),
+                                    )
+                                    .child(
+                                        ui_kit::detail(size, summary)
+                                            .text_color(move || mark().secondary()),
+                                    )
+                            },
+                        )
                     }),
                 )
-                .child(ui_kit::detail(size, summary).text_color(move || mark().secondary()))
-                .child(
-                    ui_kit::caption(size, move || status().0)
-                        .number_of_lines(1)
-                        .text_color(move || match (status().1, mark()) {
-                            (true, Mark::Focused) => rgb(ui_kit::ERROR_FOCUSED),
-                            (true, _) => rgb(ERROR),
-                            (false, m) => m.secondary(),
-                        }),
-                ),
+                .child(paint(
+                    move || {
+                        let (title, destructive) = status();
+                        DisplayRow {
+                            role: "guide-source".into(),
+                            title,
+                            destructive,
+                            focused: mark() == Mark::Focused,
+                            selected: is_on(),
+                            disabled: !enabled(),
+                            font_size: size.text_px(CAPTION).0,
+                            ..Default::default()
+                        }
+                    },
+                    move || {
+                        ui_kit::caption(size, move || status().0)
+                            .number_of_lines(1)
+                            .text_color(move || match (status().1, mark()) {
+                                (true, Mark::Focused) => rgb(ui_kit::ERROR_FOCUSED),
+                                (true, _) => rgb(ERROR),
+                                (false, m) => m.secondary(),
+                            })
+                    },
+                )),
         )
-        .child(
-            list_rows::second(size, switched, crate::kit::fonts::SANS).text_color(move || {
-                match (mark(), enabled()) {
-                    (Mark::Focused, _) => Mark::Focused.text(),
-                    (_, true) => rgb(kit.with_theme(|t| t.accent.light)),
-                    (_, false) => ui_kit::secondary(),
-                }
-            }),
-        )
+        .child(paint(
+            move || DisplayRow {
+                role: "guide-source-switch".into(),
+                title: switched(),
+                focused: mark() == Mark::Focused,
+                selected: is_on(),
+                disabled: !enabled(),
+                font_size: size.text_px(LIST_SECONDARY).0,
+                ..Default::default()
+            },
+            move || {
+                list_rows::second(size, switched, crate::kit::fonts::SANS).text_color(
+                    move || match (mark(), enabled()) {
+                        (Mark::Focused, _) => Mark::Focused.text(),
+                        (_, true) => rgb(kit.with_theme(|t| t.accent.light)),
+                        (_, false) => ui_kit::secondary(),
+                    },
+                )
+            },
+        ))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

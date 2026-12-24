@@ -286,7 +286,7 @@ pub(crate) fn game_guide_option(
     let guide = untracked(|| store.facts().game_guide)?;
     let runtime = crate::wiring::runtime_owner::runtime();
     let schedule = runtime.schedule();
-    if program.end <= store.focus_now_untracked() {
+    if program.end <= store.focus_untracked().now {
         return None;
     }
     guide
@@ -578,8 +578,11 @@ pub(crate) fn restore(ui: nsh_core::prelude::Owner, mut kept: Kept, catalog: Rc<
     let runtime = crate::wiring::runtime_owner::runtime();
     let favorites = runtime.favorite_channels();
 
-    let opened = opening == Opening::Pending
-        && settings.choice(keys::PLAYLIST_OPENS, &Target::Global) == "favorites"
+    #[cfg(feature = "mixed-screens")]
+    let backdrop = crate::wiring::navigation::guide_backdrop();
+    #[cfg(not(feature = "mixed-screens"))]
+    let backdrop = false;
+    let opened = opens_on_favorites(opening, &settings, backdrop)
         && opening_list(&mut kept, &*catalog, &favorites, entries);
     // The combined guide fills one playlist at a time: until a row is
     // picked, each one that loads may bring the first favorites.
@@ -623,11 +626,20 @@ pub(crate) fn restore(ui: nsh_core::prelude::Owner, mut kept: Kept, catalog: Rc<
     });
 }
 
-/// While the startup list is pending ([`Opening`]) and **The guide opens
-/// on** says Favorites (`channels.playlist_opens`): Favorites, from the
-/// top, when it is offered and the playlists have favorites to list.
-/// Otherwise the list stays the usual one, All channels. Whether it moved
-/// the guide to Favorites.
+// A backdrop guide defaults to Favorites. An explicit All channels is
+// meaningful even though it matches the stock guide's catalog default.
+fn opens_on_favorites(opening: Opening, settings: &Settings, backdrop: bool) -> bool {
+    if opening != Opening::Pending {
+        return false;
+    }
+    let key = keys::PLAYLIST_OPENS;
+    match settings.stored(key.as_str(), &Target::Global) {
+        None => backdrop,
+        Some(_) => settings.choice(key, &Target::Global) == "favorites",
+    }
+}
+
+/// Switch to Favorites from the top only if offered and nonempty.
 fn opening_list(
     kept: &mut Kept,
     catalog: &dyn Schedule,
@@ -1024,6 +1036,16 @@ pub fn preview(ui: nsh_core::prelude::Owner, entry: usize) {
 
 /// A tap on a rail item.
 pub fn tap_rail(ui: nsh_core::prelude::Owner, index: usize) {
+    // A full-view shortcut has no visible rail to return to after an overlay.
+    #[cfg(feature = "mixed-screens")]
+    if crate::wiring::navigation::guide_backdrop()
+        && crate::root::guide::focus_untracked(ui).layout_pane() == Pane::Guide
+        && let Some(&item) = rail_untracked(ui).get(index)
+        && item != RailItem::Tv
+    {
+        open(ui, item);
+        return;
+    }
     tap_list(ui, FocusStep::TapRail(index));
 }
 
@@ -1181,6 +1203,72 @@ mod identity_tests {
         (0..view.channel_count())
             .map(|row| view.channel_key(row).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn backdrop_favorites_respect_visibility_settings_and_later_group_selection() {
+        use crate::stores::guide::{GuideHooks, GuideStore};
+        use nsh_core::element::create_root;
+
+        let mut settings = Settings::new();
+        assert!(!opens_on_favorites(Opening::Pending, &settings, false));
+        assert!(opens_on_favorites(Opening::Pending, &settings, true));
+        let schedule = catalog(&[("News", &["a", "b", "hidden"])]);
+        schedule.set_organization(Organization {
+            channels: vec![("hidden".into(), "Generated hidden".into(), true)],
+            ..Default::default()
+        });
+        let schedule: Rc<dyn Schedule> = Rc::new(schedule);
+        let entries = VisibleEntries::all(entry_count(&*schedule));
+        let list = Rc::new(ChannelList::build(ALL, &*schedule, &[], &[]));
+        let mut kept = keep_list(Focus::at(0), list.clone(), schedule.clone());
+        assert!(!opening_list(&mut kept, &*schedule, &[], entries));
+        assert!(!opening_list(&mut kept, &*schedule, &[2], entries));
+        let hidden = entries_with([false, true, true], &*schedule);
+        assert!(!opening_list(&mut kept, &*schedule, &[1], hidden));
+        assert_eq!(kept.list.find(&*schedule), ALL);
+        assert!(opening_list(&mut kept, &*schedule, &[1], entries));
+        assert_eq!(kept.list.find(&*schedule), FAVORITES);
+        assert!(kept.key.is_none());
+        let (_, rows) = restored_list(kept, schedule.clone(), &[1], &[], 0, entries);
+        assert_eq!(keys(schedule.clone(), rows), ["b"]);
+
+        // A combined guide can still be waiting for another playlist's
+        // favorites when a pointer selects a group, without any key press.
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (owner, ()) = create_root(|| {
+            let view = ListView::new(schedule, list.clone());
+            let cols = Columns {
+                entries,
+                rail: &[],
+                back_to_now: true,
+            };
+            for (entry, expected) in [(FIRST_GROUP, Outcome::Preview), (ALL, Outcome::Moved)] {
+                let store = GuideStore::new(list.clone(), GuideHooks::default());
+                assert_eq!(
+                    store.step_focus(&cols, &view, FocusStep::TapEntry(entry)),
+                    expected
+                );
+                assert!(!opens_on_favorites(store.defaults().1, &settings, true));
+            }
+        });
+        owner.dispose();
+
+        settings
+            .set(
+                keys::PLAYLIST_OPENS.as_str(),
+                iptv_settings::Value::choice("all_channels"),
+            )
+            .unwrap();
+        assert!(!opens_on_favorites(Opening::Pending, &settings, true));
+        settings
+            .set(
+                keys::PLAYLIST_OPENS.as_str(),
+                iptv_settings::Value::choice("favorites"),
+            )
+            .unwrap();
+        assert!(opens_on_favorites(Opening::Pending, &settings, false));
     }
 
     #[test]

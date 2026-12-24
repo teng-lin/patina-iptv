@@ -132,7 +132,10 @@ fn with_bar_prepared(
     {
         crate::device_settings::report(app, "tablet", false, false);
     }
-    step(app.open_guide_groups());
+    let home_row = personalization::experience_home().map(|design| format!("id:{design}-guide-0"));
+    if home_row.is_none() {
+        step(app.open_guide_groups());
+    }
     // The phone's narrow guide cuts the name short, and shorter once the
     // channel plays.
     let (first, second) = if shape.size.0 < 400.0 {
@@ -146,11 +149,18 @@ fn with_bar_prepared(
             "id:guide-ui >> text:/Local A$/",
         )
     };
-    step(app.press(first));
+    step(app.press(home_row.as_deref().unwrap_or(first)));
     step(app.wait_outside("the generated channel opens", WAIT, || {
         iptv_app::player_has_source(0)
     }));
-    step(app.press(second));
+    if home_row.is_some() {
+        assert!(
+            crate::desktop_workflows::video_full_screen(app),
+            "Home opens the channel directly"
+        );
+    } else {
+        step(app.press(second));
+    }
     if shape.idiom == Idiom::Tv {
         step(app.press_key("m"));
     } else {

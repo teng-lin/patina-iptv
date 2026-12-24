@@ -228,7 +228,15 @@ fn launch_with_import(
 }
 
 fn wait_for_guide(mut fixture: Fixture, guide_programme: &str) -> Fixture {
-    step(fixture.app.wait_for_within(guide_programme, WAIT));
+    // Home exposes the same live programme in its guide, without a native row.
+    let home_programme = crate::personalization::experience_home()
+        .filter(|_| guide_programme == CURRENT_GUIDE_PROGRAMME)
+        .map(|design| guide_programme.replacen("id:guide-row", &format!("id:{design}-guide"), 1));
+    step(
+        fixture
+            .app
+            .wait_for_within(home_programme.as_deref().unwrap_or(guide_programme), WAIT),
+    );
     fixture
 }
 
@@ -2614,7 +2622,7 @@ fn hold_ok_and_menu_open_the_game_panel_and_its_channel_row_watches_full_screen(
     }
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Up));
     wait_text(app, "menu-title", CURRENT_GAME);
-    wait_text(app, "menu-hint", "OK to watch full screen");
+    step(app.wait_for("id:menu-hint >> text:OK to watch full screen"));
     assert_eq!(iptv_app::player_opens(0), before, "a hold never previews");
     step(app.press_key("escape"));
     step(app.wait_for_gone("id:menu-title", WAIT));

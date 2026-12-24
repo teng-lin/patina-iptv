@@ -25,6 +25,10 @@ use crate::kit::guide_appearance::NowLine;
 /// Read-only projection of one window's guide state.
 #[derive(Clone)]
 pub(crate) struct GuideFacts {
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) shelf: Option<Shelf>,
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) timeline_page: bool,
     focus: Signal<Focus>,
     list: Signal<Rc<ChannelList>>,
     pub(crate) game_guide: Option<Rc<GameGuide>>,
@@ -75,6 +79,10 @@ pub(crate) enum GuideCommand {
     CloseColumns {
         clear_hint: bool,
     },
+    #[cfg(feature = "mixed-screens")]
+    Shelf(Option<Shelf>),
+    #[cfg(feature = "mixed-screens")]
+    TimelinePage(bool),
     ClearHint,
     ToggleGroups(ListView),
     StepTime {
@@ -190,6 +198,8 @@ pub(crate) struct GuideHooks {
     pub(crate) open_menu: Rc<dyn Fn()>,
     pub(crate) key_stats: Rc<dyn Fn() -> crate::Stats>,
     pub(crate) open_groups: Rc<dyn Fn()>,
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) add_playlist: Option<Rc<dyn Fn()>>,
     pub(crate) open_rail: Rc<dyn Fn()>,
     pub(crate) show_channel_logos: Rc<dyn Fn() -> bool>,
     pub(crate) show_channel_numbers: Rc<dyn Fn() -> bool>,
@@ -270,6 +280,8 @@ impl Default for GuideHooks {
             open_menu: Rc::new(|| {}),
             key_stats: Rc::new(crate::Stats::default),
             open_groups: Rc::new(|| {}),
+            #[cfg(feature = "mixed-screens")]
+            add_playlist: None,
             open_rail: Rc::new(|| {}),
             show_channel_logos: Rc::new(|| false),
             show_channel_numbers: Rc::new(|| false),
@@ -326,9 +338,24 @@ pub(crate) struct GameGuide {
     pub options: Vec<iptv_core::sports::WatchOption>,
 }
 
+/// Input ownership for layouts with a horizontal channel shelf.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shelf {
+    Home,
+    Timeline,
+    AddPlaylist,
+    Destination(RailItem),
+    List(usize),
+}
+
 /// Per-window guide state.
 #[derive(Clone, Copy)]
 pub(crate) struct GuideStore {
+    #[cfg(feature = "mixed-screens")]
+    shelf: Signal<Option<Shelf>>,
+    #[cfg(feature = "mixed-screens")]
+    timeline_page: Signal<bool>,
     focus: Signal<Focus>,
     navigation_revision: Signal<u64>,
     browse_playback: Signal<BrowsePlayback>,
@@ -349,6 +376,10 @@ impl GuideStore {
     pub(crate) fn new(initial_list: Rc<ChannelList>, hooks: GuideHooks) -> Self {
         Self {
             focus: signal(Focus::default()),
+            #[cfg(feature = "mixed-screens")]
+            shelf: signal(None),
+            #[cfg(feature = "mixed-screens")]
+            timeline_page: signal(false),
             navigation_revision: signal(0),
             browse_playback: signal(BrowsePlayback::default()),
             autoplay_held: signal(None),
@@ -376,6 +407,10 @@ impl GuideStore {
         }
         Self {
             focus: signal(focus),
+            #[cfg(feature = "mixed-screens")]
+            shelf: signal(None),
+            #[cfg(feature = "mixed-screens")]
+            timeline_page: signal(false),
             navigation_revision: signal(0),
             browse_playback: signal(BrowsePlayback::default()),
             autoplay_held: signal(None),
@@ -401,6 +436,10 @@ impl GuideStore {
             focus: self.focus,
             list: self.list,
             game_guide: self.game_guide.get(),
+            #[cfg(feature = "mixed-screens")]
+            shelf: self.shelf.get(),
+            #[cfg(feature = "mixed-screens")]
+            timeline_page: self.timeline_page.get(),
         }
     }
 
@@ -426,16 +465,8 @@ impl GuideStore {
         self.focus.with(|f| f.now)
     }
 
-    pub(crate) fn focus_now_untracked(&self) -> i32 {
-        self.focus.with_untracked(|f| f.now)
-    }
-
     pub(crate) fn focus_channel(&self) -> usize {
         self.focus.with(|f| f.channel)
-    }
-
-    pub(crate) fn focus_channel_untracked(&self) -> usize {
-        self.focus.with_untracked(|f| f.channel)
     }
 
     pub(crate) fn focus_pane(&self) -> Pane {
@@ -538,6 +569,7 @@ impl GuideStore {
     pub(crate) fn step_focus(&self, cols: &Columns, view: &ListView, step: FocusStep) -> Outcome {
         batch(|| {
             let direction = matches!(step, FocusStep::Navigate(_));
+            let group_input = matches!(step, FocusStep::TapEntry(_) | FocusStep::PreviewList(_));
             let mut out = Outcome::None;
             self.focus.update(|f| {
                 out = match step {
@@ -569,6 +601,11 @@ impl GuideStore {
                     FocusStep::TapRail(index) => f.tap_rail(index, cols, view),
                 };
             });
+            // A pointer selection can bypass ClaimRow while the combined
+            // guide is still loading. A valid tap can reselect All channels.
+            if (group_input && out != Outcome::None) || out == Outcome::Committed {
+                self.opening.with(|o| *o = Opening::Settled);
+            }
             if direction && out != Outcome::None {
                 self.note_navigation();
             }
@@ -623,6 +660,10 @@ impl GuideStore {
                     }
                 });
             }
+            #[cfg(feature = "mixed-screens")]
+            GuideCommand::Shelf(page) => self.shelf.set(page),
+            #[cfg(feature = "mixed-screens")]
+            GuideCommand::TimelinePage(open) => self.timeline_page.set(open),
             GuideCommand::ClearHint => {
                 self.focus.update(|f| f.hint = false);
             }
@@ -984,7 +1025,7 @@ mod tests {
                 window: 300,
             });
             let secondary = GuideStore::new_secondary(main, GuideHooks::default());
-            assert_eq!(secondary.focus_now_untracked(), 120);
+            assert_eq!(secondary.focus_untracked().now, 120);
             assert_eq!(secondary.focus_untracked().cursor, 120);
             assert_eq!(secondary.focus_untracked().window, home_window(120));
 

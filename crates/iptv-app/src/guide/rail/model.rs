@@ -25,6 +25,7 @@ pub struct RailFrame {
     pub mount: u32,
     pub version: u32,
     pub destination: u32,
+    pub can_navigate: bool,
     pub expanded: bool,
     pub gap: f32,
     pub margin: f32,
@@ -53,6 +54,7 @@ const DESTINATIONS: [RailItem; 9] = [
 pub(crate) struct ActionState {
     items: Vec<RailItem>,
     can_press: bool,
+    can_navigate: bool,
 }
 
 impl ActionState {
@@ -60,9 +62,14 @@ impl ActionState {
         self.can_press
     }
 
-    pub(crate) fn destination(&self, action: u32) -> Option<RailItem> {
+    pub(crate) fn destination(&self, action: u32, shortcut: bool) -> Option<RailItem> {
+        let allowed = if shortcut {
+            self.can_navigate
+        } else {
+            self.can_press
+        };
         let item = *DESTINATIONS.get(action as usize)?;
-        (self.can_press && self.items.contains(&item)).then_some(item)
+        (allowed && self.items.contains(&item)).then_some(item)
     }
 }
 
@@ -78,12 +85,14 @@ impl Model {
         store: GuideStore,
         kit: Kit,
         can_press: impl Fn() -> bool + Copy + 'static,
+        full: impl Fn() -> bool + Copy + 'static,
     ) -> Self {
         let size = Scale::new();
         // Layout, locale and theme must be read inside the mounted window.
         let actions = computed(move || ActionState {
             items: (store.hooks().rail_items)(),
             can_press: can_press() && super::width(store) > 0.0,
+            can_navigate: can_press() && full(),
         });
         let frame = computed(move || {
             let expanded = expanded(store);
@@ -119,6 +128,7 @@ impl Model {
                 })
                 .collect();
             RailFrame {
+                can_navigate: actions.get().can_navigate,
                 expanded,
                 gap: size.px(ITEM_GAP).0,
                 margin: ITEM_MARGIN,

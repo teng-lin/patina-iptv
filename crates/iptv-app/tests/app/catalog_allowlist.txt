@@ -649,3 +649,7 @@ iptv-app/src/host/native/provider.rs	nosniff
 iptv-app/src/host/native/provider.rs	provider read failed
 iptv-app/src/host/native/provider.rs	provider route retired
 iptv-app/src/host/native/provider.rs	route retired
+# ChannelRowFrame.part identifiers. The localized heading travels separately.
+iptv-app/src/screens/channels_view.rs	empty
+iptv-app/src/screens/channels_view.rs	groups
+iptv-app/src/screens/channels_view.rs	title

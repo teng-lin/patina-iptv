@@ -335,6 +335,7 @@ pub(crate) fn candidate_status(count: usize) -> String {
     )
 }
 
+#[cfg(any(test, not(patina_tsx_hub)))]
 pub(crate) fn with_candidate_status(time: String, count: usize) -> String {
     if count == 0 {
         time

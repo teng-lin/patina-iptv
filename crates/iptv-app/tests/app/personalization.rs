@@ -98,7 +98,21 @@ pub fn start_with_playlist(home: Home, settings: Settings, playlist: &str) -> Fi
     ))
 }
 
+pub(super) fn experience_home() -> Option<String> {
+    if cfg!(feature = "mixed-pilot")
+        && (std::env::var_os("PATINA_TEST_SHELF").is_some()
+            || std::env::var_os("PATINA_TEST_TOP_NAV").is_some())
+    {
+        return std::env::var("PATINA_TEST_HOME").ok();
+    }
+    None
+}
+
 pub(super) fn focus_guide(mut fixture: Fixture) -> Fixture {
+    // Home already focuses the first channel. Right would select its neighbour.
+    if experience_home().is_some() {
+        return fixture;
+    }
     let app = &mut fixture.app;
     step(app.open_guide_groups());
     step(app.press_key("right"));
@@ -186,7 +200,16 @@ pub(super) fn launch_playlist(
     };
     let mut app = Headless::start_controlled(config).unwrap();
     setup(&mut app);
-    step(app.wait_for_within(favorite, Duration::from_secs(20)));
+    let timeout = Duration::from_secs(20);
+    if let Some(design) = experience_home() {
+        // Home cards expose channel names through their accessible buttons.
+        step(app.wait_for_within(&format!("id:{design}-guide-0"), timeout));
+        step(app.wait_for(&format!(
+            "id:{design}-guide >> role:button[/Local A/] >> nth=0"
+        )));
+    } else {
+        step(app.wait_for_within(favorite, timeout));
+    }
     Fixture {
         home,
         path,
@@ -302,8 +325,21 @@ pub fn observe_native_workers(app: &mut Headless) {
 /// Check the mounted button's paint, including its label contrast.
 pub fn wait_for_editor_focus(app: &mut Headless, button: &str, label: &str) {
     let text = format!("{button} >> text:{label}");
-    let background = (iptv_app::theme::FOCUSED_CELL << 8) | 0xff;
-    let foreground = nsh_core::Color((iptv_app::theme::FOCUSED_TEXT << 8) | 0xff);
+    // Alternate bundles supply an exact focus pair. Native and stock
+    // renderer runs retain the application theme as their oracle.
+    let (cell, ink) = match std::env::var("PATINA_TEST_EDITOR_FOCUS") {
+        Ok(pair) => {
+            let (cell, ink) = pair.split_once('/').expect("two editor colors");
+            let rgb = |s: &str| {
+                assert_eq!(s.len(), 6);
+                u32::from_str_radix(s, 16).expect("editor RGB")
+            };
+            (rgb(cell), rgb(ink))
+        }
+        Err(_) => (iptv_app::theme::FOCUSED_CELL, iptv_app::theme::FOCUSED_TEXT),
+    };
+    let background = (cell << 8) | 0xff;
+    let foreground = nsh_core::Color((ink << 8) | 0xff);
     step(app.wait_until(&text, Duration::from_secs(5), |screen| {
         screen.view_style(button).is_ok_and(|style| {
             style.is_some_and(|style| style.background_color == Some(background))

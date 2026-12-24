@@ -9,6 +9,7 @@
 use nsh_core::prelude::*;
 
 use crate::kit::fonts::{LIST_ITEM, LIST_SECONDARY, SANS};
+use crate::kit::presentation::{Finish, finish};
 use crate::kit::scale::Scale;
 use crate::theme::{
     FOCUSED_CELL, FOCUSED_TEXT, LIST_TEXT, RADIUS, RESTING_ALPHA, TEXT_DISABLED_ALPHA,
@@ -96,7 +97,24 @@ fn text_pitch(pitch: f32) -> f32 {
 /// A row `pitch` apart from the next (its fill [`GAP`] in from both), its
 /// content centered vertically, marked by `mark`.
 pub fn row(size: Scale, pitch: f32, mark: impl Fn() -> Mark + 'static) -> View {
-    row_with(size, move || pitch, mark)
+    // Resolve the owning surface once. A recycled cell only re-reads its mark.
+    let surface = finish();
+    row_layout(size)
+        .rounded(px(surface.radius(RADIUS)))
+        .bg(move || row_background(mark(), surface))
+        .h(move || row_height(size, pitch))
+}
+
+fn row_background(mark: Mark, surface: Finish) -> Rgba {
+    match mark {
+        Mark::Focused => rgb(surface.focus(FOCUSED_CELL)),
+        Mark::Current => tint(surface.accent(WHITE), RESTING_ALPHA),
+        Mark::Plain => mark.bg(),
+    }
+}
+
+fn row_height(size: Scale, pitch: f32) -> Points {
+    px(size.whole(text_pitch(pitch)) - 2.0 * size.whole(GAP))
 }
 
 /// [`row`] whose pitch changes (a settings row gains a second line).
@@ -105,17 +123,20 @@ pub fn row_with(
     pitch: impl Fn() -> f32 + 'static,
     mark: impl Fn() -> Mark + 'static,
 ) -> View {
-    row_frame(size, mark).h(move || px(size.whole(text_pitch(pitch())) - 2.0 * size.whole(GAP)))
+    row_frame(size, mark).h(move || row_height(size, pitch()))
 }
 
-fn row_frame(size: Scale, mark: impl Fn() -> Mark + 'static) -> View {
+fn row_layout(size: Scale) -> View {
     view()
         .role(AccessibilityRole::Row)
         .my(move || px(size.whole(GAP)))
         .px(move || size.px(INSET))
         .justify_center()
-        .rounded(px(RADIUS))
-        .bg(move || mark().bg())
+}
+
+// Variable-height settings fields and wrapping menus keep their native finish.
+fn row_frame(size: Scale, mark: impl Fn() -> Mark + 'static) -> View {
+    row_layout(size).rounded(px(RADIUS)).bg(move || mark().bg())
 }
 
 /// A row that grows with its content when a label wraps.
@@ -124,7 +145,7 @@ pub(crate) fn row_minimum(
     pitch: impl Fn() -> f32 + 'static,
     mark: impl Fn() -> Mark + 'static,
 ) -> View {
-    row_frame(size, mark).min_h(move || px(size.whole(text_pitch(pitch())) - 2.0 * size.whole(GAP)))
+    row_frame(size, mark).min_h(move || row_height(size, pitch()))
 }
 
 /// A name in a list: one line of Roboto at the guide's channel name size.
@@ -170,6 +191,33 @@ mod tests {
         const {
             assert!(ROW - 2.0 * GAP >= 48.0 && ROW_TWO - 2.0 * GAP >= 48.0);
         };
+    }
+
+    #[test]
+    fn absent_finish_preserves_all_native_row_backgrounds() {
+        for mark in [Mark::Plain, Mark::Current, Mark::Focused] {
+            assert_eq!(row_background(mark, Finish::default()), mark.bg());
+        }
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn mounted_rows_use_focus_and_tinted_accent_without_filling_plain_rows() {
+        use crate::kit::presentation::SurfaceColors;
+
+        let colors = SurfaceColors {
+            panel: 0x101820,
+            focus: 0xffffff,
+            accent: 0x64ebc9,
+            radius: 14.0,
+        };
+        let surface = Finish::from(Some(colors));
+        assert_eq!(row_background(Mark::Focused, surface), rgb(colors.focus));
+        assert_eq!(
+            row_background(Mark::Current, surface),
+            tint(colors.accent, RESTING_ALPHA)
+        );
+        assert_eq!(row_background(Mark::Plain, surface), Mark::Plain.bg());
     }
 
     #[test]

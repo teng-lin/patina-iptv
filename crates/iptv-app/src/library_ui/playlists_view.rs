@@ -16,9 +16,11 @@ use iptv_presentation::wizard::Shown;
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
+use crate::kit::fonts::{CAPTION, LIST_ITEM, LIST_SECONDARY};
 use crate::kit::i18n::{tr, trf};
 use crate::kit::list_rows::{self, Mark};
 use crate::kit::playlists_words::{self as words, PlaylistActivity};
+use crate::kit::presentation::{DisplayRow, paint};
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit::entry::{KitSheet, panel_kit};
 use crate::kit::ui_kit::{self, ERROR, ROW_THREE};
@@ -349,12 +351,12 @@ fn row(
         (None, Some(Item::RefreshAll)) => (words::refreshing(refreshing()), false),
         _ => (String::new(), false),
     };
-    let title = move || match (playlist(), item()) {
-        (Some(p), _) => p.name,
-        (None, Some(Item::RefreshAll)) => tr("Refresh all playlists").to_owned(),
-        (None, Some(Item::AllPlaylists)) => tr("All playlists").to_owned(),
-        _ => tr("+ Add playlist").to_owned(),
+    let action_title = move || match item() {
+        Some(Item::RefreshAll) => tr("Refresh all playlists"),
+        Some(Item::AllPlaylists) => tr("All playlists"),
+        _ => tr("+ Add playlist"),
     };
+    let title = move || playlist().map_or_else(|| action_title().to_owned(), |p| p.name);
     let summary = move || match (playlist(), item()) {
         (Some(p), _) => words::summary(&p),
         (None, Some(Item::RefreshAll)) => {
@@ -364,7 +366,15 @@ fn row(
         _ => tr("M3U link or file, Xtream Codes login, Stalker portal").to_owned(),
     };
     let mark = move || mark(kit, focused_index.get() == Some(index));
+    let active_label = move || if shown() { tr("On screen") } else { "" };
     list_rows::row(size, ROW_THREE, mark)
+        .label(move || {
+            [title(), summary(), status().0, active_label().to_owned()]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ")
+        })
         .test_id(if is_all {
             "playlists-all"
         } else {
@@ -402,26 +412,79 @@ fn row(
         .child(
             view()
                 .flex_1()
-                .child(ui_kit::label(size, title).text_color(move || mark().text()))
-                .child(ui_kit::detail(size, summary).text_color(move || mark().secondary()))
+                // A playlist name is free text. Only the localized action titles
+                // and summary/status facts cross the presentation boundary.
                 .child(
-                    ui_kit::caption(size, move || status().0)
-                        .number_of_lines(1)
-                        .text_color(move || match (status().1, mark()) {
-                            (true, Mark::Focused) => rgb(ui_kit::ERROR_FOCUSED),
-                            (true, _) => rgb(ERROR),
-                            (false, m) => m.secondary(),
-                        }),
-                ),
+                    when(
+                        move || playlist().is_some(),
+                        move || ui_kit::label(size, title).text_color(move || mark().text()),
+                    )
+                    .otherwise(move || {
+                        paint(
+                            move || DisplayRow {
+                                role: "playlist-action".into(),
+                                title: action_title().to_owned(),
+                                focused: mark() == Mark::Focused,
+                                selected: shown(),
+                                font_size: size.text_px(LIST_ITEM).0,
+                                ..Default::default()
+                            },
+                            move || ui_kit::label(size, title).text_color(move || mark().text()),
+                        )
+                    }),
+                )
+                .child(paint(
+                    move || DisplayRow {
+                        role: "playlist".into(),
+                        title: summary(),
+                        focused: mark() == Mark::Focused,
+                        selected: shown(),
+                        disabled: playlist().is_some_and(|p| !p.policy.enabled),
+                        font_size: size.text_px(LIST_SECONDARY).0,
+                        ..Default::default()
+                    },
+                    move || ui_kit::detail(size, summary).text_color(move || mark().secondary()),
+                ))
+                .child(paint(
+                    move || {
+                        let (title, destructive) = status();
+                        DisplayRow {
+                            role: "playlist-status".into(),
+                            title,
+                            destructive,
+                            focused: mark() == Mark::Focused,
+                            selected: shown(),
+                            font_size: size.text_px(CAPTION).0,
+                            ..Default::default()
+                        }
+                    },
+                    move || {
+                        ui_kit::caption(size, move || status().0)
+                            .number_of_lines(1)
+                            .text_color(move || match (status().1, mark()) {
+                                (true, Mark::Focused) => rgb(ui_kit::ERROR_FOCUSED),
+                                (true, _) => rgb(ERROR),
+                                (false, m) => m.secondary(),
+                            })
+                    },
+                )),
         )
-        .child(
-            ui_kit::caption(size, move || if shown() { tr("On screen") } else { "" }).text_color(
-                move || match mark() {
+        .child(paint(
+            move || DisplayRow {
+                role: "playlist-active".into(),
+                title: active_label().into(),
+                focused: mark() == Mark::Focused,
+                selected: shown(),
+                font_size: size.text_px(CAPTION).0,
+                ..Default::default()
+            },
+            move || {
+                ui_kit::caption(size, active_label).text_color(move || match mark() {
                     Mark::Focused => Mark::Focused.text(),
                     _ => rgb(kit.with_theme(|t| t.accent.light)),
-                },
-            ),
-        )
+                })
+            },
+        ))
 }
 
 /// The open sheet (actions or delete confirmation) over the list; rebuilt

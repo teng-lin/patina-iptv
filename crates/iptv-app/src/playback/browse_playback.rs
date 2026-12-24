@@ -153,6 +153,27 @@ fn policy_for(ui: nsh_core::prelude::Owner, target: Option<&Target>) -> Policy {
     {
         p.autoplay = false;
     }
+    #[cfg(feature = "mixed-screens")]
+    if target.is_some_and(|t| matches!(t.surface, Surface::Guide | Surface::Overlay))
+        && crate::root::guide::store(ui).is_some_and(|store| {
+            store.facts().shelf.is_some() && store.facts().game_guide.is_none()
+        })
+    {
+        // A choice on the shelf is explicit. Retain delay, admission and
+        // external-player routing, but never tune a card just for focus.
+        p.autoplay = false;
+        p.stay = false;
+    }
+    // A guide without a preview must never tune behind its opaque page.
+    // Preserve the real admission, resolution and cancellation path on OK.
+    #[cfg(feature = "mixed-screens")]
+    if target.is_some_and(|t| t.surface == Surface::Guide)
+        && crate::wiring::navigation::guide_backdrop()
+    {
+        p.autoplay = false;
+        p.fullscreen_ms = 0;
+        p.stay = false;
+    }
     let key = target.map(|t| t.channel.key.clone());
     match crate::root::guide::autoplay_held(ui) {
         Some(held) if held == key || key.is_none() => p.autoplay = false,

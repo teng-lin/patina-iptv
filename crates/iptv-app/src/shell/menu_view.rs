@@ -1,7 +1,7 @@
 //! Pure view for the guide's context menus as scrolling side panels, and
 //! the program description popover (`MenuStore`).
 
-use iptv_presentation::menu::MenuItem;
+use iptv_presentation::menu::{MenuItem, SportsItem};
 use nsh_core::Checked;
 use nsh_core::prelude::*;
 
@@ -14,10 +14,11 @@ use crate::kit::fonts::{
 };
 use crate::kit::i18n::tr;
 use crate::kit::list_rows::{self, Mark, ROW};
+use crate::kit::presentation::{DisplayRow, Finish, finish, paint};
 use crate::kit::scale::{Scale, tv_hint_size};
 use crate::kit::ui_kit;
 use crate::stores::menu::{MenuActivation, MenuPanelView, MenuStore};
-use crate::theme::{LIST_TEXT, RADIUS_LARGE};
+use crate::theme::{FOCUSED_CELL, LIST_TEXT, RADIUS, RADIUS_LARGE};
 use crate::tint;
 use iptv_presentation::sports::PanelTag;
 
@@ -96,9 +97,8 @@ pub struct DescriptionFrame {
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MenuProjection {
-    // Game keys stay native and participate in version invalidation even
-    // when two fixtures have the same visible labels.
-    game: Option<iptv_presentation::sports::Panel>,
+    // A change of subject or playback context invalidates even identical actions.
+    sports: Option<(iptv_presentation::sports::Panel, bool)>,
     identity: Option<(
         iptv_presentation::menu::Target,
         iptv_presentation::lists::ListId,
@@ -112,7 +112,7 @@ pub(crate) struct MenuProjection {
 #[cfg(feature = "mixed-screens")]
 impl MenuProjection {
     pub(crate) fn permits_back(&self) -> bool {
-        self.game.is_some()
+        self.frame.game
     }
     pub(crate) fn resolve(&self, action: u32, context: bool) -> Option<(MenuItem, bool)> {
         let index = action.checked_sub(1)? as usize;
@@ -194,7 +194,7 @@ impl<const PLAYLIST: bool> MenuPanelModel<PLAYLIST> {
     pub(crate) fn visible(self) -> bool {
         !self.hidden.get()
             && self.store.is_menu_open()
-            && (!self.store.panel_view().sports_panel || game_sheet(self.store).is_some())
+            && (!self.store.panel_view().sports_panel || renders_sports_menu(self.store))
             && (self.store.is_playlist_popup_open() == PLAYLIST)
     }
 
@@ -209,7 +209,9 @@ impl<const PLAYLIST: bool> MenuPanelModel<PLAYLIST> {
     pub(crate) fn project(self) -> MenuProjection {
         let panel = self.store.panel_view();
         let identity = panel.ordinary_identity;
-        let game = game_sheet(self.store);
+        let sports = self.store.sports_panel();
+        let game = game_sheet(self.store).is_some();
+        let native_heading = sports.is_some() && !game;
         let mut actions = Vec::with_capacity(panel.rows.len());
         let mut rows = Vec::with_capacity(panel.rows.len());
         for (index, row) in panel.rows.iter().enumerate() {
@@ -239,18 +241,22 @@ impl<const PLAYLIST: bool> MenuPanelModel<PLAYLIST> {
         }
         let layout = self.layout.get();
         MenuProjection {
-            game: game.clone(),
+            sports,
             identity,
             actions,
             frame: MenuFrame {
-                game: game.is_some(),
+                game,
                 league: panel.kicker.unwrap_or_default(),
                 game_state: panel.state.unwrap_or_default(),
                 score: panel.score.unwrap_or_default(),
                 back_label: tr("Back").to_owned(),
                 open: panel.open,
                 playlist: PLAYLIST,
-                fixed_heading: panel.fixed_heading.unwrap_or_default(),
+                fixed_heading: if native_heading {
+                    String::new()
+                } else {
+                    panel.fixed_heading.unwrap_or_default()
+                },
                 rows,
                 scale: layout.scale,
                 title_text_size: layout.title_text_size,
@@ -524,9 +530,41 @@ fn game_sheet(store: MenuStore) -> Option<iptv_presentation::sports::Panel> {
     }
 }
 
+// Only bounded option menus with public action text fit MenuBody. Feed lists
+// contain source labels, Hidden can be unbounded and Absence can include a
+// channel. Keep those in the virtual list with native accessibility and input.
+#[cfg(feature = "mixed-screens")]
+fn renders_sports_menu(store: MenuStore) -> bool {
+    use iptv_presentation::sports::Panel;
+    matches!(
+        store.sports_panel(),
+        Some((
+            Panel::Team { .. } | Panel::Group(_) | Panel::Unfollow(_) | Panel::ChannelAnswer { .. },
+            _
+        ))
+    ) || game_sheet(store).is_some()
+}
+
 pub(super) fn panel_width(size: Scale) -> f32 {
     size.whole(list_rows::CONTEXT_MENU_WIDTH)
         .min(crate::kit::viewport::size().width.0)
+}
+
+#[derive(Clone, Copy)]
+struct NativeMenuStyle {
+    size: Scale,
+    surface: Finish,
+    sports: Memo<bool>,
+}
+
+impl NativeMenuStyle {
+    fn colors(self) -> Finish {
+        if self.sports.get() {
+            self.surface
+        } else {
+            Finish::default()
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -541,11 +579,18 @@ fn menu_layer<const PLAYLIST: bool>(
     #[cfg(feature = "mixed-screens")] mixed: Option<MixedMenuHooks<PLAYLIST>>,
 ) -> impl IntoElement {
     let panel = computed(move || store.panel_view());
+    // Both the sheet surround and native lists belong to the Sports panel.
+    // Follow the actual menu target across nested panels and back to ordinary menus.
+    let size = Scale::new();
+    let style = NativeMenuStyle {
+        size,
+        surface: finish(),
+        sports: computed(move || store.sports_panel().is_some()),
+    };
     let open = move || panel.with(|p| p.open);
     let fixed_heading = move || panel.with(|p| p.fixed_heading.clone());
     let count = move || panel.with(|p| p.rows.len());
     let list = element_ref();
-    let size = Scale::new();
     let focus = computed(move || panel.with(|p| p.focus));
     let channel_page = computed(move || panel.with(|p| p.channel_page));
     let last_channel_page = std::cell::Cell::new(0);
@@ -573,7 +618,7 @@ fn menu_layer<const PLAYLIST: bool>(
             .min_h(px(0.0))
             .child(when(
                 move || fixed_heading().is_some(),
-                move || heading_band(store, kit, touch, size, panel),
+                move || heading_band(store, kit, touch, style, panel),
             ))
             .child(
                 view()
@@ -610,7 +655,7 @@ fn menu_layer<const PLAYLIST: bool>(
                                     store,
                                     kit,
                                     touch,
-                                    size,
+                                    style,
                                     panel,
                                     at,
                                     action.get().unwrap_or_default(),
@@ -627,22 +672,7 @@ fn menu_layer<const PLAYLIST: bool>(
                         .inset_0(),
                     ),
             )
-            .child(when(
-                move || kit.keys_shown() && panel.with(|p| p.hint.is_some()),
-                move || {
-                    // Hints read from across the room: body size (16).
-                    ui_kit::body(size, move || {
-                        panel.with(|p| p.hint.clone().unwrap_or_default())
-                    })
-                    .test_id("menu-hint")
-                    .text_size(move || tv_hint_size(size.text_px(HEADER_BODY)))
-                    .accessible(false)
-                    .flex_shrink(0.0)
-                    .px(move || size.px(list_rows::INSET))
-                    .pt(move || size.px(8.0))
-                    .text_color(Mark::Plain.secondary())
-                },
-            ))
+            .child(sports_hint(kit, size, panel))
     };
     let panel_body: AnyElement = {
         #[cfg(feature = "mixed-screens")]
@@ -651,7 +681,7 @@ fn menu_layer<const PLAYLIST: bool>(
             when(
                 move || {
                     open()
-                        && (!panel.with(|p| p.sports_panel) || game_sheet(store).is_some())
+                        && (!panel.with(|p| p.sports_panel) || renders_sports_menu(store))
                         && render.get().is_some()
                 },
                 move || {
@@ -665,17 +695,31 @@ fn menu_layer<const PLAYLIST: bool>(
                         ),
                         touch,
                     );
-                    view().flex_1().min_h(px(0.0)).child(dynamic(move || {
-                        let render = render.get()?;
-                        let frame = frame.get();
-                        (frame.open && frame.mount != 0).then(|| {
-                            let kind = if PLAYLIST { "playlist-menu" } else { "menu" };
-                            render
-                                .render(format!("{kind}:{}:{}", frame.surface, frame.mount), frame)
-                                .flex_1()
-                                .min_h(px(0.0))
-                        })
-                    }))
+                    // The ordinary renderer has no Back control. Keep the native
+                    // heading and remote hint around just the option rows.
+                    let options =
+                        move || panel.with(|p| p.sports_panel) && game_sheet(store).is_none();
+                    view()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .child(when(options, move || {
+                            heading_band(store, kit, touch, style, panel)
+                        }))
+                        .child(dynamic(move || {
+                            let render = render.get()?;
+                            let frame = frame.get();
+                            (frame.open && frame.mount != 0).then(|| {
+                                let kind = if PLAYLIST { "playlist-menu" } else { "menu" };
+                                render
+                                    .render(
+                                        format!("{kind}:{}:{}", frame.surface, frame.mount),
+                                        frame,
+                                    )
+                                    .flex_1()
+                                    .min_h(px(0.0))
+                            })
+                        }))
+                        .child(when(options, move || sports_hint(kit, size, panel)))
                 },
             )
             .otherwise(native_body)
@@ -738,7 +782,7 @@ fn menu_layer<const PLAYLIST: bool>(
                 .pt_safe_area()
                 .px(px(12.0))
                 .py(px(16.0))
-                .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
+                .bg(move || rgb(style.colors().panel(kit.with_theme(|t| t.background.panel))))
                 .child(panel_body),
         )
         .child(description(
@@ -754,13 +798,44 @@ fn menu_layer<const PLAYLIST: bool>(
 
 /// The panel's heading band: a game's league above its matchup, with a
 /// visible ‹ Back for pointer and touch on panels that ask for one.
+fn sports_hint(kit: Kit, size: Scale, panel: Memo<MenuPanelView>) -> impl IntoElement {
+    when(
+        move || kit.keys_shown() && panel.with(|p| p.hint.is_some()),
+        move || {
+            let hint = move || panel.with(|p| p.hint.clone().unwrap_or_default());
+            let font = move || tv_hint_size(size.text_px(HEADER_BODY));
+            view()
+                .test_id("menu-hint")
+                .accessible(false)
+                .flex_shrink(0.0)
+                .px(move || size.px(list_rows::INSET))
+                .pt(move || size.px(8.0))
+                .child(paint(
+                    move || DisplayRow {
+                        role: "sports-menu-hint".into(),
+                        title: hint(),
+                        font_size: font().0,
+                        ..Default::default()
+                    },
+                    move || {
+                        ui_kit::body(size, hint)
+                            .text_size(font)
+                            .accessible(false)
+                            .text_color(Mark::Plain.secondary())
+                    },
+                ))
+        },
+    )
+}
+
 fn heading_band(
     store: MenuStore,
     kit: Kit,
     touch: TouchHook,
-    size: Scale,
+    style: NativeMenuStyle,
     panel: Memo<MenuPanelView>,
 ) -> View {
+    let size = style.size;
     let heading = move || panel.with(|p| p.fixed_heading.clone().unwrap_or_default());
     let heading_width = signal(0.0_f32);
     let has_matchup = move || panel.with(|p| p.matchup.is_some());
@@ -786,7 +861,11 @@ fn heading_band(
         .gap(move || size.px(10.0))
         .px(move || size.px(list_rows::INSET))
         .py(move || size.px(12.0))
-        .bg(move || rgb(kit.with_theme(|theme| theme.background.alt)))
+        .bg(move || {
+            rgb(style
+                .colors()
+                .panel(kit.with_theme(|theme| theme.background.alt)))
+        })
         .child(when(
             move || kit.back_controls() && panel.with(|p| p.back),
             move || {
@@ -826,6 +905,7 @@ fn heading_band(
                 .child(
                     ui_kit::title(size, move || fitted_heading.get())
                         .test_id("menu-title")
+                        .text_color(move || rgb(style.colors().accent(LIST_TEXT)))
                         .role(AccessibilityRole::Header)
                         .label(heading)
                         .on_layout(move |bounds: &Bounds<Points>| {
@@ -886,11 +966,12 @@ fn menu_row(
     store: MenuStore,
     kit: Kit,
     touch: TouchHook,
-    size: Scale,
+    style: NativeMenuStyle,
     panel: Memo<MenuPanelView>,
     at: Position,
     (item, has_answer): (Option<MenuItem>, bool),
 ) -> View {
+    let size = style.size;
     let row = move || panel.with(|p| p.rows.get(at.index()).cloned());
     let focused = move || kit.keys_shown() && panel.with(|p| p.focus) == Some(at.index());
     let mark = move || Mark::of(focused(), false);
@@ -916,19 +997,55 @@ fn menu_row(
             None => label,
         }
     };
-    let name = list_rows::name(size, title)
-        .number_of_lines(move || if wraps() { 0_u32 } else { 1 })
-        .min_w(px(0.0))
-        // Headings in the lists' heading size.
-        .text_size(move || size.text_px(if heading() { SECTION } else { LIST_ITEM }))
-        .text_color(move || match row() {
-            Some(r) if r.is_heading => mark().secondary(),
-            Some(r) if r.info && r.well.is_some() => mark().text(),
-            Some(r) if r.info => mark().secondary(),
-            Some(r) if r.enabled => mark().text(),
-            _ => mark().disabled(),
-        });
-    let name = reserve_wrapped_text_height(name, wraps);
+    let name = move || {
+        let name = list_rows::name(size, title)
+            .number_of_lines(move || if wraps() { 0_u32 } else { 1 })
+            .min_w(px(0.0))
+            // Headings in the lists' heading size.
+            .text_size(move || size.text_px(if heading() { SECTION } else { LIST_ITEM }))
+            .text_color(move || match row() {
+                Some(r) if r.is_heading => mark().secondary(),
+                Some(r) if r.info && r.well.is_some() => mark().text(),
+                Some(r) if r.info => mark().secondary(),
+                Some(r) if r.enabled => mark().text(),
+                _ => mark().disabled(),
+            });
+        reserve_wrapped_text_height(name, wraps)
+    };
+    // Never project a feed, source or channel label. A recycled position can
+    // already point at another item while the previous label is being removed.
+    let name = if matches!(
+        item,
+        Some(MenuItem::Sports(
+            SportsItem::SaveTeamChannels(_)
+                | SportsItem::AutomaticFeed
+                | SportsItem::PreviousChannels
+                | SportsItem::ShowMoreChannels
+        ))
+    ) {
+        view()
+            .flex_1()
+            .min_w(px(0.0))
+            .child(paint(
+                move || {
+                    let Some(current) = row().filter(|r| r.item == item) else {
+                        return DisplayRow::default();
+                    };
+                    DisplayRow {
+                        role: "sports-menu-action".into(),
+                        title: current.title,
+                        focused: focused(),
+                        disabled: !current.enabled,
+                        font_size: size.text_px(LIST_ITEM).0,
+                        ..Default::default()
+                    }
+                },
+                name,
+            ))
+            .into_element()
+    } else {
+        name().flex_1().into_element()
+    };
     let content = list_rows::row_minimum(
         size,
         move || {
@@ -938,8 +1055,13 @@ fn menu_row(
                 list_rows::ROW_TWO
             }
         },
-        mark,
+        || Mark::Plain,
     )
+    .rounded(move || px(style.colors().radius(RADIUS)))
+    .bg(move || match mark() {
+        Mark::Focused => rgb(style.colors().focus(FOCUSED_CELL)),
+        other => other.bg(),
+    })
     .justify_center()
     .py(move || size.px(if wraps() { 5.0 } else { 0.0 }))
     .role(move || match row() {
@@ -993,7 +1115,7 @@ fn menu_row(
                         )
                 },
             ))
-            .child(name.flex_1())
+            .child(name)
             .child(when(
                 move || tag().is_some(),
                 move || {

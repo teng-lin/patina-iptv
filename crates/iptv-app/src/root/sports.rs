@@ -751,6 +751,19 @@ pub(crate) fn install(
             surfaces.close(&Surface::Search);
             if item == iptv_presentation::browse::RailItem::Tv {
                 crate::guide::lists::open_groups(ui);
+                #[cfg(feature = "mixed-screens")]
+                if crate::wiring::navigation::guide_backdrop()
+                    && let Some(store) = crate::root::guide::store(ui)
+                {
+                    use crate::stores::guide::{GuideCommand, Shelf};
+                    store.command(GuideCommand::CloseColumns { clear_hint: true });
+                    store.command(GuideCommand::JumpToNow);
+                    if store.facts().shelf.is_some() {
+                        store.command(GuideCommand::Shelf(Some(Shelf::Home)));
+                    } else {
+                        store.command(GuideCommand::TimelinePage(false));
+                    }
+                }
                 crate::root::sports_watch::release(ui);
             } else {
                 crate::guide::lists::open(ui, item);

@@ -1,7 +1,7 @@
 /** API 5 · Full desktop views. These are immutable render-time snapshots.
  * Attach the supplied commands directly to controls. Do not cache callbacks.
  * Omit any view to let the host render it. */
-import type { JSX } from "nsh";
+import type { ImageAsset, JSX } from "nsh";
 import type { Shelf, Library, Palette, Lineup } from "./ScreenSDK";
 
 export type Command = () => void;
@@ -83,11 +83,33 @@ export type Recordings = Library &
     }>;
   }>;
 
-type GuideRow = Lineup["rows"][number] &
-  Readonly<{ select?: Command; menu?: Command }>;
+/** Signed minutes relative to the cursor. Missing without a visible title. */
+type Interval = Readonly<{
+  startOffsetMinutes?: number;
+  endOffsetMinutes?: number;
+}>;
+type GuideRow = Lineup["rows"][number] & Interval &
+  Readonly<{ next: Lineup["next"] & Interval }> &
+  Readonly<{ playing?: boolean; logo?: () => JSX.Element; select?: Command; menu?: Command }>;
 export type Guide = Omit<Lineup, "rows"> &
   Readonly<{
     rows: readonly GuideRow[];
+    /** Presentation preference scoped to this mount, never a shared route. */
+    compact?: boolean;
+    toggleLayout?: Command;
+    /** Current desktop rail. Absent while covered or navigation is unavailable. */
+    navigation?: readonly Readonly<{
+      label: string;
+      icon: string | ImageAsset;
+      selected: boolean;
+      run: Command;
+    }>[];
+    timeline?: boolean;
+    switchPage?: Command;
+    home?: Command;
+    addPlaylist?: Control;
+    destinationFocus?: number;
+    listFocus?: boolean;
     channel: string;
     title: string;
     description: string;
@@ -98,6 +120,10 @@ export type Guide = Omit<Lineup, "rows"> &
     menu: Control;
     now: Control;
     groups: Control;
+    /** Visible native lists. The current one is selected without an action. */
+    favorites?: Control;
+    allChannels?: Control;
+    favorite?: boolean;
     state: string;
     covered: boolean;
     columnsOpen: boolean;
@@ -113,6 +139,8 @@ export type Guide = Omit<Lineup, "rows"> &
     }>;
     openRail?: Command;
     closeColumns?: Command;
+    rowUp?: Command;
+    rowDown?: Command;
     rowsUp?: Command;
     rowsDown?: Command;
     earlier?: Command;
@@ -126,4 +154,20 @@ export type Views = Readonly<{
   shows?: (frame: Browse | Detail) => JSX.Element | null;
   recordings?: (frame: Recordings) => JSX.Element | null;
   guide?: (frame: Guide) => JSX.Element | null;
+}>;
+
+/** Optional module exports. The host ignores these without a full Guide.
+ * "backdrop" gives the guide the entire video plane, with explicit tuning.
+ * "direct" returns from unobstructed live playback to the Guide without
+ * consuming a Back press for a passive banner or leaving OS fullscreen.
+ * Interactive controls and protective dialogs still take precedence.
+ */
+export type GuideOptions = Readonly<{
+  /** Optional API 5 companion to views.guide. Mount once per active lease.
+   * Read in reactive bindings. Identity is stable until the projection changes.
+   * Replace press targets with each snapshot. Never route an old press by index. */
+  mountedGuide?: (read: () => Guide) => JSX.Element | null;
+  guideLayout?: "backdrop";
+  guideNavigation?: "shelf";
+  guideReturn?: "direct";
 }>;

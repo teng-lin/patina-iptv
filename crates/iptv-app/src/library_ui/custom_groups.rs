@@ -10,7 +10,10 @@ use nsh_core::Checked;
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
+use crate::kit::fonts::LIST_ITEM;
 use crate::kit::i18n::{tr, trf};
+use crate::kit::list_rows::{self, Mark, ROW};
+use crate::kit::presentation::{DisplayRow, paint};
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 use crate::kit::ui_kit::entry::{self, KitSheet};
@@ -165,11 +168,52 @@ fn control_row(
 ) -> impl IntoElement {
     let label = move || store.control_at(at).map(control_label).unwrap_or_default();
     let focused = move || store.focused_control() == Some(at);
-    ui_kit::action_kit(kit, touch, size, label, focused, 0xFFFFFF, move || {
-        store.act(at)
-    })
-    .role(AccessibilityRole::Button)
-    .test_id(&format!("custom-control-{at}"))
+    let mark = move || Mark::of(focused() && kit.keys_shown(), false);
+    let native = move || list_rows::name(size, label).text_color(move || mark().text());
+    // Group names and search input are arbitrary text. Only send fixed actions.
+    let public_action = move || {
+        store
+            .control_at(at)
+            .filter(|fact| !matches!(fact, ControlFact::Group { .. } | ControlFact::Search { .. }))
+    };
+    list_rows::row(size, ROW, mark)
+        .role(AccessibilityRole::Button)
+        .accessible(true)
+        .label(label)
+        .on_press(move || {
+            touch.notify();
+            store.act(at);
+        })
+        .test_id(&format!("custom-control-{at}"))
+        .child(
+            when(
+                move || public_action().is_some(),
+                move || {
+                    paint(
+                        move || {
+                            let action = public_action();
+                            DisplayRow {
+                                role: "custom-group".into(),
+                                destructive: matches!(
+                                    action,
+                                    Some(
+                                        ControlFact::DeleteGroup
+                                            | ControlFact::DeleteConfirm
+                                            | ControlFact::RemoveSelected
+                                    )
+                                ),
+                                title: action.map(control_label).unwrap_or_default(),
+                                focused: mark() == Mark::Focused,
+                                font_size: size.text_px(LIST_ITEM).0,
+                                ..Default::default()
+                            }
+                        },
+                        native,
+                    )
+                },
+            )
+            .otherwise(native),
+        )
 }
 
 /// Row `at` of the members shown: its name, checked while selected. A
@@ -194,8 +238,41 @@ fn member_row(
             store.toggle_member(&row.id);
         }
     };
-    ui_kit::action_kit(kit, touch, size, label, focused, 0xFFFFFF, toggle)
+    let mark = move || Mark::of(focused() && kit.keys_shown(), false);
+    list_rows::row(size, ROW, mark)
         .role(AccessibilityRole::Checkbox)
+        .accessible(true)
+        .label(label)
+        .on_press(move || {
+            touch.notify();
+            toggle();
+        })
+        .flex_row()
+        .items_center()
+        .justify_start()
+        .child(when(is_selected, move || {
+            paint(
+                move || DisplayRow {
+                    role: "custom-member".into(),
+                    title: "✓ ".into(),
+                    focused: mark() == Mark::Focused,
+                    selected: true,
+                    font_size: size.text_px(LIST_ITEM).0,
+                    ..Default::default()
+                },
+                move || list_rows::name(size, "✓ ").text_color(move || mark().text()),
+            )
+        }))
+        .child(
+            list_rows::name(size, move || {
+                store
+                    .member_at(at.index())
+                    .map(|row| row.name)
+                    .unwrap_or_default()
+            })
+            .flex_1()
+            .text_color(move || mark().text()),
+        )
         .accessibility_state(move || AccessibilityState {
             checked: Some(if is_selected() {
                 Checked::True

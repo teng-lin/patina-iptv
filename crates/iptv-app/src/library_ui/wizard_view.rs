@@ -73,7 +73,10 @@ pub(crate) fn layer(
 }
 
 #[cfg(feature = "mixed-screens")]
-pub(crate) type WizardRenderer = Prop<Option<Renderer<model::WizardFrame>>>;
+type StepRenderer = Prop<Option<Renderer<model::WizardFrame>>>;
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) type WizardRenderer = (StepRenderer, StepRenderer);
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
@@ -85,7 +88,7 @@ pub(crate) fn mixed_layer(
     covered: impl Fn() -> bool + Copy + 'static,
     away_in_sports: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    let Some(render) = render else {
+    let Some((choices, steps)) = render else {
         return layer(store, kit, touch, covered, away_in_sports).into_element();
     };
     let screen = computed(move || store.screen());
@@ -101,19 +104,31 @@ pub(crate) fn mixed_layer(
                 .accessibility_elements_hidden(covered)
                 .child(dynamic(move || {
                     let shown = screen.get();
-                    let use_tsx = render.get().is_some()
-                        && !editing.get()
-                        && matches!(shown, Some(WizardScreen::Empty | WizardScreen::ChooseType));
+                    let choice =
+                        matches!(shown, Some(WizardScreen::Empty | WizardScreen::ChooseType));
+                    let render = if choice { choices } else { steps };
+                    let use_tsx = render.get().is_some() && !editing.get();
                     untracked(move || {
-                        if use_tsx {
-                            let frame =
-                                bind(model::Model::mount(store).with_kit(kit).with_cover(covered));
+                        if let Some(screen) = shown.filter(|_| use_tsx) {
+                            let model =
+                                model::Model::mount(store).with_kit(kit).with_cover(covered);
+                            let frame = bind(if choice {
+                                model
+                            } else {
+                                model.with_step(screen, touch)
+                            });
                             dynamic(move || {
                                 let render = render.get()?;
                                 let frame = frame.get();
                                 frame.open.then(|| {
                                     let key = format!("{}:{}", frame.surface, frame.mount);
-                                    render.render(key, frame).absolute().inset_0()
+                                    view()
+                                        .absolute()
+                                        .inset_0()
+                                        .pt_safe_area()
+                                        .pb_safe_area()
+                                        .px_safe_area()
+                                        .child(render.render(key, frame).flex_1())
                                 })
                             })
                             .into_element()
@@ -407,11 +422,54 @@ fn shown_value(field: Field, value: &str) -> String {
     }
 }
 
+// Native fallback uses FocusScroll. An embedded field asks its enclosing
+// TSX scroll view to reveal it, without exposing any field content to JS.
+#[derive(Clone, Copy)]
+enum FieldHost {
+    Native(ui_kit::FocusScroll),
+    #[cfg(feature = "mixed-screens")]
+    Embedded(Stored<Box<dyn Fn() -> bool>>),
+}
+
+impl FieldHost {
+    fn current(self) -> bool {
+        match self {
+            Self::Native(_) => true,
+            #[cfg(feature = "mixed-screens")]
+            Self::Embedded(check) => check.try_with(|f| f()).unwrap_or(false),
+        }
+    }
+
+    fn control(self, control: View, focused: impl Fn() -> bool + Copy + 'static) -> View {
+        match self {
+            Self::Native(scroll) => scroll.control(control, focused),
+            #[cfg(feature = "mixed-screens")]
+            Self::Embedded(_) => {
+                let node = element_ref();
+                let reveal = move || {
+                    if focused() {
+                        node.reveal(
+                            RevealOptions::default()
+                                .vertical(ScrollAlignment::Nearest)
+                                .animated(false),
+                        );
+                    }
+                };
+                effect(reveal);
+                control
+                    .element_ref(&node)
+                    .on_layout(move |_: &Bounds<Points>| reveal())
+            }
+        }
+    }
+}
+
 fn form_control(
     store: WizardStore,
     kit: Kit,
     touch: TouchHook,
     size: Scale,
+    host: FieldHost,
     target: Target,
 ) -> View {
     let has_focus = move || focused(store, kit, target);
@@ -427,6 +485,9 @@ fn form_control(
         .bg(move || ui_kit::field_fill_on(kit, has_focus()))
         .justify_center()
         .on_press(move || {
+            if !host.current() {
+                return;
+            }
             touch.notify();
             store.send(WizardEvent::Tap(target));
         })
@@ -437,7 +498,7 @@ fn source_type(
     kit: Kit,
     touch: TouchHook,
     size: Scale,
-    scrolling: ui_kit::FocusScroll,
+    scrolling: FieldHost,
     kind: PlaylistKind,
 ) -> View {
     let target = Target::SourceType;
@@ -446,7 +507,7 @@ fn source_type(
         .child(ui_kit::caption(size, || tr("Source type")))
         .child(
             scrolling.control(
-                form_control(store, kit, touch, size, target)
+                form_control(store, kit, touch, size, scrolling, target)
                     .test_id("wizard-source-type")
                     .label(move || format!("{} · {}", tr("Source type"), words::kind_title(kind)))
                     .accessibility_state(AccessibilityState {
@@ -476,12 +537,12 @@ fn field_row(
     kit: Kit,
     touch: TouchHook,
     size: Scale,
-    scrolling: ui_kit::FocusScroll,
+    scrolling: FieldHost,
     field: Field,
 ) -> View {
     let target = Target::Field(field);
     let state = move || field_state_shown(store, field);
-    let field_control = form_control(store, kit, touch, size, target)
+    let field_control = form_control(store, kit, touch, size, scrolling, target)
         .test_id(match field {
             Field::PlaylistUrl => "wizard-field-PlaylistUrl",
             Field::PlaylistFile => "wizard-field-PlaylistFile",
@@ -536,15 +597,25 @@ fn field_row(
                 .gap(move || size.px(8.0))
                 .child(scrolling.control(field_control, move || focused(store, kit, target)))
                 .children((field == Field::PlaylistUrl).then(|| {
-                    wizard_button(
-                        store,
-                        kit,
-                        touch,
-                        size,
-                        || tr("Paste"),
-                        scrolling,
-                        Target::PastePlaylistLink,
-                    )
+                    {
+                        let paste = Target::PastePlaylistLink;
+                        let focus = move || focused(store, kit, paste);
+                        scrolling.control(
+                            ui_kit::button_kit(
+                                kit,
+                                touch,
+                                size,
+                                || tr("Paste"),
+                                focus,
+                                move || {
+                                    if scrolling.current() {
+                                        store.send(WizardEvent::Tap(paste));
+                                    }
+                                },
+                            ),
+                            focus,
+                        )
+                    }
                     .label(move || format!("{} · {}", tr("Paste"), words::label(field)))
                     .test_id("wizard-paste")
                     .flex_shrink_0()
@@ -559,25 +630,17 @@ fn field_row(
         ))
 }
 
-fn form(store: WizardStore, kit: Kit, touch: TouchHook, kind: PlaylistKind) -> View {
-    let state = move || store.form_state(kind);
-    let banner = move || {
-        let s = state();
-        match (s.notice, s.failure) {
-            (Some(Notice::ClipboardEmpty), _) => Some(tr("There is no text to paste.")),
-            (Some(Notice::FileNotSaved), _) => {
-                Some(tr("That file could not be saved. Choose it again."))
-            }
-            (None, Some(f)) => Some(words::failure(kind, f)),
-            (None, None) => None,
-        }
-    };
-    let expanded = move || state().optional_expanded;
-    let size = Scale::new();
-    let scrolling = ui_kit::FocusScroll::new();
+fn fields(
+    store: WizardStore,
+    kit: Kit,
+    touch: TouchHook,
+    kind: PlaylistKind,
+    size: Scale,
+    scrolling: FieldHost,
+) -> View {
+    let expanded = move || store.form_state(kind).optional_expanded;
     let options = Target::OptionalDetails;
-    let submit = Target::Submit;
-    let content = view()
+    view()
         .gap(move || size.px(12.0))
         .child(source_type(store, kit, touch, size, scrolling, kind))
         .children(
@@ -589,7 +652,7 @@ fn form(store: WizardStore, kit: Kit, touch: TouchHook, kind: PlaylistKind) -> V
         )
         .child(
             scrolling.control(
-                form_control(store, kit, touch, size, options)
+                form_control(store, kit, touch, size, scrolling, options)
                     .test_id("wizard-options")
                     .label(move || words::optional_details(kind).to_owned())
                     .accessibility_state(move || AccessibilityState {
@@ -620,18 +683,44 @@ fn form(store: WizardStore, kit: Kit, touch: TouchHook, kind: PlaylistKind) -> V
                     .map(|field| field_row(store, kit, touch, size, scrolling, field)),
             )
         }))
+}
+
+fn form_intro(kind: PlaylistKind) -> &'static str {
+    match kind {
+        PlaylistKind::M3uUrl => tr("Use the M3U or M3U8 link your TV provider gave you."),
+        _ => words::kind_detail(kind),
+    }
+}
+
+fn form_banner(store: WizardStore, kind: PlaylistKind) -> Option<&'static str> {
+    let s = store.form_state(kind);
+    match (s.notice, s.failure) {
+        (Some(Notice::ClipboardEmpty), _) => Some(tr("There is no text to paste.")),
+        (Some(Notice::FileNotSaved), _) => {
+            Some(tr("That file could not be saved. Choose it again."))
+        }
+        (None, Some(f)) => Some(words::failure(kind, f)),
+        (None, None) => None,
+    }
+}
+
+fn http_warning() -> &'static str {
+    tr("Not encrypted: HTTP can expose your login and viewing activity.")
+}
+
+fn form(store: WizardStore, kit: Kit, touch: TouchHook, kind: PlaylistKind) -> View {
+    let banner = move || form_banner(store, kind);
+    let size = Scale::new();
+    let scrolling = ui_kit::FocusScroll::new();
+    let submit = Target::Submit;
+    let content = fields(store, kit, touch, kind, size, FieldHost::Native(scrolling))
         .child(when(
             move || banner().is_some(),
             move || ui_kit::caption(size, move || banner().unwrap_or("")).text_color(rgb(ERROR)),
         ))
         .child(when(
-            move || state().has_http_url,
-            move || {
-                ui_kit::caption(
-                    size,
-                    tr("Not encrypted: HTTP can expose your login and viewing activity."),
-                )
-            },
+            move || store.form_state(kind).has_http_url,
+            move || ui_kit::caption(size, http_warning()),
         ))
         .child(
             view()
@@ -669,16 +758,7 @@ fn form(store: WizardStore, kit: Kit, touch: TouchHook, kind: PlaylistKind) -> V
         scrolling,
         setup_view::columns(
             size,
-            setup_view::intro(
-                size,
-                || tr("Add a playlist"),
-                move || match kind {
-                    PlaylistKind::M3uUrl => {
-                        tr("Use the M3U or M3U8 link your TV provider gave you.")
-                    }
-                    _ => words::kind_detail(kind),
-                },
-            ),
+            setup_view::intro(size, || tr("Add a playlist"), move || form_intro(kind)),
             content,
         )
         .accessibility_elements_hidden(move || store.is_editing())
@@ -755,20 +835,44 @@ fn processing(store: WizardStore, kit: Kit, touch: TouchHook) -> View {
     )
 }
 
-fn succeeded(store: WizardStore, kit: Kit, touch: TouchHook) -> View {
-    let emby = move || store.kind() == Some(PlaylistKind::Emby);
-    let counts = move || {
-        store
-            .succeeded_counts()
-            .map(|counts| {
-                if emby() {
-                    words::on_demand_counts(counts).join(" · ")
-                } else {
-                    words::counts(counts)
-                }
-            })
-            .unwrap_or_default()
+fn success_copy(store: WizardStore) -> (&'static str, &'static str, &'static str) {
+    if store.kind() != Some(PlaylistKind::Emby) {
+        return (
+            tr("Playlist added"),
+            tr("The guide now shows its channels."),
+            tr("Watch"),
+        );
+    }
+    let destination = match store
+        .succeeded_counts()
+        .and_then(iptv_presentation::wizard::emby_destination)
+    {
+        Some(iptv_core::vod::Kind::Movie) => tr("Movies"),
+        Some(iptv_core::vod::Kind::Series) => tr("Shows"),
+        _ => tr("Done"),
     };
+    (
+        words::kind_title(PlaylistKind::Emby),
+        words::kind_detail(PlaylistKind::Emby),
+        destination,
+    )
+}
+
+fn success_counts(store: WizardStore) -> String {
+    store
+        .succeeded_counts()
+        .map(|counts| {
+            if store.kind() == Some(PlaylistKind::Emby) {
+                words::on_demand_counts(counts).join(" · ")
+            } else {
+                words::counts(counts)
+            }
+        })
+        .unwrap_or_default()
+}
+
+fn succeeded(store: WizardStore, kit: Kit, touch: TouchHook) -> View {
+    let counts = move || success_counts(store);
     let size = Scale::new();
     let scrolling = ui_kit::FocusScroll::new();
     let done = Target::Done;
@@ -781,20 +885,8 @@ fn succeeded(store: WizardStore, kit: Kit, touch: TouchHook) -> View {
             size,
             setup_view::intro(
                 size,
-                move || {
-                    if emby() {
-                        words::kind_title(PlaylistKind::Emby)
-                    } else {
-                        tr("Playlist added")
-                    }
-                },
-                move || {
-                    if emby() {
-                        words::kind_detail(PlaylistKind::Emby)
-                    } else {
-                        tr("The guide now shows its channels.")
-                    }
-                },
+                move || success_copy(store).0,
+                move || success_copy(store).1,
             ),
             view()
                 .gap(move || size.px(12.0))
@@ -805,20 +897,7 @@ fn succeeded(store: WizardStore, kit: Kit, touch: TouchHook) -> View {
                             kit,
                             touch,
                             size,
-                            move || {
-                                if emby() {
-                                    match store
-                                        .succeeded_counts()
-                                        .and_then(iptv_presentation::wizard::emby_destination)
-                                    {
-                                        Some(iptv_core::vod::Kind::Movie) => tr("Movies"),
-                                        Some(iptv_core::vod::Kind::Series) => tr("Shows"),
-                                        _ => tr("Done"),
-                                    }
-                                } else {
-                                    tr("Watch")
-                                }
-                            },
+                            move || success_copy(store).2,
                             move || focused(store, kit, done),
                             move || store.send(WizardEvent::Tap(done)),
                         )

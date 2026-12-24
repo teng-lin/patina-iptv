@@ -20,6 +20,8 @@ guide/guide_clock.rs	root::guide::focus_now
 guide/header.rs	stores::guide::GuideStore
 guide/header/model.rs	stores::guide::GuideCommand
 guide/header/model.rs	stores::guide::GuideStore
+guide/header/model.rs	stores::guide::Shelf
+guide/header/model/pilot.rs	stores::guide::Shelf
 guide/lists.rs	root::channels_list::set_state
 guide/lists.rs	root::channels_list::state
 guide/lists.rs	root::channels_list::state_untracked
@@ -74,6 +76,7 @@ guide/missing_favorites.rs	root::shared::SharedCommand
 guide/missing_favorites.rs	root::shared::apply
 guide/missing_favorites.rs	root::shared::guide_data
 guide/missing_favorites.rs	root::shared::list_version
+guide/panels.rs	stores::guide::GuideCommand
 guide/panels.rs	stores::guide::GuideStore
 guide/rail.rs	stores::guide::GuideCommand
 guide/rail.rs	stores::guide::GuideStore
@@ -838,6 +841,7 @@ root/organization.rs	root::guide::list_rc
 root/organization.rs	root::guide::rail_width
 root/organization.rs	root::panels::PanelCommand
 root/organization.rs	root::panels::command
+root/organization.rs	root::player::surface
 root/organization.rs	root::settings_screen::close
 root/organization.rs	root::settings_screen::is_open
 root/organization.rs	root::shared::data_version
@@ -1085,6 +1089,7 @@ root/sports.rs	root::chrome::mode
 root/sports.rs	root::chrome::mode_untracked
 root/sports.rs	root::guide::facts
 root/sports.rs	root::guide::focus_now
+root/sports.rs	root::guide::store
 root/sports.rs	root::menu::is_sports_program_details
 root/sports.rs	root::menu::open_sports
 root/sports.rs	root::play_bar::open_live_games
@@ -1130,6 +1135,8 @@ root/sports.rs	root::sports_watch::watch
 root/sports.rs	root::sports_watch::watch_club_listing
 root/sports.rs	root::sports_watch::watch_guide_listing
 root/sports.rs	root::sports_watch::watch_possible
+root/sports.rs	stores::guide::GuideCommand
+root/sports.rs	stores::guide::Shelf
 root/sports.rs	stores::sports::Choice
 root/sports.rs	stores::sports::FixtureRequests
 root/sports.rs	stores::sports::Hooks
@@ -1499,6 +1506,8 @@ shell/app.rs	stores::device_sync::LiveDeviceSyncPort
 shell/app.rs	stores::device_sync::SyncPhase
 shell/app.rs	stores::epg_sources::EpgSourcesHooks
 shell/app.rs	stores::epg_sources::EpgSourcesStore
+shell/app.rs	stores::guide::GuideCommand
+shell/app.rs	stores::guide::Shelf
 shell/app.rs	stores::guide_assign::GuideAssignStore
 shell/app.rs	stores::guide_inspect::GuideInspectHooks
 shell/app.rs	stores::guide_inspect::GuideInspectStore
@@ -1541,6 +1550,7 @@ shell/back.rs	root::chrome::back_guard_armed_reactive
 shell/back.rs	root::chrome::mode
 shell/back.rs	root::guide::focus
 shell/back.rs	root::guide::focus_pane
+shell/back.rs	root::guide::store
 shell/back.rs	root::menu::back
 shell/back.rs	root::menu::is_any_open
 shell/back.rs	root::multiview::picker_is_open
@@ -1572,6 +1582,8 @@ shell/back.rs	root::sports_watch::hide
 shell/back.rs	root::updates::back
 shell/back.rs	root::updates::dismiss_notice
 shell/back.rs	root::vod::return_from_player
+shell/back.rs	stores::guide::GuideCommand
+shell/back.rs	stores::guide::Shelf
 shell/back.rs	stores::window::WindowSet
 shell/back.rs	stores::window::WindowSet.organization
 shell/back.rs	stores::window::WindowSet.parental
@@ -1595,6 +1607,10 @@ shell/exit_confirmation.rs	root::chrome::apply
 shell/exit_confirmation.rs	root::chrome::exit_deadline_untracked
 shell/exit_confirmation.rs	root::shared::now_ms
 shell/exit_confirmation.rs	stores::chrome::ChromeStore
+shell/group_browser.rs	stores::channels_list::ChannelsListStore
+shell/group_browser.rs	stores::channels_list::EntryTarget
+shell/group_browser.rs	stores::guide::GuideCommand
+shell/group_browser.rs	stores::guide::GuideStore
 shell/input.rs	root::channels_list::state
 shell/input.rs	root::chrome::ChromeCommand
 shell/input.rs	root::chrome::apply
@@ -1652,6 +1668,7 @@ shell/input/guide_actions.rs	root::guide::GuideCommand
 shell/input/guide_actions.rs	root::guide::command
 shell/input/guide_actions.rs	root::guide::focus_pane
 shell/input/guide_actions.rs	root::guide::focus_untracked
+shell/input/guide_actions.rs	root::guide::store
 shell/input/guide_actions.rs	root::guide::visible_rows
 shell/input/guide_actions.rs	root::menu::open
 shell/input/guide_actions.rs	root::menu::open_empty_group_settings
@@ -1659,9 +1676,12 @@ shell/input/guide_actions.rs	root::menu::open_group_options
 shell/input/guide_actions.rs	root::menu::open_timeline_context
 shell/input/guide_actions.rs	root::player::can_return
 shell/input/guide_actions.rs	root::player::playing
+shell/input/guide_actions.rs	root::player::surface
 shell/input/guide_actions.rs	root::recordings::current
 shell/input/guide_actions.rs	root::search::open
 shell/input/guide_actions.rs	root::shared::library_shown_untracked
+shell/input/guide_actions.rs	stores::guide::GuideCommand
+shell/input/guide_actions.rs	stores::guide::Shelf
 shell/input/guide_actions.rs	stores::window::WindowSet
 shell/input/guide_actions.rs	stores::window::WindowSet.guide
 shell/input/guide_actions.rs	stores::window::WindowSet.regular

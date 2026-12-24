@@ -1,5 +1,7 @@
 # Interaction contract
 
+For hands-on checks see the [default interaction reference](interaction-reference.md) and [priority journeys](priority-journeys.md).
+
 The rules for choosing, watching and returning by TV remote, touch, or mouse and
 keyboard, including the remote's key tables and the desktops' (Linux, macOS,
 Windows) wheel, shortcuts, windows and displays. Platform follow-ups (#87 TV, #88
@@ -597,6 +599,10 @@ Press Up from Search in the navigation rail to focus the playing video.
 | Rewind / Fast-forward | – (nothing to seek live) | – |
 | Record | Starts or stops recording the playing program | – |
 | Back | Hides the info card or play bar; then back to the guide on the playing channel | Stops playback and returns to the guide |
+
+The OK and Menu rows describe a TV. On other devices, a key press of Enter shows
+the info card with its action cards, and M shows or hides the control strip
+(`Keymap::defaults`). A click or tap on the video opens the play bar there.
 
 Channel up and down show the next channel's banner at once and tune after
 `guide.switch_delay`, so quick presses skip channels.

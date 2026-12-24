@@ -10,6 +10,24 @@ use iptv_store_sqlite::{GuideSource, SourcePolicy};
 use nsh_core::{Size, element::Root, prelude::*};
 use nsh_engine::EngineConfig;
 
+// The channel name is always native. Check the two painted labels inside
+// actual list rows so neither the channel name nor the TSX header can pass.
+fn check_inspection_rows(t: &mut T, projected: bool) {
+    let row = "id:guide-inspection-screen >> id:guide-inspection-row";
+    for (id, text) in [
+        ("tsx-guide-inspection-action", "text:Search"),
+        ("tsx-guide-inspection-coverage", r"text:/· \d+ \/ \d+/"),
+    ] {
+        let renderer = format!("{row} >> id:{id}");
+        if projected {
+            t.wait(&format!("{renderer} >> {text}"), 10);
+        } else {
+            t.wait(&format!("{row} >> {text}"), 10);
+            assert!(!t.shows(&renderer), "unexpected renderer {renderer}");
+        }
+    }
+}
+
 #[test]
 fn inspect_offscreen_source_and_unmatched_samples_without_changing_saved_choices() {
     let Some(home) = isolated!() else {
@@ -127,6 +145,7 @@ fn inspect_offscreen_source_and_unmatched_samples_without_changing_saved_choices
     t.wait("id:guide-inspection-screen", 5);
     t.gone("id:guide-inspection-screen >> text:Loading…", 10);
     t.wait("id:guide-inspection-screen >> text:Synthetic Amber", 10);
+    check_inspection_rows(&mut t, false);
     t.press("id:guide-inspection-screen >> text:Synthetic Amber >> nth=0");
     t.gone("id:guide-inspection-screen >> text:Loading…", 10);
     t.wait(
@@ -332,6 +351,12 @@ fn guide_inspect_fixture(
 #[cfg(feature = "mixed-pilot")]
 #[test]
 fn mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount() {
+    // Older bundles can supply the inspection header without a row renderer.
+    let require_rows = std::env::var_os("PATINA_TEST_PASSIVE_ROWS").is_some();
+    assert!(
+        !require_rows || std::env::var_os("PATINA_LAB_SLOTS").is_some(),
+        "PATINA_TEST_PASSIVE_ROWS requires PATINA_LAB_SLOTS=1 and PATINA_MIXED_BUNDLE"
+    );
     if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
         assert!(
             std::env::var_os("PATINA_LAB_SLOTS").is_none(),
@@ -357,6 +382,7 @@ fn mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount() {
         t.wait("id:guide-inspection-screen >> role:button[Close]", 5);
         assert!(!t.shows("id:tsx-guide-inspect"));
         t.wait("id:guide-inspection-screen >> text:Synthetic Amber", 10);
+        check_inspection_rows(&mut t, false);
         t.press("id:guide-inspection-screen >> role:button[Close]");
         t.gone("id:guide-inspection-screen", 5);
         return;
@@ -378,6 +404,9 @@ fn mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount() {
 
     // Native virtualized list rows remain interactive and navigate into Candidates.
     t.wait("id:guide-inspection-screen >> text:Synthetic Amber", 10);
+    if require_rows {
+        check_inspection_rows(&mut t, true);
+    }
     t.press("id:guide-inspection-screen >> text:Synthetic Amber >> nth=0");
     t.gone("id:tsx-guide-inspect >> id:guide-inspect-busy", 10);
     t.wait("id:tsx-guide-inspect >> id:guide-inspect-current", 10);
@@ -425,6 +454,9 @@ fn mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount() {
     t.press("text:Inspect guide coverage");
     t.wait("id:tsx-guide-inspect >> id:guide-inspect-title", 5);
     t.gone("id:tsx-guide-inspect >> id:guide-inspect-busy", 10);
+    if require_rows {
+        check_inspection_rows(&mut t, true);
+    }
     t.press("id:tsx-guide-inspect >> id:guide-inspect-close");
     t.gone("id:guide-inspection-screen", 5);
 

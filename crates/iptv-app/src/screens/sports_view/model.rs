@@ -18,6 +18,7 @@ use crate::stores::sports::{Pane, SportsControl, SportsStore};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     Back,
+    Home,
     ReturnToPlayer(ReturnTarget),
     ChooseDestination(RailItem),
     SelectGroup(GroupKey),
@@ -142,6 +143,13 @@ impl Model {
             }
             _ if !self.host_eligible() => false,
             Action::Back => self.store.back(),
+            Action::Home => {
+                if !self.store.navigation().can_open_home {
+                    return false;
+                }
+                self.store.choose_destination(RailItem::Tv);
+                true
+            }
             Action::ReturnToPlayer(expected) => {
                 if self.preview_target() != Some(expected) {
                     return false;

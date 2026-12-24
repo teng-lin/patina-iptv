@@ -173,6 +173,12 @@ fn frame_for(surface: u32) -> Memo<RailFrame> {
 }
 
 fn press(command: RailCommand) {
+    dispatch(command, false);
+}
+
+// A full-screen guide can offer destinations even when its native columns
+// have zero width. Ordinary presses must still require a visible rail.
+fn dispatch(command: RailCommand, shortcut: bool) {
     Sessions::<Actions>::send(
         Stamp {
             surface: command.surface,
@@ -180,7 +186,7 @@ fn press(command: RailCommand) {
             version: command.version,
         },
         |projection| {
-            let item = projection.destination(command.action)?;
+            let item = projection.destination(command.action, shortcut)?;
             Some(move |actions: Actions| actions.0.activate(item))
         },
     );
@@ -201,6 +207,10 @@ impl RailPilot {
 
     pub fn close_destination(command: RailCommand, _cx: &mut ModuleCx) {
         set_destination(command, false);
+    }
+
+    pub fn navigate(command: RailCommand, _cx: &mut ModuleCx) {
+        dispatch(command, true);
     }
 
     pub fn press(command: RailCommand, _cx: &mut ModuleCx) {
@@ -255,10 +265,59 @@ mod tests {
         );
         bind(
             surface,
-            Model::mount(store, kit, move || !covered.get()),
+            Model::mount(store, kit, move || !covered.get(), || true),
             TouchHook::new(|| {}),
         );
         store
+    }
+
+    #[test]
+    fn full_guide_shortcuts_respect_cover_and_reject_hidden_rail_presses() {
+        let config = nsh_engine::EngineConfig::new(Root::of::<ShortcutFixture>());
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        app.wait_for("text:Guide shortcuts verified").unwrap();
+    }
+
+    #[component]
+    fn ShortcutFixture() -> impl IntoElement {
+        let covered = signal(false);
+        let hits = signal(Vec::new());
+        let frame = frame_for(0);
+        let store = mount(
+            0,
+            signal(vec![RailItem::Search, RailItem::Settings]),
+            signal(Input::Keys),
+            covered,
+            hits,
+        );
+        store.command(crate::stores::guide::GuideCommand::CloseColumns { clear_hint: true });
+        let shortcut = |frame: &RailFrame| {
+            dispatch(
+                RailCommand {
+                    surface: frame.surface,
+                    mount: frame.mount,
+                    version: frame.version,
+                    action: 0,
+                },
+                true,
+            )
+        };
+        let open = frame.get_untracked();
+        assert!(open.can_navigate);
+        press_row(&open, 0);
+        assert!(hits.get_untracked().is_empty());
+        shortcut(&open);
+        assert_eq!(hits.get_untracked(), [RailItem::Search]);
+        covered.set(true);
+        let hidden = frame.get_untracked();
+        assert!(!hidden.can_navigate);
+        shortcut(&hidden);
+        covered.set(false);
+        shortcut(&open);
+        assert_eq!(hits.get_untracked(), [RailItem::Search]);
+        shortcut(&frame.get_untracked());
+        assert_eq!(hits.get_untracked(), [RailItem::Search; 2]);
+        text("Guide shortcuts verified")
     }
 
     fn press_row(frame: &RailFrame, action: u32) {

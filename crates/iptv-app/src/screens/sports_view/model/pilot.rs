@@ -222,6 +222,7 @@ pub struct SportsFrame {
     pub hour_labels: Vec<String>,
     pub scores_visible: bool,
     pub back: u32,
+    pub home: u32,
     pub preview: SportsPreview,
     pub rail: SportsRail,
     pub groups: Vec<SportsItem>,
@@ -383,10 +384,7 @@ impl Model {
             .controls()
             .into_iter()
             .filter(|control| {
-                !super::super::timeline::schedule_line_control(
-                    control,
-                    header.next_schedule.as_ref(),
-                )
+                !super::super::schedule_line_control(control, header.next_schedule.as_ref())
             })
             .map(|control| {
                 let id = control_id(&control).to_owned();
@@ -411,7 +409,7 @@ impl Model {
             .collect();
 
         let next_schedule = header.next_schedule.as_ref().and_then(|(league, event)| {
-            let label = super::super::timeline::schedule_line_label(league, event)?;
+            let label = super::super::schedule_line_label(league, event)?;
             let control = SportsControl::Next(event.key.clone());
             Some(SportsScheduleLine {
                 label,
@@ -431,6 +429,11 @@ impl Model {
             next_schedule,
             scores_visible,
             back,
+            home: if navigation.can_open_home {
+                register(Action::Home)
+            } else {
+                0
+            },
             groups,
             controls,
             ..SportsFrame::default()
@@ -786,10 +789,8 @@ impl Model {
         if let Some(line) = frame.next_schedule.as_mut()
             && let Some((_, event)) = self.store.hub_header().next_schedule
         {
-            line.selected = super::super::timeline::schedule_line_selected(
-                self.store,
-                &SportsControl::Next(event.key),
-            );
+            line.selected =
+                super::super::schedule_line_selected(self.store, &SportsControl::Next(event.key));
         }
 
         let Some(kit) = self.wide.and_then(|w| w.try_with(|c| c.kit)) else {

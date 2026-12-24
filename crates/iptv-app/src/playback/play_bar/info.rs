@@ -234,8 +234,9 @@ impl Header {
 
     #[cfg(feature = "mixed-screens")]
     pub(super) fn needs_native(self) -> bool {
-        // Compact sports titles select team abbreviations and shrink the text
-        // against the actual native title bounds. Keep that measured view.
+        // Ordinary titles use the renderer even in portrait. Only compact games
+        // need a separate channel number, measured team names and a second
+        // line for Next. The single-row header frame cannot express those.
         self.compact.get()
     }
 
@@ -304,6 +305,9 @@ pub(super) fn native(header: Header) -> impl IntoElement {
         title_size,
         detail_size,
     } = header;
+    // Only the stream quality chip takes the surface finish. Keep status
+    // and verification badges consistent with the native warning cues.
+    let quality_radius = crate::kit::presentation::finish().radius(RADIUS);
     let compact_matchup =
         move || compact.get() && game.with(|g| g.as_ref().is_some_and(|g| g.matchup.is_some()));
     let title_width = signal(0.0_f32);
@@ -420,6 +424,7 @@ pub(super) fn native(header: Header) -> impl IntoElement {
                     move || status.with(Option::is_some),
                     move || {
                         badge(
+                            RADIUS,
                             move || status.get().map_or_else(String::new, |s| s.label.into()),
                             move || {
                                 if status.get().is_some_and(|s| s.live) {
@@ -435,6 +440,7 @@ pub(super) fn native(header: Header) -> impl IntoElement {
                     move || paused_verification.with(Option::is_some),
                     move || {
                         badge(
+                            RADIUS,
                             move || paused_verification.get().unwrap_or_default().into(),
                             quality_bg,
                         )
@@ -442,7 +448,13 @@ pub(super) fn native(header: Header) -> impl IntoElement {
                 ))
                 .child(when(
                     move || resolution.with(Option::is_some),
-                    move || badge(move || resolution.get().unwrap_or_default(), quality_bg),
+                    move || {
+                        badge(
+                            quality_radius,
+                            move || resolution.get().unwrap_or_default(),
+                            quality_bg,
+                        )
+                    },
                 ))
                 .child(when(
                     move || fps.with(Option::is_some),
@@ -498,6 +510,7 @@ fn quality_bg() -> Rgba {
 }
 
 fn badge(
+    radius: f32,
     label: impl Fn() -> String + 'static,
     bg: impl Fn() -> Rgba + 'static,
 ) -> impl IntoElement {
@@ -505,7 +518,7 @@ fn badge(
         .flex_shrink_0()
         .px(px(5.0))
         .py(px(1.0))
-        .rounded(px(RADIUS))
+        .rounded(px(radius))
         .text_size(px(OSD_BADGE))
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(WHITE))

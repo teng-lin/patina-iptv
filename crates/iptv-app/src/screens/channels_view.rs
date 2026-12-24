@@ -19,6 +19,20 @@ use crate::kit::scale::Scale;
 use crate::stores::channels_list::{ChannelsListStore, EntryTarget};
 use crate::tint;
 
+#[cfg(feature = "mixed-screens")]
+mod mixed;
+#[cfg(feature = "mixed-screens")]
+pub(crate) use mixed::{ChannelRowFrame, ChannelRows, mixed_layer};
+
+#[derive(Clone, Copy)]
+struct Chrome {
+    size: Scale,
+    #[cfg(feature = "mixed-screens")]
+    paint: Option<mixed::Paint>,
+}
+
+const LOGO_WIDTH: f32 = 40.0;
+const LOGO_GAP: f32 = 8.0;
 const PANEL_ALPHA: u8 = 0xE0;
 const GROUP_MORE: f32 = 28.0;
 const MORE: f32 = 32.0;
@@ -39,7 +53,13 @@ fn over_video(store: ChannelsListStore) -> bool {
 }
 
 fn back_bg(kit: Kit) -> impl Fn() -> Rgba + Copy + 'static {
-    move || tint(kit.with_theme(|t| t.background.panel), PANEL_ALPHA)
+    let style = crate::kit::presentation::finish();
+    move || {
+        tint(
+            style.panel(kit.with_theme(|t| t.background.panel)),
+            PANEL_ALPHA,
+        )
+    }
 }
 
 fn watch_drags<E: Interactive>(list: E, store: ChannelsListStore) -> E {
@@ -72,6 +92,26 @@ pub(crate) fn layer(
     touch: TouchHook,
     body: PreviewBody,
 ) -> impl IntoElement {
+    list_layer(
+        store,
+        kit,
+        touch,
+        body,
+        Chrome {
+            size: Scale::new(),
+            #[cfg(feature = "mixed-screens")]
+            paint: None,
+        },
+    )
+}
+
+fn list_layer(
+    store: ChannelsListStore,
+    kit: Kit,
+    touch: TouchHook,
+    body: PreviewBody,
+    chrome: Chrome,
+) -> impl IntoElement {
     let open = move || store.is_open();
     let state = move || store.state();
     let overlay = move || over_video(store);
@@ -96,69 +136,106 @@ pub(crate) fn layer(
         let alpha = if overlay() { PANEL_ALPHA } else { 0xFF };
         tint(kit.with_theme(|t| t.background.panel), alpha)
     };
-    let size = Scale::new();
+    let size = chrome.size;
+    let column = move |_part: &'static str| {
+        #[cfg(feature = "mixed-screens")]
+        if let Some(paint) = chrome.paint {
+            return paint.panel(_part, overlay);
+        }
+        view().bg(panel)
+    };
     let heading = move |s: Box<dyn Fn() -> String>| {
         list_rows::small(size, s, SECTION)
             .px(move || size.px(INSET))
             .py(px(10.0))
             .number_of_lines(1)
     };
-    let groups_column = view()
-        .test_id("channel-list-groups")
-        .accessibility_elements_hidden(move || !groups())
-        .w(move || {
-            px(if groups() {
-                panel_now(store).groups
-            } else {
-                0.0
+    let groups_label = move || tr("Groups").to_owned();
+    let groups_heading = move || {
+        #[cfg(feature = "mixed-screens")]
+        if let Some(paint) = chrome.paint {
+            return paint.heading("groups", size, groups_label).into_element();
+        }
+        heading(Box::new(groups_label))
+            .px(move || size.px(INSET + 8.0))
+            .into_element()
+    };
+    let groups_column = move || {
+        column("groups-panel")
+            .test_id("channel-list-groups")
+            .accessibility_elements_hidden(move || !groups())
+            .w(move || {
+                px(if groups() {
+                    panel_now(store).groups
+                } else {
+                    0.0
+                })
             })
-        })
-        .opacity(move || if groups() { 1.0_f32 } else { 0.0 })
-        .overflow_hidden()
-        .pt_safe_area()
-        .py(px(16.0))
-        .bg(panel)
-        .child(heading(Box::new(|| tr("Groups").to_owned())).px(move || size.px(INSET + 8.0)))
-        .child(
-            list(
-                move || store.visible_entries().len(),
-                move |at| {
-                    each(
-                        move || store.entry_row(at.index()).into_iter().collect::<Vec<_>>(),
-                        |(target, _)| target.clone(),
-                        move |rendered, _| {
-                            entry_row(store, kit, touch, at, entry_focus, size, rendered)
-                        },
-                    )
-                },
+            .opacity(move || if groups() { 1.0_f32 } else { 0.0 })
+            .overflow_hidden()
+            .pt_safe_area()
+            .py(px(16.0))
+            .child(groups_heading())
+            .child(
+                list(
+                    move || store.visible_entries().len(),
+                    move |at| {
+                        each(
+                            move || store.entry_row(at.index()).into_iter().collect::<Vec<_>>(),
+                            |(target, _)| target.clone(),
+                            move |rendered, _| {
+                                entry_row(store, kit, touch, at, entry_focus, chrome, rendered)
+                            },
+                        )
+                    },
+                )
+                .estimated_item_size(list_rows::pitch(size, ROW))
+                .element_ref(&entries)
+                .flex_1(),
             )
-            .estimated_item_size(list_rows::pitch(size, ROW))
-            .element_ref(&entries)
-            .flex_1(),
-        );
-    let channels_column = watch_drags(view(), store)
+    };
+    let title = move || {
+        if groups() || store.visible_entries().is_empty() {
+            store.list_name()
+        } else {
+            format!("◂  {}", store.list_name())
+        }
+    };
+    let open_groups = move || {
+        touch.notify();
+        store.open_groups_column();
+    };
+    let list_heading = || {
+        #[cfg(feature = "mixed-screens")]
+        if let Some(paint) = chrome.paint {
+            return paint
+                .heading("title", size, title)
+                .role(AccessibilityRole::Button)
+                .label(title)
+                .on_press(open_groups)
+                .into_element();
+        }
+        heading(Box::new(title))
+            .on_press(open_groups)
+            .into_element()
+    };
+    let channels_column = watch_drags(column("channels-panel"), store)
         .test_id("channel-list")
         .w(move || px(panel_now(store).list))
         .pt_safe_area()
         .px(px(12.0))
         .py(px(16.0))
-        .bg(panel)
-        .child(
-            heading(Box::new(move || {
-                if groups() || store.visible_entries().is_empty() {
-                    store.list_name()
-                } else {
-                    format!("◂  {}", store.list_name())
-                }
-            }))
-            .on_press(move || {
-                touch.notify();
-                store.open_groups_column();
-            }),
-        )
+        .child(list_heading())
         .child(when(
             move || store.list_len() == 0,
-            move || heading(Box::new(move || store.empty_text())),
+            move || {
+                let empty = move || store.empty_text();
+                #[cfg(feature = "mixed-screens")]
+                if let Some(paint) = chrome.paint {
+                    return paint.heading("empty", size, empty).into_element();
+                }
+                heading(Box::new(empty)).into_element()
+            },
         ))
         .child(
             list(
@@ -181,7 +258,7 @@ pub(crate) fn layer(
                                 (store.is_open_untracked() && store.channel_target(row)? == shown)
                                     .then_some(row)
                             };
-                            channel_row(store, kit, touch, at, row_focus, size, current)
+                            channel_row(store, kit, touch, at, row_focus, chrome, current)
                         },
                     )
                 },
@@ -209,7 +286,19 @@ pub(crate) fn layer(
                 PointerEvents::None
             }
         })
-        .child(groups_column)
+        .child({
+            #[cfg(feature = "mixed-screens")]
+            {
+                when(
+                    move || !chrome.paint.is_some_and(|p| p.custom_groups()),
+                    groups_column,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                groups_column()
+            }
+        })
         .child(channels_column)
         .child(
             view()
@@ -232,9 +321,10 @@ fn entry_row(
     touch: TouchHook,
     at: Position,
     focus: Memo<Option<(usize, bool)>>,
-    size: Scale,
+    chrome: Chrome,
     rendered: ReadSignal<(EntryTarget, String)>,
 ) -> impl IntoElement {
+    let size = chrome.size;
     let visible = move || rendered.try_get().map(|(target, _)| target.entry);
     let name = move || {
         rendered
@@ -258,7 +348,33 @@ fn entry_row(
         }
     };
     let mark = move || Mark::of(focused(), current());
-    list_rows::row(size, ROW, mark)
+    let room = move || {
+        group_more_room(
+            store,
+            kit,
+            current() && !store.is_picking_multiview(),
+            entry(),
+        )
+    };
+    let group = || {
+        #[cfg(feature = "mixed-screens")]
+        if let Some(paint) = chrome.paint {
+            return paint.row(
+                at,
+                size,
+                "group",
+                mark,
+                move || (name(), String::new()),
+                move || (0.0, room()),
+            );
+        }
+        list_rows::row(size, ROW, mark).child(
+            list_rows::name(size, name)
+                .text_color(move || mark().text())
+                .mr(move || px(room())),
+        )
+    };
+    group()
         .role(AccessibilityRole::Tab)
         .label(move || name().trim_start().to_owned())
         .accessibility_state(move || AccessibilityState {
@@ -274,18 +390,6 @@ fn entry_row(
         })
         .on_long_press(open_options)
         .on_context_menu(move |_: &nsh_core::ContextMenuEvent| open_options())
-        .child(
-            list_rows::name(size, name)
-                .text_color(move || mark().text())
-                .mr(move || {
-                    px(group_more_room(
-                        store,
-                        kit,
-                        current() && !store.is_picking_multiview(),
-                        entry(),
-                    ))
-                }),
-        )
         .child(group_more(
             store,
             kit,
@@ -352,9 +456,10 @@ fn channel_row(
     touch: TouchHook,
     at: Position,
     focus: Memo<Option<(usize, bool)>>,
-    size: Scale,
+    chrome: Chrome,
     current: impl Fn() -> Option<usize> + Copy + 'static,
 ) -> impl IntoElement {
+    let size = chrome.size;
     let open_menu = move || {
         touch.notify();
         if let Some(row) = current() {
@@ -367,7 +472,34 @@ fn channel_row(
     let resting = move || focus().is_some_and(|f| !f.1);
     let is_selected = move || focus().is_some();
     let mark = move || Mark::of(focused(), resting());
-    list_rows::row(size, ROW_TWO, mark)
+    let show_logo = move || store.is_open() && store.show_channel_logos();
+    let base = || {
+        #[cfg(feature = "mixed-screens")]
+        if let Some(paint) = chrome.paint {
+            return paint.row(
+                at,
+                size,
+                "channel",
+                mark,
+                move || {
+                    entry
+                        .get()
+                        .map(|e| (e.heading, e.detail))
+                        .unwrap_or_default()
+                },
+                move || {
+                    let logo = if show_logo() {
+                        size.of(LOGO_WIDTH + LOGO_GAP)
+                    } else {
+                        0.0
+                    };
+                    (logo, more_room(store, kit))
+                },
+            );
+        }
+        list_rows::row(size, ROW_TWO, mark)
+    };
+    let row = base()
         .role(AccessibilityRole::Row)
         .accessibility_state(move || AccessibilityState {
             selected: is_selected(),
@@ -383,22 +515,24 @@ fn channel_row(
         .on_context_menu(move |_: &nsh_core::ContextMenuEvent| open_menu())
         .flex_row()
         .items_center()
-        .child(when(
-            move || store.is_open() && store.show_channel_logos(),
-            move || {
-                image(crate::kit::content_image::source(move || {
-                    store.channel_logo(at.index())
-                }))
-                .test_id("player-channel-logo")
-                .accessibility_elements_hidden(true)
-                .w(move || size.px(40.0))
-                .h(move || size.px(36.0))
-                .mr(move || size.px(8.0))
-                .flex_shrink_0()
-                .object_fit(ResizeMode::Contain)
-            },
-        ))
-        .child(
+        .child(when(show_logo, move || {
+            image(crate::kit::content_image::source(move || {
+                store.channel_logo(at.index())
+            }))
+            .test_id("player-channel-logo")
+            .accessibility_elements_hidden(true)
+            .w(move || size.px(LOGO_WIDTH))
+            .h(move || size.px(36.0))
+            .mr(move || size.px(LOGO_GAP))
+            .flex_shrink_0()
+            .object_fit(ResizeMode::Contain)
+        }));
+    let with_copy = |row: View| {
+        #[cfg(feature = "mixed-screens")]
+        if chrome.paint.is_some() {
+            return row;
+        }
+        row.child(
             view()
                 .flex_1()
                 .min_w(px(0.0))
@@ -421,35 +555,36 @@ fn channel_row(
                     .text_color(move || mark().secondary()),
                 ),
         )
-        .child(when(
-            move || more_shown(store, kit) && entry.with(Option::is_some),
-            move || {
-                view()
-                    .absolute()
-                    .top(px(0.0))
-                    .bottom(px(0.0))
-                    .right(move || size.px(INSET))
-                    .justify_center()
-                    .child(
-                        crate::kit::ui_kit::round_more(
-                            || MORE,
-                            back_bg(kit),
-                            move || {
-                                let channel = entry.with(|e| {
-                                    e.as_ref()
-                                        .map_or_else(String::new, |e| e.channel_name.clone())
-                                });
-                                trf(
-                                    "More options for {channel}",
-                                    &[("channel", channel.as_str().into())],
-                                )
-                            },
-                            open_menu,
-                        )
-                        .test_id("channel-list-more"),
+    };
+    with_copy(row).child(when(
+        move || more_shown(store, kit) && entry.with(Option::is_some),
+        move || {
+            view()
+                .absolute()
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .right(move || size.px(INSET))
+                .justify_center()
+                .child(
+                    crate::kit::ui_kit::round_more(
+                        || MORE,
+                        back_bg(kit),
+                        move || {
+                            let channel = entry.with(|e| {
+                                e.as_ref()
+                                    .map_or_else(String::new, |e| e.channel_name.clone())
+                            });
+                            trf(
+                                "More options for {channel}",
+                                &[("channel", channel.as_str().into())],
+                            )
+                        },
+                        open_menu,
                     )
-            },
-        ))
+                    .test_id("channel-list-more"),
+                )
+        },
+    ))
 }
 
 fn more_shown(store: ChannelsListStore, kit: Kit) -> bool {

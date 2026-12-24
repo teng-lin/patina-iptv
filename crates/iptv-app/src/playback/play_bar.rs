@@ -213,7 +213,84 @@ pub fn layer(
     touch: TouchHook,
     back_action: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    layer_with_controls(store, kit, touch, back_action, native_controls)
+    layer_with_controls(
+        store,
+        kit,
+        touch,
+        back_action,
+        Transport::Native,
+        native_controls,
+    )
+}
+
+/// Decorative surfaces only. Neither player identity nor command handles cross
+/// this renderer. The native parent remains mounted throughout a drag.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "mixed-screens", derive(JsObject))]
+pub struct TransportFrame {
+    pub part: String,
+    pub label: String,
+    pub end: String,
+    pub fraction: f32,
+    pub focused: bool,
+    pub hovered: bool,
+    pub disabled: bool,
+    pub size: f32,
+}
+
+#[derive(Clone, Copy)]
+enum Transport {
+    Native,
+    #[cfg(feature = "mixed-screens")]
+    Mixed {
+        surface: usize,
+        renderer: Prop<Option<Renderer<TransportFrame>>>,
+    },
+}
+
+impl Transport {
+    fn active(self) -> bool {
+        match self {
+            Self::Native => false,
+            #[cfg(feature = "mixed-screens")]
+            Self::Mixed { renderer, .. } => renderer.get().is_some(),
+        }
+    }
+
+    // Place decoration behind the native controls without contributing to
+    // measured height, hit testing or the accessibility tree.
+    fn paint(self, frame: impl Fn() -> TransportFrame + 'static) -> impl IntoElement {
+        #[cfg(feature = "mixed-screens")]
+        if let Self::Mixed { surface, renderer } = self {
+            // One placement per mounted tile, even when keyed rows reorder.
+            // Never use provider or channel identifiers as JS keys.
+            let key = format!(
+                "transport:{surface}:{}",
+                crate::kit::presentation::placement()
+            );
+            return dynamic(move || {
+                let render = renderer.get()?;
+                Some(
+                    render
+                        .render(key.clone(), frame())
+                        .absolute()
+                        .inset_0()
+                        .accessibility_elements_hidden(true)
+                        .pointer_events(PointerEvents::None),
+                )
+            })
+            .into_element();
+        }
+        let _ = frame;
+        dynamic(|| None::<View>).into_element()
+    }
+
+    fn shell(self) -> impl IntoElement {
+        self.paint(|| TransportFrame {
+            part: "shell".into(),
+            ..Default::default()
+        })
+    }
 }
 
 #[cfg(feature = "mixed-screens")]
@@ -221,6 +298,7 @@ pub fn layer(
 pub(crate) struct MixedControls {
     pub(crate) surface: usize,
     pub(crate) actions: Prop<Option<Slot>>,
+    pub(crate) transport: Prop<Option<Renderer<TransportFrame>>>,
     pub(crate) header: Prop<Option<Renderer<info::PlayBarHeaderFrame>>>,
 }
 
@@ -238,6 +316,7 @@ pub(crate) fn mixed_layer(
         surface,
         actions,
         header: renderer,
+        transport,
     }) = controls
     else {
         return layer(store, kit, touch, back_action).into_element();
@@ -247,6 +326,10 @@ pub(crate) fn mixed_layer(
         kit,
         touch,
         back_action,
+        Transport::Mixed {
+            surface,
+            renderer: transport,
+        },
         move |store, kit, touch, layout, header| {
             let apple_picker = store.hooks().apple_airplay_picker;
             let actions = when(
@@ -281,6 +364,7 @@ fn layer_with_controls(
     kit: Kit,
     touch: TouchHook,
     back_action: impl Fn() -> bool + Copy + 'static,
+    transport: Transport,
     controls_view: impl Fn(PlayBarStore, Kit, TouchHook, Memo<Layout>, info::Header) -> AnyElement
     + Copy
     + 'static,
@@ -304,9 +388,9 @@ fn layer_with_controls(
                 .pointer_events(PointerEvents::BoxNone)
                 .child(when(
                     move || back_controls(),
-                    move || back(store, kit, touch, back_action),
+                    move || back(store, kit, touch, back_action, transport),
                 ))
-                .child(bar(store, kit, touch, controls_view))
+                .child(bar(store, kit, touch, transport, controls_view))
         },
     )
 }
@@ -318,11 +402,13 @@ fn back(
     kit: Kit,
     touch: TouchHook,
     back_action: impl Fn() -> bool + Copy + 'static,
+    transport: Transport,
 ) -> impl IntoElement {
     let hooks = store.hooks();
     let back_destination = hooks.back_destination.clone();
     let hide_panels = hooks.hide_panels.clone();
     let side = target();
+    let hovered = signal(false);
     view()
         .absolute()
         .left(px(0.0))
@@ -332,27 +418,52 @@ fn back(
         // Only the button takes presses: around it they reach the video.
         .pointer_events(PointerEvents::BoxNone)
         .child(
-            crate::kit::ui_kit::round_back(
-                side,
-                0.0,
-                move || kit.with_theme(|t| tint(t.background.panel, PANEL_ALPHA)),
-                move || match back_destination() {
+            view()
+                .role(AccessibilityRole::Button)
+                .size(px(side))
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .rounded(px(side / 2.0))
+                .bg(move || {
+                    if transport.active() {
+                        tint(WHITE, 0)
+                    } else {
+                        kit.with_theme(|t| tint(t.background.panel, PANEL_ALPHA))
+                    }
+                })
+                .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+                .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+                .label(move || match back_destination() {
                     BackDestination::Multiview => tr("Multiview"),
                     BackDestination::Recordings => tr("Recordings"),
                     BackDestination::Movies => tr("Movies"),
                     BackDestination::Shows => tr("Shows"),
                     BackDestination::Sports => tr("Sports"),
                     BackDestination::Guide => tr("Guide"),
-                },
-                move || {
+                })
+                .on_press(move || {
                     touch.notify();
                     log::info!("iptv play bar: back");
                     hide_panels();
                     store.hide();
                     back_action();
-                },
-            )
-            .test_id("play-bar-back"),
+                })
+                .test_id("play-bar-back")
+                .child(transport.paint(move || TransportFrame {
+                    part: "back".into(),
+                    hovered: hovered.get(),
+                    size: side,
+                    ..Default::default()
+                }))
+                .child(when(
+                    move || !transport.active(),
+                    move || {
+                        svg(crate::kit::ui_kit::back_chevron())
+                            .size(px((side * 0.55).round()))
+                            .text_color(rgb(WHITE))
+                    },
+                )),
         )
 }
 
@@ -363,19 +474,20 @@ fn bar(
     store: PlayBarStore,
     kit: Kit,
     touch: TouchHook,
+    transport: Transport,
     controls_view: impl Fn(PlayBarStore, Kit, TouchHook, Memo<Layout>, info::Header) -> AnyElement
     + Copy
     + 'static,
 ) -> impl IntoElement {
     when(
         move || store.strip_open(),
-        move || strip::strip(store, kit, touch),
+        move || strip::strip(store, kit, touch, transport),
     )
     .otherwise(move || {
         when(crate::kit::scale::phone, move || {
-            bar_now(store, kit, touch, controls_view)
+            bar_now(store, kit, touch, transport, controls_view)
         })
-        .otherwise(move || bar_now(store, kit, touch, controls_view))
+        .otherwise(move || bar_now(store, kit, touch, transport, controls_view))
     })
 }
 
@@ -383,6 +495,7 @@ fn bar_now(
     store: PlayBarStore,
     kit: Kit,
     touch: TouchHook,
+    transport: Transport,
     controls_view: impl Fn(PlayBarStore, Kit, TouchHook, Memo<Layout>, info::Header) -> AnyElement
     + Copy
     + 'static,
@@ -441,7 +554,14 @@ fn bar_now(
                 .pb(px(PANEL_PAD_Y))
                 .gap(px(PANEL_GAP))
                 .rounded(px(RADIUS_LARGE))
-                .bg(panel)
+                .bg(move || {
+                    if transport.active() {
+                        tint(WHITE, 0)
+                    } else {
+                        panel()
+                    }
+                })
+                .child(transport.shell())
                 .on_mouse_enter(move |_: &MouseEvent| store.command(PlayBarCommand::Hover(true)))
                 .on_mouse_leave(move |_: &MouseEvent| store.command(PlayBarCommand::Hover(false)))
                 .child(controls_view(
@@ -453,7 +573,7 @@ fn bar_now(
                 ))
                 .child(when(
                     move || show_timeline(),
-                    move || progress::line(store, kit),
+                    move || progress::transport_line(store, kit, transport),
                 )),
         )
 }

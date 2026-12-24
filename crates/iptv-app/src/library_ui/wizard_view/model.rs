@@ -1,14 +1,10 @@
-//! Feature-local model and display-only projection for the Wizard's ordinary
-//! layout screens (`Empty` welcome and `ChooseType` Add Playlist source picker).
-//!
-//! All text/credential/URL entry forms (`Form`), IME, camera/file pickers,
-//! validation, async loading (`Processing`), and import decisions stay
-//! host-owned in Rust and fall back to the native renderer.
+//! Display-only setup frames. Editable fields and their contents never enter
+//! a projection. Only an opted-in step binding can host native fields.
 
 use iptv_presentation::wizard::{Target, WizardEvent};
 use nsh_core::prelude::*;
 
-use crate::kit::facts::Kit;
+use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::i18n::tr;
 use crate::kit::wizard_words as words;
 use crate::stores::wizard::{WizardScreen, WizardStore};
@@ -23,6 +19,7 @@ pub(crate) struct Model {
     store: WizardStore,
     kit: Option<Kit>,
     covered: Option<Memo<bool>>,
+    step: Option<(WizardScreen, TouchHook)>,
 }
 
 impl Model {
@@ -31,6 +28,7 @@ impl Model {
             store,
             kit: None,
             covered: None,
+            step: None,
         }
     }
 
@@ -44,18 +42,41 @@ impl Model {
         self
     }
 
-    /// Only the ordinary choice screens (`Empty` welcome and `ChooseType` source
-    /// picker) cross to TSX; forms, IME sheets, loading, and outcomes stay native.
-    pub(crate) fn supports(store: WizardStore) -> bool {
-        !store.is_editing()
-            && matches!(
-                store.screen(),
-                Some(WizardScreen::Empty | WizardScreen::ChooseType)
-            )
+    pub(crate) fn with_step(mut self, screen: WizardScreen, touch: TouchHook) -> Self {
+        self.step = Some((screen, touch));
+        self
     }
 
     pub(crate) fn visible(self) -> bool {
-        Self::supports(self.store)
+        !self.store.is_editing()
+            && match self.step {
+                Some((screen, _)) => self.store.screen() == Some(screen),
+                None => matches!(
+                    self.store.screen(),
+                    Some(WizardScreen::Empty | WizardScreen::ChooseType)
+                ),
+            }
+    }
+
+    pub(crate) fn offers_fields(self) -> bool {
+        matches!(self.step, Some((WizardScreen::Form(_), _))) && self.kit.is_some()
+    }
+
+    pub(crate) fn render_fields(self, current: impl Fn() -> bool + 'static) -> AnyElement {
+        let (Some((WizardScreen::Form(kind), touch)), Some(kit)) = (self.step, self.kit) else {
+            return view().into_element();
+        };
+        let valid: Box<dyn Fn() -> bool> =
+            Box::new(move || current() && !self.covered.is_some_and(|cover| cover.get()));
+        super::fields(
+            self.store,
+            kit,
+            touch,
+            kind,
+            super::Scale::new(),
+            super::FieldHost::Embedded(stored(valid)),
+        )
+        .into_element()
     }
 
     pub(crate) fn apply(self, action: Action) -> bool {
@@ -100,9 +121,18 @@ impl Model {
             open: true,
             kicker: tr("Library setup").to_owned(),
             text_factor: 1.0,
+            percent: -1,
             ..WizardFrame::default()
         };
 
+        let mut button = |id: &str, title: &str, target, primary| WizardAction {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            primary,
+            focused: is_focused(target),
+            disabled: false,
+            action: register(target),
+        };
         match screen {
             WizardScreen::Empty => {
                 let can_restore = self.store.can_restore();
@@ -193,7 +223,72 @@ impl Model {
                     action: register(Target::Back),
                 });
             }
-            _ => return WizardProjection::default(),
+            WizardScreen::Form(kind) => {
+                frame.screen_id = "wizard-form".to_owned();
+                frame.title = tr("Add a playlist").to_owned();
+                frame.subtitle = super::form_intro(kind).to_owned();
+                frame.status = super::form_banner(self.store, kind)
+                    .unwrap_or_default()
+                    .to_owned();
+                if self.store.form_state(kind).has_http_url {
+                    frame.warning = super::http_warning().to_owned();
+                }
+                frame.actions.push(button(
+                    "wizard-submit",
+                    tr("Add playlist"),
+                    Target::Submit,
+                    true,
+                ));
+                frame
+                    .actions
+                    .push(button("wizard-back", tr("Back"), Target::Back, false));
+            }
+            WizardScreen::Processing => {
+                let state = self.store.processing_state();
+                frame.screen_id = "wizard-processing".to_owned();
+                frame.title = tr("Adding the playlist").to_owned();
+                frame.subtitle = words::kind_title(state.kind).to_owned();
+                if state.canceling {
+                    frame.status = tr("Canceling…").to_owned();
+                } else {
+                    frame.status = words::stage(state.progress);
+                    frame.percent = state
+                        .progress
+                        .and_then(|p| p.percent())
+                        .map_or(-1, i32::from);
+                    frame.actions.push(button(
+                        "wizard-cancel",
+                        tr("Cancel"),
+                        Target::CancelImport,
+                        false,
+                    ));
+                }
+            }
+            WizardScreen::Succeeded => {
+                let (title, detail, done) = super::success_copy(self.store);
+                frame.screen_id = "wizard-succeeded".to_owned();
+                frame.title = title.to_owned();
+                frame.subtitle = detail.to_owned();
+                frame.status = super::success_counts(self.store);
+                frame
+                    .actions
+                    .push(button("wizard-done", done, Target::Done, true));
+            }
+            WizardScreen::Failed => {
+                frame.screen_id = "wizard-failed".to_owned();
+                frame.title = tr("This source cannot be used").to_owned();
+                frame.status = self
+                    .store
+                    .failed_state()
+                    .map_or("", |(kind, failure)| words::failure(kind, failure))
+                    .to_owned();
+                frame.actions.push(button(
+                    "wizard-retry",
+                    tr("Choose another type"),
+                    Target::ChooseAnotherType,
+                    true,
+                ));
+            }
         }
 
         if let Some(kit) = self.kit {
@@ -261,6 +356,9 @@ pub struct WizardFrame {
     pub version: u32,
     pub open: bool,
     pub screen_id: String,
+    pub status: String,
+    pub warning: String,
+    pub percent: i32,
     pub kicker: String,
     pub title: String,
     pub subtitle: String,

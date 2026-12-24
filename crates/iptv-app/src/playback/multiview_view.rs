@@ -29,6 +29,7 @@ use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{OSD_DETAIL, OSD_TEXT, OSD_TITLE};
+use crate::kit::presentation::{DisplayRow, Finish, finish, paint};
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit::icons::{self, Icon};
 use crate::stores::multiview::{MultiviewStore, State, SurfaceStatusFact};
@@ -37,7 +38,7 @@ use crate::tint;
 
 const WHITE: u32 = 0xFFFFFF;
 const PANEL_ALPHA: u8 = 0xE0;
-/// The active tile's outline: thin, light gray; the others keep a clear
+/// The active tile's outline is thin and bright. The others keep a clear
 /// one as wide, so no tile's content moves when the focus does.
 const FRAME: f32 = 2.0;
 const FRAME_COLOR: u32 = 0x9F9F9F;
@@ -112,6 +113,7 @@ pub fn layer(
     controls: Controls,
     menu_rows: impl Fn(Scale) -> Vec<AnyElement> + Clone + 'static,
 ) -> impl IntoElement {
+    let style = finish();
     let open = move || store.is_open();
     // Tile handlers capture a slot. Retire the overlay and its pending gestures
     // if the tile moves, its slot is reused, or its channel changes in place.
@@ -146,7 +148,7 @@ pub fn layer(
                 .child(each(
                     tiles,
                     |key| *key,
-                    move |key, _| tile(store, kit, touch, key.get().0, controls),
+                    move |key, _| tile(store, kit, touch, key.get().0, controls, style),
                 ))
                 .child(chrome::toolbar(store, kit, controls))
                 .child(chrome::hint(store, kit, controls))
@@ -159,9 +161,23 @@ pub fn layer(
                 ))
                 .child(when(
                     move || dialog_is(store, |d| matches!(d, Dialog::Warning { .. })),
-                    move || warning(store, kit),
+                    move || warning(store, kit, style),
                 ))
         }))
+}
+
+// Paint only the visible text. Native parents retain the hit targets, tile
+// identity, focus rings and the layout of the pause and speaker controls.
+fn tile_label(role: &'static str, title: impl Fn() -> String + Copy + 'static) -> AnyElement {
+    paint(
+        move || DisplayRow {
+            role: role.into(),
+            title: title(),
+            font_size: OSD_DETAIL,
+            ..Default::default()
+        },
+        move || text(title).text_size(px(OSD_DETAIL)).text_color(rgb(WHITE)),
+    )
 }
 
 /// Tile `index`: its frame, status, channel and pause mark, and its
@@ -172,6 +188,7 @@ fn tile(
     touch: TouchHook,
     index: usize,
     controls: chrome::Mounted,
+    style: Finish,
 ) -> impl IntoElement {
     let rect = move || (store.hooks().tile_rect)(index).unwrap_or((0.0, 0.0, 0.0, 0.0));
     let surface = move || with_state(store, |m| m.tiles().get(index).map(|t| t.surface)).flatten();
@@ -188,8 +205,14 @@ fn tile(
             .flatten()
             .is_some_and(|id| (store.hooks().sound_on)(Player::Tile(id)))
     };
-    let accent = move || kit.with_theme(|t| t.accent.main);
-    let panel = move || tint(kit.with_theme(|t| t.background.panel), PANEL_ALPHA);
+    let panel = move || {
+        tint(
+            style.panel(kit.with_theme(|t| t.background.panel)),
+            PANEL_ALPHA,
+        )
+    };
+    let frame_color = rgb(style.focus(FRAME_COLOR));
+    let sound_color = rgb(style.accent(WHITE));
     let status = move || surface().map_or(TileStatus::Playing, |s| tile_status(store, s));
     view()
         .test_id("multiview-tile")
@@ -223,11 +246,11 @@ fn tile(
         .top(move || px(rect().1))
         .w(move || px(rect().2))
         .h(move || px(rect().3))
-        .rounded(px(RADIUS))
+        .rounded(px(style.radius(RADIUS)))
         .border(px(FRAME))
         .border_color(move || {
             if active() {
-                rgb(FRAME_COLOR)
+                frame_color
             } else {
                 tint(WHITE, 0)
             }
@@ -240,59 +263,38 @@ fn tile(
         .child(when(
             move || matches!(status(), TileStatus::Waiting(_)),
             move || {
-                text(move || match status() {
+                let waiting = move || match status() {
                     TileStatus::Waiting(t) => t,
                     _ => String::new(),
-                })
-                .px(px(14.0))
-                .py(px(6.0))
-                .rounded(px(RADIUS_LARGE))
-                .bg(panel)
-                .text_size(px(OSD_DETAIL))
-                .text_color(rgb(WHITE))
+                };
+                view()
+                    .role(AccessibilityRole::Text)
+                    .label(waiting)
+                    .px(px(14.0))
+                    .py(px(6.0))
+                    .rounded(px(style.radius(RADIUS_LARGE)))
+                    .bg(panel)
+                    .pointer_events(PointerEvents::None)
+                    .child(tile_label("multiview-waiting", waiting))
             },
         ))
         .child(when(
             move || matches!(status(), TileStatus::Failed { .. }),
             move || {
-                view()
-                    .items_center()
-                    .gap(px(8.0))
-                    .px(px(18.0))
-                    .py(px(14.0))
-                    .rounded(px(RADIUS_LARGE))
-                    .bg(panel)
-                    .child(
-                        text(move || match status() {
-                            TileStatus::Failed { message, .. } => message,
-                            _ => String::new(),
-                        })
-                        .text_size(px(OSD_DETAIL))
-                        .text_color(rgb(WHITE)),
-                    )
-                    .child(
-                        text(move || match status() {
+                let failure = move |consent| failure_card(store, kit, touch, surface, consent);
+                when(
+                    move || {
+                        matches!(
+                            status(),
                             TileStatus::Failed {
                                 allow_downgrade: true,
                                 ..
-                            } => tr("Allow HTTPS to HTTP redirects"),
-                            _ => tr("Try again"),
-                        })
-                        .px(px(16.0))
-                        .py(px(6.0))
-                        .rounded(px(RADIUS))
-                        .text_size(px(OSD_DETAIL))
-                        .text_color(rgb(WHITE))
-                        .bg(move || tint(accent(), FOCUS_ALPHA))
-                        .border(px(2.0))
-                        .border_color(move || rgb(kit.with_theme(|t| t.accent.light)))
-                        .on_press(move || {
-                            touch.notify();
-                            if let Some(s) = surface() {
-                                (store.hooks().retry_surface)(s);
                             }
-                        }),
-                    )
+                        )
+                    },
+                    move || failure(true),
+                )
+                .otherwise(move || failure(false))
             },
         ))
         // The channel at the bottom left, ⏸ after it while the tile is paused.
@@ -306,12 +308,12 @@ fn tile(
                 .gap(px(8.0))
                 .px(px(10.0))
                 .py(px(4.0))
-                .rounded(px(RADIUS))
+                .rounded(px(style.radius(RADIUS)))
                 .bg(panel)
                 // Only the speaker, a button, takes a press.
                 .pointer_events(PointerEvents::BoxNone)
-                .child(
-                    text(move || {
+                .child({
+                    let label = move || {
                         (store.hooks().guide_data)();
                         channel().map_or(String::new(), |ch| {
                             crate::kit::listing_labels::channel_label(
@@ -320,16 +322,29 @@ fn tile(
                                 protect(),
                             )
                         })
-                    })
-                    .number_of_lines(1)
-                    .text_size(px(OSD_DETAIL))
-                    .text_color(rgb(WHITE)),
-                )
+                    };
+                    paint(
+                        move || DisplayRow {
+                            role: "multiview-badge-channel".into(),
+                            title: label(),
+                            font_size: OSD_DETAIL,
+                            ..Default::default()
+                        },
+                        move || {
+                            text(label)
+                                .number_of_lines(1)
+                                .text_size(px(OSD_DETAIL))
+                                .text_color(rgb(WHITE))
+                        },
+                    )
+                })
                 .child(when(paused, || {
-                    text("⏸")
+                    view()
                         .test_id("multiview-paused")
-                        .text_size(px(OSD_DETAIL))
-                        .text_color(rgb(WHITE))
+                        .role(AccessibilityRole::Text)
+                        .label(move || tr("Paused"))
+                        .pointer_events(PointerEvents::None)
+                        .child(tile_label("multiview-paused", || "⏸".into()))
                 }))
                 // Which tiles are heard: their speaker, the others' muted.
                 // A tap on it is Sound on / Sound off on this tile.
@@ -345,7 +360,7 @@ fn tile(
                             .child(
                                 svg(icons::src(Icon::Volume))
                                     .size(px(OSD_DETAIL + 2.0))
-                                    .text_color(rgb(WHITE)),
+                                    .text_color(sound_color),
                             )
                     },
                 ))
@@ -369,6 +384,87 @@ fn tile(
         .child(chrome::tile_buttons(store, kit, index, controls))
 }
 
+// A downgrade retry changes a persistent security setting. Retire the old
+// press target when the kind changes and keep the disclosure and consent
+// wording together in native UI.
+fn failure_card(
+    store: MultiviewStore,
+    kit: Kit,
+    touch: TouchHook,
+    surface: impl Fn() -> Option<usize> + Copy + 'static,
+    consent: bool,
+) -> impl IntoElement {
+    let status = move || surface().map_or(TileStatus::Playing, |s| tile_status(store, s));
+    let accent = move || kit.with_theme(|t| t.accent.main);
+    let panel = move || tint(kit.with_theme(|t| t.background.panel), PANEL_ALPHA);
+    let message = move || match status() {
+        TileStatus::Failed {
+            message,
+            allow_downgrade,
+        } if allow_downgrade == consent => message,
+        _ => String::new(),
+    };
+    let action = move || {
+        if consent {
+            tr("Allow HTTPS to HTTP redirects")
+        } else {
+            tr("Try again")
+        }
+    };
+    view()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(18.0))
+        .py(px(14.0))
+        .rounded(px(RADIUS_LARGE))
+        .bg(panel)
+        .child(
+            view()
+                .role(AccessibilityRole::Text)
+                .label(message)
+                .child(if consent {
+                    text(message)
+                        .text_size(px(OSD_DETAIL))
+                        .text_color(rgb(WHITE))
+                        .into_element()
+                } else {
+                    tile_label("multiview-error", message)
+                }),
+        )
+        .child(
+            view()
+                .role(AccessibilityRole::Button)
+                .label(action)
+                .px(px(16.0))
+                .py(px(6.0))
+                .rounded(px(RADIUS))
+                .bg(move || tint(accent(), FOCUS_ALPHA))
+                .border(px(2.0))
+                .border_color(move || rgb(kit.with_theme(|t| t.accent.light)))
+                .child(if consent {
+                    text(action)
+                        .text_size(px(OSD_DETAIL))
+                        .text_color(rgb(WHITE))
+                        .into_element()
+                } else {
+                    tile_label("multiview-retry", move || action().to_owned())
+                })
+                .on_press(move || {
+                    let Some(s) = surface() else { return };
+                    let TileStatus::Failed {
+                        allow_downgrade, ..
+                    } = tile_status(store, s)
+                    else {
+                        return;
+                    };
+                    if allow_downgrade == consent {
+                        touch.notify();
+                        (store.hooks().retry_surface)(s);
+                    }
+                }),
+        )
+}
+
 /// The warning's title, message, choices and which is focused.
 fn warning_content(store: MultiviewStore) -> (String, String, usize) {
     let content = with_state(store, |m| match m.dialog() {
@@ -388,25 +484,37 @@ fn warning_content(store: MultiviewStore) -> (String, String, usize) {
 
 /// The connection warning, centered over a dimmed screen; its choices in
 /// a row.
-fn warning(store: MultiviewStore, kit: Kit) -> impl IntoElement {
+fn warning(store: MultiviewStore, kit: Kit, style: Finish) -> impl IntoElement {
     let content = computed(move || warning_content(store));
-    let panel = move || tint(kit.with_theme(|t| t.background.panel), 0xF0);
+    let panel = move || tint(style.panel(kit.with_theme(|t| t.background.panel)), 0xF0);
+    // Both label paths use light ink. Keep the dark fill and style the ring.
     let accent = move || kit.with_theme(|t| t.accent.main);
     let choice = move |i: usize| {
         let focused = move || kit.keys_shown() && content.with(|c| c.2 == i);
-        text(warning_label(WARNING_CHOICES[i]))
+        let label = warning_label(WARNING_CHOICES[i]);
+        view()
+            .role(AccessibilityRole::Button)
+            .label(label)
             .border(px(2.0))
             .border_color(move || {
                 tint(
-                    kit.with_theme(|t| t.accent.light),
+                    style.focus(kit.with_theme(|t| t.accent.light)),
                     if focused() { 255 } else { 0 },
                 )
             })
             .px(px(18.0))
             .py(px(8.0))
-            .rounded(px(RADIUS))
-            .text_size(px(OSD_TEXT))
-            .text_color(rgb(WHITE))
+            .rounded(px(style.radius(RADIUS)))
+            .child(paint(
+                move || DisplayRow {
+                    role: "multiview-warning-choice".into(),
+                    title: label.into(),
+                    focused: focused(),
+                    font_size: OSD_TEXT,
+                    ..Default::default()
+                },
+                move || text(label).text_size(px(OSD_TEXT)).text_color(rgb(WHITE)),
+            ))
             .bg(move || {
                 if focused() {
                     tint(accent(), FOCUS_ALPHA)
@@ -431,20 +539,46 @@ fn warning(store: MultiviewStore, kit: Kit) -> impl IntoElement {
                 .gap(px(10.0))
                 .px(px(24.0))
                 .py(px(20.0))
-                .rounded(px(RADIUS_LARGE))
+                .rounded(px(style.radius(RADIUS_LARGE)))
                 .bg(panel)
                 .pointer_events(PointerEvents::Auto)
                 .on_press(|| {})
                 .child(
-                    text(move || content.with(|c| c.0.clone()))
-                        .text_size(px(OSD_TITLE))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(WHITE)),
+                    view()
+                        .role(AccessibilityRole::Header)
+                        .label(move || content.with(|c| c.0.clone()))
+                        .child(paint(
+                            move || DisplayRow {
+                                role: "multiview-warning-title".into(),
+                                title: content.with(|c| c.0.clone()),
+                                font_size: OSD_TITLE,
+                                ..Default::default()
+                            },
+                            move || {
+                                text(move || content.with(|c| c.0.clone()))
+                                    .text_size(px(OSD_TITLE))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(WHITE))
+                            },
+                        )),
                 )
                 .child(
-                    text(move || content.with(|c| c.1.clone()))
-                        .text_size(px(OSD_DETAIL))
-                        .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA)),
+                    view()
+                        .role(AccessibilityRole::Text)
+                        .label(move || content.with(|c| c.1.clone()))
+                        .child(paint(
+                            move || DisplayRow {
+                                role: "multiview-warning-detail".into(),
+                                title: content.with(|c| c.1.clone()),
+                                font_size: OSD_DETAIL,
+                                ..Default::default()
+                            },
+                            move || {
+                                text(move || content.with(|c| c.1.clone()))
+                                    .text_size(px(OSD_DETAIL))
+                                    .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA))
+                            },
+                        )),
                 )
                 .child(
                     view()

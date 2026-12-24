@@ -11,17 +11,36 @@ use nsh_core::prelude::*;
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::i18n::tr;
 use crate::kit::list_rows::{self, Mark, ROW};
+use crate::kit::presentation::{Finish, finish};
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 use crate::stores::chooser::ChooserStore;
-use crate::theme::RADIUS_LARGE;
+use crate::theme::{FOCUSED_CELL, RADIUS, RADIUS_LARGE};
 use crate::tint;
 
 /// Rows shown at once; longer lists scroll (seven fit a TV's 540 dp).
 const MAX_ROWS: usize = 7;
-/// Large lists keep native row recycling. The mixed list mounts its rows eagerly.
+/// Older bundles eagerly build every chooser cell.
 #[cfg(feature = "mixed-screens")]
-const MAX_MIXED_ROWS: usize = 64;
+const MAX_EAGER_ROWS: usize = 64;
+
+#[cfg(feature = "mixed-screens")]
+fn mixed_rows(kind: Option<Kind>, count: usize, virtual_rows: bool) -> bool {
+    // A bundle without the capability keeps the original bounded slot contract.
+    if !virtual_rows {
+        return kind.is_some_and(|k| k != Kind::AirPlay) && count <= MAX_EAGER_ROWS;
+    }
+    match kind {
+        Some(Kind::Presented(
+            "playback-tracks" | "playback-picture" | "playback-delay" | "playback-volume"
+            | "playback-sleep" | "playback-more",
+        )) => true,
+        // This existing small slot carries only the localized No and Yes choices.
+        Some(Kind::Leave) => count <= MAX_EAGER_ROWS,
+        // No receiver, history, deletion or unknown presenter data in the new list.
+        _ => false,
+    }
+}
 
 pub(crate) struct Placement {
     pub(crate) leave: bool,
@@ -58,6 +77,17 @@ pub(crate) fn layer(
         }
     });
     let kind = move || store.kind_for(leave);
+    // The layer outlives individual choosers. Keep casting, system pickers
+    // and confirmations on their native colors even after a playback list.
+    let surface = finish();
+    let ordinary = computed(move || matches!(kind(), Some(Kind::History | Kind::Presented(_))));
+    let style = move || {
+        if ordinary.get() {
+            surface
+        } else {
+            Finish::default()
+        }
+    };
     let list_height = move || {
         let content = count().clamp(1, MAX_ROWS) as f32 * list_rows::pitch(size, ROW)().0;
         let limit = crate::kit::viewport::size().height.0 * 0.7;
@@ -68,7 +98,7 @@ pub(crate) fn layer(
         })
     };
     let native_rows = move || {
-        nsh_core::element::list(count, move |at| row(store, kit, touch, size, at))
+        nsh_core::element::list(count, move |at| row(store, kit, touch, size, at, style))
             .keys(move || store.row_keys(leave))
             .estimated_item_size(list_rows::pitch(size, ROW))
             .element_ref(&list)
@@ -81,8 +111,11 @@ pub(crate) fn layer(
     let rows = if let Some(slot) = crate::mixed::chooser_slot(_surface, leave) {
         let shown = computed(move || {
             slot.get().is_some()
-                && kind().is_some_and(|kind| kind != Kind::AirPlay)
-                && count() <= MAX_MIXED_ROWS
+                && mixed_rows(
+                    kind(),
+                    count(),
+                    crate::mixed::custom_surface("virtual-chooser"),
+                )
         });
         let model = model::ChooserModel {
             store,
@@ -159,7 +192,7 @@ pub(crate) fn layer(
                     store.close();
                 }),
         )
-        .child(panel(store, kit, leave, size, kind, airplay_slot, rows))
+        .child(panel(store, kit, leave, size, style, airplay_slot, rows))
 }
 
 fn items_id(leave: bool) -> &'static str {
@@ -170,7 +203,14 @@ fn items_id(leave: bool) -> &'static str {
     }
 }
 
-fn row(store: ChooserStore, kit: Kit, touch: TouchHook, size: Scale, at: Position) -> View {
+fn row(
+    store: ChooserStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    at: Position,
+    style: impl Fn() -> Finish + Copy + 'static,
+) -> View {
     // Cells are recycled while a long list scrolls: read `at` where used,
     // once per binding (a second read panics when the row goes mid-flush).
     let entry = move || store.row(at.index());
@@ -182,7 +222,13 @@ fn row(store: ChooserStore, kit: Kit, touch: TouchHook, size: Scale, at: Positio
             false,
         )
     };
-    list_rows::row(size, ROW, mark)
+    // Use the native fixed pitch but choose the finish by the current kind.
+    list_rows::row_with(size, || ROW, || Mark::Plain)
+        .rounded(move || px(style().radius(RADIUS)))
+        .bg(move || match mark() {
+            Mark::Focused => rgb(style().focus(FOCUSED_CELL)),
+            other => other.bg(),
+        })
         .role(move || {
             if store.row(at.index()).is_some_and(|r| r.is_action) {
                 AccessibilityRole::Button
@@ -224,10 +270,11 @@ fn panel(
     kit: Kit,
     leave: bool,
     size: Scale,
-    kind: impl Fn() -> Option<Kind> + Copy + 'static,
+    style: impl Fn() -> Finish + Copy + 'static,
     airplay_slot: impl Fn() -> View + 'static,
     rows: AnyElement,
 ) -> View {
+    let kind = move || store.kind_for(leave);
     view()
         .test_id(if leave {
             "leave-panel"
@@ -248,9 +295,9 @@ fn panel(
         })
         .p(px(12.0))
         .gap(px(2.0))
-        .rounded(px(RADIUS_LARGE))
+        .rounded(move || px(style().radius(RADIUS_LARGE)))
         // Translucent over moving video, like the reference's choosers.
-        .bg(move || tint(kit.with_theme(|t| t.background.panel), 0xD0))
+        .bg(move || tint(style().panel(kit.with_theme(|t| t.background.panel)), 0xD0))
         .child(
             ui_kit::heading(size, move || {
                 if kind().is_some() {
@@ -278,4 +325,31 @@ fn panel(
             },
         ))
         .child(rows)
+}
+
+#[cfg(all(test, feature = "mixed-screens"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_choosers_require_a_virtual_bundle_and_ordinary_presenter() {
+        let tracks = Some(Kind::Presented("playback-tracks"));
+        assert!(mixed_rows(tracks, 64, false));
+        assert!(!mixed_rows(tracks, 65, false));
+        assert!(mixed_rows(tracks, 65, true));
+        assert!(mixed_rows(tracks, 10_000, true));
+        assert!(mixed_rows(Some(Kind::Leave), 2, true));
+        for kind in [
+            None,
+            Some(Kind::AirPlay),
+            Some(Kind::Cast),
+            Some(Kind::History),
+            Some(Kind::RemoveMissing),
+            Some(Kind::Presented("unknown")),
+        ] {
+            for count in [2, 65] {
+                assert!(!mixed_rows(kind, count, true));
+            }
+        }
+    }
 }

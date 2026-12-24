@@ -145,6 +145,7 @@ impl SportsStore {
         })
     }
 
+    #[cfg(any(test, not(patina_tsx_hub)))]
     /// A press on a team: plays or opens its game, or its empty-row panel.
     pub(crate) fn activate_team(self, row: &RowKey) {
         let Some(team) = row.team() else {

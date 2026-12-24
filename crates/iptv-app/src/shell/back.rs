@@ -119,9 +119,8 @@ pub(crate) fn bind_back(ui: nsh_core::prelude::Owner) {
             && !input::destination_open(ui)
             && !desktop::fullscreen()
             && match back_target.get() {
-                (ViewMode::Guide, Pane::Rail, false) => true,
-                (ViewMode::Overlay, Pane::Rail, false) => {
-                    crate::root::player::playing(ui).is_none()
+                (mode @ (ViewMode::Guide | ViewMode::Overlay), pane, false) => {
+                    guide_at_root(ui, mode, pane)
                 }
                 _ => false,
             };
@@ -199,6 +198,36 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
         // Where the video goes back to; the play bar's label names the same.
         let from = crate::root::play_bar::back_from(ui);
         let to = back_destination(from);
+        // Direct return belongs only to an unobstructed Guide journey.
+        // A passive banner is feedback, not another navigation level.
+        #[cfg(feature = "mixed-screens")]
+        let direct = mode == ViewMode::Fullscreen
+            && !startup
+            && !from.tile
+            && top.is_none()
+            && !menu
+            && to == BackDestination::Guide
+            && crate::mixed::custom_surface("guide-return-direct");
+        #[cfg(not(feature = "mixed-screens"))]
+        let direct = false;
+        // Explicit controls take one Back. Only a passive tune banner can be
+        // dismissed together with playback in a direct-return layout.
+        let passive = direct
+            && panels
+            && crate::root::panels::shown(ui) == iptv_presentation::panels::Shown::Banner
+            && !crate::root::play_bar::shows(ui);
+        let panels = panels && !passive;
+        // A drawer or page is a navigation level even in an OS-fullscreen window.
+        // At Home the desktop still gets its usual opportunity to leave fullscreen.
+        #[cfg(feature = "mixed-screens")]
+        let guide_step = matches!(mode, ViewMode::Guide | ViewMode::Overlay)
+            && top.is_none()
+            && !panels
+            && !menu
+            && crate::wiring::navigation::guide_backdrop()
+            && shelf_step(ui).is_some_and(|step| step != ShelfStep::Leave);
+        #[cfg(not(feature = "mixed-screens"))]
+        let guide_step = false;
         match (mode, crate::root::guide::focus_pane(ui), panels || menu) {
             _ if top == Some(Overlay::QuitConfirm) => desktop::quit_confirm::back(ui),
             _ if top == Some(Overlay::Leave) => {
@@ -333,9 +362,15 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
             {
                 true
             }
-            // The operating system's full screen is restored first; the
+            // Keep the window in its current display mode while navigating
+            // back into a direct-return guide. Otherwise the operating
+            // system's full screen is restored first; the
             // next Back leaves the video for where it was chosen.
-            _ if crate::root::player::surface(ui) == Some(0) && desktop::fullscreen() => {
+            _ if !direct
+                && !guide_step
+                && crate::root::player::surface(ui) == Some(0)
+                && desktop::fullscreen() =>
+            {
                 desktop::set_fullscreen(false);
                 true
             }
@@ -369,17 +404,7 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
                 true
             }
             (ViewMode::Overlay, _, _) if lists::back_from_game_guide(ui) => true,
-            // Hint, past program → now, guide → groups → rail → leave.
-            (ViewMode::Overlay, _, _)
-                if nsh_core::prelude::untracked(|| crate::root::player::can_return(ui)) =>
-            {
-                crate::root::chrome::apply(
-                    ui,
-                    crate::root::chrome::ChromeCommand::ApplyMode(mode::Action::Back),
-                );
-                true
-            }
-            (ViewMode::Guide | ViewMode::Overlay, _, _) => lists::back(ui),
+            (ViewMode::Guide | ViewMode::Overlay, _, _) => guide_back(ui, mode),
             _ => {
                 crate::root::chrome::apply(
                     ui,
@@ -391,12 +416,194 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
     }) || ask_before_leaving(ui)
 }
 
+fn guide_at_root(ui: Owner, mode: ViewMode, pane: Pane) -> bool {
+    #[cfg(feature = "mixed-screens")]
+    if let Some(step) = shelf_step(ui) {
+        return step == ShelfStep::Leave
+            && !multiview::is_open(ui)
+            && !multiview::detour(ui)
+            && !crate::playback::pip::in_window(ui);
+    }
+    pane == Pane::Rail && (mode == ViewMode::Guide || crate::root::player::playing(ui).is_none())
+}
+
+fn guide_back(ui: Owner, mode: ViewMode) -> bool {
+    #[cfg(feature = "mixed-screens")]
+    if let Some(step) = shelf_step(ui) {
+        return shelf_back(ui, step);
+    }
+    if mode == ViewMode::Overlay && crate::root::player::can_return(ui) {
+        crate::root::chrome::apply(
+            ui,
+            crate::root::chrome::ChromeCommand::ApplyMode(mode::Action::Back),
+        );
+        return true;
+    }
+    lists::back(ui)
+}
+
+// The shelf's shortcuts are the rail even though native focus stays in the
+// Guide pane. Prediction and dispatch must agree before the platform can leave.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShelfStep {
+    CloseTimeline,
+    CloseColumns,
+    AllChannels,
+    Home,
+    Shortcuts,
+    ClearHint,
+    Player,
+    Leave,
+}
+
+#[cfg(feature = "mixed-screens")]
+fn shelf_step(ui: Owner) -> Option<ShelfStep> {
+    use crate::stores::guide::Shelf;
+    use iptv_presentation::lists::ALL;
+    let store = crate::root::guide::store(ui)?;
+    let facts = store.facts();
+    if facts.timeline_page && facts.game_guide.is_none() && store.focus_pane() == Pane::Guide {
+        return Some(ShelfStep::CloseTimeline);
+    }
+    // Backdrop views without a shelf own their Home page too. Never step
+    // through the stock list and rail on the way out of that page.
+    if facts.shelf.is_none() && !crate::wiring::navigation::guide_backdrop() {
+        return None;
+    }
+    if facts.game_guide.is_some() {
+        return None;
+    }
+    if store.focus_pane() != Pane::Guide {
+        return Some(ShelfStep::CloseColumns);
+    }
+    if store.list_len() == 0 {
+        if store.list_entry() != ALL && (store.hooks().visible_entries)().position(ALL).is_some() {
+            return Some(ShelfStep::AllChannels);
+        }
+    } else if let Some(page) = facts.shelf {
+        match page {
+            Shelf::Timeline => return Some(ShelfStep::Home),
+            Shelf::Home => return Some(ShelfStep::Shortcuts),
+            Shelf::Destination(_) | Shelf::List(_) | Shelf::AddPlaylist => {}
+        }
+    }
+    // An empty list with no All shortcut is already at the root.
+    Some(if store.focus().hint {
+        ShelfStep::ClearHint
+    } else if crate::root::player::can_return(ui) {
+        ShelfStep::Player
+    } else {
+        ShelfStep::Leave
+    })
+}
+
+#[cfg(feature = "mixed-screens")]
+fn shelf_back(ui: Owner, step: ShelfStep) -> bool {
+    use crate::stores::guide::{GuideCommand, Shelf};
+    use iptv_presentation::{browse::RailItem, lists::ALL};
+    let Some(store) = crate::root::guide::store(ui) else {
+        return false;
+    };
+    match step {
+        ShelfStep::CloseTimeline => {
+            store.command(GuideCommand::TimelinePage(false));
+            store.command(GuideCommand::JumpToNow);
+        }
+        ShelfStep::CloseColumns => store.command(GuideCommand::CloseColumns { clear_hint: true }),
+        ShelfStep::AllChannels => {
+            (store.hooks().activate_entry)(ALL);
+            store.command(GuideCommand::CloseColumns { clear_hint: true });
+            if store.facts().shelf.is_some() {
+                store.command(GuideCommand::Shelf(Some(Shelf::Home)));
+            }
+        }
+        ShelfStep::Home => {
+            store.command(GuideCommand::Shelf(Some(Shelf::Home)));
+            store.command(GuideCommand::JumpToNow);
+        }
+        ShelfStep::Shortcuts => {
+            store.command(GuideCommand::Shelf(Some(Shelf::Destination(RailItem::Tv))))
+        }
+        ShelfStep::ClearHint => store.command(GuideCommand::ClearHint),
+        ShelfStep::Player => crate::root::chrome::apply(
+            ui,
+            crate::root::chrome::ChromeCommand::ApplyMode(mode::Action::ReturnToPlayer),
+        ),
+        // Hand off once to go_back's existing confirmation / platform path.
+        ShelfStep::Leave => return false,
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::stores::fakes::playback_controllers_tests::with_fixture;
     use crate::stores::window::FixtureStores;
     use iptv_presentation::menu::Origin;
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn shelf_back_reaches_shortcuts_then_returns_to_video_or_yields_to_the_host() {
+        use crate::stores::guide::{GuideCommand, Shelf};
+        use iptv_presentation::{
+            browse::RailItem,
+            guide::Focus,
+            lists::{ALL, ChannelList, Opening},
+        };
+        with_fixture(|fx| {
+            let ui = fx.owner;
+            let store = fx.guide;
+            let mut focus = Focus::at(120);
+            focus.cursor = 150;
+            focus.pane = Pane::Rail;
+            store.command(GuideCommand::RestoreCatalog {
+                list: std::rc::Rc::new(ChannelList::new(ALL, vec![0])),
+                focus,
+                default_row: false,
+                opening: Opening::Settled,
+            });
+            store.command(GuideCommand::Shelf(Some(Shelf::Timeline)));
+            let leaves = ui.run(move || {
+                computed(move || guide_at_root(ui, ViewMode::Guide, store.focus_pane()))
+            });
+
+            // Each press takes exactly one step, even with the rail open.
+            assert!(!leaves.get());
+            assert!(guide_back(ui, ViewMode::Guide));
+            assert_eq!(store.focus_pane(), Pane::Guide);
+            assert!(store.facts().shelf == Some(Shelf::Timeline));
+            assert_eq!(store.focus().cursor, 150);
+            assert!(!leaves.get());
+            assert!(guide_back(ui, ViewMode::Guide));
+            assert!(store.facts().shelf == Some(Shelf::Home));
+            assert_eq!(store.focus().cursor, 120);
+            assert!(!leaves.get());
+            assert!(guide_back(ui, ViewMode::Guide));
+            assert!(store.facts().shelf == Some(Shelf::Destination(RailItem::Tv)));
+
+            // No wrap to Home, no native Groups step and no second dispatch.
+            for shortcut in [
+                Shelf::Destination(RailItem::Tv),
+                Shelf::Destination(RailItem::Search),
+                Shelf::List(ALL),
+                Shelf::AddPlaylist,
+            ] {
+                store.command(GuideCommand::Shelf(Some(shortcut)));
+                assert!(leaves.get());
+                assert!(!guide_back(ui, ViewMode::Guide));
+                assert!(store.facts().shelf == Some(shortcut));
+                assert_eq!(store.focus_pane(), Pane::Guide);
+            }
+            fx.player.stream(0).play.set_row(Some(0));
+            assert!(!leaves.get());
+            assert!(!guide_at_root(ui, ViewMode::Overlay, Pane::Guide));
+            assert!(guide_back(ui, ViewMode::Guide));
+            assert_eq!(crate::root::chrome::mode(ui), ViewMode::Fullscreen);
+            fx.dispose();
+        });
+    }
 
     #[test]
     fn back_controls_tracks_description_and_handles_missing_and_disposed_owners() {

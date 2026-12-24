@@ -62,6 +62,9 @@ pub(crate) enum Action {
     RowMenu(ProgramTarget),
     OpenPlayer,
     OpenGroups,
+    OpenList(usize),
+    Timeline(bool),
+    AddPlaylist,
     OpenRail,
     CloseColumns,
     Rows(isize),
@@ -121,6 +124,7 @@ pub(crate) struct RulerBinding {
     pub(super) band_base: Signal<Option<i32>>,
     pub(super) away: Signal<bool>,
     to_now: Stored<Option<Rc<dyn Fn()>>>,
+    pub(crate) independent_order: Option<Memo<bool>>,
     lineup_host: Signal<Option<LineupHost>>,
     lineup_slot: Stored<Option<LineupSlot>>,
 }
@@ -131,6 +135,7 @@ impl RulerBinding {
             band_base: signal(None),
             away: signal(false),
             to_now: stored(None),
+            independent_order: None,
             lineup_host: signal_with(None, SignalEquals::Never),
             lineup_slot: stored(None),
         }
@@ -208,8 +213,7 @@ fn lineup_of(
         if hidden.get()
             || focused.is_none()
             || (!placed.get() && !full.get() && focused != at(settled.get()))
-            || (hooks.guide_order_open)()
-            || (hooks.inline_order_open)()
+            || (!full.get() && ((hooks.guide_order_open)() || (hooks.inline_order_open)()))
         {
             return lineup::Lineup::default();
         }
@@ -261,10 +265,12 @@ impl Model {
         ruler_date_color: Memo<u32>,
         ruler: RulerBinding,
     ) -> Self {
-        // Reordering is native: it needs the rows and their grips.
+        // Only the inline editor needs to expose the stock grid and its grips.
         let full = computed(move || {
             let hooks = store.hooks();
-            ruler.full_wanted() && !(hooks.guide_order_open)() && !(hooks.inline_order_open)()
+            ruler.full_wanted()
+                && (ruler.independent_order.is_some_and(|own| own.get())
+                    || (!(hooks.guide_order_open)() && !(hooks.inline_order_open)()))
         });
         Self {
             store,
@@ -394,9 +400,11 @@ impl Model {
         match action {
             Action::OpenProgramMenu(target) => {
                 let hooks = self.store.hooks();
+                let focused = self.program.get_untracked();
                 if !(hooks.inline_order_open)()
-                    && ProgramTarget::of(self.program.get_untracked(), &*(hooks.catalog)())
-                        == Some(target)
+                    && (!self.full.get_untracked()
+                        || focused.is_some_and(|(_, _, _, ch, _)| (hooks.parental_allows)(ch)))
+                    && ProgramTarget::of(focused, &*(hooks.catalog)()) == Some(target)
                 {
                     (hooks.forgo_preview)();
                     (hooks.open_menu)();
@@ -486,6 +494,53 @@ impl Model {
                 }
             }
             Action::OpenGroups => (hooks.open_groups)(),
+            Action::AddPlaylist => {
+                let facts = store.facts();
+                if facts.shelf.is_some()
+                    && facts.game_guide.is_none()
+                    && let Some(add) = &hooks.add_playlist
+                {
+                    add();
+                }
+            }
+            Action::Timeline(show) => {
+                use crate::stores::guide::Shelf;
+                if store.facts().game_guide.is_some() {
+                    return;
+                }
+                if !show {
+                    store.command(GuideCommand::CloseColumns { clear_hint: true });
+                    store.command(GuideCommand::JumpToNow);
+                }
+                if store.facts().shelf.is_none() {
+                    store.command(GuideCommand::TimelinePage(show));
+                } else {
+                    store.command(GuideCommand::Shelf(Some(if show {
+                        Shelf::Timeline
+                    } else {
+                        Shelf::Home
+                    })));
+                }
+            }
+            Action::OpenList(entry) => {
+                if store.facts().game_guide.is_none()
+                    && (hooks.visible_entries)().position(entry).is_some()
+                    && store.list_entry() != entry
+                {
+                    use crate::stores::guide::Shelf;
+                    (hooks.activate_entry)(entry);
+                    if let Some(page) = store.facts().shelf
+                        && page != Shelf::Timeline
+                    {
+                        store.command(GuideCommand::Shelf(Some(Shelf::Home)));
+                    }
+                    // Direct shortcuts must leave the empty-list recovery controls reachable.
+                    if store.facts().shelf.is_some() || crate::wiring::navigation::guide_backdrop()
+                    {
+                        store.command(GuideCommand::CloseColumns { clear_hint: true });
+                    }
+                }
+            }
             Action::OpenRail => (hooks.open_rail)(),
             Action::CloseColumns => {
                 store.command(GuideCommand::CloseColumns { clear_hint: true });

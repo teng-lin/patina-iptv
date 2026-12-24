@@ -14,7 +14,10 @@ use iptv_presentation::play_bar::strip::{Item, Row, clear_enabled};
 use nsh_core::EllipsizeMode;
 use nsh_core::prelude::*;
 
-use super::{BAR_BOTTOM_MARGIN, PANEL_ALPHA, PANEL_PAD_Y, PANEL_PADDING, WHITE, bar_margin};
+use super::{
+    BAR_BOTTOM_MARGIN, PANEL_ALPHA, PANEL_PAD_Y, PANEL_PADDING, Transport, TransportFrame, WHITE,
+    bar_margin,
+};
 use crate::kit::content_image::no_logo;
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{
@@ -53,7 +56,12 @@ fn tile_height() -> f32 {
 }
 
 /// The strip at the bottom of the video, where the bar shows.
-pub(super) fn strip(store: PlayBarStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
+pub(super) fn strip(
+    store: PlayBarStore,
+    kit: Kit,
+    touch: TouchHook,
+    transport: Transport,
+) -> impl IntoElement {
     // Hidden, the strip is unmounted: forget its height, as the bar's.
     cleanup(move || {
         store.clear_size_if_live();
@@ -117,7 +125,14 @@ pub(super) fn strip(store: PlayBarStore, kit: Kit, touch: TouchHook) -> impl Int
                 .px(px(PANEL_PADDING))
                 .py(px(PANEL_PAD_Y * 2.0))
                 .rounded(px(RADIUS_LARGE))
-                .bg(panel)
+                .bg(move || {
+                    if transport.active() {
+                        tint(WHITE, 0)
+                    } else {
+                        panel()
+                    }
+                })
+                .child(transport.shell())
                 .child(when(
                     move || games.with(Option::is_some),
                     move || {
@@ -177,7 +192,7 @@ pub(super) fn strip(store: PlayBarStore, kit: Kit, touch: TouchHook) -> impl Int
                                 .gap(px(TILE_GAP))
                                 .child(when(
                                     move || row.with(|row| row.hub),
-                                    move || hub(store, kit, touch, move || focused(0)),
+                                    move || hub(store, transport, kit, touch, move || focused(0)),
                                 ))
                                 .child(each(
                                     move || {
@@ -189,26 +204,26 @@ pub(super) fn strip(store: PlayBarStore, kit: Kit, touch: TouchHook) -> impl Int
                                     },
                                     |game| game.event.clone(),
                                     move |game, index| {
-                                        game_tile(store, kit, touch, game, move || {
+                                        game_tile(store, transport, kit, touch, game, move || {
                                             focused(index.get() + 1)
                                         })
                                     },
                                 ))
-                                .child(guide(store, kit, touch, move || {
+                                .child(guide(store, transport, kit, touch, move || {
                                     row.with(|row| focused(row.guide_at()))
                                 }))
                                 .child(each(
                                     move || entries.get(),
                                     |(_, key)| key.clone(),
                                     move |entry, index| {
-                                        channel(store, kit, touch, entry, move || {
+                                        channel(store, transport, kit, touch, entry, move || {
                                             row.with(|row| {
                                                 focused(row.guide_at() + index.get() + 1)
                                             })
                                         })
                                     },
                                 ))
-                                .child(clear(store, kit, touch, row, move || {
+                                .child(clear(store, transport, kit, touch, row, move || {
                                     row.with(|row| focused(row.guide_at() + row.keys.len() + 1))
                                 })),
                         ),
@@ -223,8 +238,15 @@ fn tile(
     touch: TouchHook,
     item: impl Fn() -> Item + 'static,
     focused: impl Fn() -> bool + Copy + 'static,
-    width: f32,
+    transport: Transport,
+    clear_row: Option<Memo<Row>>,
 ) -> View {
+    let width = if clear_row.is_some() {
+        CLEAR_WIDTH
+    } else {
+        TILE_WIDTH
+    };
+    let hovered = signal(false);
     view()
         .role(AccessibilityRole::Button)
         .accessibility_state(move || AccessibilityState {
@@ -239,9 +261,27 @@ fn tile(
         .rounded(px(RADIUS))
         .border(px(2.0))
         .border_color(move || {
-            kit.with_theme(|t| tint(t.accent.light, if focused() { 255 } else { 0 }))
+            kit.with_theme(|t| {
+                tint(
+                    t.accent.light,
+                    if !transport.active() && focused() {
+                        255
+                    } else {
+                        0
+                    },
+                )
+            })
         })
-        .bg(tint(WHITE, RESTING_ALPHA))
+        .bg(move || tint(WHITE, if transport.active() { 0 } else { RESTING_ALPHA }))
+        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+        .child(transport.paint(move || TransportFrame {
+            part: "tile".into(),
+            focused: focused(),
+            hovered: hovered.get(),
+            disabled: clear_row.is_some_and(|row| !row.with(clear_enabled)),
+            ..Default::default()
+        }))
         .items_center()
         .on_press(move || {
             touch.notify();
@@ -260,23 +300,45 @@ fn picture() -> View {
         .justify_center()
 }
 
-fn name(text_of: impl Fn() -> String + 'static) -> Text {
-    text(text_of)
-        .w_full()
-        .h(move || px(name_height()))
-        .number_of_lines(1)
-        .text_center()
-        .text_size(px(OSD_COMPACT_DETAIL))
-        .text_color(rgb(WHITE))
+fn name(
+    transport: Transport,
+    text_of: impl Fn() -> String + Copy + 'static,
+    overflow: EllipsizeMode,
+) -> impl IntoElement {
+    when(
+        move || transport.active(),
+        move || {
+            view()
+                .w_full()
+                .h(move || px(name_height()))
+                .child(transport.paint(move || TransportFrame {
+                    part: "caption".into(),
+                    label: text_of(),
+                    size: OSD_COMPACT_DETAIL,
+                    ..Default::default()
+                }))
+        },
+    )
+    .otherwise(move || {
+        text(text_of)
+            .w_full()
+            .h(move || px(name_height()))
+            .number_of_lines(1)
+            .text_center()
+            .text_size(px(OSD_COMPACT_DETAIL))
+            .text_overflow(overflow)
+            .text_color(rgb(WHITE))
+    })
 }
 
 fn guide(
     store: PlayBarStore,
+    transport: Transport,
     kit: Kit,
     touch: TouchHook,
     focused: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    tile(store, kit, touch, || Item::Guide, focused, TILE_WIDTH)
+    tile(store, kit, touch, || Item::Guide, focused, transport, None)
         .test_id("recent-strip-guide")
         .label(move || tr("TV guide"))
         .child(
@@ -286,11 +348,16 @@ fn guide(
                     .text_color(rgb(WHITE)),
             ),
         )
-        .child(name(move || tr("TV guide").to_owned()))
+        .child(name(
+            transport,
+            move || tr("TV guide").to_owned(),
+            EllipsizeMode::Tail,
+        ))
 }
 
 fn channel(
     store: PlayBarStore,
+    transport: Transport,
     kit: Kit,
     touch: TouchHook,
     entry: ReadSignal<(usize, String)>,
@@ -322,7 +389,8 @@ fn channel(
         touch,
         move || Item::Channel(entry.with(|(_, key)| key.clone())),
         focused,
-        TILE_WIDTH,
+        transport,
+        None,
     )
     .test_id("recent-strip-channel")
     .label(move || {
@@ -360,8 +428,9 @@ fn channel(
                 },
             )),
     )
-    .child(
-        name(move || {
+    .child(name(
+        transport,
+        move || {
             // The browser renderer only supports tail ellipsis. A logo
             // occupies the number's usual place, so lead with the number.
             let lead_number = crate::host::REMOTE_ONLY && logo.with(Option::is_some);
@@ -371,9 +440,9 @@ fn channel(
                     title,
                 )
             })
-        })
-        .text_overflow(EllipsizeMode::Middle),
-    )
+        },
+        EllipsizeMode::Middle,
+    ))
 }
 
 /// The live games section's line: what it holds, and how many live games
@@ -434,11 +503,12 @@ fn short_unavailable_count(noun: GameNoun, count: usize) -> String {
 /// The Sports hub, first in the live games section.
 fn hub(
     store: PlayBarStore,
+    transport: Transport,
     kit: Kit,
     touch: TouchHook,
     focused: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    tile(store, kit, touch, || Item::Hub, focused, TILE_WIDTH)
+    tile(store, kit, touch, || Item::Hub, focused, transport, None)
         .test_id("recent-strip-hub")
         .label(move || tr("Sports hub"))
         .child(
@@ -448,7 +518,11 @@ fn hub(
                     .text_color(rgb(WHITE)),
             ),
         )
-        .child(name(move || tr("Sports hub").to_owned()))
+        .child(name(
+            transport,
+            move || tr("Sports hub").to_owned(),
+            EllipsizeMode::Tail,
+        ))
 }
 
 /// What a game's tile says under its teams: playing, unverified, the
@@ -470,6 +544,7 @@ fn game_status(game: &LiveGame) -> &'static str {
 /// only as `score_privacy` allows.
 fn game_tile(
     store: PlayBarStore,
+    transport: Transport,
     kit: Kit,
     touch: TouchHook,
     game: ReadSignal<LiveGame>,
@@ -498,7 +573,8 @@ fn game_tile(
         touch,
         move || Item::Game(game.with(|game| game.event.0.clone())),
         focused,
-        TILE_WIDTH,
+        transport,
+        None,
     )
     .test_id("recent-strip-game")
     .label(move || game.with(game_label))
@@ -535,7 +611,11 @@ fn game_tile(
                     }),
             ),
     )
-    .child(name(move || game.with(game_channel_name)).text_overflow(EllipsizeMode::Middle))
+    .child(name(
+        transport,
+        move || game.with(game_channel_name),
+        EllipsizeMode::Middle,
+    ))
 }
 
 fn game_channel_name(game: &LiveGame) -> String {
@@ -569,24 +649,31 @@ fn game_label(game: &LiveGame) -> String {
 /// clear, it shows dimmed and the remote passes it by.
 fn clear(
     store: PlayBarStore,
+    transport: Transport,
     kit: Kit,
     touch: TouchHook,
     row: Memo<Row>,
     focused: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
     let enabled = move || row.with(clear_enabled);
-    tile(store, kit, touch, || Item::Clear, focused, CLEAR_WIDTH)
-        .test_id("recent-strip-clear")
-        .label(move || tr("Clear recently watched"))
-        .disabled(move || !enabled())
-        .justify_center()
-        .child(
-            svg(move || icons::src(Icon::Trash))
-                .size(px(ICON_SIZE))
-                .text_color(move || {
-                    tint(WHITE, if enabled() { 0xFF } else { TEXT_DISABLED_ALPHA })
-                }),
-        )
+    tile(
+        store,
+        kit,
+        touch,
+        || Item::Clear,
+        focused,
+        transport,
+        Some(row),
+    )
+    .test_id("recent-strip-clear")
+    .label(move || tr("Clear recently watched"))
+    .disabled(move || !enabled())
+    .justify_center()
+    .child(
+        svg(move || icons::src(Icon::Trash))
+            .size(px(ICON_SIZE))
+            .text_color(move || tint(WHITE, if enabled() { 0xFF } else { TEXT_DISABLED_ALPHA })),
+    )
 }
 
 #[cfg(test)]

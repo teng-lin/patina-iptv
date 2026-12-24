@@ -1,6 +1,5 @@
 //! All rows use the same timeline coordinates and common guide chrome.
 
-use iptv_core::sports::leagues::GameNoun;
 use iptv_core::sports::{Event, EventKey, EventStatus, Interval, Team};
 use iptv_presentation::sports::{
     Absence, AbsenceReason, Coverage, RowKey, Timeline, fit_timeline_matchup, team_code,
@@ -8,7 +7,7 @@ use iptv_presentation::sports::{
 };
 use nsh_core::prelude::*;
 
-use super::hub_event_time;
+use super::{hub_event_time, schedule_line_label, schedule_line_selected};
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{
     CELL_TITLE, CHANNEL, CONDENSED, MEDIUM, RULER, SANS, text_size_to_fit, text_width,
@@ -1056,38 +1055,6 @@ pub(super) fn cup_line(
                 .with(|(_, channel_time)| channel_time.clone())
                 .map(|details| style_line(text(details)))
         }))
-}
-
-pub(super) fn schedule_line_control(
-    control: &SportsControl,
-    next_schedule: Option<&(iptv_core::sports::LeagueKey, Event)>,
-) -> bool {
-    matches!(control, SportsControl::Next(key) if next_schedule.is_some_and(|(_, event)| event.key == *key))
-}
-
-pub(super) fn schedule_line_label(
-    league: &iptv_core::sports::LeagueKey,
-    event: &Event,
-) -> Option<String> {
-    let date = crate::kit::clock::date_only(event.interval?.start());
-    Some(crate::kit::i18n::trf(
-        match GameNoun::for_league(&league.0) {
-            GameNoun::Game => "Next {league} games {date}.",
-            GameNoun::Match => "Next {league} matches {date}.",
-        },
-        &[
-            (
-                "league",
-                crate::kit::sports_words::league_name(league).into(),
-            ),
-            ("date", date.as_str().into()),
-        ],
-    ))
-}
-
-pub(super) fn schedule_line_selected(store: SportsStore, action: &SportsControl) -> bool {
-    store.pane() == Pane::Controls(action.clone())
-        || (store.pane() == Pane::Grid && store.focus().row.is_none())
 }
 
 pub(super) fn next_schedule_line(

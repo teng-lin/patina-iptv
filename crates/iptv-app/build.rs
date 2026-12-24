@@ -37,6 +37,18 @@ fn main() {
         std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
         Ok("linux" | "macos" | "windows")
     ) && std::env::var_os("PATINA_COMPILED_UI").is_some();
+    println!("cargo:rustc-check-cfg=cfg(patina_tsx_hub)");
+    println!("cargo:rerun-if-env-changed=PATINA_TSX_HUB");
+    if let Some(value) = std::env::var_os("PATINA_TSX_HUB") {
+        assert!(
+            value == "1"
+                && embedded_desktop
+                && std::env::var_os("CARGO_FEATURE_MIXED_SCREENS").is_some()
+                && std::env::var_os("CARGO_FEATURE_TEST_SUPPORT").is_none(),
+            "PATINA_TSX_HUB=1 requires the embedded desktop mixed-screens host without test-support"
+        );
+        println!("cargo:rustc-cfg=patina_tsx_hub");
+    }
     if linux_release_host {
         assert!(
             std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")

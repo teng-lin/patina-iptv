@@ -12,9 +12,11 @@ use nsh_core::Checked;
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
+use crate::kit::fonts::{LIST_ITEM, LIST_SECONDARY};
 use crate::kit::guide_source::inspection_error_text;
 use crate::kit::i18n::{clock_style, tr};
 use crate::kit::list_rows::{self, Mark, ROW_TWO};
+use crate::kit::presentation::{DisplayRow, paint};
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 use crate::stores::guide_repair::GuideRepairStore;
@@ -112,7 +114,34 @@ fn title(store: GuideRepairStore, row: &Row) -> String {
     }
 }
 
+// Classify by source, never by inspecting the formatted string. Configured
+// and staged targets include raw XMLTV identifiers, even in preview rows.
+fn localized_target(value: &repair_model::Target) -> bool {
+    matches!(
+        value,
+        repair_model::Target::Automatic | repair_model::Target::NoGuide
+    )
+}
+
+#[derive(Clone, PartialEq)]
+enum Detail {
+    Localized(String),
+    Native(String),
+}
+
+impl Detail {
+    fn text(self) -> String {
+        match self {
+            Self::Localized(text) | Self::Native(text) => text,
+        }
+    }
+}
+
 fn detail(store: GuideRepairStore, row: &Row) -> String {
+    row_detail(store, row).text()
+}
+
+fn row_detail(store: GuideRepairStore, row: &Row) -> Detail {
     match row {
         Row::Mapping(key) => store
             .read_screen(|s| {
@@ -128,17 +157,26 @@ fn detail(store: GuideRepairStore, row: &Row) -> String {
                             .find(|(id, _, _)| id == key)
                             .map(|(_, _, c)| c)
                     });
-                Some(format!(
+                let text = format!(
                     "{} → {} · {}",
                     before.map(choice).unwrap_or_default(),
                     target(&request.target),
                     tr("Allow replacing this saved choice")
-                ))
+                );
+                Some(
+                    if matches!(before, None | Some(Choice::Automatic | Choice::NoGuide))
+                        && localized_target(&request.target)
+                    {
+                        Detail::Localized(text)
+                    } else {
+                        Detail::Native(text)
+                    },
+                )
             })
             .flatten()
-            .unwrap_or_default(),
-        Row::Cancel => tr("Saved choices remain").into(),
-        _ => String::new(),
+            .unwrap_or_else(|| Detail::Native(String::new())),
+        Row::Cancel => Detail::Localized(tr("Saved choices remain").into()),
+        _ => Detail::Native(String::new()),
     }
 }
 
@@ -242,6 +280,32 @@ fn summary(store: GuideRepairStore, size: Scale) -> impl IntoElement {
     )
 }
 
+fn detail_label(
+    size: Scale,
+    role: &'static str,
+    copy: Memo<Detail>,
+    mark: impl Fn() -> Mark + Copy + 'static,
+    selected: impl Fn() -> bool + Copy + 'static,
+) -> AnyElement {
+    let native = move || {
+        ui_kit::detail(size, move || copy.get().text()).text_color(move || mark().secondary())
+    };
+    dynamic(move || match copy.get() {
+        Detail::Native(_) => native().into_element(),
+        Detail::Localized(text) => paint(
+            move || DisplayRow {
+                role: role.into(),
+                title: text.clone(),
+                focused: mark() == Mark::Focused,
+                selected: selected(),
+                font_size: size.text_px(LIST_SECONDARY).0,
+                ..Default::default()
+            },
+            native,
+        ),
+    })
+}
+
 fn feeds(store: GuideRepairStore, size: Scale) -> impl IntoElement {
     when(
         move || {
@@ -267,20 +331,50 @@ fn feeds(store: GuideRepairStore, size: Scale) -> impl IntoElement {
                             })
                             .flatten()
                     };
+                    let name = move || feed().map(|f| feed_title(&f)).unwrap_or_default();
+                    let copy = computed(move || {
+                        Detail::Localized(feed().map(|f| feed_detail(&f)).unwrap_or_default())
+                    });
                     list_rows::row(size, ROW_TWO, || Mark::of(false, false))
                         .test_id("guide-repair-feed")
-                        .child(ui_kit::label(size, move || {
-                            feed().map(|f| feed_title(&f)).unwrap_or_default()
-                        }))
-                        .child(ui_kit::detail(size, move || {
-                            feed().map(|f| feed_detail(&f)).unwrap_or_default()
-                        }))
+                        .label(name)
+                        .accessibility_description(move || copy.get().text())
+                        .child(ui_kit::label(size, name))
+                        .child(detail_label(
+                            size,
+                            "guide-repair-feed",
+                            copy,
+                            || Mark::Plain,
+                            || false,
+                        ))
                 },
             )
             .estimated_item_size(list_rows::pitch(size, ROW_TWO))
             .h(move || px(list_rows::pitch(size, ROW_TWO)().0 * 2.0))
         },
     )
+}
+
+fn localized_indirect(v: &repair_model::IndirectEffect) -> bool {
+    v.before.as_ref().is_none_or(localized_target)
+        && (v.availability_unknown || v.after.as_ref().is_none_or(localized_target))
+}
+
+fn indirect_detail(v: &repair_model::IndirectEffect) -> Detail {
+    let text = format!(
+        "{} → {}",
+        v.before.as_ref().map(target).unwrap_or_default(),
+        if v.availability_unknown {
+            tr("Availability is not verified").into()
+        } else {
+            v.after.as_ref().map(target).unwrap_or_default()
+        }
+    );
+    if localized_indirect(v) {
+        Detail::Localized(text)
+    } else {
+        Detail::Native(text)
+    }
 }
 
 fn indirect(store: GuideRepairStore, size: Scale) -> impl IntoElement {
@@ -308,26 +402,25 @@ fn indirect(store: GuideRepairStore, size: Scale) -> impl IntoElement {
                             })
                             .flatten()
                     };
+                    let name = move || item().map(|v| v.name).unwrap_or_default();
+                    let copy = computed(move || {
+                        item()
+                            .as_ref()
+                            .map(indirect_detail)
+                            .unwrap_or_else(|| Detail::Native(String::new()))
+                    });
                     list_rows::row(size, ROW_TWO, || Mark::of(false, false))
                         .test_id("guide-repair-indirect-row")
-                        .child(ui_kit::label(size, move || {
-                            item().map(|v| v.name).unwrap_or_default()
-                        }))
-                        .child(ui_kit::detail(size, move || {
-                            item()
-                                .map(|v| {
-                                    format!(
-                                        "{} → {}",
-                                        v.before.as_ref().map(target).unwrap_or_default(),
-                                        if v.availability_unknown {
-                                            tr("Availability is not verified").into()
-                                        } else {
-                                            v.after.as_ref().map(target).unwrap_or_default()
-                                        }
-                                    )
-                                })
-                                .unwrap_or_default()
-                        }))
+                        .label(name)
+                        .accessibility_description(move || copy.get().text())
+                        .child(ui_kit::label(size, name))
+                        .child(detail_label(
+                            size,
+                            "guide-repair-indirect",
+                            copy,
+                            || Mark::Plain,
+                            || false,
+                        ))
                 },
             )
             .estimated_item_size(list_rows::pitch(size, ROW_TWO))
@@ -389,46 +482,78 @@ fn row_list(
                             false,
                         )
                     };
+                    let checked = move || {
+                        row.with(|r| {
+                            let Row::Mapping(key) = r else { return None };
+                            Some(
+                                store
+                                    .read_screen(|s| {
+                                        s.request
+                                            .mappings
+                                            .iter()
+                                            .find(|r| r.channel == *key)
+                                            .is_some_and(|r| r.replace_explicit)
+                                    })
+                                    .unwrap_or(false),
+                            )
+                        })
+                    };
+                    let name = move || row.with(|r| title(store, r));
+                    let description = move || row.with(|r| detail(store, r));
+                    let native_title =
+                        move || ui_kit::label(size, name).text_color(move || mark().text());
+                    let native_detail = move || {
+                        ui_kit::detail(size, description).text_color(move || mark().secondary())
+                    };
+                    // Mapping and removal titles include provider names. The
+                    // history label uses the localized time, never the commit ID.
+                    let body = match row.with(|r| match r {
+                        Row::Mapping(_) | Row::Remove(_) => None,
+                        Row::History(_) => Some("guide-repair-history"),
+                        _ => Some("guide-repair-action"),
+                    }) {
+                        None => view()
+                            .child(native_title())
+                            .child(detail_label(
+                                size,
+                                "guide-repair-mapping",
+                                computed(move || row.with(|r| row_detail(store, r))),
+                                mark,
+                                move || checked() == Some(true),
+                            ))
+                            .into_element(),
+                        Some(role) => paint(
+                            move || {
+                                row.with(|r| DisplayRow {
+                                    role: role.into(),
+                                    title: title(store, r),
+                                    detail: detail(store, r),
+                                    focused: mark() == Mark::Focused,
+                                    destructive: matches!(r, Row::Clear),
+                                    font_size: size.text_px(LIST_ITEM).0,
+                                    detail_size: size.text_px(LIST_SECONDARY).0,
+                                    ..Default::default()
+                                })
+                            },
+                            move || view().child(native_title()).child(native_detail()),
+                        ),
+                    };
                     list_rows::row(size, ROW_TWO, mark)
                         .key(key)
                         .test_id("guide-repair-row")
+                        .label(name)
+                        .accessibility_description(description)
                         .role(if row.with(|r| matches!(r, Row::Mapping(_))) {
                             AccessibilityRole::Checkbox
                         } else {
                             AccessibilityRole::Button
                         })
                         .accessibility_state(move || AccessibilityState {
-                            checked: row.with(|r| {
-                                let Row::Mapping(key) = r else {
-                                    return None;
-                                };
-                                Some(
-                                    if store
-                                        .read_screen(|s| {
-                                            s.request
-                                                .mappings
-                                                .iter()
-                                                .find(|r| r.channel == *key)
-                                                .is_some_and(|r| r.replace_explicit)
-                                        })
-                                        .unwrap_or(false)
-                                    {
-                                        Checked::True
-                                    } else {
-                                        Checked::False
-                                    },
-                                )
-                            }),
+                            checked: checked()
+                                .map(|v| if v { Checked::True } else { Checked::False }),
                             ..Default::default()
                         })
-                        .child(
-                            ui_kit::label(size, move || row.with(|r| title(store, r)))
-                                .text_color(move || mark().text()),
-                        )
-                        .child(
-                            ui_kit::detail(size, move || row.with(|r| detail(store, r)))
-                                .text_color(move || mark().secondary()),
-                        )
+                        .child(body)
                         .on_press(move || {
                             let Some(row) = row.try_with(|r| r.clone()) else {
                                 return;
@@ -664,6 +789,23 @@ mod tests {
             incarnation: "generated".into(),
             epg_channel: epg_channel.into(),
         })
+    }
+
+    #[test]
+    fn indirect_ids_stay_native_even_when_the_target_looks_like_a_label() {
+        let mut item = model::IndirectEffect {
+            channel: key("synthetic"),
+            name: "Synthetic".into(),
+            before: Some(model::Target::Automatic),
+            after: Some(configured("Automatic")),
+            timing_changed: false,
+            availability_unknown: false,
+        };
+        assert!(!localized_indirect(&item));
+        item.availability_unknown = true;
+        assert!(localized_indirect(&item));
+        item.before = Some(configured("before.id"));
+        assert!(!localized_indirect(&item));
     }
 
     fn commit(id: &str, undone: bool) -> repair_model::Commit {
@@ -1332,9 +1474,10 @@ mod tests {
     fn check_delayed_row_press(mut app: Headless, first: &str, second: &str, pending: usize) {
         app.wait_for(first).unwrap();
         app.wait_for("text:Target present: true").unwrap();
-        let label = app.screen().id(first).unwrap();
+        // The row owns the gesture even when the title is nested in a renderer.
+        let name = first.strip_prefix("text:").unwrap();
+        let held = app.screen().id(&format!("label:{name}")).unwrap();
         let nodes = app.screen().layout_nodes();
-        let held = nodes.iter().find(|n| n.id == label).unwrap().parent;
         assert!(
             nodes
                 .iter()

@@ -7,6 +7,8 @@ import type {
   GuideHeaderCommand,
   GuideHeaderFrame,
   GuideSurface,
+  RailFrame,
+  RailCommand,
 } from "./native";
 import { PATINA_THEME } from "./settingsTheme";
 
@@ -354,6 +356,8 @@ export function GuideEmptyState(panel: GuideHeaderFrame, send: SendCommand) {
 export function guideHeaderRenderers(
   frames: readonly Accessor<GuideHeaderFrame>[],
   send: SendCommand,
+  rails?: readonly Accessor<RailFrame>[],
+  press?: (command: RailCommand) => void,
 ) {
   return {
     header: (lease: GuideSurface) => {
@@ -374,19 +378,28 @@ export function guideHeaderRenderers(
     lineup: (lease: GuideSurface) => {
       const read = frames[lease.surface];
       if (!read) return null;
+      const full = computed(() => {
+        const f = read();
+        return ownsFrame(f, lease) && !!f.full?.active;
+      });
       return (
         <View
           testID="tsx-guide-lineup"
           style={{
             flex: 1,
             minHeight: 0,
-            pointerEvents: read().full?.active ? "box-none" : "none",
+            pointerEvents: full() ? "box-none" : "none",
           }}
         >
           {() => {
+            if (full())
+              return liveView(
+                () => full() ? read() : undefined,
+                (f, action) => sendAction(f, action, send),
+                rails?.[lease.surface],
+                press,
+              );
             const f = read();
-            if (ownsFrame(f, lease) && f.full?.active)
-              return liveView(f, (action) => sendAction(f, action, send));
             if (!ownsFrame(f, lease) || !f.lineup?.length) return null;
             return screen("guide", (draw) =>
               draw(

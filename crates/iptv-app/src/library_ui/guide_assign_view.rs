@@ -16,8 +16,10 @@ use nsh_core::element::input;
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
+use crate::kit::fonts::LIST_ITEM;
 use crate::kit::i18n::{tr, trf};
 use crate::kit::list_rows::{self, Mark, ROW_TWO};
+use crate::kit::presentation::{DisplayRow, paint};
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 use crate::stores::guide_assign::{GuideAssignStore, NowFact, RowFact};
@@ -124,6 +126,18 @@ fn format_row_title(fact: Option<RowFact>) -> String {
     }
 }
 
+// A missing name falls back to the EPG id. That title and the source/id
+// detail line must stay in the native tree even when a row is recycled.
+fn public_row_title(fact: Option<RowFact>) -> Option<String> {
+    match fact {
+        Some(RowFact::Channel {
+            name, epg_channel, ..
+        }) => (name.trim() != epg_channel.trim() && !name.contains(['/', '\\', '@', ':']))
+            .then_some(name),
+        other => Some(format_row_title(other)),
+    }
+}
+
 fn format_row_detail(fact: Option<RowFact>) -> String {
     match fact {
         Some(RowFact::Filter { matches, .. }) => {
@@ -210,14 +224,40 @@ fn row(
 ) -> impl IntoElement {
     // A recycled cell takes another row: read its index each time.
     let index = move || at.index() + first;
-    let current = move || store.row_is_current(index());
-    let title = move || format_row_title(store.row_fact(index()));
-    let detail = move || format_row_detail(store.row_fact(index()));
-    let mark = move || Mark::of(focused.get() == Some(index()) && kit.keys_shown(), false);
-    list_rows::row(size, ROW_TWO, mark)
+    let current = computed(move || store.row_is_current(index()));
+    let busy = computed(move || store.is_busy());
+    let fact = computed(move || store.row_fact(index()));
+    let title = computed(move || format_row_title(fact.get()));
+    let detail = move || format_row_detail(fact.get());
+    let mark =
+        computed(move || Mark::of(focused.get() == Some(index()) && kit.keys_shown(), false));
+    let public_title = computed(move || public_row_title(fact.get()));
+    let native =
+        move || ui_kit::label(size, move || title.get()).text_color(move || mark.get().text());
+    let label = when(
+        move || public_title.with(Option::is_some),
+        move || {
+            paint(
+                move || DisplayRow {
+                    role: "guide-assign-row".into(),
+                    title: public_title.get().unwrap_or_default(),
+                    focused: mark.get() == Mark::Focused,
+                    selected: current.get(),
+                    disabled: busy.get(),
+                    font_size: size.text_px(LIST_ITEM).0,
+                    ..Default::default()
+                },
+                native,
+            )
+        },
+    )
+    .otherwise(native);
+    list_rows::row(size, ROW_TWO, move || mark.get())
         .role(AccessibilityRole::Option)
+        .label(move || title.get())
+        .accessibility_description(detail)
         .accessibility_state(move || AccessibilityState {
-            selected: current(),
+            selected: current.get(),
             ..Default::default()
         })
         .flex_row()
@@ -231,16 +271,15 @@ fn row(
         .child(
             view()
                 .flex_1()
-                .child(ui_kit::label(size, title).text_color(move || mark().text()))
-                .child(ui_kit::detail(size, detail).text_color(move || mark().secondary())),
+                .child(label)
+                .child(ui_kit::detail(size, detail).text_color(move || mark.get().secondary())),
         )
         .child(
-            ui_kit::caption(size, move || if current() { tr("Current") } else { "" }).text_color(
-                move || match mark() {
+            ui_kit::caption(size, move || if current.get() { tr("Current") } else { "" })
+                .text_color(move || match mark.get() {
                     Mark::Focused => Mark::Focused.text(),
                     _ => rgb(kit.with_theme(|t| t.accent.light)),
-                },
-            ),
+                }),
         )
 }
 
