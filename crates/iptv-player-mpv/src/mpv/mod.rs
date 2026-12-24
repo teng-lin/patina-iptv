@@ -135,7 +135,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::TryRecvError;
 
-use iptv_core::playback::PlayerState;
+use iptv_core::playback::{ClearKeys, PlayerState};
 use serde_json::Value;
 
 use crate::{PlayerEvent, PlayerProp, SourceProps};
@@ -293,6 +293,7 @@ struct State {
     /// The source is a live channel (bridged, see [`worker`]).
     live: bool,
     headers: Vec<(String, String)>,
+    clear_keys: ClearKeys,
     public_only: bool,
     allow_https_downgrade: bool,
     picture: String,
@@ -386,6 +387,7 @@ impl State {
             first_rendered: false,
             live: false,
             headers: Vec::new(),
+            clear_keys: ClearKeys::default(),
             public_only: true,
             allow_https_downgrade: false,
             picture: "normal".to_owned(),
@@ -745,12 +747,19 @@ impl Inner {
                     .collect()
             })
             .unwrap_or_default();
+        let mut clear_keys = ClearKeys::default();
+        if let Some(named) = source.and_then(|s| s[SourceProps::CLEAR_KEYS].as_object()) {
+            for (id, key) in named {
+                clear_keys.insert(id, key.as_str().unwrap_or_default());
+            }
+        }
         let (changed, keep, previous_token) = {
             let mut st = self.state.borrow_mut();
             let changed = url != st.url
                 || token != st.token
                 || public_only != st.public_only
-                || allow_https_downgrade != st.allow_https_downgrade;
+                || allow_https_downgrade != st.allow_https_downgrade
+                || clear_keys != st.clear_keys;
             let keep = map::keeps_frame(st.url.as_deref(), url.as_deref(), reconnect);
             let previous_token = st.token;
             st.url = url;
@@ -766,6 +775,7 @@ impl Inner {
             }
             st.live = live;
             st.headers = headers;
+            st.clear_keys = clear_keys;
             st.public_only = public_only;
             st.allow_https_downgrade = allow_https_downgrade;
             (changed, keep, previous_token)
@@ -836,6 +846,7 @@ impl Inner {
                 let live = st.live;
                 let public_only = st.public_only;
                 let allow_https_downgrade = st.allow_https_downgrade;
+                let keys = map::decryption(&st.clear_keys);
                 drop(st);
                 let options = map::load_options(live, keep_frame, self.buffer.get());
                 self.send(Cmd::Load {
@@ -843,6 +854,7 @@ impl Inner {
                     url,
                     live,
                     options,
+                    keys,
                     public_only,
                     allow_https_downgrade,
                 });

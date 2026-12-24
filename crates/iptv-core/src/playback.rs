@@ -1,8 +1,10 @@
 //! Stream sources, player observations and ownership of playback claims.
 
+mod clear_keys;
 mod error;
 mod states;
 
+pub use clear_keys::ClearKeys;
 pub use error::{Cause, ErrorKind, Failure};
 pub use states::PlayerState;
 
@@ -20,6 +22,8 @@ pub struct PlaySource {
     /// The title position where a server-trimmed on-demand stream starts.
     pub timeline_offset_ms: u64,
     pub headers: Vec<(String, String)>,
+    /// Keys for a stream encrypted with ClearKey; empty for any other.
+    pub clear_keys: ClearKeys,
 }
 
 impl std::fmt::Debug for PlaySource {
@@ -34,6 +38,7 @@ impl std::fmt::Debug for PlaySource {
             .field("allow_https_downgrade", &self.allow_https_downgrade)
             .field("url", &"[redacted]")
             .field("headers", &headers)
+            .field("clear_keys", &self.clear_keys)
             .finish()
     }
 }
@@ -52,6 +57,7 @@ impl PlaySource {
             url: url.into(),
             timeline_offset_ms: 0,
             headers: Vec::new(),
+            clear_keys: ClearKeys::default(),
         }
     }
 

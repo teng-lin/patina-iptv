@@ -276,6 +276,8 @@ impl Incoming {
     fn local_source(&self) -> PlaySource {
         let mut source = PlaySource::new(self.input.url());
         source.public_only = false;
+        // The relay passes media on as it is: the player still decrypts it.
+        source.clear_keys = self.source.clear_keys.clone();
         source
     }
 }

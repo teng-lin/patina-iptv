@@ -447,6 +447,11 @@ impl VideoCoord {
                 public_only: s.public_only,
                 allow_https_downgrade: s.allow_https_downgrade,
                 headers: s.headers.iter().cloned().collect(),
+                clear_keys: s
+                    .clear_keys
+                    .iter()
+                    .map(|(id, key)| (id.to_owned(), key.to_owned()))
+                    .collect(),
                 token,
                 live,
                 reconnect,

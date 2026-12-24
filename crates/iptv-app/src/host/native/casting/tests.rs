@@ -58,6 +58,7 @@ async fn dropping_a_pending_handoff_outside_the_runtime_retires_its_receiver_and
                 allow_https_downgrade: false,
                 url: "http://127.0.0.1:9/generated.m3u8".into(),
                 headers: Vec::new(),
+                clear_keys: Default::default(),
             },
             listen: SocketAddr::new(peer.ip(), 0),
             remote: peer,

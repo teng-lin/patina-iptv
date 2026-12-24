@@ -15,6 +15,8 @@ wire_struct! {
         PUBLIC_ONLY => public_only: bool = "publicOnly",
         ALLOW_HTTPS_DOWNGRADE => allow_https_downgrade: bool = "allowHttpsDowngrade",
         HEADERS => headers: BTreeMap<String, String> = "headers",
+        /// ClearKey content keys by key id, both in hex.
+        CLEAR_KEYS => clear_keys: BTreeMap<String, String> = "clearKeys",
         TOKEN => token: u64 = "token",
         LIVE => live: bool = "live",
         RECONNECT => reconnect: bool = "reconnect",

@@ -73,6 +73,7 @@ class PlayerContractTest {
                     publicOnly = false,
                     allowHttpsDowngrade = true,
                     headers = mapOf("X-Synthetic" to "fixture"),
+                    clearKeys = mapOf("00112233445566778899aabbccddeeff" to "0f1e2d3c4b5a69788796a5b4c3d2e1f0"),
                     token = 37L,
                     live = true,
                     reconnect = true,
@@ -110,7 +111,7 @@ class PlayerContractTest {
     @Test fun nestedFixtureFieldsAreTheOnesTheHostReads() {
         val props = props()
         assertEquals(
-            setOf("url", "publicOnly", "allowHttpsDowngrade", "headers", "token", "live", "reconnect"),
+            setOf("url", "publicOnly", "allowHttpsDowngrade", "headers", "clearKeys", "token", "live", "reconnect"),
             (props["source"] as Map<*, *>).keys,
         )
         assertEquals(setOf("auto", "enter", "window", "channels", "dismiss"), (props["pip"] as Map<*, *>).keys)
@@ -122,6 +123,7 @@ class PlayerContractTest {
         assertNotEquals(bare.publicOnly, source.publicOnly)
         assertNotEquals(bare.allowHttpsDowngrade, source.allowHttpsDowngrade)
         assertNotEquals(bare.headers, source.headers)
+        assertNotEquals(bare.clearKeys, source.clearKeys)
         assertNotEquals(bare.token, source.token)
         assertNotEquals(bare.live, source.live)
         assertNotEquals(bare.reconnect, source.reconnect)
@@ -168,7 +170,7 @@ class PlayerContractTest {
         // A header that is not text is dropped, the others stay.
         val url = "http://127.0.0.1:18080/synthetic/index.m3u8"
         assertEquals(
-            PlayerSource(url, true, false, mapOf("X-Synthetic" to "one"), 0L, false, false),
+            PlayerSource(url, true, false, mapOf("X-Synthetic" to "one"), emptyMap(), 0L, false, false),
             PlayerSource.from(mapOf("url" to url, "headers" to mapOf("X-Synthetic" to "one", "Bad" to 3))),
         )
     }
@@ -190,7 +192,7 @@ class PlayerContractTest {
                 "live" to true,
                 "reconnect" to true,
             )
-        val kept = PlayerSource(null, false, true, mapOf("X-Synthetic" to "fixture"), 37L, true, true)
+        val kept = PlayerSource(null, false, true, mapOf("X-Synthetic" to "fixture"), emptyMap(), 37L, true, true)
         for (source in listOf(fields, fields + ("url" to null), fields + ("url" to 7))) {
             val seen = Seen()
             assertTrue(seen.setProp("source", source))
@@ -198,7 +200,7 @@ class PlayerContractTest {
         }
         // With nothing else in it, the defaults of a source: not of none.
         assertEquals(
-            PlayerSource(null, true, false, emptyMap(), 0L, false, false),
+            PlayerSource(null, true, false, emptyMap(), emptyMap(), 0L, false, false),
             PlayerSource.from(emptyMap<String, Any?>()),
         )
         for (none in listOf(null, "http://127.0.0.1:18080/synthetic/index.m3u8", listOf(1), 0)) {

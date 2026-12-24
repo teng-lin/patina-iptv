@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use super::ffi;
 use super::handle::Mpv;
+use super::map::lavf_options;
 use super::stats::{EntryContext, PlaybackEvent, PlaybackStats, SeekStatus};
 
 /// mpv's warning level: what the failure clues read.
@@ -91,6 +92,8 @@ pub enum Cmd {
         url: String,
         live: bool,
         options: Vec<(&'static str, String)>,
+        /// [`super::map::decryption`]'s demuxer option, secret.
+        keys: String,
     },
     Stop,
     PlaybackDiagnostics(bool),
@@ -489,6 +492,7 @@ fn execute(mpv: &Mpv, cmd: Cmd, bridge: &mut Bridge, stats: &PlaybackStats) -> V
             url,
             live,
             options,
+            keys,
             public_only,
             allow_https_downgrade,
         } => {
@@ -512,6 +516,7 @@ fn execute(mpv: &Mpv, cmd: Cmd, bridge: &mut Bridge, stats: &PlaybackStats) -> V
                 mpv.set("demuxer-max-back-bytes", max_back_bytes);
             }
             bridge.retire_transport();
+            bridge.keys = keys;
             let url = if url
                 .get(..7)
                 .is_some_and(|s| s.eq_ignore_ascii_case("http://"))
@@ -557,7 +562,8 @@ fn execute(mpv: &Mpv, cmd: Cmd, bridge: &mut Bridge, stats: &PlaybackStats) -> V
                     .find(|(name, _)| *name == "demuxer-lavf-o")
                     .map(|(_, value)| value.as_str())
                     .unwrap_or_default();
-                let configured = native_guard(mpv, transport.prefix(), lavf);
+                let lavf = lavf_options(&[lavf, &bridge.keys]);
+                let configured = native_guard(mpv, transport.prefix(), &lavf);
                 #[cfg(all(test, target_os = "linux"))]
                 let configured = configured && bridge.guard_fault != Some(GuardFault::Options);
                 if !configured {
@@ -695,11 +701,7 @@ fn execute(mpv: &Mpv, cmd: Cmd, bridge: &mut Bridge, stats: &PlaybackStats) -> V
 /// redirects and the spare entry opened by libavformat's prefetch path.
 fn native_guard(mpv: &Mpv, prefix: &str, lavf: &str) -> bool {
     let capability = format!("patina_http_prefix={prefix}");
-    let demuxer = if lavf.is_empty() {
-        capability.clone()
-    } else {
-        format!("{lavf},{capability}")
-    };
+    let demuxer = lavf_options(&[lavf, &capability]);
     mpv.try_set("demuxer-lavf-propagate-opts", "yes")
         && mpv.try_set("stream-lavf-o", &capability)
         && mpv.try_set("demuxer-lavf-o", &demuxer)
@@ -748,6 +750,8 @@ struct Bridge {
     player: u64,
     enabled: bool,
     headers: Vec<(String, String)>,
+    /// The current load's keys, which its spare needs too.
+    keys: String,
     transport: Option<iptv_net::playback::PlaybackRelay>,
     retired_prefixes: std::collections::VecDeque<String>,
     /// The request that produced current/spare, retained after Loading.
@@ -802,6 +806,7 @@ impl Bridge {
             player: 0,
             enabled: !off,
             headers: Vec::new(),
+            keys: String::new(),
             transport: None,
             retired_prefixes: std::collections::VecDeque::new(),
             load_request: None,
@@ -972,10 +977,11 @@ impl Bridge {
         // default, three segments back, would replay those seconds). A
         // prefetch opens with the global options, not the entry's own: set
         // them now that the current entry is open ([`Cmd::Load`] clears them).
+        let options = lavf_options(&[SPARE_OPTIONS, &self.keys]);
         let guarded = self
             .transport
             .as_ref()
-            .is_none_or(|relay| native_guard(mpv, relay.prefix(), SPARE_OPTIONS));
+            .is_none_or(|relay| native_guard(mpv, relay.prefix(), &options));
         if !guarded {
             stats.record_event(
                 self.playback_diagnostics,
@@ -989,7 +995,7 @@ impl Bridge {
             return;
         }
         if self.transport.is_none() {
-            mpv.set("demuxer-lavf-o", SPARE_OPTIONS);
+            mpv.set("demuxer-lavf-o", &options);
         }
         if mpv.command(&["loadfile", url, "append"]) {
             self.spare = last_entry(mpv);
@@ -1219,6 +1225,7 @@ mod tests {
             url,
             live,
             options: super::super::map::load_options(live, false, crate::BufferSize::Standard),
+            keys: String::new(),
         }
     }
 
@@ -1386,6 +1393,7 @@ mod tests {
             url: format!("http://{origin_address}/list.m3u8"),
             live: false,
             options: super::super::map::load_options(false, false, crate::BufferSize::Standard),
+            keys: String::new(),
         });
         let mut notes = notes_until(&worker, ended);
         wait_until("player to finish refusing the playlist", || {
@@ -1509,6 +1517,7 @@ mod tests {
                 url: format!("http://{address}/{name}.wav"),
                 live: true,
                 options: super::super::map::load_options(true, false, crate::BufferSize::Standard),
+                keys: String::new(),
             });
             let notes = notes_until(worker, |note| matches!(note, Note::Restarted { .. }));
             assert!(
@@ -1591,6 +1600,7 @@ mod tests {
             url,
             live: false,
             options,
+            keys: String::new(),
         });
         let notes = notes_until(&worker, |n| matches!(n, Note::Restarted { .. }));
         let Some(entry) = loaded(&notes) else {
@@ -1727,6 +1737,7 @@ mod tests {
                         false,
                         crate::BufferSize::Standard,
                     ),
+                    keys: String::new(),
                 },
                 &mut bridge,
                 &stats,
@@ -2216,6 +2227,7 @@ mod tests {
             url: format!("http://{address}/live.ts?token={secret_token}"),
             live: true,
             options: super::super::map::load_options(true, false, crate::BufferSize::Standard),
+            keys: String::new(),
         });
         // Total duration is 3.0s (< MIN_BRIDGED = 5s) so the live entry drops
         // its spare and ends cleanly rather than looping on spare handoffs.

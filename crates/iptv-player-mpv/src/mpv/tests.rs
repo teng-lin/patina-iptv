@@ -2332,3 +2332,73 @@ fn timed_entry_draw_timed_and_refresh_cadence_paths_work() {
 #[cfg(test)]
 #[path = "handoff_tests.rs"]
 mod handoff_tests;
+
+/// A DASH presentation encrypted with ClearKey plays its picture with the
+/// source's keys. The clip's key is the second of two, so the right one is
+/// picked by its id; the spare of a live stream gets the keys as well.
+#[test]
+fn a_clearkey_dash_stream_is_decrypted() {
+    const ID: &str = "00112233445566778899aabbccddeeff";
+    const KEY: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+    const FILES: [&str; 5] = [
+        "/clip.mpd",
+        "/init-0.m4s",
+        "/seg-0-1.m4s",
+        "/seg-0-2.m4s",
+        "/seg-0-3.m4s",
+    ];
+    let _serial = serial();
+    let Some((dir, gpu)) = rig() else { return };
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-nostdin", "-loglevel", "error", "-y", "-f", "lavfi"])
+        .args(["-i", "color=c=red:s=320x180:r=25", "-t", "6"])
+        .args(["-c:v", "mpeg4", "-q:v", "2", "-g", "25", "-f", "dash"])
+        .args(["-seg_duration", "2", "-use_template", "1"])
+        .args(["-use_timeline", "0", "-format_options"])
+        .arg(format!(
+            "encryption_scheme=cenc-aes-ctr:encryption_key={KEY}:encryption_kid={ID}"
+        ))
+        .args(["-init_seg_name", "init-$RepresentationID$.m4s"])
+        .args([
+            "-media_seg_name",
+            "seg-$RepresentationID$-$Number$.m4s",
+            "clip.mpd",
+        ])
+        .current_dir(dir.path())
+        .status();
+    if !made.is_ok_and(|status| status.success()) {
+        return unavailable("ffmpeg could not make an encrypted synthetic clip");
+    }
+    let routes: Vec<_> = FILES
+        .iter()
+        .map(|path| (*path, std::fs::read(dir.path().join(&path[1..])).unwrap()))
+        .collect();
+    assert!(
+        routes[1].1.windows(4).any(|w| w == b"encv"),
+        "the clip is encrypted: a clear one would play without keys"
+    );
+    let server = Server::start(
+        routes
+            .into_iter()
+            .map(|(path, body)| (path, Answer::Body(body)))
+            .collect(),
+    );
+    let mut p = Player::new();
+    p.set("paused", json!(true));
+    p.set(
+        "source",
+        json!({
+            "url": server.url("/clip.mpd"),
+            "clearKeys": { "00000000000000000000000000000001": ID, (ID): KEY },
+            "token": 7,
+            "live": true,
+        }),
+    );
+    assert!(p.inner.create_render());
+    p.wait_state(Some(&gpu), "ready");
+    p.wait_picture(&gpu, "red", red);
+    p.wait(Some(&gpu), "the spare's options", |p| {
+        p.prop(c"demuxer-lavf-o")
+            .is_some_and(|o| o.contains("live_start_index=-2") && o.contains(KEY))
+    });
+}

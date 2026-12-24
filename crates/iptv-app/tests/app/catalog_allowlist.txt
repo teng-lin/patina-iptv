@@ -197,6 +197,7 @@ iptv-runtime/src/store_service/system_repo.rs	legacy search history could not be
 iptv-runtime/src/store_service/system_repo.rs	legacy search history could not be removed
 # Redacted Debug type/variant labels; views render typed state with their own wording.
 iptv-core/src/playback.rs	PlaySource
+iptv-core/src/playback/clear_keys.rs	ClearKeys
 iptv-presentation/src/wizard.rs	Back
 iptv-presentation/src/wizard.rs	Cancel
 iptv-presentation/src/wizard.rs	ClipboardText

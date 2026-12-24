@@ -483,6 +483,7 @@ mod linux {
                     allow_https_downgrade: false,
                     url: "https://stream.example.test/generated.ts".to_owned(),
                     headers: Vec::new(),
+                    clear_keys: Default::default(),
                 };
                 let mut capabilities = Vec::new();
                 let mut receiver = None;

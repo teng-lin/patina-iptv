@@ -3,6 +3,8 @@
 //! Media3 error-code names `iptv_core::playback::ErrorKind` classifies.
 //! Pure functions, tested without mpv.
 
+use iptv_core::playback::ClearKeys;
+
 use crate::BufferSize;
 
 /// How mpv shows a picture-size mode (`pictureSize` prop): the same
@@ -208,6 +210,25 @@ pub fn load_options(
         ("demuxer-max-back-bytes", max_back_bytes.to_owned()),
         ("demuxer-lavf-o", lavf.to_owned()),
     ]
+}
+
+/// The `demuxer-lavf-o` entry that gives FFmpeg's DASH demuxer a stream's
+/// ClearKey keys (empty without any): it hands them to each segment's MP4
+/// demuxer, which picks one by the key id the media names. `%n%` is mpv's
+/// quoting for a value of n bytes, so nothing in it ends the entry.
+pub fn decryption(keys: &ClearKeys) -> String {
+    if keys.is_empty() {
+        return String::new();
+    }
+    let pairs: Vec<_> = keys.iter().map(|(id, key)| format!("{id}={key}")).collect();
+    let pairs = pairs.join(":");
+    format!("cenc_decryption_keys=%{}%{pairs}", pairs.len())
+}
+
+/// Joins `demuxer-lavf-o` entries, leaving out the empty ones.
+pub fn lavf_options(entries: &[&str]) -> String {
+    let entries: Vec<_> = entries.iter().copied().filter(|e| !e.is_empty()).collect();
+    entries.join(",")
 }
 
 /// Whether mpv may open `url`: network streams only (never local files,
@@ -467,6 +488,20 @@ mod tests {
             .iter()
             .find(|(n, _)| *n == name)
             .map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn decryption_quotes_every_key_as_one_option_value() {
+        let mut keys = ClearKeys::default();
+        assert_eq!(decryption(&keys), "");
+        let (a, b) = ("0".repeat(32), "1".repeat(32));
+        assert!(keys.insert(&a, &b) && keys.insert(&b, &a));
+        assert_eq!(
+            decryption(&keys),
+            format!("cenc_decryption_keys=%131%{a}={b}:{b}={a}")
+        );
+        assert_eq!(lavf_options(&["", "x=1", "", "y=2"]), "x=1,y=2");
+        assert_eq!(lavf_options(&["", ""]), "");
     }
 
     #[test]

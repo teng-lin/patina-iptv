@@ -125,7 +125,9 @@ loopback URL contains a random capability and must never be logged, exported or
 persisted. A replacement stream cancels its old transport and active requests;
 the persistent video surface is unchanged.
 
-Playback accepts HTTP and HTTPS resources; non-HTTP schemes and DRM key schemes are not supported by this transport. URL basic authentication is retained only for the original origin. Response cookies persist only on that exact origin, including its port. Cookie storage is capped at 64 entries and 16 KiB per player; oversized or excess new cookies are ignored while updates to existing cookies remain possible.
+Playback accepts HTTP and HTTPS resources; non-HTTP schemes and DRM license servers are not supported by this transport. ClearKey content keys come only from the playlist entry's Kodi `inputstream.adaptive` properties (`drm`, `drm_legacy`, or `license_type` with `license_key`). They go to the native player in its `source` prop, never into a URL or a request, and are redacted from debug output; the relay passes the encrypted media on unchanged. Widevine, PlayReady and FairPlay are not supported. URL basic authentication is retained only for the original origin. Response cookies persist only on that exact origin, including its port. Cookie storage is capped at 64 entries and 16 KiB per player; oversized or excess new cookies are ignored while updates to existing cookies remain possible.
+
+A live DASH manifest that names no clock gets the device's own time from the relay on Android, because Media3 would otherwise ask a time server outside this transport.
 
 Progressive media is streamed with backpressure. Supported adaptive manifests
 are HLS and DASH (with DASH HTTP clock/steering extensions explicitly refused); unknown textual playlist formats (such as ASX, PLS and

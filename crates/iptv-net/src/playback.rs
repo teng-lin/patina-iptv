@@ -1890,9 +1890,11 @@ async fn serve(
             rewrite_dash(&body, &final_url, &session.prefix).and_then(|dash| {
                 // Without UTCTiming Media3 starts its own SNTP client, outside
                 // the authorized HTTP transport.
-                if session.media3 && dash.dynamic_without_clock {
-                    return Err(invalid("Live DASH requires a supported UTC clock"));
-                }
+                let dash = if session.media3 {
+                    dash.with_clock(std::time::SystemTime::now())
+                } else {
+                    dash
+                };
                 if !head_only {
                     let mut root = session.dash_root.lock().map_err(|_| io_error("lock"))?;
                     if let Some(request) = source_observation {
