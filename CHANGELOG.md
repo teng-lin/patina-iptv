@@ -5,6 +5,38 @@ All notable changes to Patina IPTV are recorded here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version
 is below 1.0, a minor release may change behavior.
 
+## [0.3.0-beta.1] - 2026-12-24
+
+### Added
+
+- Play ClearKey-protected DASH channels when their M3U playlist supplies the
+  keys. <!-- #1435 -->
+- Search for movies and shows by title. Linux desktop development builds can
+  download, update or remove the Cinema and UHF guide layouts and return to
+  Built-in from Settings. <!-- #1433 #1437 -->
+- Trusted desktop development packages can add a Home strip or a News
+  destination to the guide and use Patina's colors and permitted channel
+  catalog. <!-- #1430 #1431 -->
+
+### Changed
+
+- The TV Guide makes Groups and the first channel choice easier to find,
+  leaves more room for titles beside Groups, and keeps your place after
+  scrolling when you switch to keyboard navigation. <!-- #1438 #1439 -->
+- Sports Hub prioritizes channels carrying live games and can show a
+  confirmed live channel while the guide is still loading. <!-- #1436 -->
+
+### Fixed
+
+- Keep the selected time when navigating incomplete guide listings,
+  distinguish duplicate feeds in search, and scope movie and show retries
+  to the eligible playlists. <!-- #1428 -->
+
+<!-- skipped:
+#1427 coverage validation
+#1429 experimental SDK tooling
+-->
+
 ## [0.3.0-alpha.2] - 2026-12-23
 
 This preview continues the TSX screen transition. Alpha releases remain manual
@@ -2080,6 +2112,7 @@ First public release, for Android TV and tablets, Linux and macOS.
 - Packages: a signed Android APK, Linux `.deb`, `.rpm`, pacman package and
   AppImage, and an ad hoc signed macOS disk image.
 
+[0.3.0-beta.1]: https://github.com/teng-lin/patina-iptv/compare/v0.3.0-alpha.2...v0.3.0-beta.1
 [0.2.5-beta.6]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.5...v0.2.5-beta.6
 [0.2.5-beta.5]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.4...v0.2.5-beta.5
 [0.2.5-beta.4]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.3...v0.2.5-beta.4
