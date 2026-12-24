@@ -197,6 +197,8 @@ In the guide:
   tap, another list, a zap) ends that hold.
 - **Now:** a day of listings that a pan pages in keeps the channels where the
   finger scrolled them.
+- **Now:** a panned timeline stays where it is as minutes pass, until now itself
+  leaves the screen (`iptv_presentation::guide::Focus::tick`).
 
 ### Changing channel by touch (#285)
 

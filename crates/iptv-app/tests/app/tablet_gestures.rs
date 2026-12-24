@@ -640,12 +640,26 @@ pub(crate) fn send_press(app: &mut Headless, cell: NodeId, kind: EventKind, clic
     app.settle();
 }
 
+/// The header's minutes left of the focused program.
+fn minutes_left(app: &Headless) -> String {
+    let texts = app.screen().texts();
+    let left = texts.iter().find(|t| t.ends_with(" min left"));
+    left.expect("a program on air").to_string()
+}
+
 /// Android keeps the press of a cell whose finger pans the timeline inside
 /// it: it reports the long press while the finger moves and the press after
 /// the lift. The harness cancels that press itself, so both are sent here.
 #[test]
 fn a_pan_android_ends_with_a_press_neither_tunes_nor_opens_a_menu() {
-    let Some(home) = isolated!() else { return };
+    fn here() {}
+    // The guide reads the manual clock, so the minute turns when told to.
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_USE_ENGINE_WALL_CLOCK", "1")],
+    ) else {
+        return;
+    };
     let (mut app, tuned, db) = start(&home);
     step(app.run_for(SETTLE));
     tuned.wait(
@@ -655,10 +669,19 @@ fn a_pan_android_ends_with_a_press_neither_tunes_nor_opens_a_menu() {
         |seen| !seen.is_empty(),
     );
     nothing_activated(&app, &tuned, &db, "start");
+    // Five past the half hour, where a pan puts now near the window's start.
+    let minute = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        / 60;
+    step(app.fast_forward(Duration::from_secs((35 - minute % 30) * 60)));
+    step(app.run_for(SETTLE));
     let requests = iptv_app::main_tune_requests();
     let channel = format!("id:guide-row >> text:{}", name(4));
     let program = "text:C5 P0".to_owned();
-    let pan = Point::new(px(-260.0), px(2.0));
+    // About 25 minutes: enough for the Now button, with now still on screen.
+    let pan = Point::new(px(-150.0), px(2.0));
     // The panel stays mounted: an entry of it shows only while it is open.
     let menu = "id:menu-panel >> text:Channel options…";
 
@@ -680,6 +703,10 @@ fn a_pan_android_ends_with_a_press_neither_tunes_nor_opens_a_menu() {
             "{test_id}: a pan's lift tunes nothing"
         );
         nothing_activated(&app, &tuned, &db, "a pan ending in a press");
+        // The next minute leaves the panned guide where it is.
+        let before = minutes_left(&app);
+        step(app.fast_forward(Duration::from_secs(61)));
+        assert_ne!(minutes_left(&app), before, "a minute turned");
         step(app.press("role:button[Now]"));
         step(app.wait_for_gone("role:button[Now]", Duration::from_secs(3)));
     }
