@@ -61,15 +61,22 @@ pub(super) fn ruler(
             move || button(|| tr("Now")).on_press(move || pan.to_now()),
         )
     };
-    // Enlarged text needs room for localized 12-hour labels (including
-    // the day period). Use hourly ticks rather than ellipsizing minutes.
-    let tick_step = move || {
-        if (store.hooks().font_factor)() > 1.0 {
-            STEP * 2
-        } else {
-            STEP
-        }
-    };
+    // Opening both side panels can leave less than one clock label per
+    // programme slot. Space ticks independently of the programme grid.
+    let minimum_pitch = computed(move || {
+        let measure = text_width(size, RULER, SANS, 400);
+        let style = crate::kit::i18n::clock_style();
+        let time = |hour| iptv_presentation::clock::time(hour * 60_i64 + 30, style);
+        measure(&time(10)).max(measure(&time(12))).ceil() + size.of(TICK_INSET)
+    });
+    let interval = computed(move || {
+        tick_interval(
+            STEP as f32 * pan.scale(),
+            minimum_pitch.get(),
+            (store.hooks().font_factor)() > 1.0,
+        )
+    });
+    let tick_step = move || interval.get();
     let first = move || {
         let step = tick_step();
         pan.band().base.div_euclid(step) * step + step
@@ -209,6 +216,16 @@ fn date_time(store: GuideStore, kit: Kit, size: Scale, pan: Pan) -> Text {
     .text_color(move || rgb(kit.with_theme(|t| t.guide().ruler_date)))
 }
 
+fn tick_interval(slot: f32, minimum: f32, enlarged: bool) -> i32 {
+    if !enlarged && slot >= minimum {
+        STEP
+    } else if slot * 2.0 >= minimum {
+        STEP * 2
+    } else {
+        STEP * 4
+    }
+}
+
 // The presentation clock joins the date and localized time with " · ".
 // Keep the time readable when the date would push it out of the slot.
 fn tick_label(label: String, width: f32, measure: impl FnOnce(&str) -> f32) -> String {
@@ -222,7 +239,15 @@ fn tick_label(label: String, width: f32, measure: impl FnOnce(&str) -> f32) -> S
 
 #[cfg(test)]
 mod tests {
-    use super::tick_label;
+    use super::{STEP, tick_interval, tick_label};
+
+    #[test]
+    fn narrow_side_panels_leave_room_for_clock_labels() {
+        assert_eq!(tick_interval(90.0, 90.0, false), STEP);
+        assert_eq!(tick_interval(90.0, 90.0, true), STEP * 2);
+        assert_eq!(tick_interval(55.0, 90.0, false), STEP * 2);
+        assert_eq!(tick_interval(29.0, 60.0, false), STEP * 4);
+    }
 
     #[test]
     fn narrow_ticks_keep_the_complete_local_time() {
