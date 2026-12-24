@@ -1,0 +1,19 @@
+{
+  "source": "https://github.com/teng-lin/patina-plugins",
+  "guides": [
+    {
+      "id": "cinema",
+      "title": "Cinema",
+      "api": 5,
+      "commit": "6ff4aea97e441aec6ca66376486a3d0ac950494c",
+      "sha256": "0e1ed0a4ef941e9d646a549db34fa9dbc51cc3f9e9adccd45d58d6d642ea1034"
+    },
+    {
+      "id": "uhf",
+      "title": "UHF",
+      "api": 5,
+      "commit": "707dd23b8056af82f866cb63dcfd376a4a5dd98e",
+      "sha256": "f86bc3df563217179deb330b19cb41e64e9f90da7303288b155fd255ccc50876"
+    }
+  ]
+}

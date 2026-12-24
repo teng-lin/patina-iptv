@@ -1,5 +1,5 @@
 import { UiUpdates, uiUpdatesAvailable } from "./UiUpdates";
-import { available, Gallery } from "./GuideGallery";
+import { available, bundled, Gallery } from "./GuideGallery";
 import { windowSize, cleanup, computed, effect, signal, Scroll, Text, View, type JSX, type ScrollRef, type ViewRef } from "nsh";
 
 import type { Frame, Item } from "./native";
@@ -206,12 +206,12 @@ export function SettingsPagesLayout(props: {
           {probeSlot ?? null}
           {() => read().surface === 0 && available() ?
             <View testID="guide-plugins" accessible role="button"
-              accessibilityLabel={gallery() ? "Back to Settings" : "Plugins"}
+              accessibilityLabel={gallery() ? "Back to Settings" : bundled() ? "Guides" : "Plugins"}
               onPress={() => gallery.set(!gallery())}
               style={{paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6,
                 backgroundColor: PATINA_THEME.focusedCell}}>
               <Text style={{fontSize: 15, color: PATINA_THEME.focusedText}}>
-                {gallery() ? (narrow() ? "Back" : "Back to Settings") : "Plugins"}
+                {gallery() ? (narrow() ? "Back" : "Back to Settings") : bundled() ? "Guides" : "Plugins"}
               </Text>
             </View> : null}
           <View
