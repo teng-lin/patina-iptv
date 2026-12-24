@@ -22,12 +22,24 @@ DEFAULT_NSH = ROOT.parent / "nsh-patina/target/release/nsh"
 POSITIVE_TSX_SETTINGS_TESTS = (
     "desktop_workflows::mixed_settings_types_follow_registry",
     "cov_settings_screen::menus_favorites_and_settings",
+    "cov_settings_screen::mixed_settings_editors_preserve_text_focus_validation_and_parity",
+    "cov_settings_screen::mixed_text_editor_hardware_ok_commits_live_draft_across_focus_keyboard_and_remote",
+    "cov_settings_screen::mixed_text_editor_remote_ok_commits_live_draft_without_stale_submission",
+    "cov_settings_screen::mixed_tablet_touch_settings_rotation_draft_keyboard_and_stale_mount_safety",
+    "cov_settings_screen::sports_layout_for_next_launch",
+    "cov_settings_screen::sports_layout_catalog_offers_a_layout_patina_was_not_built_with",
+    "cov_settings_screen::sports_layout_missing_from_the_catalog_keeps_the_saved_choice",
+    "keyboard_remote_settings::a_touch_only_phone_has_no_keys_page",
+    "keyboard_remote_settings::a_desktop_keeps_keyboard_settings_and_puts_zapping_in_advanced",
+    "keyboard_remote_settings::a_tv_keeps_remote_settings_and_puts_zapping_in_advanced",
+    "keyboard_remote_settings::a_hold_is_offered_where_keys_report_their_release",
     "device_settings::frame_rate_matching_is_an_android_tv_advanced_row_that_says_when_the_tv_forbids_it",
     "keyboard_remote_settings::handheld_replay_jumps_are_editable_in_advanced_without_connected_keys",
     "keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings",
     "keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once",
     "keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key",
 )
+STRICT_CONTROL = "desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet"
 NATIVE_REJECT_CONTROL = (
     "cov_settings_screen::settings_renderer_assertion_rejects_native_fallback_when_tsx_expected"
 )
@@ -279,10 +291,23 @@ def run_smoke(
             print(f"Explicit native fallback execution proof failed: {err}", file=sys.stderr)
         return 1
 
+    # The shipping registry must reject the stripped entry before mounting.
+    strict = _run_captured(
+        [str(app_bin), "--test-threads=1", "--exact", STRICT_CONTROL],
+        cwd=root,
+        env=_clean_env(env, PATINA_MIXED_BUNDLE=str(fallback_bundle),
+                       PATINA_SCREENS_GATE_TEST="missing:renderSettings"),
+        runner=runner,
+    )
+    errors = verify_exact_libtest_run(strict.stdout, (STRICT_CONTROL,))
+    if strict.returncode or errors:
+        print(f"Strict renderer omission control failed: {errors}", file=sys.stderr)
+        return strict.returncode or 1
+
     print(
         f"TSX Settings smoke OK: {len(POSITIVE_TSX_SETTINGS_TESTS)} TSX positive + "
         "1 native reject control + 1 stripped-bundle negative control + "
-        "1 explicit native fallback control.",
+        "1 explicit native fallback control + 1 strict omission control.",
         flush=True,
     )
     return 0

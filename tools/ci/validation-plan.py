@@ -391,6 +391,7 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reus
                     "tools/bootstrap.ps1", "tools/sync-host.sh", "tools/package-*", "tools/bundle-*.py",
                     "tools/mock-server.py", "tools/make-*fixtures*")
     host = (full or ci or "host" in requested or matches(inputs, HOST_INPUTS)
+            or matches(production, PREVIOUS_TSX)
             or any(not documentation(path) and not matches([path], helper_paths) for path in inputs))
     desktop_mixed_tsx = any(mixed_desktop_tsx(path) for path in inputs)
     mobile_mixed_tsx = any(mixed_mobile_tsx(path) for path in production)

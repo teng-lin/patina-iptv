@@ -1187,6 +1187,8 @@ class Selection(unittest.TestCase):
                     plan = v.select([path])
                     self.assert_lanes(plan, expected_true=expected_true, expected_false=expected_false,
                                       platforms=platforms, msg=path)
+                    if group == "shared" and path.startswith("tools/ci/"):
+                        self.assertTrue(plan["host"], path)
                     if group == "android" and path.endswith(".lock"):
                         self.assertTrue(plan["advisories"], path)
 
