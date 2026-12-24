@@ -86,6 +86,15 @@ module and checks its components against the public SDK. Keep the separate
 `Plugin.tsx` split point for trusted local packages. Gallery guides can
 replace individual surfaces and return to the same Default instance.
 
+Desktop builds, including releases, embed the reviewed
+[Cinema and UHF guides](../crates/iptv-app/guides/README.md) as separate
+API 5 chunks. **Settings → Guides** switches between them and Built-in. The
+startup presentation stays Default. A guide's code runs only once it is
+chosen or restored. If it cannot load or draw, Built-in stays. A guide that
+twice starts without drawing is paused until the viewer applies it again.
+On macOS, `python3 mixed/macos/guide_check.py <Patina.app> <new log dir>`
+checks a locally built release package this way in a disposable profile.
+
 Shared [`Settings.tsx`](Settings.tsx) renders the general Settings pages and
 editors inside the Screens hosts. Rust keeps validation, persistence, window
 and session lifetimes, and native device dialogs. TSX renders localized

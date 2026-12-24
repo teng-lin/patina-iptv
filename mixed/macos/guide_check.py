@@ -18,10 +18,10 @@ import rollback_check as base
 
 ROOT = Path(__file__).resolve().parents[2]
 GUIDES = ROOT / "crates/iptv-app/guides"
-OFFER = b"export const api = 0; export const guides = "
+OFFER = b"export const guides = [{"
 BUILT_IN, CINEMA, UHF = "Built-in", "Cinema", "UHF"
 # Accessible names only that guide draws.
-DRAWN = {CINEMA: "Guide time ", UHF: "Search UHF"}
+DRAWN = {CINEMA: "Guide time ", UHF: "Channel groups"}
 
 
 def patched(image, mode):
@@ -67,8 +67,28 @@ def row(entry, action):
     return f"{entry} · {details} · {action}"
 
 
+def refreshed(ui):
+    log = max(ui.logs.glob("*.log"), key=lambda path: path.stat().st_mtime_ns)
+    text = log.read_text(errors="replace")
+    return "iptv startup: guide frame" in text and "iptv data: next guide check" in text
+
+
+def settle(ui):
+    """Startup redraws the guide when its first refresh ends, and a guide's
+    buttons answer only for the frame that drew them. Act once it is still."""
+    base.wait_until(lambda: refreshed(ui), "first refresh")
+    trees = []
+
+    def still():
+        trees.append(shown(ui))
+        return len(trees) >= 5 and all(tree == trees[-1] for tree in trees[-5:])
+
+    base.wait_until(still, "a still guide")
+
+
 def open_guides(ui, active):
     ui.ui("wait", base.CHANNEL + "*") if active == BUILT_IN else ui.ui("wait", DRAWN[active] + "*")
+    settle(ui)
     ui.ui("press", "Settings")
     ui.ui("press", "Guides")
     for entry in (BUILT_IN, CINEMA, UHF):
@@ -94,7 +114,8 @@ def switch(before, after):
 def not_offered(ui):
     ui.ui("wait", base.CHANNEL + "*")
     ui.ui("press", "Settings")
-    ui.ui("wait", "Appearance")
+    ui.ui("press", "Appearance")
+    ui.ui("wait", "Accent color · Amber")
     if "Guides" in shown(ui):
         raise RuntimeError("Settings offers guides without the embedded offer")
 

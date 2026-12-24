@@ -8,7 +8,7 @@ fn invalid(message: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
-/// Writes `Plugin.js`, which offers the guides to the shell, and each guide as
+/// Writes `Guides.js`, which offers the guides to the shell, and each guide as
 /// `Guide-<name>.js`. Any file that differs from its pin in `guides.json`
 /// stops the build.
 pub fn stage(input: &Path, output: &Path) -> io::Result<()> {
@@ -39,7 +39,7 @@ pub fn stage(input: &Path, output: &Path) -> io::Result<()> {
     fs::write(
         output.join("Guides.js"),
         format!(
-            "export const api = 0; export const guides = {};",
+            "export const guides = {};",
             serde_json::Value::from(offered)
         ),
     )

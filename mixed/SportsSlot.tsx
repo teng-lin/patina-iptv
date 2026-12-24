@@ -48,6 +48,17 @@ export function installPlugin(module: unknown, reload?: Hooks) {
   redraw.set(++revision);
 }
 
+/** Offers the reviewed guides inside this executable. A host without them
+ * refuses the first name, and the built-in views stay. */
+async function bundledGuides() {
+  const host = await __nsh_import("Guides.js", []).catch(() => undefined) as
+    { guides: readonly BundledGuide[] } | undefined;
+  if (!host) return;
+  const entries = host.guides.map((g) => ({ ...g, installed: true, bundled: true }));
+  await startGallery(async (id) => id === "index" ? { entries } : __nsh_import(`Guide-${id}.js`, []), installPlugin)
+    .catch(() => { console.warn("Bundled guides unavailable"); });
+}
+
 import("./Plugin")
   .then((module) => {
     const startup = module as { api: number; presentation?: unknown };
@@ -66,24 +77,16 @@ import("./Plugin")
         .catch(() => { console.warn("Guide gallery unavailable"); });
       return;
     }
-    const guides = (module as { guides?: readonly BundledGuide[] }).guides;
-    if (guides) {
-      // Reviewed guides inside this executable. The host answers no other name.
-      const entries = guides.map((g) => ({ ...g, installed: true, bundled: true }));
-      void startGallery(async (id) => id === "index" ? { entries } : __nsh_import(`Guide-${id}.js`, []), installPlugin)
-        .catch(() => { console.warn("Bundled guides unavailable"); });
-      return;
-    }
-    if ((module as { api: number }).api !== 5) return;
+    if (startup.api === 0) return bundledGuides();
+    if (startup.api !== 5) return;
     void pluginReloader({
       load: (build) => __nsh_import(`PluginReload-${build}.js`, []),
       install: installPlugin,
       report: (build, outcome) => console.info(`plugin reload ${build}: ${outcome}`),
     }, module)();
   })
-  .catch(() => {
-    /* Host view remains available. */
-  });
+  // A split bundle has no Plugin chunk unless a debug host adds one.
+  .catch(bundledGuides);
 export function sportsSlot(...args: Parameters<typeof Spotlight>) {
   const [panel, send, ...chrome] = args;
   const t = panel.spotlight;

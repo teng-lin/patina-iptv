@@ -83,7 +83,7 @@ fn embedded_bundle() -> platform::Bundle {
     #[cfg(not(all(target_os = "linux", feature = "provider-lab")))]
     bundle.with_chunks([
         nsh_engine::Chunk::source(
-            "Plugin.js",
+            "Guides.js",
             include_str!(concat!(env!("OUT_DIR"), "/Guides.js")).to_owned(),
         ),
         nsh_engine::Chunk::source(
