@@ -287,7 +287,10 @@ pub(super) fn cell(
             })
         })
         .on_press_up(move || held.with(|slot| *slot = Hold::Idle))
-        .on_long_press(move || {
+        .on_long_press(move |press: &PressEvent| {
+            if pan.took(press) {
+                return;
+            }
             let Hold::Pressed(pressed) = held.with(|slot| std::mem::replace(slot, Hold::Idle))
             else {
                 return;
@@ -328,7 +331,10 @@ pub(super) fn cell(
         .opacity(move || if empty() { 0.0 } else { colors.get().2 })
         .style_when(empty, |s| s.invisible())
         .bg(move || rgba(if slotted { 0 } else { colors.get().0 }))
-        .on_press(move || {
+        .on_press(move |press: &PressEvent| {
+            if pan.took(press) {
+                return;
+            }
             let Some(p) = program() else { return };
             touch.notify();
             if crate::IOS {

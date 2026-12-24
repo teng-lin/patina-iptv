@@ -78,6 +78,8 @@ pub(crate) struct Pan {
     last_drag_move: Stored<(f32, Option<f64>)>,
     /// The horizontal scroll session (`wheel.rs`).
     wheeling: Stored<Wheel>,
+    /// The touch on the screen, or the last one, panned ([`Pan::took`]).
+    panned: Stored<bool>,
 }
 
 fn timeline_bounds(store: GuideStore, focus: &Focus) -> (i32, i32) {
@@ -118,6 +120,7 @@ impl Pan {
             fling: stored(0),
             last_drag_move: stored((0.0, None)),
             wheeling: stored(Wheel::Idle),
+            panned: stored(false),
         };
         pan.follow_focus();
         effect(move || {
@@ -258,8 +261,18 @@ impl Pan {
         }
     }
 
+    /// Whether a press or a long press on the grid is the end of a pan and
+    /// no choice. Android cancels the presses around the view that takes a
+    /// pan, not those inside it: a finger that panned within one row still
+    /// presses its cell. A keyboard's or a screen reader's press has no
+    /// clicks and stays one.
+    pub(super) fn took(&self, press: &PressEvent) -> bool {
+        press.clicks != 0 && self.panned.with(|panned| *panned)
+    }
+
     /// The platform found a horizontal drag: it pans from here.
     fn grabbed(&self) {
+        self.panned.with(|panned| *panned = true);
         self.interrupt_wheel();
         self.touch.notify();
         self.anchor();
@@ -425,6 +438,11 @@ pub(crate) fn panning<E: Interactive>(area: E, pan: Pan) -> E {
     let claim = TouchClaim::on_pan(PanActivation::horizontal(px(SLOP), px(SLOP)));
     let watch = stored(Threshold::default());
     area.on_touch(move |e: &nsh_core::TouchEvent| {
+        // Only a new touch ends the last one's hold on presses: Android
+        // presses after the lift, and a second finger is the same touch.
+        if e.phase == nsh_core::TouchPhase::Start && e.points.len() == 1 {
+            pan.panned.with(|panned| *panned = false);
+        }
         for p in e.points.iter().filter(|p| p.changed) {
             let (id, x, y) = (p.id, p.page.x.0, p.page.y.0);
             let drag = match e.phase {
