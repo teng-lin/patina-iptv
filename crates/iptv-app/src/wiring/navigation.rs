@@ -122,11 +122,9 @@ pub(crate) fn guide_corner() -> bool {
 
 /// Whether the guide wants channels down to the bottom of any window, not a
 /// fixed number of them.
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn guide_fills() -> bool {
-    #[cfg(feature = "mixed-screens")]
-    return crate::mixed::custom_surface("guide-rows");
-    #[cfg(not(feature = "mixed-screens"))]
-    false
+    crate::mixed::custom_surface("guide-rows")
 }
 
 /// Who draws the menu of sections. Every other rule about Patina's rail over
