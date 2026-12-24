@@ -451,14 +451,14 @@ pub mod exports {
     ))]
     pub use super::keep_awake::held_for_test as recording_inhibitor_held_for_test;
     pub use super::platform_data::exit_background_recorder_launch;
-    /// Signed UI packages, for the desktop host that is built to take them.
-    #[cfg(any(feature = "ui-ota", feature = "mixed-pilot"))]
-    pub use super::ui_updates;
     /// Use a fresh explicit synthetic profile without changing the process home.
     #[cfg(feature = "test-support")]
     pub use super::platform_data::install_test_data_dir;
     #[cfg(feature = "test-support")]
     pub use super::platform_data::{host_handle as registered_host_for_test, host_stop_flush};
+    /// Signed UI packages, for the desktop host that is built to take them.
+    #[cfg(any(feature = "ui-ota", feature = "mixed-pilot"))]
+    pub use super::ui_updates;
     /// Every Patina.exe holds it: a started update setup waits for its exit.
     #[cfg(windows)]
     pub use iptv_runtime::app_updates::windows::hold_install_mutex;
