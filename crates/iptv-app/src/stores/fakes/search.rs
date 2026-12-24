@@ -768,8 +768,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn closed_and_cleared_title_search_drops_in_flight_results_and_prevents_stale_status() {
+    #[tokio::test(flavor = "current_thread")]
+    async fn closed_and_cleared_title_search_drops_in_flight_results_and_prevents_stale_status() {
         use crate::stores::search::{VodSearchStatus, VodView};
         use iptv_core::vod::Kind;
         use iptv_presentation::search::Phase;
@@ -859,8 +859,8 @@ mod tests {
         owner.dispose();
     }
 
-    #[test]
-    fn blocked_title_results_are_filtered_and_evicted_on_keyboard_and_pointer_toctou() {
+    #[tokio::test(flavor = "current_thread")]
+    async fn blocked_title_results_are_filtered_and_evicted_on_keyboard_and_pointer_toctou() {
         use iptv_core::vod::Kind;
 
         let rt = Runtime::default();
@@ -942,8 +942,8 @@ mod tests {
         owner.dispose();
     }
 
-    #[test]
-    fn title_search_supersession_and_offer_withdrawal_leave_no_hidden_data() {
+    #[tokio::test(flavor = "current_thread")]
+    async fn title_search_supersession_and_offer_withdrawal_leave_no_hidden_data() {
         use crate::stores::search::VodView;
         use iptv_core::vod::Kind;
 
@@ -1021,8 +1021,8 @@ mod tests {
         owner.dispose();
     }
 
-    #[test]
-    fn back_from_vod_tab_returns_focus_to_input_without_playing_hidden_channel() {
+    #[tokio::test(flavor = "current_thread")]
+    async fn back_from_vod_tab_returns_focus_to_input_without_playing_hidden_channel() {
         use iptv_core::vod::Kind;
         use iptv_nav::Action;
         use iptv_presentation::search::Focus;
@@ -1105,8 +1105,8 @@ mod tests {
     }
 
     #[cfg(feature = "mixed-screens")]
-    #[test]
-    fn mixed_title_search_chrome_retires_stale_vod_commands_across_supersession_and_blocks() {
+    #[tokio::test(flavor = "current_thread")]
+    async fn mixed_title_search_chrome_retires_stale_vod_commands_across_supersession_and_blocks() {
         use crate::kit::facts::TouchHook;
         use crate::screens::search_view::model::{Affordances, Control, HeaderLayout, HeaderModel};
         use iptv_core::vod::Kind;

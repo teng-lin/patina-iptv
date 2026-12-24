@@ -218,12 +218,14 @@ fn check_guide_lookahead(home: crate::isolated::Home, design: Option<&str>) {
     // Both listings can already be visible. Match the primary programme in
     // the station button, never a title in the trailing "Next" description.
     let later = if let Some(prefix) = design {
-        if std::env::var_os("PATINA_TEST_HOME").is_some() {
-            step(app.press(&format!("id:{prefix}-home-guide")));
-        }
-        step(app.wait_for(&format!("id:{prefix}-guide-later")));
-        let current = "role:button[/^Desk 01[ ,·]+Generated bulletin/]";
-        step(app.press(current));
+        let row = format!("id:{prefix}-guide-0");
+        step(
+            app.wait_outside("stored guide adopted", Duration::from_secs(20), || {
+                iptv_app::startup::marked("guide window shown")
+            }),
+        );
+        step(app.wait_for(&row));
+        click(app, &row);
         step(app.run_for(SWITCH_DELAY));
         seen.wait(app, "selected channel plays", Duration::from_secs(5), |s| {
             iptv_app::player_has_source(0) && main_stream(s).ends_with("/1.m3u8")
@@ -231,7 +233,15 @@ fn check_guide_lookahead(home: crate::isolated::Home, design: Option<&str>) {
         if video_full_screen(app) {
             step(app.back());
         }
-        step(app.wait_for(current));
+        step(app.wait_for(&row));
+        // Back can restore Home. Its preview and the guide share programme
+        // labels, so require the actual timeline before navigating.
+        let open = format!("id:{prefix}-home-guide");
+        if app.screen().matches(&open).unwrap() {
+            click(app, &open);
+        }
+        step(app.wait_for(&format!("id:{prefix}-home-open")));
+        step(app.wait_for(&format!("{row} >> text:Generated bulletin")));
         "role:button[/^Desk 01[ ,·]+Later bulletin/]"
     } else {
         play_then_guide(app, seen, 1);

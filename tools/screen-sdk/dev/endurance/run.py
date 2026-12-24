@@ -182,7 +182,7 @@ def stage(project, packages, cycles, steps, output, fault):
         f"export const cycles: number = {cycles};\nexport const steps: number = {steps};\n"
         f"export const pageKib: number = {os.sysconf('SC_PAGE_SIZE') // 1024};\n"
         f"export const output: string = {json.dumps(str(output))};\n"
-        f"export const fault: string = {json.dumps(fault if fault in HOST_FAULTS else '')};\n")
+        f"export const fault: string = {json.dumps('' if fault in BROKEN_SOURCES else fault or '')};\n")
     return digests
 
 
