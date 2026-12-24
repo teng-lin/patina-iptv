@@ -29,7 +29,27 @@ fn only_unfinished_games_compete_for_a_numbered_slot() {
         current(hints, &schedule, now)
     };
     assert_eq!(ids(&at(8_799)), ["affiliate", "affiliate"]);
-    assert_eq!(ids(&at(8_800)), ["slot", "affiliate"]);
+    // The interval holds a typical duration. A game still live keeps its slot.
+    assert_eq!(ids(&at(8_800)), ["affiliate"]);
+    let collected: Vec<_> = collect(games(&schedule, 8_800), guide_window(), &rows, &[])
+        .into_iter()
+        .flat_map(|set| set.options)
+        .map(|hint| hint.choice)
+        .collect();
+    assert_eq!(ids(&collected), ["affiliate"]);
+    // The overrun can also be published after the read that saw only the next game.
+    let alone = observed(vec![next.clone()]);
+    let hints = collect(games(&alone, 8_800), guide_window(), &rows, &[]);
+    assert_eq!(ids(&current(hints, &schedule, 8_800)), ["affiliate"]);
+
+    // A game never reported live stops competing once its time has passed.
+    first.event.status = EventStatus::Scheduled;
+    let unreported = observed(vec![first.clone(), next.clone()]);
+    let hints = collect(games(&unreported, 8_800), guide_window(), &rows, &[]);
+    assert_eq!(
+        ids(&current(hints, &unreported, 8_800)),
+        ["slot", "affiliate"]
+    );
 
     first.event.status = EventStatus::Final;
     let finished = observed(vec![first, next.clone()]);

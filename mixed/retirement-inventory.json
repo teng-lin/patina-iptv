@@ -114,11 +114,13 @@
       "runtime_status": "tsx-unverified",
       "retirement_ready": false,
       "evidence_paths": [
-        "tools/ci/test-macos-release-host.py"
+        "tools/ci/test-macos-release-host.py",
+        "mixed/macos/rollback_check.py"
       ],
       "blocking_evidence": [
         "Ad hoc staging does not qualify a Developer ID signed and notarized app.",
-        "Installed startup, update and rollback verification remain outstanding."
+        "Ad hoc local packages passed a same-profile Settings edit, rollback, restart and recovery with a preset disposable key. Keychain access across signed identities is unverified.",
+        "Finder installation, Sparkle update, input devices, VoiceOver, playback, VPN and rollback between published releases remain outstanding."
       ]
     },
     {
@@ -332,6 +334,7 @@
         "crates/iptv-app/tests/app/device_settings.rs",
         "crates/iptv-app/tests/app/keyboard_remote_settings.rs",
         "crates/iptv-app/tests/app/headless.rs",
+        "crates/iptv-app/tests/app/page_states.rs",
         "crates/iptv-app/src/stores/settings_screen.rs",
         "crates/iptv-app/src/shell/app/settings_route.rs",
         ".github/workflows/ci.yml",
@@ -354,7 +357,9 @@
       "retirement_ready": false,
       "evidence_paths": [],
       "blocking_evidence": [
-        "Gesture probes now mount shared rows. Plain app tests and explicit native omission controls in non-embedded hosts still need the Rust Settings route."
+        "Tests that need Rust Settings: the native fallback control, mount-lifecycle roots (backup_restore, two_roots, parental hidden_window), the 960x540 TV scaling check and the type-size check in screens_look. TSX Settings does not scale with the viewport.",
+        "Tests that open TSX Settings but fail there: Settings tab and row node identity, and the page kept mounted under an editor (accessibility_visibility, interface_languages), and the color of a focused Remove row (combined_playlists).",
+        "Plain test-support builds (macOS and Windows app lanes) have no TSX bundle, so every Settings test there mounts the Rust route."
       ]
     },
     {
@@ -364,6 +369,7 @@
         "crates/iptv-app/examples/library_preview.rs",
         "crates/iptv-app/examples/guide_window_preview.rs",
         "crates/iptv-app/examples/page_state.rs",
+        "crates/iptv-app/tests/app/page_states.rs",
         "crates/iptv-app/src/test_support/pages.rs",
         "crates/iptv-app/src/shell/app/settings_route.rs",
         "tools/ui-shot.py",
@@ -395,7 +401,8 @@
       "retirement_ready": false,
       "evidence_paths": [],
       "blocking_evidence": [
-        "Mixed Settings previews require an actual TSX bundle. The plain test-support harness still mounts a native layer for direct page-state tests."
+        "page_state draws Settings only from a TSX bundle, in every build. Plain builds of library_preview and guide_window_preview still mount the Rust app root, and with it Rust Settings.",
+        "test_support/pages.rs still builds the Rust Settings layer for page-state tests in plain test-support builds."
       ]
     }
   ],

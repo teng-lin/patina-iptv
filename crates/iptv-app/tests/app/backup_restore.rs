@@ -1237,10 +1237,10 @@ fn root_disposal_and_engine_drop_with_pending_backup_do_not_invoke_ui_callbacks(
     // is pending.
     let second_archive = home.path().join("pending-engine-drop.patinabackup");
     {
-        let mut app = Headless::start_controlled(EngineConfig {
+        let mut app = Headless::start_controlled(crate::headless::settings_config(EngineConfig {
             viewport: Size::new(px(1920.0), px(1080.0)),
             ..EngineConfig::new(Root::of::<iptv_app::App>())
-        })
+        }))
         .unwrap();
         step(app.wait_for("text:Local B"));
         step(app.press_key("right"));
