@@ -602,6 +602,10 @@ fn regular_window_stores(
                     crate::wiring::capabilities::recordings_library(ui),
                 )
             }),
+            #[cfg(feature = "mixed-screens")]
+            full_page: std::rc::Rc::new(crate::shell::screen_host::full_library),
+            #[cfg(not(feature = "mixed-screens"))]
+            full_page: std::rc::Rc::new(|_| false),
         },
     );
     let recordings = crate::stores::recordings::RecordingsStore::new(

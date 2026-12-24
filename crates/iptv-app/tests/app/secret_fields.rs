@@ -25,10 +25,10 @@ fn step(result: Result<(), String>) {
 }
 
 fn start() -> Headless {
-    Headless::start_controlled(EngineConfig {
+    Headless::start_controlled(crate::headless::settings_config(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
+    }))
     .unwrap()
 }
 
