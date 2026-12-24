@@ -99,6 +99,8 @@ mod recorder_startup;
 mod recordings;
 mod recordings_transport;
 mod resume_favorites;
+#[cfg(feature = "mixed-pilot")]
+mod row_bench;
 mod screens_look;
 mod search_history;
 mod secret_fields;

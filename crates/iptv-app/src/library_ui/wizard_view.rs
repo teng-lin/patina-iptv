@@ -45,23 +45,8 @@ pub(crate) fn layer(
                 .child(dynamic(move || {
                     let shown = screen.get();
                     // Built untracked: only a change of screen rebuilds it.
-                    untracked(move || match shown {
-                        Some(WizardScreen::Empty) => empty(store, kit, touch).into_element(),
-                        Some(WizardScreen::ChooseType) => {
-                            choose_type(store, kit, touch).into_element()
-                        }
-                        Some(WizardScreen::Form(kind)) => {
-                            form(store, kit, touch, kind).into_element()
-                        }
-                        Some(WizardScreen::Processing) => {
-                            processing(store, kit, touch).into_element()
-                        }
-                        Some(WizardScreen::Succeeded) => {
-                            succeeded(store, kit, touch, covered).into_element()
-                        }
-                        Some(WizardScreen::Failed) | None => {
-                            failed(store, kit, touch).into_element()
-                        }
+                    untracked(move || {
+                        native_page(cfg!(patina_embedded_ui), shown, store, kit, touch, covered)
                     })
                 }))
                 .child(when(
@@ -80,6 +65,30 @@ pub(crate) type WizardRenderer = (StepRenderer, StepRenderer);
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
+    render: Option<WizardRenderer>,
+    bind: impl Fn(model::Model) -> Memo<model::WizardFrame> + Copy + 'static,
+    store: WizardStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + Copy + 'static,
+    away_in_sports: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    mixed_layer_with_policy(
+        cfg!(patina_embedded_ui),
+        render,
+        bind,
+        store,
+        kit,
+        touch,
+        covered,
+        away_in_sports,
+    )
+}
+
+#[cfg(feature = "mixed-screens")]
+#[allow(clippy::too_many_arguments)]
+fn mixed_layer_with_policy(
+    strict: bool,
     render: Option<WizardRenderer>,
     bind: impl Fn(model::Model) -> Memo<model::WizardFrame> + Copy + 'static,
     store: WizardStore,
@@ -133,26 +142,7 @@ pub(crate) fn mixed_layer(
                             })
                             .into_element()
                         } else {
-                            match shown {
-                                Some(WizardScreen::Empty) => {
-                                    empty(store, kit, touch).into_element()
-                                }
-                                Some(WizardScreen::ChooseType) => {
-                                    choose_type(store, kit, touch).into_element()
-                                }
-                                Some(WizardScreen::Form(kind)) => {
-                                    form(store, kit, touch, kind).into_element()
-                                }
-                                Some(WizardScreen::Processing) => {
-                                    processing(store, kit, touch).into_element()
-                                }
-                                Some(WizardScreen::Succeeded) => {
-                                    succeeded(store, kit, touch, covered).into_element()
-                                }
-                                Some(WizardScreen::Failed) | None => {
-                                    failed(store, kit, touch).into_element()
-                                }
-                            }
+                            native_page(strict, shown, store, kit, touch, covered)
                         }
                     })
                 }))
@@ -163,6 +153,41 @@ pub(crate) fn mixed_layer(
         },
     )
     .into_element()
+}
+
+/// A page drawn by Rust. Embedded builds require the TSX Welcome and Source
+/// type pages at startup and leave the Rust copies out, so losing that
+/// renderer later (`strict`) covers the page with the unavailable message.
+/// The form and the pages after it keep their Rust copies: the bundle's
+/// setup steps are optional.
+fn native_page(
+    strict: bool,
+    shown: Option<WizardScreen>,
+    store: WizardStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> AnyElement {
+    #[cfg(feature = "mixed-screens")]
+    if strict && matches!(shown, Some(WizardScreen::Empty | WizardScreen::ChooseType)) {
+        return crate::kit::missing_renderer(covered);
+    }
+    #[cfg(not(feature = "mixed-screens"))]
+    let _ = strict;
+    match shown {
+        #[cfg(any(test, not(patina_embedded_ui)))]
+        Some(WizardScreen::Empty) => empty(store, kit, touch).into_element(),
+        #[cfg(any(test, not(patina_embedded_ui)))]
+        Some(WizardScreen::ChooseType) => choose_type(store, kit, touch).into_element(),
+        #[cfg(all(patina_embedded_ui, not(test)))]
+        Some(WizardScreen::Empty | WizardScreen::ChooseType) => {
+            crate::kit::missing_renderer(covered)
+        }
+        Some(WizardScreen::Form(kind)) => form(store, kit, touch, kind).into_element(),
+        Some(WizardScreen::Processing) => processing(store, kit, touch).into_element(),
+        Some(WizardScreen::Succeeded) => succeeded(store, kit, touch, covered).into_element(),
+        Some(WizardScreen::Failed) | None => failed(store, kit, touch).into_element(),
+    }
 }
 
 fn focused(store: WizardStore, kit: Kit, target: Target) -> bool {
@@ -194,6 +219,7 @@ fn wizard_button(
     )
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 #[allow(clippy::too_many_arguments)]
 fn choice(
     store: WizardStore,
@@ -258,6 +284,7 @@ fn choice(
     )
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn empty(store: WizardStore, kit: Kit, touch: TouchHook) -> View {
     let size = Scale::new();
     let scrolling = ui_kit::FocusScroll::new();
@@ -349,6 +376,7 @@ fn empty(store: WizardStore, kit: Kit, touch: TouchHook) -> View {
     )
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn choose_type(store: WizardStore, kit: Kit, touch: TouchHook) -> View {
     let size = Scale::new();
     let scrolling = ui_kit::FocusScroll::new();
@@ -985,5 +1013,125 @@ mod tests {
             shown_value(Field::Server, "http://panel.example.test"),
             "http://panel.example.test"
         );
+    }
+
+    /// Embedded builds leave the Rust Welcome and Source type pages out.
+    /// Losing their renderer covers the page; the form after them, whose
+    /// renderer is optional, still draws in Rust.
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn embedded_choice_pages_have_no_rust_copy_and_the_form_keeps_its_own() {
+        use super::model::test_support::WizardHarness;
+        use crate::kit::facts::{InputFacts, ThemeFacts};
+        use iptv_presentation::wizard::PlaylistKind;
+        use std::rc::Rc;
+        use std::time::Duration;
+
+        #[component]
+        fn Pages() -> impl IntoElement {
+            let harness = Rc::new(WizardHarness::open_first_run());
+            let store = harness.store();
+            let kit = Kit::new(
+                ThemeFacts::new(signal(crate::theme::Theme::default())),
+                InputFacts::new(signal(crate::Input::Pointer)),
+            );
+            let touch = TouchHook::new(|| {});
+            let present = signal(true);
+            let page = Renderer::new(|_: &model::WizardFrame| {
+                view().test_id("tsx-choice").child(text("TSX choice"))
+            });
+            let choices = Prop::bind(move || present.get().then(|| page.clone()));
+            let steps = Prop::bind(|| None);
+            let pane = |id: &'static str, strict: bool, surface: u32| {
+                view().flex_1().test_id(id).child(mixed_layer_with_policy(
+                    strict,
+                    Some((choices, steps)),
+                    move |m| {
+                        computed(move || model::WizardFrame {
+                            surface,
+                            open: m.visible(),
+                            ..Default::default()
+                        })
+                    },
+                    store,
+                    kit,
+                    touch,
+                    || false,
+                    || false,
+                ))
+            };
+            view()
+                .w(px(1200.0))
+                .h(px(700.0))
+                .flex_col()
+                .child(
+                    view()
+                        .flex_row()
+                        .child(
+                            text("drop")
+                                .test_id("drop")
+                                .on_press(move || present.set(false)),
+                        )
+                        .child(
+                            text("restore")
+                                .test_id("restore")
+                                .on_press(move || present.set(true)),
+                        )
+                        .child(text("types").test_id("types").on_press({
+                            let harness = Rc::clone(&harness);
+                            move || {
+                                store.send(WizardEvent::Tap(Target::AddPlaylist));
+                                harness.open_source_type();
+                            }
+                        }))
+                        .child(text("form").test_id("form").on_press(move || {
+                            store.send(WizardEvent::Tap(Target::Kind(PlaylistKind::M3uUrl)))
+                        })),
+                )
+                .child(
+                    view()
+                        .flex_1()
+                        .flex_row()
+                        .child(pane("embedded", true, 0))
+                        .child(pane("native", false, 1)),
+                )
+        }
+
+        let mut app =
+            crate::test_support::headless::Headless::start_controlled(nsh_engine::EngineConfig {
+                viewport: nsh_core::Size::new(px(1200.0), px(700.0)),
+                ..nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<Pages>())
+            })
+            .unwrap();
+        let gone = Duration::from_secs(5);
+        let alert = "id:embedded >> id:renderer-unavailable";
+
+        app.wait_for("id:embedded >> id:tsx-choice").unwrap();
+        app.wait_for("id:native >> id:tsx-choice").unwrap();
+        app.press("id:drop").unwrap();
+        app.wait_for(alert).unwrap();
+        app.wait_for("id:native >> id:wizard-welcome").unwrap();
+        assert!(
+            !app.screen()
+                .matches("id:embedded >> id:wizard-welcome")
+                .unwrap()
+        );
+
+        app.press("id:types").unwrap();
+        app.wait_for("id:native >> text:Playlist file").unwrap();
+        app.wait_for(alert).unwrap();
+        assert!(
+            !app.screen()
+                .matches("id:embedded >> text:Playlist file")
+                .unwrap()
+        );
+
+        app.press("id:restore").unwrap();
+        app.wait_for("id:embedded >> id:tsx-choice").unwrap();
+        app.wait_for_gone(alert, gone).unwrap();
+
+        app.press("id:form").unwrap();
+        app.wait_for("id:embedded >> text:Add playlist").unwrap();
+        assert!(!app.screen().matches(alert).unwrap());
     }
 }

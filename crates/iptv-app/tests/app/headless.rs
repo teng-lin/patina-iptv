@@ -1021,6 +1021,7 @@ pub(crate) fn mount_mixed_bundle(config: &mut nsh_engine::EngineConfig) -> bool 
     // Match the desktop host. Widgets such as Slider import nsh/base at runtime.
     config.ui_sets.push(nsh_base::registry());
     config.ui_sets.push(registry);
+    config.ui_sets.push(iptv_app::mixed::row_bench_registry());
     true
 }
 
