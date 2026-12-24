@@ -270,10 +270,10 @@ fn exercise(data: &Path, combined_key: bool) {
 
     let requests = iptv_app::main_tune_requests();
     let before = iptv_app::player_opens(0);
-    let mut app = Headless::start_controlled(EngineConfig {
+    let mut app = Headless::start_controlled(crate::headless::settings_config(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
+    }))
     .unwrap();
     let opened = observe_streams(&mut app);
     step(app.wait_for_within("text:Saved portal channel", IMPORT));
@@ -375,10 +375,10 @@ fn adding_playlist_reauthenticates_a_cached_portal_after_startup_auth_failed() {
     drop(store);
     let requests = iptv_app::main_tune_requests();
     let before = iptv_app::player_opens(0);
-    let mut app = Headless::start_controlled(EngineConfig {
+    let mut app = Headless::start_controlled(crate::headless::settings_config(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
+    }))
     .unwrap();
     let opened = observe_streams(&mut app);
     step(app.wait_for_within("text:Saved portal channel", IMPORT));

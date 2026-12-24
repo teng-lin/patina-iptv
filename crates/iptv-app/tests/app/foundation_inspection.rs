@@ -123,10 +123,10 @@ fn inspect_offscreen_source_and_unmatched_samples_without_changing_saved_choices
         .set("epg.update", iptv_settings::Value::choice("on_request"))
         .unwrap();
     std::fs::write(directory.join("settings.json"), settings.to_json_string()).unwrap();
-    let mut t = T::new_controlled(EngineConfig {
+    let mut t = T::new_controlled(crate::headless::settings_config(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
-    });
+    }));
     t.wait("text:/Synthetic Viewer/", 10);
     let opened = t.app.open_playlist_actions("Synthetic viewer");
     t.ok("Synthetic viewer's actions", opened);
