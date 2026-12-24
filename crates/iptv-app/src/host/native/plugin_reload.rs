@@ -387,6 +387,11 @@ mod gallery {
                 None => format!("Gallery-{name}.js"),
             };
             let source = run((self.worker)(&request), owner, deadline)?;
+            // The worker can finish just as its engine goes. Its answer will never
+            // run, so it must not count as a start.
+            if owner.strong_count() == 0 {
+                return Err(failed());
+            }
             let build = digest(source.as_bytes());
             let starts = self.starts(&build);
             if restore.is_none() {
@@ -594,7 +599,7 @@ mod tests {
     const ECHO: &str = r#"printf %s "$1""#;
 
     fn later() -> std::time::Instant {
-        std::time::Instant::now() + Duration::from_secs(600)
+        std::time::Instant::now() + iptv_net::testing::scaled_duration(Duration::from_secs(600))
     }
 
     #[test]
@@ -743,6 +748,35 @@ mod tests {
         // So does a different build of it.
         let updated = Ok("new Gallery-cached-uhf.js".to_owned());
         assert_eq!(launch(UPDATED, &[RESTORE]), [updated]);
+    }
+
+    #[test]
+    fn a_start_is_not_counted_when_its_engine_goes_as_the_worker_finishes() {
+        // The worker finishes only after its engine has gone. Usually the next
+        // poll sees the finished worker, otherwise it kills it.
+        const LAST: &str = r#"echo up >"$2/up"; read -r _ <"$2/down"; printf guide"#;
+        for _ in 0..3 {
+            let data = tempfile::tempdir().unwrap();
+            for name in ["up", "down"] {
+                let pipe = data.path().join(name);
+                let pipe = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
+                // SAFETY: `pipe` is a valid C string for the call to read.
+                assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+            }
+            let gallery = gallery(LAST, data.path());
+            let engine = std::sync::Arc::new(());
+            let owner = std::sync::Arc::downgrade(&engine);
+            let load = std::thread::spawn(move || gallery.load("Gallery-restore-uhf.js", &owner));
+            std::fs::read_to_string(data.path().join("up")).unwrap();
+            drop(engine);
+            // Opened for reading too, so a killed worker cannot block this.
+            let mut down = std::fs::OpenOptions::new();
+            let down = down.read(true).write(true).open(data.path().join("down"));
+            std::io::Write::write_all(&mut down.unwrap(), b"go\n").unwrap();
+            let result = load.join().unwrap();
+            assert_eq!(result, Err("gallery unavailable".into()));
+            assert!(!data.path().join("guide-gallery-start").exists());
+        }
     }
 
     #[test]

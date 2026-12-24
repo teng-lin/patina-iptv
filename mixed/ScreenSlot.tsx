@@ -1,7 +1,7 @@
 import { liveSender } from "./slotCommands";
 import type { Destination } from "./DestinationSDK";
 import type { GuideOptions, Views } from "./ViewSDK";
-import { batch, cleanup, computed, effect, signal, untracked, View, type JSX } from "nsh";
+import { batch, cleanup, computed, effect, ErrorBoundary, signal, untracked, View, type JSX } from "nsh";
 import type { Screens, Palette } from "./ScreenSDK";
 import { PATINA_THEME } from "./settingsTheme";
 import type { Hooks } from "./PluginReload";
@@ -142,28 +142,33 @@ function mountLibrary(owner: Lease, lease: Holder["lease"], offer: Holder["offer
     const value: unknown = make(() => live() && untracked(projection) === value);
     return value;
   });
-  let content: JSX.Element | null = null;
-  let threw = false;
-  try {
-    content = draw(projection);
-  } catch {
-    threw = true;
-  }
-  if (registrations.get(name) !== registration) return null;
-  if (content) {
-    hooks?.drawn();
-    return <View testID={"full-" + name} style={{ flex: 1, minHeight: 0 }}>{content}</View>;
-  }
   // Draw the package's snapshot view instead, or roll back a reload that threw.
-  mounted = false;
-  declined.add(registration);
-  const failed = threw ? hooks?.failed : undefined;
-  queueMicrotask(() => {
-    if (registrations.get(name) !== registration) return;
-    failed?.();
-    redraws[name].set(++revision);
-  });
-  return null;
+  const withdraw = (threw: boolean) => {
+    if (!mounted || registrations.get(name) !== registration) return null;
+    mounted = false;
+    declined.add(registration);
+    const failed = threw ? hooks?.failed : undefined;
+    queueMicrotask(() => {
+      if (registrations.get(name) !== registration) return;
+      failed?.();
+      redraws[name].set(++revision);
+    });
+    return null;
+  };
+  // Bindings run again long after the draw returns, so a frame they cannot
+  // read must reach the same fallback as a snapshot view that throws. The draw
+  // runs inside the boundary, which then owns every binding it creates.
+  return (
+    <ErrorBoundary fallback={() => withdraw(true)}>
+      {() => untracked(() => {
+        const content = draw(projection);
+        if (registrations.get(name) !== registration) return null;
+        if (!content) return withdraw(false);
+        hooks?.drawn();
+        return <View testID={"full-" + name} style={{ flex: 1, minHeight: 0 }}>{content}</View>;
+      })}
+    </ErrorBoundary>
+  );
 }
 
 /** Call from a native library renderer, before fullView. `make` builds this

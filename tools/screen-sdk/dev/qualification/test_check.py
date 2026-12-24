@@ -101,8 +101,11 @@ echo "test result: ok. 1 passed; 0 failed; 0 ignored;"
         info = dict(path=str(binary), sha256=hashlib.sha256(binary.read_bytes()).hexdigest())
         build = dict(runtime=info, app=info)
         check.architecture(build)
-        with patch.object(check, "run", return_value="test result: ok. 1 passed; 0 failed;"):
+        with patch.object(check, "run", return_value="test result: ok. 1 passed; 0 failed; 0 ignored;"):
             with self.assertRaisesRegex(ValueError, "missing shell_boundary"):
+                check.architecture(build)
+        with patch.object(check, "run", return_value="test shell_boundary::ok ... ok\ntest result: ok. 1 passed; 0 failed; 2 ignored;"):
+            with self.assertRaisesRegex(ValueError, "runtime summary"):
                 check.architecture(build)
         binary.write_text("unexpected replacement")
         with self.assertRaisesRegex(ValueError, "stale runtime"):
@@ -144,6 +147,75 @@ echo "test result: ok. 1 passed; 0 failed; 0 ignored;"
         with patch.object(check, "run", return_value=HEAD):
             with self.assertRaisesRegex(ValueError, "HEAD"):
                 check.clean(HEAD[:9])
+
+    def test_malformed_evidence_and_replay_guards(self):
+        # Unknown verdict, string drew substring, and non-hex digests are refused.
+        data = journeys()
+        data["results"]["cinema"]["0"]["verdict"] = "FAIL"
+        with self.assertRaisesRegex(ValueError, "incomplete or failed"):
+            check.journeys(data, BUILD)
+        data = journeys()
+        data["results"]["cinema"]["LIVE03"]["checks"][0]["evidence"][0]["drew"] = "no-guide"
+        with self.assertRaisesRegex(ValueError, "cinema missing"):
+            check.journeys(data, BUILD)
+        bad_build = {**BUILD, "app": {"sha256": ""}, "bundle_sha256": ""}
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            check.journeys(journeys(), bad_build)
+
+        # Float guard_ms, non-standard JSON constants, default-after-design zero, and reported > 1.2.
+        with self.assertRaisesRegex(ValueError, "guard"):
+            check.performance({**performance(), "guard_ms": 600.0}, BUILD)
+        with self.assertRaisesRegex(ValueError, "non-standard JSON"):
+            check.parse_json('{"x": Infinity}')
+        perf = performance()
+        perf["metrics"] = {"cinema": perf["metrics"]["cinema"], "uhf": perf["metrics"]["uhf"],
+                           "default": perf["metrics"]["default"]}
+        perf["metrics"]["default"]["down"]["p50_ns"] = 0
+        with self.assertRaisesRegex(ValueError, "default down p50_ns"):
+            check.performance(perf, BUILD)
+        perf = performance()
+        perf["metrics"]["cinema"]["down"]["p50_ns"] = 120
+        perf["metrics"]["cinema"]["down"]["relative_p50"] = 1.2000000005
+        with self.assertRaisesRegex(ValueError, "ratio"):
+            check.performance(perf, BUILD)
+
+        # Replay rejects bool/int type confusion, result.json mutation, and keeps validator stderr separate.
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        args = SimpleNamespace(revision=HEAD, harnesses=directory / "build.json", architecture_only=False,
+                               journeys=directory / "results.json", validator=directory / "validator.py",
+                               performance=directory)
+        args.harnesses.write_text(json.dumps(BUILD))
+        args.journeys.write_text(json.dumps(journeys()))
+        perf = performance()
+        summary = directory / "result.json"
+        summary.write_text(json.dumps(perf))
+        self.enterContext(patch.object(check, "local"))
+        self.enterContext(patch.object(check, "architecture"))
+        self.enterContext(patch.object(check, "clean"))
+        recomputed = {**perf, "cursor_ok": 1, "tune_delta": False}
+        with patch.object(check, "run", return_value=json.dumps(recomputed)):
+            with self.assertRaisesRegex(ValueError, "raw logs"):
+                check.qualify(args)
+
+        summary.write_text(json.dumps({**perf, "tune_delta": 99}))
+        def mutate_result(*cmd, **kwargs):
+            if "--qualify" in cmd:
+                summary.write_text(json.dumps(perf))
+                return json.dumps(perf)
+            return ""
+        with patch.object(check, "run", side_effect=mutate_result):
+            with self.assertRaisesRegex(ValueError, "changed during validation"):
+                check.qualify(args)
+
+        summary.write_text(json.dumps(perf))
+        args.validator.write_text(
+            "import json, sys\n"
+            "print('warning on stderr', file=sys.stderr)\n"
+            f"print({json.dumps(json.dumps(perf))})\n"
+        )
+        real_run = check.run
+        with patch.object(check, "run", side_effect=lambda *cmd, **kw: "" if "--validate-results" in cmd else real_run(*cmd, **kw)):
+            check.qualify(args)
 
 
 if __name__ == "__main__":

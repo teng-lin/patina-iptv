@@ -76,3 +76,32 @@ test("host disposal retires the reader's commands", async () => {
   const app = await start("hold", "unmount", "replay", "fresh");
   expect(app.shows("Result none")).toBe(true);
 });
+
+for (const at of ["text", "node"]) {
+  test("a mounted " + at + " that fails on a later frame leaves the snapshot", async () => {
+    const app = await start("next", "hold", "break-" + at);
+    expect(app.shows("Snapshot movies v2")).toBe(true);
+    expect(app.texts().some((t) => t.startsWith("Mounted"))).toBe(false);
+    await app.press("id:replay");
+    await app.press("id:fresh");
+    expect(app.shows("Result none")).toBe(true);
+    await app.press("id:next");
+    expect(app.shows("Snapshot movies v3")).toBe(true);
+  });
+
+  test("a reloaded " + at + " that fails on a later frame rolls back once", async () => {
+    const app = await start("reload-late", "next", "break-" + at, "note");
+    expect(app.shows("hooks drawn failed mounts 3")).toBe(true);
+    expect(app.shows("Mounted 3 movies v2 local 0")).toBe(true);
+  });
+}
+
+test("a detail page under a cover keeps its state and offers nothing", async () => {
+  const app = await start("detail", "local", "hold", "cover");
+  expect(app.shows("Mounted 2 movies v3 local 1")).toBe(true);
+  for (const press of ["replay", "fresh", "uncover", "replay"]) await app.press("id:" + press);
+  expect(app.shows("Result none")).toBe(true);
+  expect(app.shows("Mounted 2 movies v4 local 1")).toBe(true);
+  await app.press("id:fresh");
+  expect(app.shows("Result 4:8")).toBe(true);
+});

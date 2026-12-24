@@ -23,9 +23,10 @@ test("reload budget", async () => {
     check(app.shows("asked " + build), "reload-budget", { build, texts: app.texts().slice(0, 4) });
     await app.press("id:offer-" + id);
     if (!kept[id]) current = id;
-    const drawn = guides.filter((guide) => app.count(`id:${guide}-guide`) === 1);
+    const drawn = Object.fromEntries(guides.map((guide) => [guide, app.count(`id:${guide}-guide`)]));
     const code = kept[id] ? "rollback" : "swap";
-    check(drawn.length === 1 && drawn[0] === current, code, { build, id, expected: current, drawn });
+    check(guides.every((guide) => drawn[guide] === (guide === current ? 1 : 0)), code,
+      { build, id, expected: current, drawn });
     check(app.shows("Player 1"), "player-identity", { build });
     // The last build's own report is replaced at once by the end of the budget.
     const outcome = build === budget ? "was the last reload, restart to continue" : kept[id] ?? "applied";

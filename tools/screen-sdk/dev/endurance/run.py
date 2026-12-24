@@ -15,6 +15,7 @@ held, 1 that one did not, 2 that the run could not be judged.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 import hashlib
 import json
 import math
@@ -36,9 +37,12 @@ sys.path.insert(0, str(HERE.parents[1] / "kit"))
 import offline  # noqa: E402
 
 GUIDES = {"cinema": "Cinema", "uhf": "Uhf"}
+GALLERY_ENTRIES = 'e.id === "cinema" || e.id === "uhf"'
+BAD_GUIDES = ("broken", "refused", "offline")
 LOOKUP = 'nativeModule<typeof import("./native")>("patina/desktop")'
 STAND_IN = "(globalThis as any).patinaDesktop"
 CODE = re.compile(r"ENDURANCE ([a-z-]+): (.*)")
+SUMMARY = re.compile(r"^[ \t]*(?:(?:✓|error) )?(\d+) tests?: (\d+) passed, (\d+) failed\b", re.M)
 
 # Memory is judged after this share of the cycles, once caches have filled.
 WARMUP = 0.4
@@ -60,7 +64,7 @@ SOAK_LIMITS = {**LIMITS, "rss-growth": 8.0}
 # Each fault must fail with exactly these codes. The first group breaks a staged copy
 # of the product source, the second the synthetic host or the memory it holds.
 SOURCE_FAULTS = {
-    "no-rollback": ("GuideGallery.tsx", "        apply(fallback, original);\n", "", ["rollback"]),
+    "no-rollback": ("GuideGallery.tsx", "        apply(rollback, original);\n", "", ["rollback"]),
     "stale-guide": ("ScreenSlot.tsx", 'current: () => live && registrations.get("guide") === registration }',
                     "current: () => true }", ["stale-command"]),
     "stale-resume": ("playback.ts", "if (live && untracked(() => readGrant() === grant && grant.current()\n"
@@ -69,7 +73,8 @@ SOURCE_FAULTS = {
 }
 # Rejected by the reload scenario, which spends one engine's reload budget.
 RELOAD_FAULTS = {
-    "no-reload-rollback": ("PluginReload.ts", "          host.install(active);\n", "", ["rollback"]),
+    "no-reload-rollback": ("PluginReload.ts", "          try {\n            host.install(active);\n",
+                           "          try {\n", ["rollback"]),
 }
 HOST_FAULTS = {
     "lose-key": ["navigation"],
@@ -104,7 +109,10 @@ def judge(samples, cycles):
     limits = limits_for(cycles)
     if cycles < MIN_CYCLES:
         raise Unusable(f"at least {MIN_CYCLES} cycles are needed to judge growth")
-    if [s.get("cycle") for s in samples] != list(range(1, cycles + 1)):
+    if len(samples) != cycles or any(
+        not isinstance(sample, dict) or type(sample.get("cycle")) is not int or sample["cycle"] != cycle
+        for cycle, sample in enumerate(samples, 1)
+    ):
         raise Unusable(f"expected samples 1 to {cycles}, got {len(samples)}")
     for sample in samples:
         for key in ("rssKib", "alive", "guideMounts", "navigationOps"):
@@ -121,11 +129,14 @@ def judge(samples, cycles):
     first, last = (statistics.fmean(s["navigationOps"] for s in part)
                    for part in (samples[:window], samples[-window:]))
     metrics = {
-        "rss-growth": round(slope([(s["cycle"], s["rssKib"]) for s in late]), 2),
+        "rss-growth": slope([(s["cycle"], s["rssKib"]) for s in late]),
         "retained-mounts": max(s["alive"] for s in late),
-        "navigation-work": round(last / first, 4),
+        "navigation-work": last / first,
     }
-    return metrics, [name for name, value in metrics.items() if value > limits[name]]
+    broken = [name for name, value in metrics.items() if value > limits[name]]
+    metrics["rss-growth"] = round(metrics["rss-growth"], 2)
+    metrics["navigation-work"] = round(metrics["navigation-work"], 4)
+    return metrics, broken
 
 
 def replace_once(path, old, new):
@@ -157,6 +168,9 @@ def stage(project, packages, cycles, steps, output, fault):
         "capabilities": {"fs": {"read": ["/proc"], "write": [str(output.parent)]}}}))
     for name in ("FullViews.tsx", "PlayerStatus.tsx"):
         replace_once(project / name, LOOKUP, STAND_IN)
+    # Admit synthetic fault entries through the real gallery's change path.
+    entries = GALLERY_ENTRIES + "".join(f" || e.id === {json.dumps(id)}" for id in BAD_GUIDES)
+    replace_once(project / "GuideGallery.tsx", GALLERY_ENTRIES, entries)
     digests = {}
     approved = pins()
     for guide, module in GUIDES.items():
@@ -189,7 +203,7 @@ def private_env(home, cli, tsc):
 
 
 def isolated(command, cwd, env, log, timeout):
-    """Run in a namespace without any network. Stops the whole group on timeout."""
+    """Run in a namespace without any network. Clean up the group on every exit."""
     with log.open("ab") as out:
         child = subprocess.Popen(["unshare", "-Urn", *command], cwd=cwd, env=env,
                                  stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
@@ -198,15 +212,16 @@ def isolated(command, cwd, env, log, timeout):
         except subprocess.TimeoutExpired:
             raise Unusable(f"no result within {timeout} s, see {log}") from None
         finally:
-            if child.poll() is None:
+            # Helpers can still be in the process group after its leader exits.
+            with suppress(ProcessLookupError):
                 os.killpg(child.pid, signal.SIGKILL)
-                child.wait()
+            child.wait()
 
 
 def run(options, out, cycles, fault=None, scenario="endurance"):
     """One scenario on one engine. Returns the result it also writes to `out`."""
     out.mkdir(parents=True)
-    log, output = out / "nsh.log", out / "samples.jsonl"
+    check_log, log, output = out / "check.log", out / "nsh.log", out / "samples.jsonl"
     cli, tsc = offline.executable(), offline.compiler()
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="patina-endurance-") as temp:
@@ -214,20 +229,22 @@ def run(options, out, cycles, fault=None, scenario="endurance"):
         project = home / "project"
         digests = stage(project, options.packages, cycles, options.steps, output, fault)
         env = private_env(home, cli, tsc)
-        if isolated([cli, "check", "App.tsx", "--tsc", tsc], project, env, log, 120):
-            raise Unusable(f"the staged sources do not type check, see {log}")
+        if isolated([cli, "check", "App.tsx", "--tsc", tsc], project, env, check_log, 120):
+            raise Unusable(f"the staged sources do not type check, see {check_log}")
         status = isolated([cli, "test", f"{scenario}.test.tsx"], project, env, log, options.timeout)
     text = log.read_text(encoding="utf-8", errors="replace")
     samples = [json.loads(line) for line in output.read_text().splitlines()] if output.exists() else []
     result = {"scenario": scenario, "fault": fault, "cycles": cycles, "steps": options.steps, "packages": digests,
               "completed": len(samples), "seconds": round(time.monotonic() - started, 1), "limits": limits_for(cycles)}
+    summary = SUMMARY.findall(text)
+    checks = CODE.findall(text)
     if status:
-        found = CODE.search(text)
-        if not found:
-            raise Unusable(f"nsh test failed without an endurance check, see {log}")
-        result.update(broken=[found[1]], detail=found[2][:600])
-    elif not re.search(r"\b1 passed\b", text):
-        raise Unusable(f"nsh test did not report the scenario, see {log}")
+        if status < 0 or summary != [("1", "0", "1")] or len(checks) != 1:
+            raise Unusable(f"nsh test did not report one failed scenario and its endurance check, see {log}")
+        code, detail = checks[0]
+        result.update(broken=[code], detail=detail[:600])
+    elif summary != [("1", "1", "0")] or checks:
+        raise Unusable(f"nsh test did not report one clean scenario, see {log}")
     elif scenario == "reload":
         result["broken"] = []
     else:
@@ -262,8 +279,9 @@ def main():
     parser.add_argument("--cycles", type=int, default=40)
     parser.add_argument("--steps", type=int, default=12, help="rows walked down, and back up, per cycle")
     parser.add_argument("--timeout", type=int, default=1800, help="seconds for one engine")
-    parser.add_argument("--fault", choices=sorted(FAULTS), help="break one thing. The run must then fail")
-    parser.add_argument("--controls", action="store_true", help="run clean and with every fault")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--fault", choices=sorted(FAULTS), help="break one thing. The run must then fail")
+    mode.add_argument("--controls", action="store_true", help="run clean and with every fault")
     parser.add_argument("--jobs", type=int, default=3, help="engines at once, one core each")
     options = parser.parse_args()
     try:
@@ -273,14 +291,17 @@ def main():
             raise Unusable(f"{options.out} exists already")
         options.out.mkdir(parents=True)
         runs = [("endurance", None), ("reload", None)]
-        if options.controls:
-            runs += [("reload" if fault in RELOAD_FAULTS else "endurance", fault) for fault in FAULTS]
-        elif options.fault:
+        if options.fault:
             result = run(options, options.out / options.fault, options.cycles, options.fault,
                          "reload" if options.fault in RELOAD_FAULTS else "endurance")
             print(json.dumps(result, indent=2))
             return 1 if result["broken"] else 0
-        return 0 if together(options, runs) else 1
+        if not together(options, runs):
+            return 1
+        if options.controls:
+            controls = [("reload" if fault in RELOAD_FAULTS else "endurance", fault) for fault in FAULTS]
+            return 0 if together(options, controls) else 1
+        return 0
     except (OSError, ValueError, Unusable) as error:
         print(f"unusable: {error}", file=sys.stderr)
         return 2

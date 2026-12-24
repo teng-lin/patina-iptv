@@ -35,6 +35,8 @@ SURFACES = {"guide", "movies", "shows", "recordings", "native"}
 DREW, OFFERS = "patina-journey-drew ", "patina-journey-views "
 SUMMARY = re.compile(r"^test result: ok\. 1 passed; 0 failed; 0 ignored; ", re.M)
 TEST_ENV = re.compile(r"PATINA_TEST_[A-Z_]+")
+# The ways to reach other pages that README.md lists, after the design's prefix.
+NAVIGATION = r"guide-open-rail(?![\w-])|top-navigation(?![\w-])|guide >> role:button\["
 PASS, FAIL, UNPROVEN, INHERITED = "pass", "fail", "unproven", "inherited"
 
 
@@ -209,11 +211,12 @@ def judge(code, output, started, design):
     if code is None:
         return FAIL, "timed out", drew
     if code or not SUMMARY.search(output):
-        # Shared tests find controls by the design's prefix. Without that control
-        # the journey was never tried, so it is neither a pass nor a failure.
+        # Without a supported way to reach other pages the journey was never tried, so
+        # it is neither a pass nor a failure. Any other missing control is a failure:
+        # the design may have lost it halfway through the journey.
         prefix = ((design or {}).get("env") or {}).get("PATINA_TEST_VIEW")
         waited = re.match(r"`([^`]*)` showing never happened", cause(output))
-        if waited and prefix and re.search(rf"id:{re.escape(prefix)}-", waited[1]):
+        if waited and prefix and re.search(rf"id:{re.escape(prefix)}-(?:{NAVIGATION})", waited[1]):
             return UNPROVEN, f"the test could not find {waited[1]}", drew
         return FAIL, cause(output), drew
     if not started:
@@ -401,9 +404,12 @@ def matrix(ranks, names, app, hosts):
     results = {}
     for name in names:
         offered, host = hosts.get(name, (set(), {}))
+        seen = [r["offers"] for (design, _), r in app.items() if design == name and r.get("offers") is not None]
+        loaded = set().union(*seen) if seen else None
         if offered is None:  # No source. If the app never loaded the design either, assume it replaces every page.
-            seen = [r["offers"] for (design, _), r in app.items() if design == name and r.get("offers") is not None]
-            offered = set().union(*seen) if seen else SURFACES - {"native"}
+            offered = SURFACES - {"native"} if loaded is None else loaded
+        elif loaded is not None and loaded != offered:
+            raise Invalid(f"{name}: the app loaded pages {sorted(loaded)}, not {sorted(offered)}")
         results[name] = {}
         for rank in ranks:
             settled = [settle(check, name, offered, app, host) for check in rank["checks"]]

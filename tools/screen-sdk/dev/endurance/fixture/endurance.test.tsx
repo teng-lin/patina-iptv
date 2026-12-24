@@ -4,6 +4,7 @@ import { cycles, output, pageKib, steps } from "./config";
 
 type Report = {
   moves: number; tunes: number; refused: number; opens: number; retries: number; segments: number; resumes: number;
+  loads: number; lastLoaded: string; failedDraws: number;
   focus: number; channel: number; state: string; playerMounts: number; guideMounts: number; alive: number; held: boolean;
 };
 function check(ok: boolean, code: string, detail: unknown): asserts ok {
@@ -20,10 +21,9 @@ test("endurance", async () => {
     return JSON.parse(app.texts().find((t) => t.startsWith("report "))!.slice(7));
   };
   // The guide on screen, by its own root. Exactly one may be mounted.
-  const drawn = () => guides.filter((id) => app.count(`id:${id}-guide`) === 1);
   const shown = (id: string, code: string) => {
-    const now = drawn();
-    check(now.length === 1 && now[0] === id, code, { expected: id, drawn: now });
+    const drawn = Object.fromEntries(guides.map((guide) => [guide, app.count(`id:${guide}-guide`)]));
+    check(guides.every((guide) => drawn[guide] === (guide === id ? 1 : 0)), code, { expected: id, drawn });
     check(app.count(`id:gallery-${id} >> text:Active`) === 1, code, { expected: id, gallery: "not active" });
   };
   await app.waitFor("id:cinema-guide");
@@ -61,8 +61,15 @@ test("endurance", async () => {
 
     // A guide that throws, one with the wrong API and one that never loads.
     for (const bad of ["broken", "refused", "offline"]) {
-      await press("gallery-" + bad);
+      await press(bad);
+      await press("gallery-" + (current === "cinema" ? "uhf" : "cinema"));
+      if (bad === "broken") await app.waitFor("text:Guide could not display. Previous guide restored.");
+      const attempted = await report();
+      check(attempted.loads === now.loads + 1 && attempted.lastLoaded === bad
+        && (attempted.failedDraws > now.failedDraws) === (bad === "broken"),
+        "fault-entry", { cycle, bad, before: now, attempted });
       shown(current, "rollback");
+      now = attempted;
     }
 
     // The restored guide still works: its own row tunes exactly once.

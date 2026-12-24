@@ -1140,7 +1140,9 @@ fn key_event(
 }
 
 /// Keep a key that changes the details or opens the strip with that surface
-/// until release, even when a timer decides its long press.
+/// until release, even when a timer decides its long press. OK on an overlay
+/// acts once per press: held, it must not also answer the confirmation it
+/// opened or act on what closing the overlay exposed.
 fn act_and_consume(
     ui: nsh_core::prelude::Owner,
     nav: &Rc<RefCell<Nav>>,
@@ -1151,10 +1153,13 @@ fn act_and_consume(
     held: bool,
 ) {
     let before = details_on_top(ui);
+    let chose = action == Action::Select
+        && untracked(|| crate::wiring::navigation::top_overlay(ui)).is_some();
     act(ui, key, press, action, repeat);
     if held
         && crate::root::chrome::is_alive(ui)
-        && (before != details_on_top(ui)
+        && (chose
+            || before != details_on_top(ui)
             || matches!(action, Action::ShowDetails | Action::ShowRecent))
     {
         nav.borrow().consume(key);

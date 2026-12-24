@@ -598,13 +598,29 @@ fn regular_window_stores(
         crate::root::recordings::hooks(ui, main_player),
     );
     let surfaces = crate::stores::surfaces::SurfacesStore::new();
+    let parent_vod = parent.and_then(|p| p.run(WindowSet::lookup).regular(|main| main.vod));
     let search = crate::stores::search::SearchStore::new(
         player_store.surface(),
         parent
             .and_then(|p| p.run(WindowSet::lookup).search())
             .map(|s| s.registry())
             .unwrap_or_default(),
-        crate::shell::ports::search::LiveSearchPort::new(Rc::clone(&rt)),
+        crate::shell::ports::search::LiveSearchPort::new(
+            Rc::clone(&rt),
+            Rc::new(move || vod.is_open() || parent_vod.is_some_and(|v| v.is_open())),
+            Rc::new(move |key: iptv_core::vod::Key| {
+                if !matches!(
+                    key.kind,
+                    iptv_core::vod::Kind::Movie | iptv_core::vod::Kind::Series
+                ) {
+                    return;
+                }
+                if vod.is_live() {
+                    vod.open(key.kind);
+                    vod.select(key);
+                }
+            }),
+        ),
         LiveTaskPort,
         LiveNoticePort,
         LiveKeyboardPort,
@@ -1028,7 +1044,7 @@ fn regular_window_stores(
     WindowSet::Regular(Rc::clone(&stores)).provide(ui);
     bind_window(ui, menu, search);
     #[cfg(feature = "mixed-screens")]
-    super::services::media_catalog::watch_library(move || vod.is_open());
+    super::services::media_catalog::watch_library(move || vod.is_open() || search.is_open());
     crate::root::sports::install(ui, parent, Rc::clone(&rt));
     // Sports is for a wide window on every device that can turn (owner,
     // 2026-12-16): ask the host for landscape while the hub is on screen.

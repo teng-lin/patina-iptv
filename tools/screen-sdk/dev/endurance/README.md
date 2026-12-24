@@ -14,7 +14,8 @@ python3 -B test_run.py                                         # limits, no NSH
 `DIR` holds `cinema/Plugin.js` and `uhf/Plugin.js`. Both must match the digests
 in [gallery.json](../gallery.json). Needs Linux and `unshare`. Each run gets a
 private HOME and a network namespace with no route out. `--out` keeps
-`result.json`, `samples.jsonl` and `nsh.log`.
+`result.json`, `samples.jsonl`, `check.log` and `nsh.log`. With `--controls`, both
+clean scenarios must pass before the fault runs start.
 
 Exit 0 means every check and limit held. Exit 1 means one did not, or a control
 was not rejected as expected. Exit 2 means the run could not be judged, for

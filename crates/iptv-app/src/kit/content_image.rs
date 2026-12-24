@@ -53,7 +53,10 @@ fn acceptable_dimensions(bytes: &[u8]) -> bool {
     use crate::host::Extent;
     match crate::host::image_extent(bytes) {
         Extent::Pixels(width, height) => {
-            width <= IMAGE_SIDE
+            // The browser build's probe reports an empty canvas as a size.
+            width > 0
+                && height > 0
+                && width <= IMAGE_SIDE
                 && height <= IMAGE_SIDE
                 && u64::from(width) * u64::from(height) <= IMAGE_PIXELS
         }
@@ -330,14 +333,14 @@ fn image_source(input: impl Fn() -> (Option<Key>, String) + 'static) -> impl Fn(
         }
         if let Some(key) = remote_artwork {
             drop(spawn(async move {
-                let Ok(_turn) = permits().acquire().await else {
+                let Ok(turn) = permits().acquire().await else {
                     return;
                 };
                 if generation.get_untracked() != current {
                     return;
                 }
                 let runtime = crate::wiring::runtime_owner::runtime();
-                if let Some(bytes) = runtime.vod_emby_artwork(key, url).await
+                if let Some(bytes) = runtime.vod_emby_artwork(key, url, turn).await
                     && generation.get_untracked() == current
                     && let Some(value) = encode(&bytes)
                 {
@@ -692,10 +695,10 @@ mod tests {
                 ("http://art.example.test/shared-dead-marker", None),
             ] {
                 let asked = std::cell::Cell::new(false);
-                let host = tokio::sync::Notify::new();
+                let (host, request) = oneshot::channel();
                 let download = async {
                     asked.set(true);
-                    host.notified().await;
+                    request.await.unwrap();
                     image.map(str::to_owned)
                 };
                 let again = async || panic!("{url} is asked for twice");
@@ -713,7 +716,7 @@ mod tests {
                 })
                 .await;
                 assert_eq!(share(url.to_owned(), second, again()).await, None);
-                host.notify_waiters();
+                host.send(()).unwrap();
                 let shown = image.map_or_else(no_logo, str::to_owned);
                 assert_eq!(leading.await, Some(shown.clone()));
                 assert_eq!(first_reply.await.unwrap(), shown);

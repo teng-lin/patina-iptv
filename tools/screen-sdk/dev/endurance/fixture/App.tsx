@@ -44,7 +44,13 @@ function observed(module: unknown): Module {
     return source.mountedGuide(next);
   } };
 }
-const fail = (): never => { throw new Error("synthetic draw failure"); };
+let loads = 0;
+let lastLoaded = "";
+let failedDraws = 0;
+const fail = (): never => {
+  failedDraws++;
+  throw new Error("synthetic draw failure");
+};
 const modules: Record<string, () => unknown> = {
   cinema: () => first,
   uhf: () => second,
@@ -53,10 +59,19 @@ const modules: Record<string, () => unknown> = {
   offline: () => { throw new Error("synthetic load failure"); },
 };
 const first = observed(cinema), second = observed(uhf);
-const entries = Object.keys(modules).map((id) => ({ id, title: id, installed: true }));
+let failure: string | undefined;
+const entries = ["cinema", "uhf"].map((id) => ({ id, title: id, installed: true }));
 
 await Storage.setItem("patina.guide-gallery.v1", "cinema");
-void startGallery(async (id) => id === "index" ? { entries } : modules[id]!(), installPlugin);
+void startGallery(async (request) => {
+  if (request === "index") return { entries };
+  if (request === "ready") return;
+  const id = failure ?? request.replace(/-[0-9]+$/, "").replace(/^restore-/, "");
+  loads++;
+  lastLoaded = id;
+  failure = undefined;
+  return modules[id]!();
+}, installPlugin);
 
 const button = (id: string, onPress: () => void) =>
   <View testID={id} accessible role="button" accessibilityLabel={id} onPress={onPress}><Text>{id}</Text></View>;
@@ -99,6 +114,7 @@ mount(() => {
   keymap.bind("down", () => { pileUp(); if (fault !== "lose-key" || host.counts.moves !== 30) host.move(1); }, { scope: "app" });
   keymap.bind("up", () => host.move(-1), { scope: "app" });
   const actions: Record<string, () => void> = {
+    ...Object.fromEntries(["broken","refused","offline"].map(id => [id, () => { failure = id; }])),
     hold: () => { held = read?.().rows[0]?.select; },
     // Commands an earlier guide, session or retry card offered.
     "replay-guide": () => held?.(),
@@ -107,7 +123,9 @@ mount(() => {
     stall: () => host.interrupt(false),
     drop: () => host.interrupt(true),
     heal: () => { if (fault !== "stay-stalled") host.heal(); },
-    read: () => report.set(JSON.stringify({ ...host.snapshot(), playerMounts, guideMounts, alive: alive(), held: !!held })),
+    read: () => report.set(JSON.stringify({
+      ...host.snapshot(), playerMounts, guideMounts, alive: alive(), held: !!held, loads, lastLoaded, failedDraws,
+    })),
   };
   return <View style={{ flex: 1 }}>
     {() => { epoch(); return <Player />; }}

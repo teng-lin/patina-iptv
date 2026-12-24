@@ -427,6 +427,76 @@ fn a_hold_is_offered_where_keys_report_their_release() {
     step(app.wait_for("text:Press: Hold"));
 }
 
+/// A held OK opens a command's confirmation and leaves the answer to a
+/// fresh press.
+#[test]
+fn a_held_ok_does_not_answer_the_confirmation_it_opened() {
+    use crate::headless::KeyPhase;
+    use iptv_settings::{KeyBinding, PressKind, Target, keys};
+    use nsh_tv::RemoteKey;
+
+    const COMMAND: &str = "remote.restore_defaults";
+    const LABEL: &str = "Restore the original keys";
+    const QUESTION: &str = "text:This cannot be undone.";
+
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_DEVICE_SIGNALS", "1")],
+    ) else {
+        return;
+    };
+    iptv_app::use_remote_key_phases();
+    let mut settings = Settings::new();
+    settings.set("guide.autoplay", Value::Bool(false)).unwrap();
+    settings
+        .set(
+            keys::KEY_OVERRIDES.as_str(),
+            Value::KeyBindings(vec![KeyBinding::new(
+                Some("guide"),
+                "down",
+                PressKind::Short,
+                "select",
+            )]),
+        )
+        .unwrap();
+    let mut fixture = personalization::launch(
+        home,
+        settings,
+        |config| config.viewport = Size::new(px(1280.0), px(720.0)),
+        |_| {},
+    );
+    let path = fixture.path.with_file_name("settings.json");
+    let app = &mut fixture.app;
+    device_signals::report(app, "tv", false, true);
+    open_settings(app);
+    keys_page(app, REMOTE, "Edit remote bindings");
+
+    // A tap focuses the row and asks; Back keeps the focus on the row.
+    step(app.press_settings_row(COMMAND, LABEL, "button"));
+    step(app.wait_for_within(QUESTION, WAIT));
+    step(app.back());
+    step(app.wait_for_gone(QUESTION, WAIT));
+
+    step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
+    step(app.wait_for_within(QUESTION, WAIT));
+    for _ in 0..3 {
+        step(app.run_for(Duration::from_millis(50)));
+        step(app.remote_phase(RemoteKey::Ok, KeyPhase::Repeat));
+        assert!(shows(app, QUESTION), "a repeat must not answer");
+    }
+    step(app.remote_phase(RemoteKey::Ok, KeyPhase::Up));
+    assert!(shows(app, QUESTION), "the release must not answer");
+
+    // A fresh press answers: the command runs.
+    step(app.remote_tap(RemoteKey::Ok));
+    step(app.wait_for_gone(QUESTION, WAIT));
+    personalization::saved_settings(app, &path, |s| {
+        s.key_bindings(keys::KEY_OVERRIDES, &Target::Global)
+            .is_empty()
+    });
+}
+
 fn visible_in_viewport(app: &Headless, selector: &str) -> bool {
     app.screen()
         .layout(selector)

@@ -14,6 +14,7 @@ ROOT = DEV.parents[2]
 JOURNEYS = DEV.parent / "journeys"
 DESIGNS = {"cinema", "uhf"}
 ACTIONS = {"down", "up", "wheel_down", "wheel_up"}
+VERDICTS = {"qualified", "partial", "inherited", "unproven"}
 
 
 def require(condition, message):
@@ -27,15 +28,37 @@ def unique(pairs):
     return obj
 
 
+def reject_constant(token):
+    raise ValueError(f"non-standard JSON constant {token}")
+
+
+def parse_json(raw):
+    return json.loads(raw, object_pairs_hook=unique, parse_constant=reject_constant)
+
+
 def read(path):
-    return json.loads(path.read_bytes(), object_pairs_hook=unique)
+    return parse_json(path.read_bytes())
 
 
-def run(*command, cwd=ROOT):
-    result = subprocess.run(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+def same_json(left, right):
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(same_json(left[k], right[k]) for k in left)
+    if isinstance(left, list):
+        return len(left) == len(right) and all(same_json(a, b) for a, b in zip(left, right))
+    return left == right
+
+
+def run(*command, cwd=ROOT, merge_stderr=True):
+    stderr = subprocess.STDOUT if merge_stderr else subprocess.PIPE
+    result = subprocess.run(command, cwd=cwd, stdout=subprocess.PIPE, stderr=stderr,
                             text=True, timeout=180)
     if result.returncode:
-        print(result.stdout, file=sys.stderr)
+        if result.stdout:
+            print(result.stdout, file=sys.stderr)
+        if result.stderr:
+            print(result.stderr, file=sys.stderr)
         result.check_returncode()
     return result.stdout
 
@@ -68,15 +91,18 @@ def pins():
 def performance(data, build):
     require(data["schema"] == "w71-v1" and data["app_head"] == build["revision"], "stale performance")
     for key in ("probe_sha256", "bundle_sha256"):
-        require(data[key] == build[key] and re.fullmatch("[0-9a-f]{64}", data[key]), f"wrong {key}")
+        require(isinstance(data[key], str) and data[key] == build[key]
+                and re.fullmatch("[0-9a-f]{64}", data[key]), f"wrong {key}")
     require(data["plugins"] == pins(), "performance gallery pins")
     require(type(data["rounds"]) is int and data["rounds"] >= 3, "insufficient rounds")
     require(data["wheel_motion_ok"] is True, "wheel dispatch without row motion")
-    require(data["cursor_ok"] is True and data["strict_page"] is True and data["guard_ms"] == 600
+    require(data["cursor_ok"] is True and data["strict_page"] is True
+            and type(data["guard_ms"]) is int and data["guard_ms"] == 600
             and type(data["tune_delta"]) is int and data["tune_delta"] == 0, "navigation or tune guard")
     metrics = data["metrics"]
     require(metrics.keys() == DESIGNS | {"default"}, "performance routes")
-    for route, actions in metrics.items():
+    for route in ("default", "cinema", "uhf"):
+        actions = metrics[route]
         require(actions.keys() == ACTIONS, f"{route} actions")
         for action, row in actions.items():
             label = f"{route} {action}"
@@ -90,15 +116,18 @@ def performance(data, build):
                 require(type(value) in (int, float) and math.isfinite(value) and value > 0, f"{label} {key}")
                 ratio = value / metrics["default"][action][key]
                 reported = row["relative_" + percentile]
-                require(type(reported) in (int, float) and math.isclose(reported, ratio)
-                        and ratio <= 1.2, f"{label} {key} ratio {ratio}")
+                require(type(reported) in (int, float) and math.isfinite(reported)
+                        and math.isclose(reported, ratio) and ratio <= 1.2 and reported <= 1.2,
+                        f"{label} {key} ratio {ratio}")
             require(row["p50_ns"] <= row["p95_ns"], f"{label} inverted percentiles")
 
 
 def journeys(data, build):
     require(data["revision"] == build["revision"], "stale journeys")
     inputs = data["inputs"]
-    require(inputs["testApp"] == build["app"]["sha256"] and inputs["bundle"] == build["bundle_sha256"],
+    require(isinstance(inputs["testApp"], str) and re.fullmatch("[0-9a-f]{64}", inputs["testApp"])
+            and isinstance(inputs["bundle"], str) and re.fullmatch("[0-9a-f]{64}", inputs["bundle"])
+            and inputs["testApp"] == build["app"]["sha256"] and inputs["bundle"] == build["bundle_sha256"],
             "journey executable or bundle mismatch")
     require({name: item["sha256"] for name, item in inputs["designs"].items()} == pins(), "journey pins")
     results = data["results"]
@@ -106,10 +135,11 @@ def journeys(data, build):
     for name, ranks in results.items():
         tally = Counter(rank["verdict"] for rank in ranks.values())
         print(name, dict(tally))
-        require(len(ranks) == 20 and not tally["failed"], f"{name} incomplete or failed journeys")
+        require(len(ranks) == 20 and set(tally) <= VERDICTS, f"{name} incomplete or failed journeys")
         require(any(check["status"] == "pass" and any(
             item["layer"] == "app" and item["design"] == name and item["status"] == "pass"
-            and (name == "stock" or "guide" in item["drew"]) for item in check["evidence"])
+            and (name == "stock" or (isinstance(item["drew"], list) and "guide" in item["drew"]))
+            for item in check["evidence"])
             for check in ranks["LIVE03"]["checks"]), f"{name} missing LIVE03 app smoke")
 
 
@@ -121,7 +151,10 @@ def architecture(build, root=ROOT):
             require(hashlib.file_digest(stream, "sha256").hexdigest() == build[target]["sha256"],
                     f"stale {target} harness")
         output = run(binary, "--format=pretty", "--color=never", *(s + "::" for s in suites), cwd=root)
-        require(re.search(r"^test result: ok\. [1-9]\d* passed; 0 failed;", output, re.M), f"{target} summary")
+        with binary.open("rb") as stream:
+            require(hashlib.file_digest(stream, "sha256").hexdigest() == build[target]["sha256"],
+                    f"{target} harness changed during run")
+        require(re.search(r"^test result: ok\. [1-9]\d* passed; 0 failed; 0 ignored;", output, re.M), f"{target} summary")
         for suite in suites:
             require(re.search(rf"^test {suite}::\S+ \.\.\. ok$", output, re.M), f"missing {suite}")
             print(suite, "passed")
@@ -141,15 +174,20 @@ def qualify(args):
         print("Architecture checks only. No revision qualified.")
         return
     local()
-    matrix = read(args.journeys)
+    journey_bytes = args.journeys.read_bytes()
+    matrix = parse_json(journey_bytes)
     run(sys.executable, "-B", JOURNEYS / "qualify.py", "--validate-results", args.journeys,
         "--revision", args.revision)
-    require(matrix == read(args.journeys), "journey results changed during validation")
+    require(args.journeys.read_bytes() == journey_bytes, "journey results changed during validation")
     journeys(matrix, build)
+    result_path = args.performance / "result.json"
+    result_bytes = result_path.read_bytes()
+    result = parse_json(result_bytes)
     raw = run(sys.executable, "-B", args.validator, "validate", args.performance,
-              "--head", args.revision, "--qualify", cwd=args.validator.parent)
-    result = read(args.performance / "result.json")
-    require(json.loads(raw, object_pairs_hook=unique) == result, "performance summary differs from raw logs")
+              "--head", args.revision, "--qualify", cwd=args.validator.parent, merge_stderr=False)
+    require(result_path.read_bytes() == result_bytes, "performance summary changed during validation")
+    recomputed = parse_json(raw)
+    require(same_json(recomputed, result), "performance summary differs from raw logs")
     performance(result, build)
     clean(args.revision)
     print("Regression gates passed at", args.revision)

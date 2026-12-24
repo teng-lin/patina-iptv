@@ -1,6 +1,8 @@
-//! Feature store for the search screen (channels and programs tabs, recent
-//! searches, debounced queries, multiview "Search and add" picker, and the
-//! shared cross-window program index).
+//! Feature store for the search screen (channels, programs, movies/shows, and
+//! sports tabs, recent searches, debounced queries, multiview "Search and add"
+//! picker, and the shared cross-window program index).
+
+include!("search/vod.rs");
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -34,6 +36,15 @@ pub(crate) enum ProgramSearch {
     Ready,
 }
 
+/// View projection for the Movies & Shows search tab and result list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct VodView {
+    pub(crate) offered: bool,
+    pub(crate) active: bool,
+    pub(crate) count: usize,
+    pub(crate) focused_index: Option<usize>,
+}
+
 /// The open search screen state.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SearchScreen {
@@ -46,6 +57,8 @@ pub(crate) struct SearchScreen {
     edits: SearchHistory,
     replay: Option<Rc<()>>,
     pub(crate) programs: ProgramSearch,
+    /// Movie and show title search results and tab focus.
+    pub(crate) vod: VodResultsState,
     /// Picking a channel for multiview (Search and add).
     pub(crate) pick: bool,
     scope: SearchScope,
@@ -182,6 +195,26 @@ pub(crate) trait SearchPort {
     fn channel_name(&self, channel: usize) -> String;
     fn guide_epoch(&self) -> UnixTime;
     fn format_clock_minute(&self, minute: i32, now_minute: i32) -> String;
+    /// Whether movie/show title search is offered in Library search.
+    fn vod_search_offered(&self) -> bool {
+        false
+    }
+    /// Whether a movie/show title is currently visible under active playlist
+    /// and parental visibility rules.
+    fn vod_title_visible(&self, _key: &iptv_core::vod::Key) -> bool {
+        true
+    }
+    /// Searches visible movie and show titles matching `query`, up to `limit`.
+    fn search_vod_titles(
+        &self,
+        _query: &str,
+        _limit: usize,
+    ) -> BoxFuture<Result<Vec<VodTitleHit>, ()>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    /// Opens details for a visible movie or show title via existing VOD
+    /// authorization and playback flows.
+    fn open_vod_title(&self, _key: iptv_core::vod::Key) {}
 }
 
 /// Cross-feature hooks needed by [`SearchStore`].
@@ -220,6 +253,7 @@ pub(crate) struct SearchStore {
     owner: Owner,
     screen: Signal<Option<SearchScreen>>,
     debounce_generation: Stored<u64>,
+    vod_generation: Stored<u64>,
     #[cfg(feature = "mixed-screens")]
     clear_revision: Stored<u32>,
     /// Whether the screen is open under another surface, so that being on
@@ -247,6 +281,7 @@ impl SearchStore {
             owner: Owner::current(),
             screen: signal(None),
             debounce_generation: stored(0),
+            vod_generation: stored(0),
             #[cfg(feature = "mixed-screens")]
             clear_revision: stored(0),
             covered: stored(false),
@@ -508,12 +543,69 @@ impl SearchStore {
         } else {
             Vec::new()
         };
+        let vod_offered = untracked(|| self.vod_offered());
+        let vod_ticket = self.invalidate_vod_search();
         self.screen.update(|s| {
             if let Some(s) = s {
                 s.state
                     .set_results_with_sports(query, channels, programs, sports);
+                if vod_offered {
+                    s.vod.begin_search(true);
+                } else {
+                    s.vod.clear();
+                }
             }
         });
+        if vod_offered && !query.trim().is_empty() {
+            let query_owned = query.to_owned();
+            let port = self.port();
+            let search = port.search_vod_titles(&query_owned, LIMIT);
+            let store = *self;
+            self.tasks().spawn(Box::pin(async move {
+                let result = search.await;
+                if !store.owner.is_live()
+                    || store.vod_generation.with(|current| *current != vod_ticket)
+                {
+                    return;
+                }
+                match result {
+                    Ok(raw_hits) => {
+                        let prepared = prepare_vod_hits(raw_hits, &query_owned, LIMIT, |key| {
+                            port.vod_title_visible(key)
+                        });
+                        store.screen.update(|s| {
+                            let Some(s) = s else {
+                                return;
+                            };
+                            if s.pick
+                                || s.scope != SearchScope::Library
+                                || s.state.phase() == Phase::Idle
+                                || s.state.query() != query_owned
+                            {
+                                return;
+                            }
+                            let other_tabs_empty = s.state.count(Tab::Channels) == 0
+                                && s.state.count(Tab::Programs) == 0
+                                && s.state.count(Tab::Sports) == 0;
+                            let entered = s.vod.finish_search(prepared, other_tabs_empty);
+                            if entered {
+                                s.state.apply(SearchAction::KeyboardHidden);
+                            }
+                        });
+                    }
+                    Err(()) => {
+                        store.screen.update(|s| {
+                            if let Some(s) = s
+                                && s.state.query() == query_owned
+                                && s.state.phase() != Phase::Idle
+                            {
+                                s.vod.fail_search();
+                            }
+                        });
+                    }
+                }
+            }));
+        }
     }
 
     pub(crate) fn search_again(&self) {
@@ -534,6 +626,13 @@ impl SearchStore {
     // its pending query. Closing also retires it before the screen can reopen.
     fn invalidate_debounce(&self) -> u64 {
         self.debounce_generation.with(|generation| {
+            *generation = generation.wrapping_add(1);
+            *generation
+        })
+    }
+
+    fn invalidate_vod_search(&self) -> u64 {
+        self.vod_generation.with(|generation| {
             *generation = generation.wrapping_add(1);
             *generation
         })
@@ -595,6 +694,7 @@ impl SearchStore {
                 },
                 replay: None,
                 programs: ProgramSearch::Building,
+                vod: VodResultsState::default(),
                 pick: false,
                 scope,
             }));
@@ -623,6 +723,7 @@ impl SearchStore {
             state: SearchState::new(history),
             replay: None,
             programs: ProgramSearch::Building,
+            vod: VodResultsState::default(),
             pick: true,
             scope: SearchScope::Library,
         }));
@@ -638,6 +739,7 @@ impl SearchStore {
             (self.hooks().multiview_list_closed)();
         }
         self.invalidate_debounce();
+        self.invalidate_vod_search();
         self.save_history();
         self.screen.set(None);
         // The screen first: the observer reopens a listed one with no screen.
@@ -689,6 +791,95 @@ impl SearchStore {
         !self.picking() && (self.hooks().sports_offered)()
     }
 
+    fn vod_offered(&self) -> bool {
+        !self.picking() && !self.sports_only() && self.port().vod_search_offered()
+    }
+
+    /// View projection for the Movies & Shows search tab and result list.
+    pub(crate) fn vod_view(&self) -> VodView {
+        let offered = self.vod_offered();
+        let (active, count, focused_index) = self
+            .read_screen(|s| {
+                (
+                    s.vod.active,
+                    s.vod.hits.len(),
+                    s.vod.active.then(|| s.vod.focus_index()).flatten(),
+                )
+            })
+            .unwrap_or((false, 0, None));
+        VodView {
+            offered,
+            active,
+            count,
+            focused_index,
+        }
+    }
+
+    /// Switches to the Movies & Shows tab when it has visible results.
+    pub(crate) fn show_vod_tab(&self) {
+        if !untracked(|| self.vod_offered()) {
+            return;
+        }
+        self.screen.update(|s| {
+            if let Some(s) = s
+                && s.state.phase() != Phase::Idle
+                && s.vod.has_results()
+            {
+                let in_results =
+                    matches!(s.state.focus(), Focus::Result(_)) || s.vod.focused.is_some();
+                s.vod.activate_tab(in_results);
+                s.state.apply(SearchAction::KeyboardHidden);
+            }
+        });
+    }
+
+    /// Picks a visible movie or show title by key and opens it via existing
+    /// VOD authorization.
+    pub(crate) fn pick_vod_result(&self, key: iptv_core::vod::Key) {
+        if !untracked(|| self.vod_offered()) {
+            return;
+        }
+        let port = self.port();
+        let mut chosen = None;
+        self.screen.update(|s| {
+            if let Some(s) = s
+                && s.state.phase() != Phase::Idle
+                && let Some(selected) = s.vod.pick(&key, |k| port.vod_title_visible(k))
+            {
+                let query = s.state.query().to_owned();
+                if s.state.history_mut().push(&query) {
+                    let epoch = port.search_history_epoch();
+                    if s.history_epoch != epoch {
+                        s.edits.clear();
+                        s.history_epoch = epoch;
+                    }
+                    s.edits.push(query.trim());
+                }
+                s.state.apply(SearchAction::KeyboardHidden);
+                chosen = Some(selected);
+            }
+        });
+        if let Some(key) = chosen {
+            self.open_vod(key);
+        }
+    }
+
+    fn open_vod(&self, key: iptv_core::vod::Key) {
+        if !self.port().vod_title_visible(&key) {
+            self.screen.update(|s| {
+                if let Some(s) = s {
+                    let port = self.port();
+                    s.vod.reconcile_visibility(|k| port.vod_title_visible(k));
+                }
+            });
+            return;
+        }
+        self.forget_replay();
+        self.save_history();
+        self.close();
+        self.port().open_vod_title(key);
+    }
+
     /// Refreshes indexes and re-runs the query when guide data changes while open.
     pub(crate) fn on_data_changed(&self) {
         #[cfg(test)]
@@ -700,35 +891,202 @@ impl SearchStore {
     }
 
     pub(crate) fn key(&self, action: Action) {
-        let mapped = self
-            .screen
-            .with_untracked(|s| s.as_ref().and_then(|s| key_action(&s.state, action)));
+        let mapped = self.screen.with_untracked(|s| {
+            let s = s.as_ref()?;
+            if matches!(action, Action::Select) && (s.vod.focused.is_some() || s.vod.tabs_focused) {
+                return Some(SearchAction::Ok);
+            }
+            key_action(&s.state, action)
+        });
         if let Some(a) = mapped {
             self.apply(a);
         }
     }
 
     pub(crate) fn apply(&self, action: SearchAction) {
+        let vod_offered = untracked(|| self.vod_offered());
         let mut effect = SearchEffect::None;
+        let mut open_vod_key: Option<iptv_core::vod::Key> = None;
+        let mut cancel_vod = false;
         self.screen.update(|s| {
-            if let Some(s) = s {
-                s.replay = None;
-                #[cfg(feature = "mixed-screens")]
-                let query = s.state.query().to_owned();
-                effect = s.state.apply_with_history(action, |query| {
-                    let epoch = self.port().search_history_epoch();
-                    if s.history_epoch != epoch {
-                        s.edits.clear();
-                        s.history_epoch = epoch;
+            let Some(s) = s else {
+                return;
+            };
+            s.replay = None;
+            #[cfg(feature = "mixed-screens")]
+            let query = s.state.query().to_owned();
+            let port = self.port();
+            let record_history =
+                |edits: &mut SearchHistory, history_epoch: &mut (u64, u64), text: &str| {
+                    let epoch = port.search_history_epoch();
+                    if *history_epoch != epoch {
+                        edits.clear();
+                        *history_epoch = epoch;
                     }
-                    s.edits.push(query);
+                    edits.push(text);
+                };
+
+            let handled = if vod_offered && s.state.phase() != Phase::Idle {
+                match &action {
+                    SearchAction::ShowTab(_) => {
+                        s.vod.deactivate_tab();
+                        false
+                    }
+                    SearchAction::ShowKeyboard => {
+                        s.vod.focused = None;
+                        s.vod.tabs_focused = false;
+                        false
+                    }
+                    SearchAction::Left | SearchAction::Right
+                        if s.vod.focused.is_some()
+                            || s.vod.tabs_focused
+                            || matches!(s.state.focus(), Focus::Tabs | Focus::Result(_)) =>
+                    {
+                        let in_results =
+                            s.vod.focused.is_some() || matches!(s.state.focus(), Focus::Result(_));
+                        let mut tabs: Vec<Option<Tab>> = Vec::with_capacity(4);
+                        if s.state.count(Tab::Channels) > 0 {
+                            tabs.push(Some(Tab::Channels));
+                        }
+                        if s.state.count(Tab::Programs) > 0 {
+                            tabs.push(Some(Tab::Programs));
+                        }
+                        if s.vod.has_results() {
+                            tabs.push(None); // Movies & Shows
+                        }
+                        if s.state.count(Tab::Sports) > 0 {
+                            tabs.push(Some(Tab::Sports));
+                        }
+                        if tabs.len() > 1 {
+                            let current = if s.vod.active {
+                                None
+                            } else {
+                                Some(s.state.tab())
+                            };
+                            let idx = tabs.iter().position(|&t| t == current).unwrap_or(0) as isize;
+                            let dir = if action == SearchAction::Left { -1 } else { 1 };
+                            let next = tabs[(idx + dir).rem_euclid(tabs.len() as isize) as usize];
+                            match next {
+                                None => {
+                                    s.vod.activate_tab(in_results);
+                                }
+                                Some(tab) => {
+                                    s.vod.deactivate_tab();
+                                    s.state.apply(SearchAction::ShowTab(tab));
+                                    if in_results && !matches!(s.state.focus(), Focus::Result(_)) {
+                                        s.state.apply(SearchAction::Ok);
+                                    }
+                                }
+                            }
+                            true
+                        } else {
+                            s.vod.active
+                        }
+                    }
+                    SearchAction::Down if s.vod.active => {
+                        if s.vod.focused.is_some() {
+                            s.vod.step(1);
+                            true
+                        } else if s.vod.tabs_focused || *s.state.focus() == Focus::Tabs {
+                            s.vod.tabs_focused = false;
+                            s.vod.enter_results();
+                            true
+                        } else if *s.state.focus() == Focus::Input && s.vod.has_results() {
+                            s.vod.tabs_focused = true;
+                            s.vod.focused = None;
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    SearchAction::Up if s.vod.active => {
+                        if s.vod.focused.is_some() {
+                            if s.vod.step(-1) == VodStepOutcome::FocusTabs {
+                                s.vod.tabs_focused = true;
+                            }
+                            true
+                        } else if s.vod.tabs_focused || *s.state.focus() == Focus::Tabs {
+                            s.vod.tabs_focused = false;
+                            s.vod.focused = None;
+                            s.state.apply(SearchAction::Back);
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    SearchAction::Ok => {
+                        if let Some(key) = s.vod.focused.clone() {
+                            if port.vod_title_visible(&key) {
+                                let q = s.state.query().to_owned();
+                                if s.state.history_mut().push(&q) {
+                                    record_history(&mut s.edits, &mut s.history_epoch, q.trim());
+                                }
+                                open_vod_key = Some(key);
+                            } else {
+                                s.vod.reconcile_visibility(|k| port.vod_title_visible(k));
+                            }
+                            true
+                        } else if s.vod.active
+                            && (s.vod.tabs_focused || *s.state.focus() == Focus::Tabs)
+                        {
+                            s.vod.tabs_focused = false;
+                            s.vod.enter_results();
+                            true
+                        } else if *s.state.focus() == Focus::Input
+                            && s.vod.active
+                            && s.vod.has_results()
+                        {
+                            let q = s.state.query().to_owned();
+                            if s.state.history_mut().push(&q) {
+                                record_history(&mut s.edits, &mut s.history_epoch, q.trim());
+                            }
+                            s.state.apply(SearchAction::KeyboardHidden);
+                            s.vod.enter_results();
+                            true
+                        } else {
+                            if *s.state.focus() == Focus::Input && s.vod.is_searching() {
+                                s.vod.enter_on_results = true;
+                            }
+                            false
+                        }
+                    }
+                    SearchAction::Back if s.vod.focused.is_some() || s.vod.tabs_focused => {
+                        s.vod.focused = None;
+                        s.vod.tabs_focused = false;
+                        true
+                    }
+                    _ => false,
+                }
+            } else {
+                false
+            };
+
+            if !handled {
+                let query_edit = matches!(action, SearchAction::Clear | SearchAction::Type(_));
+                if query_edit {
+                    s.vod.focused = None;
+                    s.vod.tabs_focused = false;
+                }
+                effect = s.state.apply_with_history(action, |text| {
+                    record_history(&mut s.edits, &mut s.history_epoch, text);
                 });
-                #[cfg(feature = "mixed-screens")]
-                if s.state.query() != query {
-                    s.clear_revision = self.next_clear_revision();
+                if query_edit && s.state.phase() == Phase::Idle {
+                    s.vod.clear();
+                    cancel_vod = true;
                 }
             }
+            #[cfg(feature = "mixed-screens")]
+            if s.state.query() != query {
+                s.clear_revision = self.next_clear_revision();
+            }
         });
+        if cancel_vod {
+            self.invalidate_vod_search();
+        }
+        if let Some(key) = open_vod_key {
+            self.open_vod(key);
+            return;
+        }
         match effect {
             SearchEffect::None => {}
             SearchEffect::Search(q) => self.debounce(q),
@@ -911,43 +1269,38 @@ impl SearchStore {
         };
         let playing = (self.hooks().playing_channel)() == Some(c);
         let label = port.channel_detail(id).unwrap_or_default();
+        // Playlist and group distinguish the choices, but do not define the station name.
         let duplicate = self
             .read_screen(|screen| {
-                let mut rank = 0usize;
-                let mut total = 0usize;
-                for hit in screen.state.channels() {
-                    let Some((_, _, hit_name)) = port.channel_info(&hit.identity) else {
-                        continue;
-                    };
-                    if hit_name != name {
-                        continue;
-                    }
-                    let hit_label = port.channel_detail(&hit.identity).unwrap_or_default();
-                    if hit_label != label {
-                        continue;
-                    }
-                    total += 1;
-                    if &hit.identity == id && rank == 0 {
-                        rank = total;
-                    }
-                }
-                (total > 1 && rank > 0).then(|| {
-                    crate::kit::i18n::trf(
-                        "Feed {rank} of {total}",
-                        &[("rank", rank.into()), ("total", total.into())],
-                    )
-                })
+                feed_position(
+                    id,
+                    screen.state.channels().iter().filter_map(|hit| {
+                        let candidate = &hit.identity;
+                        let (_, _, candidate_name) = port.channel_info(candidate)?;
+                        (candidate_name == name && port.resolve_result_channel(candidate).is_some())
+                            .then_some(candidate)
+                    }),
+                )
             })
-            .flatten();
+            .flatten()
+            .map(|(rank, total)| {
+                crate::kit::i18n::trf(
+                    "Feed {rank} of {total}",
+                    &[("rank", rank.into()), ("total", total.into())],
+                )
+            });
         let mut parts: Vec<&str> = Vec::new();
+        // Keep the choice visible even if the source label is truncated.
+        if let Some(dup) = duplicate.as_deref() {
+            parts.push(dup);
+        }
         if playing {
             parts.push(playing_label);
+        } else if duplicate.is_some() && !self.picking() {
+            parts.push(crate::kit::i18n::tr("Watch live"));
         }
         if !label.is_empty() {
             parts.push(&label);
-        }
-        if let Some(dup) = duplicate.as_deref() {
-            parts.push(dup);
         }
         parts.join(" · ")
     }
@@ -968,6 +1321,21 @@ impl SearchStore {
             port.format_clock_minute(display_minute(end, epoch), now)
         )
     }
+}
+
+// Ordinals are display-only. Selection still resolves the full result identity.
+fn feed_position<'a>(
+    id: &ChannelId,
+    candidates: impl Iterator<Item = &'a ChannelId>,
+) -> Option<(usize, usize)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut rank = None;
+    for candidate in candidates {
+        if seen.insert(candidate) && candidate == id {
+            rank = Some(seen.len());
+        }
+    }
+    (seen.len() > 1).then_some((rank?, seen.len()))
 }
 
 /// Test-only reads of what the window's bind steps did. They live in a
@@ -993,6 +1361,44 @@ mod tests {
     use iptv_providers::SecretUrl;
     use iptv_providers::model::{M3uSourceConfig, SourceConfig};
     use iptv_search::MatchQuality;
+
+    #[test]
+    fn feed_numbers_count_distinct_visible_identities_in_result_order() {
+        let a = ChannelId::in_source(1, "current", "station");
+        let b = ChannelId::in_source(2, "current", "station");
+        let stale = ChannelId::in_source(2, "retired", "station");
+        let rows = [&a, &a, &b];
+        assert_eq!(feed_position(&b, rows.into_iter()), Some((2, 2)));
+        assert_eq!(feed_position(&b, rows.into_iter().rev()), Some((1, 2)));
+        assert_eq!(feed_position(&stale, rows.into_iter()), None);
+        assert_eq!(feed_position(&a, [&a, &a].into_iter()), None);
+    }
+
+    #[test]
+    fn feed_selection_requires_an_explicit_current_identity() {
+        let hit = |source, incarnation| ChannelHit {
+            identity: ChannelId::in_source(source, incarnation, "station"),
+            channel: 7,
+            score: MatchQuality::Exact,
+        };
+        let a = hit(1, "current");
+        let b = hit(2, "current");
+        let choice = ResultId::Channel(b.identity.clone());
+        let mut state = SearchState::new(SearchHistory::default());
+        state.apply(SearchAction::Type("station".into()));
+        assert!(state.set_results("station", vec![a.clone(), b.clone()], vec![]));
+        assert_eq!(state.apply(SearchAction::Ok), SearchEffect::None);
+        assert_eq!(state.apply(SearchAction::Down), SearchEffect::None);
+        assert!(state.set_results("station", vec![b, a.clone()], vec![]));
+        assert_eq!(
+            state.apply(SearchAction::Ok),
+            SearchEffect::Play(choice.clone())
+        );
+        let tap = SearchAction::Pick(Focus::Result(choice.clone()));
+        assert_eq!(state.apply(tap.clone()), SearchEffect::Play(choice));
+        assert!(state.set_results("station", vec![hit(2, "replacement"), a], vec![]));
+        assert_eq!(state.apply(tap), SearchEffect::None);
+    }
 
     fn hit(airing: Airing, catchup: bool) -> ProgramHit {
         ProgramHit {

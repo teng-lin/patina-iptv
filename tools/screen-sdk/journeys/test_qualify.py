@@ -105,6 +105,29 @@ class Judgement(unittest.TestCase):
             self.assertEqual(judged(message), (FAIL, message))
         self.assertEqual(judged("`id:demo-guide-0` showing never happened in 5000 ms", None)[0], FAIL)
 
+    def test_a_control_lost_after_navigation_is_a_failure(self):
+        def judged(selector):
+            output = f"{qualify.DREW}shows\nthread 'x' panicked at a.rs:1:2:\n`{selector}` showing never happened in 5000 ms\n"
+            return qualify.judge(101, output, True, DEMO)[0]
+        for selector in ("id:auxiliary-player-1 >> id:demo-shows-episode-0 >> text:/Generated Third/",
+                         "id:demo-recordings >> label:/^Generated recording 01/", "id:app-ui >> id:demo-movies",
+                         "id:demo-guide-0", "id:demo-recordings-return"):
+            with self.subTest(selector):
+                self.assertEqual(judged(selector), FAIL)
+        for selector in ("id:app-ui >> id:demo-guide-open-rail", "id:app-ui >> id:demo-top-navigation >> label:Movies",
+                         "id:app-ui >> id:demo-guide >> role:button[Movies]"):
+            with self.subTest(selector):
+                self.assertEqual(judged(selector), UNPROVEN)
+
+    def test_source_and_package_must_offer_the_same_pages(self):
+        ranks = qualify.manifest()
+        app = {("demo" if own else "stock", test): {"layer": "app", "test": test, "status": PASS, "reason": "", "drew": ["guide"],
+                                                  "offers": ["guide", "movies"] if own else None}
+               for test, own in qualify.evidence(ranks, "app")}
+        qualify.matrix(ranks, ["stock", "demo"], app, {"demo": ({"guide", "movies"}, {})})
+        with self.assertRaisesRegex(qualify.Invalid, "the app loaded pages"):
+            qualify.matrix(ranks, ["stock", "demo"], app, {"demo": ({"guide"}, {})})
+
     def test_a_repeat_can_only_lower_a_verdict(self):
         def run(status, *drew):
             return {"status": status, "reason": "why" if status != PASS else "", "drew": list(drew)}

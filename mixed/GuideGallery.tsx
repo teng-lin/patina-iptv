@@ -19,7 +19,7 @@ const active = signal(builtin.id);
 const busy = signal("");
 const status = signal("");
 let request = 0;
-let change: (entry: Entry, action?: Action, startup?: boolean) => Promise<void>;
+let change: (entry: Entry, action?: Action, startup?: boolean) => Promise<false | void>;
 export const available = () => entries().length > 0;
 
 // Desktop imports are host commands. Bundled guides use static imports only.
@@ -30,16 +30,21 @@ export async function startGallery(load: Load, install: Install) {
   const visible = index.entries.filter(e => e.id === "cinema" || e.id === "uhf");
   // NSH caches successful imports by name. A repeated operation must reach the host.
   const command = (id: string, local = false) => load(id + "-" + ++request, local);
-  type Choice = { id: string; module: unknown };
+  type Choice = { id: string; module: unknown; previous?: boolean };
+  // After publication the old module can still draw, but its id now loads the replacement.
+  const updated = new Set<string>();
+  const restorable = (choice: Choice) =>
+    choice.previous && updated.has(choice.id) ? builtin.id : choice.id;
   const original: Choice = { id: builtin.id, module: {api: 0} };
   let confirmed = original;
   let rollback = original;
   let revision = {};
   let write = Promise.resolve();
   const remember = (id: string) => {
-    write = write.then(() => Storage.setItem(key, id)).catch(() => {
-      status.set("Could not save this choice for next time.");
+    const pending: Promise<void> = write.then(() => Storage.setItem(key, id)).catch(() => {
+      if (write === pending) status.set("Could not save this choice for next time.");
     });
+    write = pending;
   };
   function apply(choice: Choice, fallback: Choice, restoring = false) {
     const prior = revision;
@@ -50,7 +55,7 @@ export async function startGallery(load: Load, install: Install) {
       if (revision !== mine || accepted) return;
       accepted = true;
       confirmed = choice;
-      remember(choice.id);
+      remember(restorable(choice));
       if (restoring) void load("ready").catch(() => {});
     };
     const failed = () => {
@@ -61,7 +66,7 @@ export async function startGallery(load: Load, install: Install) {
       } catch {
         apply(original, original);
       }
-      remember(confirmed.id);
+      remember(restorable(confirmed));
       status.set("Guide could not display. Previous guide restored.");
     };
     const previous = rollback;
@@ -83,11 +88,11 @@ export async function startGallery(load: Load, install: Install) {
   function mark(entry: Entry, installed: boolean, updateAvailable = false) {
     entries.set(entries().map(e => e === entry ? {...e, installed, updateAvailable} : e));
   }
-  change = async (entry, action = "apply", startup = false) => {
-    if (busy() || (entry !== builtin && !entries().includes(entry))) return;
-    if (action === "apply" && active() === entry.id) return;
-    if (action !== "apply" && (!entry.installed || entry.bundled || entry === builtin)) return;
-    if (action === "update" && !entry.updateAvailable) return;
+  change = async (entry, action = "apply", startup = false): Promise<false | void> => {
+    if (busy() || (entry !== builtin && !entries().includes(entry))) return false;
+    if (action === "apply" && active() === entry.id) return false;
+    if (action !== "apply" && (!entry.installed || entry.bundled || entry === builtin)) return false;
+    if (action === "update" && !entry.updateAvailable) return false;
     busy.set(entry.id);
     status.set(action === "remove" ? "Removing guide…" : action === "update" ? "Updating guide…" :
       entry.installed ? "Applying guide…" : "Downloading and verifying guide…");
@@ -120,13 +125,18 @@ export async function startGallery(load: Load, install: Install) {
       }
       if (entry !== builtin && (module as {api?: number})?.api !== 5) throw Error("Invalid guide");
       if (action === "update") {
+        updated.add(entry.id);
+        if (confirmed.id === entry.id || (saved === entry.id && confirmed === original))
+          remember(original.id);
         mark(entry, true);
         if (active() !== entry.id) {
           status.set(entry.title + " updated.");
           return;
         }
       }
-      if (!apply(entry === builtin ? original : {id: entry.id, module}, confirmed, restoring)) return;
+      const choice = entry === builtin ? original :
+        {id: entry.id, module, previous: action !== "update" && !!entry.updateAvailable};
+      if (!apply(choice, confirmed, restoring)) return;
       if (!entry.installed) mark(entry, true);
       status.set(entry.title + " is active. Close Settings to view it.");
     } catch {
@@ -166,10 +176,11 @@ export function Gallery() {
     if (next) nodes.get(next)?.focus();
   }
   async function press(entry: Entry, action: Action) {
-    await change(entry, action);
+    const before = focus();
+    if (await change(entry, action) === false) return;
     // A successful operation can disable or unmount the focused button.
     // Prefer a non-destructive action on this row, or Built-in after Apply.
-    if (!live) return;
+    if (!live || (focus() && focus() !== before)) return;
     const target = entry.id !== active() ? entry.id :
       entry === builtin ? entries()[0]?.id : builtin.id;
     if (target) nodes.get(target)?.focus();

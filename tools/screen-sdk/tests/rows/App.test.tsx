@@ -1,4 +1,4 @@
-import { signal } from "nsh";
+import { effect, signal } from "nsh";
 import { expect, open, test } from "nsh/test";
 import { createRetainedRows, recycledKeys, type RowId } from "./patina-sdk/rows";
 
@@ -109,6 +109,39 @@ test("createRetainedRows: separates viewKey from offerKey and retires on cover",
   expect(r2.map((r) => r.viewKey)).toEqual([0, 1, 2]);
   expect(r2.every((r) => r.offerKey > preCoverMax)).toBe(true);
 });
+
+test("createRetainedRows: another row never inherits an offer key", () => {
+  const frame = signal({ rows: [{ id: "a", token: 1 }] });
+  const retained = createRetainedRows(() => frame(), { id: (r) => r.id, offer: (r) => r.token });
+  const first = retained.rows()[0]!;
+
+  // Control: the same row, token and place keep the offer.
+  frame.set({ rows: [{ id: "a", token: 1 }] });
+  expect(retained.rows()[0]!.offerKey).toBe(first.offerKey);
+
+  // The entering row takes the free view and has the same token and index.
+  frame.set({ rows: [{ id: "b", token: 1 }] });
+  expect(retained.rows()[0]!.viewKey).toBe(first.viewKey);
+  expect(retained.rows()[0]!.offerKey).toBeGreaterThan(first.offerKey);
+});
+
+for (const offered of [true, false]) {
+  test(`createRetainedRows: reset retires published offers ${offered ? "with" : "without"} a token`, () => {
+    const retained = createRetainedRows(() => ({ rows: [{ id: "a", token: 1 }] }), {
+      id: (r) => r.id,
+      offer: offered ? (r) => r.token : undefined,
+    });
+    const seen: number[] = [];
+    effect(() => { seen.push(retained.rows()[0]!.offerKey); });
+    const before = retained.rows()[0]!.offerKey;
+
+    // No new frame arrives. The reader still has to drop the old offer.
+    retained.reset();
+    const after = retained.rows()[0]!.offerKey;
+    expect(after).toBeGreaterThan(before);
+    expect(seen).toEqual([before, after]);
+  });
+}
 
 test("focus updates keep visual rows mounted with zero remounts", async () => {
   const app = await open("./App.tsx");
@@ -228,4 +261,14 @@ test("stale held press is dropped across slide, republish, and cover (and caught
   await app.waitFor("text:rev:1");
   await app.touch([{ id: 4, actions: [{ type: "up" }] }]);
   expect(app.texts()).toContain("log:select:43@1");
+});
+
+test("a page jump with unchanged row tokens presses the row on screen", async () => {
+  const app = await open("./App.tsx");
+  await app.press("id:mode-token");
+  await app.waitFor("id:page-token");
+  await app.press("id:page-down");
+  expect(app.texts()).toContain("Channel 52");
+  await app.press("id:hit-3");
+  expect(app.texts()).toContain("log:select:52@1");
 });

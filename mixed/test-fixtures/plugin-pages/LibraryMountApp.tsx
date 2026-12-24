@@ -6,9 +6,9 @@ import type { Hooks } from "../../PluginReload";
 import { installScreens, screenSelection } from "../../ScreenSlot";
 import type { Browse, Command, Detail, Recordings } from "../../ViewSDK";
 
-type State = { page: "browse" | "detail" | "recordings"; surface: number; mount: number; version: number;
+type State = { covered: boolean; page: "browse" | "detail" | "recordings"; surface: number; mount: number; version: number;
   shows: boolean; open: boolean };
-const state = signal<State>({ page: "browse", surface: 0, mount: 1, version: 1, shows: false, open: true });
+const state = signal<State>({ page: "browse", surface: 0, mount: 1, version: 1, shows: false, open: true, covered: false });
 const change = (next: Partial<State>) => {
   const last = untracked(state);
   state.set({ ...last, version: last.version + 1, ...next });
@@ -17,6 +17,8 @@ const alive = signal(true);
 const result = signal("none");
 const note = signal("");
 let mode = "mount";
+// Where a mounted view fails on a frame after its first.
+const broken = signal("");
 let mounts = 0;
 let hooked = "";
 let read: (() => Browse | Detail | Recordings) | undefined;
@@ -39,6 +41,8 @@ function mounted(reader: () => Browse | Detail | Recordings) {
   const local = signal(0);
   return <View>
     <Text>{() => "Mounted " + id + " " + heading(reader()) + " local " + local()}</Text>
+    <Text>{() => { if (broken() === "text") throw new Error("synthetic"); return ""; }}</Text>
+    {() => { if (broken() === "node") throw new Error("synthetic"); return null; }}
     {button("local", () => local.set(local() + 1))}
   </View>;
 }
@@ -55,7 +59,7 @@ function draw(s: State) {
   if (s.page === "browse")
     return browseView({ ...base, status: "" + s.version, tabs: [], tools: [], catalog: [{ ...blank, title: "Reef", action: 7 }] } as unknown as VodBrowseFrame, send);
   if (s.page === "detail")
-    return detailView({ ...base, status: "" + s.version, actions: [], seasons: [], episodes: [{ title: "Part", select: 8, play: 9 }] } as unknown as VodFrame, send);
+    return detailView({ ...base, status: "" + s.version, actions: [], seasons: [], episodes: [{ title: "Part", select: s.covered ? 0 : 8, play: s.covered ? 0 : 9 }] } as unknown as VodFrame, send);
   return libraryView({ ...base, statusSummary: "" + s.version, actions: [], items: [{ title: "Bay", action: 6 }] } as unknown as RecordingsFrame, send);
 }
 
@@ -78,11 +82,16 @@ mount(() => <View style={{ flex: 1 }}>
   {button("recordings", () => change({ page: "recordings" }))}
   {button("close", () => change({ open: false }))}
   {button("open", () => change({ open: true }))}
+  {button("cover", () => change({ covered: true }))}
+  {button("uncover", () => change({ covered: false }))}
+  {button("break-text", () => broken.set("text"))}
+  {button("break-node", () => broken.set("node"))}
   {button("reinstall", () => install())}
   {button("uninstall", () => installScreens(null))}
   {button("decline", () => { mode = "decline"; install(); })}
   {button("throw", () => { mode = "throw"; install(); })}
   {button("reload", () => install({ drawn: () => { hooked += "drawn "; }, failed: () => { hooked += "failed "; } } as Hooks))}
+  {button("reload-late", () => install({ drawn: () => { hooked += "drawn "; }, failed: () => { hooked += "failed "; broken.set(""); install(); } } as Hooks))}
   {button("reload-throw", () => { mode = "throw"; install({ drawn: () => { hooked += "drawn "; }, failed: () => { hooked += "failed "; mode = "mount"; install(); } } as Hooks); })}
   {button("hold", () => { held = rows(read!())[0]?.select; })}
   {button("replay", () => held?.())}

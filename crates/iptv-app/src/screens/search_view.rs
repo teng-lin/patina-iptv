@@ -17,7 +17,7 @@ use crate::kit::i18n::{tr, trf};
 use crate::kit::list_rows::{self, Mark, ROW, ROW_TWO};
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
-use crate::stores::search::{LIMIT, ProgramSearch, SearchStore};
+use crate::stores::search::{LIMIT, ProgramSearch, SearchStore, VodSearchStatus, VodTitleHit};
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) mod model;
@@ -50,6 +50,52 @@ fn tab_label(tab: Tab, count: usize, programs: ProgramSearch) -> String {
         (Tab::Programs, ProgramSearch::Ready) => {
             trf("Programs · {count}", &[("count", (&count).into())])
         }
+    }
+}
+
+fn vod_tab_label(count: usize, status: VodSearchStatus) -> String {
+    if status == VodSearchStatus::Searching {
+        return tr("Movies & Shows · …").to_owned();
+    }
+    let count = if count >= LIMIT {
+        format!("{LIMIT}+")
+    } else {
+        count.to_string()
+    };
+    trf(
+        "Movies & Shows · {count}",
+        &[("count", count.as_str().into())],
+    )
+}
+
+#[cfg(feature = "mixed-screens")]
+fn vod_row_kind(hit: &VodTitleHit) -> &'static str {
+    match hit.key.kind {
+        iptv_core::vod::Kind::Series => "series",
+        iptv_core::vod::Kind::Movie | iptv_core::vod::Kind::Episode => "movie",
+    }
+}
+
+fn vod_detail_line(hit: &VodTitleHit, kind_label: &str) -> String {
+    let mut parts: Vec<String> = Vec::with_capacity(3);
+    let kind_label = kind_label.trim();
+    if !kind_label.is_empty() {
+        parts.push(kind_label.to_owned());
+    }
+    if let Some(year) = hit.year.filter(|&y| y > 0) {
+        parts.push(year.to_string());
+    }
+    let source = hit.source_name.trim();
+    if !source.is_empty() {
+        parts.push(source.to_owned());
+    }
+    parts.join(" · ")
+}
+
+fn vod_rating_badge(hit: &VodTitleHit) -> String {
+    match hit.rating_x10.filter(|&rating| rating > 0) {
+        Some(rating) => format!("★ {}.{}", rating / 10, rating % 10),
+        None => String::new(),
     }
 }
 
@@ -378,21 +424,35 @@ fn screen(
 }
 
 fn hint(store: SearchStore, keys_shown: bool) -> &'static str {
-    let Some((phase, editing, tab)) = store.read_screen(|s| {
+    let Some((phase, editing, tab, vod_active, has_vod, vod_searching)) = store.read_screen(|s| {
+        let input_focused =
+            *s.state.focus() == Focus::Input && !s.vod.tabs_focused && s.vod.focused.is_none();
         (
             s.state.phase(),
-            s.state.keyboard_visible() && *s.state.focus() == Focus::Input,
+            s.state.keyboard_visible() && input_focused,
             s.state.tab(),
+            s.vod.active,
+            !s.vod.hits.is_empty(),
+            s.vod.status == VodSearchStatus::Searching,
         )
     }) else {
         return "";
     };
-    if matches!(phase, Phase::NoResults | Phase::Typing) {
+    if (phase == Phase::NoResults && !has_vod && !vod_searching)
+        || (phase == Phase::Typing && !has_vod)
+    {
         return match (editing, keys_shown) {
             (true, _) => tr("Edit the query or choose Clear"),
             (false, true) if store.is_desktop() => tr("Enter edit query   Esc close"),
             (false, true) => tr("OK edit query   Back close"),
             (false, false) => tr("Tap the search field to edit, or choose Clear"),
+        };
+    }
+    if vod_active {
+        return if keys_shown {
+            tr("▲▼ move   ◀▶ switch tab   OK details   Back keyboard, then close")
+        } else {
+            tr("Open a title for details and watch options")
         };
     }
     if store.sports_only() || tab == Tab::Sports {
@@ -418,6 +478,9 @@ fn hint(store: SearchStore, keys_shown: bool) -> &'static str {
         }
         (true, false) => {
             tr("▲▼ move   ◀▶ channels / programs   OK watch   Back keyboard, then close")
+        }
+        (false, true) if store.vod_view().offered => {
+            tr("Type a channel, program, movie or show, or tap a recent search")
         }
         (false, true) => tr("Type a channel or program, or tap a recent search"),
         (false, false) if add => tr("Tap a result to add its channel to multiview"),
@@ -460,6 +523,8 @@ fn native_controls(
 fn query_label(store: SearchStore) -> &'static str {
     if store.sports_only() {
         tr("Team or league")
+    } else if store.vod_view().offered {
+        tr("Channel, program, movie or show")
     } else {
         tr("Channel, number or program")
     }
@@ -474,7 +539,12 @@ fn header(
 ) -> impl IntoElement {
     let want_keyboard = computed(move || {
         store
-            .read_screen(|s| s.state.keyboard_visible() && *s.state.focus() == Focus::Input)
+            .read_screen(|s| {
+                s.state.keyboard_visible()
+                    && *s.state.focus() == Focus::Input
+                    && !s.vod.tabs_focused
+                    && s.vod.focused.is_none()
+            })
             .unwrap_or(false)
     });
     crate::kit::keyboard::on_dismissed(
@@ -483,7 +553,9 @@ fn header(
     );
     let field_focused = move || {
         store
-            .read_screen(|s| *s.state.focus() == Focus::Input)
+            .read_screen(|s| {
+                *s.state.focus() == Focus::Input && !s.vod.tabs_focused && s.vod.focused.is_none()
+            })
             .unwrap_or(false)
     };
     let compact = move || compact_header(size);
@@ -719,10 +791,15 @@ fn tab_shown(store: SearchStore, tab: Tab) -> bool {
     }
 }
 
+fn vod_tab_shown(store: SearchStore) -> bool {
+    store.vod_view().offered
+}
+
 fn filter_shown(store: SearchStore) -> bool {
-    store
-        .read_screen(|s| s.state.filter_shown())
-        .unwrap_or(false)
+    !store.vod_view().active
+        && store
+            .read_screen(|s| s.state.filter_shown())
+            .unwrap_or(false)
 }
 
 fn filter_label() -> &'static str {
@@ -739,12 +816,24 @@ struct ChoiceState {
 fn tab_state(store: SearchStore, tab: Tab) -> ChoiceState {
     store
         .read_screen(|s| {
-            let selected = s.state.tab() == tab;
+            let selected = !s.vod.active && s.state.tab() == tab;
             ChoiceState {
                 label: tab_label(tab, s.state.count(tab), s.programs),
                 selected,
-                focused: selected && *s.state.focus() == Focus::Tabs,
+                focused: selected && *s.state.focus() == Focus::Tabs && !s.vod.tabs_focused,
             }
+        })
+        .unwrap_or_default()
+}
+
+fn vod_tab_state(store: SearchStore) -> ChoiceState {
+    store
+        .read_screen(|s| ChoiceState {
+            label: vod_tab_label(s.vod.hits.len(), s.vod.status),
+            selected: s.vod.active,
+            focused: s.vod.active
+                && s.vod.focused.is_none()
+                && (*s.state.focus() == Focus::Tabs || s.vod.tabs_focused),
         })
         .unwrap_or_default()
 }
@@ -778,6 +867,20 @@ fn tab_button(
     )
 }
 
+fn vod_tab_button(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
+    let state = computed(move || vod_tab_state(store));
+    ui_kit::tab_kit(
+        kit,
+        touch,
+        size,
+        move || state.with(|s| s.label.clone()),
+        move || state.with(|s| s.selected),
+        move || state.with(|s| s.focused),
+        move || store.show_vod_tab(),
+    )
+    .test_id("search-tab-vod")
+}
+
 fn filter_button(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
     let state = computed(move || filter_state(store));
     ui_kit::tab_kit(
@@ -804,12 +907,17 @@ fn filter_button(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) ->
 fn status(store: SearchStore) -> String {
     store
         .read_screen(|s| match s.state.phase() {
+            Phase::Idle => String::new(),
             Phase::Typing => tr("Searching…").to_owned(),
+            Phase::NoResults if s.vod.status == VodSearchStatus::Searching => {
+                tr("Searching…").to_owned()
+            }
+            Phase::NoResults if !s.vod.hits.is_empty() => String::new(),
             Phase::NoResults => trf(
                 "Nothing found for “{query}”",
                 &[("query", s.state.query().trim().into())],
             ),
-            Phase::Idle | Phase::Results => String::new(),
+            Phase::Results => String::new(),
         })
         .unwrap_or_default()
 }
@@ -833,12 +941,20 @@ fn native_results_chrome(
                         .flex_row()
                         .flex_wrap()
                         .gap(move || size.px(8.0))
-                        .children([Tab::Channels, Tab::Programs, Tab::Sports].map(|tab| {
+                        .children([Tab::Channels, Tab::Programs].map(|tab| {
                             when(
                                 move || tab_shown(store, tab),
                                 move || tab_button(store, kit, touch, tab, size),
                             )
-                        })),
+                        }))
+                        .child(when(
+                            move || vod_tab_shown(store),
+                            move || vod_tab_button(store, kit, touch, size),
+                        ))
+                        .child(when(
+                            move || tab_shown(store, Tab::Sports),
+                            move || tab_button(store, kit, touch, Tab::Sports, size),
+                        )),
                 )
                 .child(when(
                     move || !status(store).is_empty(),
@@ -870,11 +986,20 @@ fn results(
     let list = element_ref();
     let list_height = signal(0.0_f32);
     let count = move || {
-        store
-            .read_screen(|s| s.state.count(s.state.tab()))
-            .unwrap_or(0)
+        let vod = store.vod_view();
+        if vod.active {
+            vod.count
+        } else {
+            store
+                .read_screen(|s| s.state.count(s.state.tab()))
+                .unwrap_or(0)
+        }
     };
     let focused_index = computed(move || {
+        let vod = store.vod_view();
+        if vod.active {
+            return vod.focused_index;
+        }
         let focus = store.read_screen(|s| s.state.focus().clone())?;
         (0..count())
             .find(|&i| store.result_at(i).map(|r| Focus::Result(r.0)).as_ref() == Some(&focus))
@@ -916,8 +1041,30 @@ fn result_row(
     size: Scale,
     _chrome: Chrome,
 ) -> impl IntoElement {
-    let item = move || store.result_at(at.index());
-    let sports = move || store.sports_result_at(at.index());
+    let vod = move || {
+        store
+            .read_screen(|s| {
+                s.vod
+                    .active
+                    .then(|| s.vod.hits.get(at.index()).cloned())
+                    .flatten()
+            })
+            .flatten()
+    };
+    let item = move || {
+        if store.vod_view().active {
+            None
+        } else {
+            store.result_at(at.index())
+        }
+    };
+    let sports = move || {
+        if store.vod_view().active {
+            None
+        } else {
+            store.sports_result_at(at.index())
+        }
+    };
     let is_sports = move || matches!(item(), Some((ResultId::Sports(_), _)));
     let title_width = signal(0.0_f32);
     let family = move || match item() {
@@ -926,22 +1073,27 @@ fn result_row(
     };
     let focused = move || focused_index.get() == Some(at.index());
     let mark = move || mark(kit, focused());
-    let line1 = move || match item() {
-        Some((ResultId::Sports(_), _)) => sports()
-            .map(|hit| {
-                crate::kit::sports_fit::full_title(
-                    &hit.event,
-                    &hit.roles,
-                    hit.event_label.as_deref(),
-                )
-            })
-            .unwrap_or_default(),
-        Some((ResultId::Channel(id), _)) => store
-            .channel_row_info(&id)
-            .map(|(line, _, _)| line)
-            .unwrap_or_default(),
-        Some((_, Some(h))) => iptv_epg::fold_superscripts(&h.title).into_owned(),
-        _ => String::new(),
+    let line1 = move || {
+        if let Some(hit) = vod() {
+            return hit.name;
+        }
+        match item() {
+            Some((ResultId::Sports(_), _)) => sports()
+                .map(|hit| {
+                    crate::kit::sports_fit::full_title(
+                        &hit.event,
+                        &hit.roles,
+                        hit.event_label.as_deref(),
+                    )
+                })
+                .unwrap_or_default(),
+            Some((ResultId::Channel(id), _)) => store
+                .channel_row_info(&id)
+                .map(|(line, _, _)| line)
+                .unwrap_or_default(),
+            Some((_, Some(h))) => iptv_epg::fold_superscripts(&h.title).into_owned(),
+            _ => String::new(),
+        }
     };
     let visible_title = computed(move || {
         let width = title_width.get();
@@ -958,31 +1110,47 @@ fn result_row(
         }
         line1()
     });
-    let line2 = move || match item() {
-        Some((ResultId::Sports(_), _)) => sports()
-            .map(|hit| {
-                let league = crate::kit::sports_words::league_name(&hit.event.league);
-                let time = crate::kit::sports_words::event_time_for_league(
-                    &hit.event,
-                    crate::kit::listing_labels::sports_scores_for(&hit.event.key),
-                    crate::wiring::schedule_clock::now(),
-                );
-                match sports_watch_label(hit.watch) {
-                    Some(watch) if hit.event.status == iptv_core::sports::EventStatus::Final => {
-                        format!("{league} · {time} · {watch}")
+    let line2 = move || {
+        if let Some(hit) = vod() {
+            let kind_label = match hit.key.kind {
+                iptv_core::vod::Kind::Series => tr("Show"),
+                iptv_core::vod::Kind::Movie | iptv_core::vod::Kind::Episode => tr("Movie"),
+            };
+            return vod_detail_line(&hit, kind_label);
+        }
+        match item() {
+            Some((ResultId::Sports(_), _)) => sports()
+                .map(|hit| {
+                    let league = crate::kit::sports_words::league_name(&hit.event.league);
+                    let time = crate::kit::sports_words::event_time_for_league(
+                        &hit.event,
+                        crate::kit::listing_labels::sports_scores_for(&hit.event.key),
+                        crate::wiring::schedule_clock::now(),
+                    );
+                    match sports_watch_label(hit.watch) {
+                        Some(watch)
+                            if hit.event.status == iptv_core::sports::EventStatus::Final =>
+                        {
+                            format!("{league} · {time} · {watch}")
+                        }
+                        Some(watch) => format!("{watch} · {league} · {time}"),
+                        None => format!("{league} · {time}"),
                     }
-                    Some(watch) => format!("{watch} · {league} · {time}"),
-                    None => format!("{league} · {time}"),
-                }
-            })
-            .unwrap_or_default(),
-        Some((ResultId::Channel(id), _)) => store.channel_row_detail(&id, tr("Playing")),
-        Some((_, Some(h))) => store.program_row_line2(h.channel, h.start, h.end),
-        _ => String::new(),
+                })
+                .unwrap_or_default(),
+            Some((ResultId::Channel(id), _)) => store.channel_row_detail(&id, tr("Playing")),
+            Some((_, Some(h))) => store.program_row_line2(h.channel, h.start, h.end),
+            _ => String::new(),
+        }
     };
-    let marker = move || match item() {
-        Some((_, Some(h))) => badge(&h),
-        _ => String::new(),
+    let marker = move || {
+        if let Some(hit) = vod() {
+            return vod_rating_badge(&hit);
+        }
+        match item() {
+            Some((_, Some(h))) => badge(&h),
+            _ => String::new(),
+        }
     };
     let title_size = move || {
         if sports().is_some_and(|hit| hit.event.participants.len() == 2) {
@@ -1006,7 +1174,9 @@ fn result_row(
             })
             .on_press(move || {
                 touch.notify();
-                if let Some((id, _)) = item() {
+                if let Some(hit) = vod() {
+                    store.pick_vod_result(hit.key);
+                } else if let Some((id, _)) = item() {
                     store.apply(SearchAction::Pick(Focus::Result(id)));
                 }
             })
@@ -1064,6 +1234,18 @@ fn result_row(
         _chrome.paint_row(
             at,
             move || {
+                if let Some(hit) = vod() {
+                    let mut frame = model::SearchRowFrame::new(
+                        size,
+                        vod_row_kind(&hit),
+                        hit.name.clone(),
+                        mark(),
+                    );
+                    frame.title_size = title_size().0;
+                    frame.detail = line2();
+                    frame.badge = vod_rating_badge(&hit);
+                    return Some(frame);
+                }
                 let (id, hit) = item()?;
                 let kind = match id {
                     ResultId::Sports(_) => "sports",
