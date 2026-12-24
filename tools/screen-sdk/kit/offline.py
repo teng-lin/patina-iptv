@@ -5,7 +5,10 @@ import platform
 import shutil
 import sys
 
-import toolchain
+if __package__:  # test_components.py imports this as kit.offline.
+    from . import toolchain
+else:
+    import toolchain
 
 
 def compiler():
