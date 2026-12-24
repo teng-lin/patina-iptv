@@ -229,17 +229,93 @@ class ArtifactIdentity(unittest.TestCase):
             }))
             (app / "nsh/app.json").write_text(json.dumps({"id": app_id}))
             (bundle / "bundle.nshc").write_bytes(b"synthetic Screens bytecode")
+            (bundle / "bundle.js").write_bytes(b"synthetic Screens JavaScript")
+            build_ios.write_renderer_marker(app, bundle, "mixed-screens")
             bytecode = app / "nsh/bundle.nshc"
             bytecode.write_bytes((bundle / "bundle.nshc").read_bytes())
-            build_ios.check_payload(app, bundle, app_id)
+            build_ios.check_payload(app, bundle, app_id, "mixed-screens")
 
             bytecode.write_bytes(b"different Screens bytecode")
             with self.assertRaisesRegex(ValueError, "bytecode differs"):
-                build_ios.check_payload(app, bundle, app_id)
+                build_ios.check_payload(app, bundle, app_id, "mixed-screens")
             bytecode.write_bytes((bundle / "bundle.nshc").read_bytes())
             (app / "nsh/app.json").write_text(json.dumps({"id": "org.example.other"}))
             with self.assertRaisesRegex(ValueError, "simulator identity"):
-                build_ios.check_payload(app, bundle, app_id)
+                build_ios.check_payload(app, bundle, app_id, "mixed-screens")
+
+
+class RendererSelection(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.scratch = Path(temporary.name)
+
+    def app(self, bundle, renderer):
+        app = self.scratch / "Pilot.app"
+        (app / "nsh").mkdir(parents=True)
+        (app / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": "org.example.synthetic",
+            "CFBundleExecutable": build_ios.RUNNER,
+            "CFBundleSupportedPlatforms": ["iPhoneSimulator"],
+        }))
+        (app / "nsh/app.json").write_text(json.dumps({"id": "org.example.synthetic"}))
+        (app / "nsh/bundle.nshc").write_bytes((bundle / "bundle.nshc").read_bytes())
+        build_ios.write_renderer_marker(app, bundle, renderer)
+        return app
+
+    def test_selection_defaults_to_current_and_rejects_unknown_renderers(self):
+        self.assertEqual(build_ios.selected_renderer({}), "mixed-screens")
+        self.assertEqual(
+            build_ios.selected_renderer({"PATINA_IOS_RENDERER": "previous-tsx"}), "previous-tsx"
+        )
+        for bad in ("", "rust", "previous"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "PATINA_IOS_RENDERER"):
+                build_ios.selected_renderer({"PATINA_IOS_RENDERER": bad})
+
+    def test_previous_restores_the_pinned_pair_without_the_compiler(self):
+        with mock.patch.object(build_ios, "run", side_effect=AssertionError("compiled")):
+            bundle = build_ios.select_bundle("previous-tsx", None, self.scratch, {})
+        pinned = build_ios.verified_files("ios")
+        self.assertEqual((bundle / "bundle.js").read_bytes(), pinned["js"])
+        self.assertEqual((bundle / "bundle.nshc").read_bytes(), pinned["nshc"])
+
+    def test_current_renderer_compiles_the_checkout(self):
+        with mock.patch.object(build_ios, "bundle_ui") as compile_ui:
+            self.assertEqual(
+                build_ios.select_bundle("mixed-screens", "cli", self.scratch, {}),
+                compile_ui.return_value,
+            )
+        compile_ui.assert_called_once_with("cli", self.scratch, {})
+
+    def test_previous_payload_must_match_the_pin(self):
+        bundle = build_ios.select_bundle("previous-tsx", None, self.scratch, {})
+        app = self.app(bundle, "previous-tsx")
+        build_ios.check_payload(app, bundle, "org.example.synthetic", "previous-tsx")
+        for name in ("bundle.js", "bundle.nshc"):
+            with self.subTest(name=name):
+                original = (bundle / name).read_bytes()
+                # The stage, package and marker agree. Only the pin can reject this pair.
+                (bundle / name).write_bytes(original + b" ")
+                (app / "nsh/bundle.nshc").write_bytes((bundle / "bundle.nshc").read_bytes())
+                build_ios.write_renderer_marker(app, bundle, "previous-tsx")
+                with self.assertRaisesRegex(ValueError, "verified pin"):
+                    build_ios.check_payload(app, bundle, "org.example.synthetic", "previous-tsx")
+                (bundle / name).write_bytes(original)
+
+    def test_payload_marker_must_name_the_selected_renderer_and_digests(self):
+        bundle = self.scratch / "bundle"
+        bundle.mkdir()
+        (bundle / "bundle.js").write_bytes(b"synthetic JavaScript")
+        (bundle / "bundle.nshc").write_bytes(b"synthetic bytecode")
+        app = self.app(bundle, "mixed-screens")
+        build_ios.check_payload(app, bundle, "org.example.synthetic", "mixed-screens")
+        marker = app / build_ios.MARKER_REL
+        original = json.loads(marker.read_text())
+        for key in ("renderer", "js_sha256", "bundle_sha256"):
+            with self.subTest(key=key):
+                marker.write_text(json.dumps({**original, key: "0" * 64}))
+                with self.assertRaisesRegex(ValueError, "renderer marker"):
+                    build_ios.check_payload(app, bundle, "org.example.synthetic", "mixed-screens")
 
 
 class PinnedCompiler(unittest.TestCase):
