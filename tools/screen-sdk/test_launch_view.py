@@ -44,7 +44,7 @@ if os.environ.get("FAKE_WAIT"):
     time.sleep(30)
 sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 '''
-STALE = {"PATINA_DEV_RELOAD_DIR": "/stale/session", "PATINA_DEV_RELOAD_ID": "stale.id",
+STALE = {"PATINA_GUIDE_GALLERY": "1", "PATINA_DEV_RELOAD_DIR": "/stale/session", "PATINA_DEV_RELOAD_ID": "stale.id",
          "PATINA_TRUST_LOCAL_EXPERIENCE": "1", "PATINA_LOCAL_EXPERIENCE": "/stale/Lab.js",
          "PATINA_TRUST_LOCAL_VIEW": "1", "PATINA_LOCAL_VIEW": "/stale/Plugin.js",
          "PATINA_TEST_SPORTS_PLUGIN": "/stale/test.js", "PATINA_SPORTS_GEOMETRY": "list",
