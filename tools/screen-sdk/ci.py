@@ -66,9 +66,9 @@ def check_provider(output):
 
 
 def check_layouts(output):
-    # test.sh checks the named workflows with --list before running four groups.
-    if SUMMARY.findall(output) != ["3"] * 4:
-        raise RuntimeError("expected three passing cases each for Atlas, withdrawal, Beacon and builtin")
+    # test.sh checks the named workflows with --list before running five groups.
+    if SUMMARY.findall(output) != ["3", "1", "3", "3", "3"]:
+        raise RuntimeError("expected one passing case for the backdrop and three each for Atlas, withdrawal, Beacon and builtin")
 
 
 def main(manifest):

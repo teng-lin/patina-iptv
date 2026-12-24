@@ -227,7 +227,8 @@ fn check_guide_lookahead(home: crate::isolated::Home, design: Option<&str>) {
             }),
         );
         step(app.wait_for(&row));
-        click(app, &row);
+        let button = crate::personalization::first_row_button(app, prefix);
+        click(app, &button);
         step(app.run_for(SWITCH_DELAY));
         seen.wait(app, "selected channel plays", Duration::from_secs(5), |s| {
             iptv_app::player_has_source(0) && main_stream(s).ends_with("/1.m3u8")
@@ -259,7 +260,17 @@ fn check_guide_lookahead(home: crate::isolated::Home, design: Option<&str>) {
     let tunes = iptv_app::tune_requests(0);
 
     if let Some(prefix) = design {
-        step(app.press(&format!("id:{prefix}-guide-later")));
+        // A guide can offer a button for the next half-hour, or leave time to
+        // a sideways wheel over its rows.
+        let button = format!("id:{prefix}-guide-later");
+        if app.screen().matches(&button).unwrap() {
+            step(app.press(&button));
+        } else {
+            step(app.wheel(
+                &format!("id:{prefix}-guide-0"),
+                Point::new(px(60.0), px(0.0)),
+            ));
+        }
     } else {
         step(app.press_key("right"));
     }
@@ -3424,6 +3435,50 @@ fn mixed_appearance_distinguishes_focused_and_saved_colors_across_windows() {
     step(app.wait_for("id:tsx-peer >> id:active-option-0"));
 }
 
+/// A package guide gets a few rows at a time. The wheel and the arrow keys
+/// still reach every channel and come back, and neither of them tunes.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_package_guide_scrolls_to_both_ends_without_tuning() {
+    let Ok(prefix) = std::env::var("PATINA_TEST_VIEW") else {
+        return;
+    };
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_controlled(home, 3, |_| {});
+    let app = &mut fixture.app;
+    let opens = iptv_app::player_opens(0);
+    let tunes = iptv_app::tune_requests(0);
+    let open = format!("id:{prefix}-home-guide");
+    if app.screen().matches(&open).unwrap() {
+        step(app.press(&open));
+        step(app.wait_for(&format!("id:{prefix}-home-open")));
+    }
+    let rows = format!("id:{prefix}-guide");
+    let station = |i| format!("{rows} >> text:/^{}$/", channel(i));
+    step(app.wait_for(&station(1)));
+    // A row in the middle, as the rows move under the pointer. At the end of
+    // the list the first one can be mostly under the header.
+    let row = format!("{rows} >> role:button[/^Desk [0-9]+/] >> nth=3");
+    // Five rows of travel an event, and one event more than the list needs.
+    for _ in 0..CHANNELS / 5 + 1 {
+        step(app.wheel(&row, Point::new(px(0.0), px(140.0))));
+    }
+    step(app.wait_for(&station(CHANNELS)));
+    assert!(!app.screen().matches(&station(1)).unwrap());
+    for _ in 0..CHANNELS / 5 + 1 {
+        step(app.wheel(&row, Point::new(px(0.0), px(-140.0))));
+    }
+    step(app.wait_for(&station(1)));
+    for _ in 0..20 {
+        step(app.press_key("down"));
+    }
+    step(app.wait_for(&station(21)));
+    step(app.run_for(SWITCH_DELAY));
+    assert_eq!(iptv_app::player_opens(0), opens);
+    assert_eq!(iptv_app::tune_requests(0), tunes);
+    assert!(!iptv_app::player_has_source(0));
+}
+
 #[cfg(feature = "mixed-pilot")]
 #[test]
 fn native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_identity() {
@@ -6347,7 +6402,12 @@ fn mixed_full_guide_routes_pointer_and_keeps_the_player() {
     }
     step(app.wait_for(&row));
     assert_eq!(iptv_app::tune_requests(0), tunes);
-    step(app.press(&row));
+    let button = if design == "news" {
+        row.clone()
+    } else {
+        crate::personalization::first_row_button(app, &design)
+    };
+    step(app.press(&button));
     // The native guide schedules the same delayed switch as a grid tap.
     step(app.run_for(SWITCH_DELAY));
     fixture.seen.wait(

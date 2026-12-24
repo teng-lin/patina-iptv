@@ -3545,12 +3545,11 @@ fn mixed_matchday_switch_hint_expires_without_blocking_player_details() {
     step(app.wait_for("id:sports-game-sheet >> text:/Red Valley/"));
 }
 
-/// A game picked over ordinary Live TV did not start in the hub, whatever
-/// guide is loaded. Its notice is brief all the same, and the game stays
-/// unverified.
+/// A game picked in the player's Live games strip did not start in the hub.
+/// Its notice is brief all the same, and the game stays unverified.
 #[cfg(feature = "mixed-pilot")]
 #[test]
-fn mixed_matchday_notice_expires_for_a_game_started_over_live_tv() {
+fn mixed_matchday_notice_expires_for_a_game_started_from_the_player() {
     if std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
         || std::env::var_os("PATINA_LAB_SLOTS").is_none()
     {
@@ -3568,15 +3567,27 @@ fn mixed_matchday_notice_expires_for_a_game_started_over_live_tv() {
     };
     let server = streams();
     let mut fixture = launch_configured(&server, home, false, |config| {
-        config.environment.idiom = nsh_core::platform::Idiom::Desktop
+        config.environment.idiom = nsh_core::platform::Idiom::Tv
     });
     let app = &mut fixture.app;
-    watch_first_channel(app);
-    open_live_games(app);
-    let opens = iptv_app::player_opens(0);
-    step(app.press("id:recent-strip >> label:/Red Valley versus Summit, Live, Local C/"));
-    wait_open(app, opens);
     let hint = "id:game-switch-hint";
+    open_mixed_sports(app);
+    step(app.wait_for("id:sports-event-0-0"));
+    let opens = iptv_app::player_opens(0);
+    step(app.press("id:sports-event-0-0"));
+    step(app.run_for(DELAY));
+    wait_open(app, opens);
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    // The first game's own notice must be over, or it could pass for the second's.
+    step(app.run_for(std::time::Duration::from_secs(7)));
+    step(app.wait_for_gone(hint, WAIT));
+
+    open_live_games(app);
+    // Focus starts on the first game that isn't playing.
+    step(app.wait_for("id:recent-strip >> label:/^Red Valley versus Summit, Live, /"));
+    let opens = iptv_app::player_opens(0);
+    step(app.press_key("enter"));
+    wait_open(app, opens);
     step(app.wait_for(hint));
     assert!(!app.screen().matches("id:game-check").unwrap());
     step(app.run_for(std::time::Duration::from_secs(7)));
@@ -3585,28 +3596,6 @@ fn mixed_matchday_notice_expires_for_a_game_started_over_live_tv() {
     // Silence answers nothing. The game keeps its tag and its channel.
     wait_text(app, "game-unverified-tag", "Not verified");
     assert_eq!(iptv_app::player_opens(0), opens + 1);
-}
-
-/// Watches the first channel of the guide, built in or a package, full screen.
-#[cfg(feature = "mixed-pilot")]
-fn watch_first_channel(app: &mut Headless) {
-    let opens = iptv_app::player_opens(0);
-    if let Some(prefix) = crate::personalization::experience_home() {
-        step(app.press(&format!("id:{prefix}-guide-0")));
-        step(app.run_for(DELAY));
-        wait_open(app, opens);
-    } else {
-        select(app);
-        wait_open(app, opens);
-        step(app.press("id:guide-preview"));
-    }
-    step(app.wait_until("full-screen video", WAIT, |screen| {
-        screen
-            .view_style("id:guide-ui")
-            .ok()
-            .flatten()
-            .is_some_and(|style| style.effective_opacity == 0.0)
-    }));
 }
 
 /// The hub's preview is a window on the one video. A guide that fills the
@@ -3628,7 +3617,8 @@ fn mixed_sports_preview_holds_the_video_and_gives_it_back() {
     };
     let server = streams();
     let mut fixture = launch_configured(&server, home, true, |config| {
-        config.environment.idiom = nsh_core::platform::Idiom::Desktop
+        config.environment.os = nsh_core::platform::Os::Linux;
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     });
     let app = &mut fixture.app;
     use crate::headless::AppHeadlessExt;
