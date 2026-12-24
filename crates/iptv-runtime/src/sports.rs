@@ -21,7 +21,8 @@ mod reuse;
 
 use crate::inspection::{
     ChannelRef, InspectionControl, InspectionError, InspectionResult, Query, SourceScope,
-    SportsDismissal, SportsPreference, TimeWindow, authorized_query, recheck_sports_airing,
+    SportsDismissal, SportsPreference, TimeWindow, authorized_query, recent_sports_plays,
+    recheck_sports_airing,
 };
 use crate::{Error, Runtime};
 use fixture_links::broadcasters;
@@ -847,7 +848,7 @@ impl Runtime {
                 // Many guide rows repeat a title and category across time slots.
                 let last_listing = RefCell::new(None::<(String, String, bool)>);
                 let preferred = store.sports_browse_preferences()?.team_channels;
-                let plays = mappings::recent_plays(store)?;
+                let plays = recent_sports_plays(store)?;
                 let rules = store.sports_mappings()?;
                 let index = mappings::Index::new(&rules);
                 let mut channels = BTreeMap::new();
