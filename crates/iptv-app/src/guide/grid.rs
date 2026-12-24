@@ -817,7 +817,7 @@ fn row(
             (kit, touch),
             at,
             (channel, cell_key),
-            (column, size),
+            (column, pan, size),
             number_w,
             (editing, order_ready),
         ))

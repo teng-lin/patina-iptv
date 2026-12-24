@@ -20,8 +20,8 @@ use iptv_settings::{Settings, Value};
 use nsh_core::picker::PickedFile;
 use nsh_core::platform::{Idiom, Os};
 use nsh_core::{
-    EventKind, EventPayload, ImageData, MountItem, Point, ROOT_ID, Size, TouchEvent, TouchPhase,
-    TouchPoint, element::Root, prelude::*,
+    EventKind, EventPayload, ImageData, MountItem, NodeId, Point, ROOT_ID, Size, TouchEvent,
+    TouchPhase, TouchPoint, element::Root, prelude::*,
 };
 use nsh_engine::EngineConfig;
 
@@ -610,6 +610,95 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
         .recording_jobs()
         .unwrap();
     assert!(jobs.is_empty());
+}
+
+/// The cell `test_id` around `text`, the view Android presses.
+fn cell_around(app: &Headless, text: &str, test_id: &str) -> NodeId {
+    let nodes = app.screen().layout_nodes();
+    let mut at = app.screen().id(text).unwrap();
+    loop {
+        let node = nodes.iter().find(|n| n.id == at).expect("a laid-out view");
+        if node.test_id.as_deref() == Some(test_id) {
+            return at;
+        }
+        assert_ne!(node.parent, at, "{text} is in no {test_id}");
+        at = node.parent;
+    }
+}
+
+/// A press event as the platform reports it: one click for a finger's,
+/// none for a keyboard's or a screen reader's.
+fn send_press(app: &mut Headless, cell: NodeId, kind: EventKind, clicks: u32) {
+    app.engine().control().dispatch_event(
+        cell,
+        kind,
+        EventPayload::Press(nsh_core::PressEvent {
+            clicks,
+            ..Default::default()
+        }),
+    );
+    app.settle();
+}
+
+/// Android keeps the press of a cell whose finger pans the timeline inside
+/// it: it reports the long press while the finger moves and the press after
+/// the lift. The harness cancels that press itself, so both are sent here.
+#[test]
+fn a_pan_android_ends_with_a_press_neither_tunes_nor_opens_a_menu() {
+    let Some(home) = isolated!() else { return };
+    let (mut app, tuned, db) = start(&home);
+    step(app.run_for(SETTLE));
+    tuned.wait(
+        &mut app,
+        "baseline autoplay preview",
+        Duration::from_secs(60),
+        |seen| !seen.is_empty(),
+    );
+    nothing_activated(&app, &tuned, &db, "start");
+    let requests = iptv_app::main_tune_requests();
+    let channel = format!("id:guide-row >> text:{}", name(4));
+    let program = "text:C5 P0".to_owned();
+    let pan = Point::new(px(-60.0), px(2.0));
+
+    for (text, test_id) in [(&channel, "guide-channel"), (&program, "guide-program")] {
+        let cell = cell_around(&app, text, test_id);
+        step(app.drag_and_hold(text, pan));
+        send_press(&mut app, cell, EventKind::PressDown, 1);
+        send_press(&mut app, cell, EventKind::LongPress, 1);
+        assert!(
+            !app.screen().matches("id:menu-panel").unwrap(),
+            "{test_id}: a pan past the long-press delay opens no menu"
+        );
+        step(app.drop_held());
+        send_press(&mut app, cell, EventKind::Press, 1);
+        step(app.run_for(SETTLE));
+        assert_eq!(
+            iptv_app::main_tune_requests(),
+            requests,
+            "{test_id}: a pan's lift tunes nothing"
+        );
+        nothing_activated(&app, &tuned, &db, "a pan ending in a press");
+        step(app.press("role:button[Now]"));
+        step(app.wait_for_gone("role:button[Now]", Duration::from_secs(3)));
+    }
+
+    // Right after a pan, a screen reader's press still chooses the channel,
+    // and so does the next finger's tap.
+    let plays = |app: &mut Headless, n: usize, what: &str| {
+        let url = format!("http://stream.example.test/{n}.m3u8");
+        tuned.wait(app, what, Duration::from_secs(5), |seen| {
+            seen.last() == Some(&url)
+        });
+    };
+    let cell = cell_around(&app, &channel, "guide-channel");
+    step(app.drag(&channel, pan));
+    send_press(&mut app, cell, EventKind::Press, 0);
+    step(app.run_for(SETTLE));
+    plays(&mut app, 4, "a screen reader's press after a pan");
+    step(app.drag(&channel, pan));
+    step(app.press(&format!("id:guide-row >> text:{}", name(6))));
+    step(app.run_for(SETTLE));
+    plays(&mut app, 6, "a tap after a pan");
 }
 
 fn bounds_of(app: &Headless, test_id: &str) -> Option<f32> {

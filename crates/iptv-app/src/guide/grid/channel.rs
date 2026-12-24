@@ -80,7 +80,7 @@ pub(super) fn cell(
     (kit, touch): (Kit, TouchHook),
     at: Position,
     (channel, key): (Memo<Option<usize>>, Memo<Option<String>>),
-    (column, size): (fn() -> f32, Scale),
+    (column, pan, size): super::Geometry,
     number_w: Memo<f32>,
     (editing, order_ready): (Memo<Option<bool>>, Memo<bool>),
 ) -> impl IntoElement {
@@ -221,9 +221,16 @@ pub(super) fn cell(
         .flex_row()
         .items_center()
         .gap(move || px(gap()))
-        .on_long_press(open_menu)
+        .on_long_press(move |press: &PressEvent| {
+            if !pan.took(press) {
+                open_menu();
+            }
+        })
         .on_context_menu(move |_: &nsh_core::ContextMenuEvent| open_menu())
-        .on_press(move || {
+        .on_press(move |press: &PressEvent| {
+            if pan.took(press) {
+                return;
+            }
             touch.notify();
             if crate::IOS {
                 (store.hooks().settle_list)();
@@ -401,9 +408,16 @@ pub(super) fn cell(
                     .rounded(px(CELL_RADIUS))
                     .cursor(Cursor::Pointer)
                     .hover(|s| s.bg(crate::tint(0xFFFFFF, crate::theme::RESTING_ALPHA)))
-                    .on_long_press(open_menu)
+                    .on_long_press(move |press: &PressEvent| {
+                        if !pan.took(press) {
+                            open_menu();
+                        }
+                    })
                     .on_context_menu(move |_: &nsh_core::ContextMenuEvent| open_menu())
-                    .on_press(move || {
+                    .on_press(move |press: &PressEvent| {
+                        if pan.took(press) {
+                            return;
+                        }
                         if (store.hooks().guide_order_open)() {
                             return;
                         }
