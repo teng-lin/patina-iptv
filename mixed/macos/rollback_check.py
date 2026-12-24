@@ -382,7 +382,7 @@ def build_report(packages, phases, revision):
         "kind": "unsigned-local-package-interaction",
         "renderer": "previous-tsx",
         "js_sha256": packages["previous-tsx"]["js_sha256"],
-        "host_revision": revision,
+        "checker_revision": revision,
         "tested": False,
         "same_profile_restart_verified": False,
         "isolated_package_fallback_verified": False,
@@ -444,12 +444,14 @@ def main():
         session = Session(driver, home, profile, target, logs)
         phases, installed = [], None
         try:
-            with playlist_server() as url:
-                for name, mode, opening, final in PHASES:
-                    if installed != mode:
-                        install(apps[mode], target)
-                        installed = mode
-                    actions = import_playlist(url) if name == "import" else settings_actions(name, opening, final)
+            for name, mode, opening, final in PHASES:
+                if installed != mode:
+                    install(apps[mode], target)
+                    installed = mode
+                # Serve the playlist for the import only. Afterwards a refresh
+                # fails, so the channel can come only from the stored library.
+                with playlist_server() if name == "import" else contextlib.nullcontext() as url:
+                    actions = import_playlist(url) if url else settings_actions(name, opening, final)
                     phases.append(dict(session.phase(name, packages[mode]["executable_sha256"], actions, final),
                                        package=mode))
         finally:
