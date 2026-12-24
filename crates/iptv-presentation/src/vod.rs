@@ -66,7 +66,7 @@ fn trailer_url(value: &str) -> Option<String> {
 }
 
 mod library;
-pub use library::{EmptyAction, ImportProblem, SourceVod, VodState};
+pub use library::{EmptyAction, Gap, ImportProblem, SourceVod, VodState};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Control {
     Navigation,
@@ -221,6 +221,9 @@ pub struct Screen {
     /// Why the catalog may be empty; kept across [`Screen::begin`] and
     /// updated by the shell through [`Screen::set_library`].
     pub library: VodState,
+    /// The playlists without titles of this kind, set by the shell through
+    /// [`Screen::set_gaps`] and kept across [`Screen::begin`].
+    gaps: Vec<Gap>,
     /// Whether the screen waits under the player for Back from the title
     /// it played ([`Screen::hand_to_player`]).
     pub handoff: Handoff,
@@ -279,6 +282,7 @@ impl Screen {
             },
             generation: self.generation.wrapping_add(1),
             library: self.library,
+            gaps: std::mem::take(&mut self.gaps),
             offered: self.library.action().map(EmptyAction::target),
             compact: self.compact,
             omitted: self.omitted,
@@ -512,6 +516,86 @@ impl Screen {
         self.offered = Some(target);
         self.settle_panes();
     }
+    /// Sets which playlists have no titles of this kind. A remote on Retry
+    /// goes back to the titles (or the categories) once nothing is left to
+    /// retry, as when the retried imports start.
+    pub fn set_gaps(&mut self, gaps: Vec<Gap>) {
+        self.gaps = gaps;
+        if self.control == Control::Retry && !self.offers_retry() {
+            if self.cards.is_empty() {
+                self.categories_open = true;
+                self.control = Control::Category;
+            } else {
+                self.control = Control::Catalog;
+            }
+        }
+    }
+    /// The playlists without titles, as [`Screen::set_gaps`] left them.
+    pub fn gaps(&self) -> &[Gap] {
+        &self.gaps
+    }
+    /// The failed playlists the list on screen would read from.
+    fn failed_gaps(&self) -> impl Iterator<Item = (&Gap, ImportProblem)> {
+        let only = self
+            .query
+            .source
+            .or(self.query.category.as_ref().map(|(source, _)| *source));
+        self.gaps
+            .iter()
+            .filter(move |gap| only.is_none_or(|source| gap.source == source))
+            .filter_map(|gap| Some((gap, gap.problem?)))
+    }
+    /// What a catalog with titles leaves out: a playlist it reads that
+    /// failed to import any ([`VodState::Failed`]), or that is importing
+    /// again after failing ([`VodState::Importing`]). `None` when nothing is
+    /// missing, and wherever [`Screen::empty_state`] or an error tells more.
+    pub fn missing(&self) -> Option<VodState> {
+        if self.library != VodState::Available
+            || self.is_shelf()
+            || self.details.is_some()
+            || self.busy
+            || self.error.is_some()
+            || self.query.continue_watching
+        {
+            return None;
+        }
+        if self.failed_gaps().any(|(gap, _)| gap.importing) {
+            return Some(VodState::Importing);
+        }
+        self.failed_gaps()
+            .next()
+            .map(|(gap, problem)| VodState::Failed {
+                source: gap.source,
+                problem,
+            })
+    }
+    /// The playlists the import action on screen refreshes: Retry every
+    /// failed one, Refresh every empty one, each once and none that is
+    /// importing already.
+    pub fn import_targets(&self) -> Vec<i64> {
+        let (first, failed) = match self.empty_action() {
+            Some(EmptyAction::Retry(source)) => (source, true),
+            Some(EmptyAction::Refresh(source)) => (source, false),
+            Some(_) => return Vec::new(),
+            None => match self.missing() {
+                Some(VodState::Failed { .. }) => {
+                    return self.failed_gaps().map(|(gap, _)| gap.source).collect();
+                }
+                _ => return Vec::new(),
+            },
+        };
+        let others = self
+            .gaps
+            .iter()
+            .filter(|gap| gap.source != first && !gap.importing && gap.problem.is_some() == failed)
+            .map(|gap| gap.source);
+        std::iter::once(first).chain(others).collect()
+    }
+    /// Whether Retry shows: for a failed operation, or for playlists missing
+    /// from the titles on screen.
+    pub fn offers_retry(&self) -> bool {
+        self.retry.is_some() || matches!(self.missing(), Some(VodState::Failed { .. }))
+    }
     /// The catalog's state while it shows no titles, has loaded and has
     /// no error, and no search or filter narrows it: what its empty screen
     /// says. `None` otherwise (a shelf, details, titles, a narrowed list).
@@ -548,6 +632,7 @@ impl Screen {
             open: true,
             shelf: Some(shelf),
             generation: self.generation.wrapping_add(1),
+            gaps: std::mem::take(&mut self.gaps),
             compact: self.compact,
             omitted: self.omitted,
             sports_offered: self.sports_offered,
@@ -844,7 +929,7 @@ impl Screen {
     /// shows no search, filter or sort controls, so none are offered.
     pub fn controls(&self) -> Vec<Control> {
         let mut out = Vec::new();
-        if self.retry.is_some() {
+        if self.offers_retry() {
             out.push(Control::Retry);
         }
         if let Some(details) = &self.details {
@@ -985,7 +1070,7 @@ impl Screen {
         }
         if self.control != Control::Catalog {
             let mut controls = vec![Control::Search, Control::Sort];
-            if self.retry.is_some() {
+            if self.offers_retry() {
                 controls.insert(0, Control::Retry);
             }
             let at = controls
@@ -1074,7 +1159,7 @@ impl Screen {
                 let at = self.focused_index().unwrap_or(0);
                 let columns = self.columns.max(1);
                 if step < 0 && at < columns {
-                    self.control = if self.retry.is_some() {
+                    self.control = if self.offers_retry() {
                         Control::Retry
                     } else {
                         Control::Search

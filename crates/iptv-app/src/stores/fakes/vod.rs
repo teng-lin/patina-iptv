@@ -46,6 +46,8 @@ pub(crate) struct FakeVodState {
     pub(crate) catalog_asked: Vec<Option<(i64, String)>>,
     pub(crate) reserved_surfaces: Vec<(usize, SourceId)>,
     pub(crate) refuse_reserve: bool,
+    /// The playlists asked to import again, in order.
+    pub(crate) refreshed: Vec<SourceId>,
 }
 
 #[derive(Clone)]
@@ -239,7 +241,9 @@ impl VodPort for FakeVodPort {
             ))
         })
     }
-    fn refresh_playlist(&self, _source: SourceId) {}
+    fn refresh_playlist(&self, source: SourceId) {
+        self.0.borrow_mut().refreshed.push(source);
+    }
     fn open_trailer(&self, url: String) -> BoxFuture<bool> {
         let mut state = self.0.borrow_mut();
         let fail = state.fail_trailer_open;

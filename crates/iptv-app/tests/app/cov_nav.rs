@@ -491,7 +491,7 @@ fn search_keys(app: &mut Headless) {
     gone(app, FIELD);
     step(app.press_key("/"));
     step(app.wait_for("text:3   Test Channel Three"));
-    step(app.wait_for("text:Playing"));
+    step(app.wait_for("text:Playing · Sport"));
     // Back: the focus to the field, then the screen closes; the searches
     // are kept (`search_history.rs` picks them again).
     close_search(app);

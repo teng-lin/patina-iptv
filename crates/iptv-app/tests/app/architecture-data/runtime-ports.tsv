@@ -283,12 +283,14 @@ remote_editor	saved_bindings
 remote_editor	strip_offered
 search	begin_program_index
 search	build_program_index
+search	channel_detail
 search	channel_info
 search	channel_name
 search	clear_search_history
 search	finish_program_index
 search	format_clock_minute
 search	guide_epoch
+search	has_program_entries
 search	has_program_index
 search	has_program_source
 search	install_program_index

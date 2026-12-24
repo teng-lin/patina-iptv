@@ -189,6 +189,8 @@ fake-store	stores/settings_screen/vpn.rs	tests::server_picker_import_cached_and_
 fake-store	stores/settings_screen/vpn.rs	tests::stale_phone_handoff_and_blocked_switch_do_not_hijack_other_tabs_or_duplicate_starts
 fake-store	stores/vod.rs	tests::a_disposed_store_returns_to_no_title_for_the_label_as_for_the_handler
 fake-store	stores/vod.rs	tests::a_late_catalog_reply_cannot_replace_the_newly_opened_shelf
+fake-store	stores/vod.rs	tests::a_partly_failed_library_says_so_and_retries_only_what_is_missing
+fake-store	stores/vod.rs	tests::a_playlist_recovering_during_the_reload_is_read_after_it
 fake-store	stores/vod.rs	tests::a_title_pin_request_names_the_titles_own_kind
 fake-store	stores/vod.rs	tests::back_closing_vod_cancels_the_in_flight_catalog_read
 fake-store	stores/vod.rs	tests::blocking_details_refreshes_the_list_after_queued_progress_commits
@@ -201,6 +203,7 @@ fake-store	stores/vod.rs	tests::failed_details_leave_the_visible_catalog_refresh
 fake-store	stores/vod.rs	tests::failed_load_projects_typed_error_fact_and_retry_recovers
 fake-store	stores/vod.rs	tests::next_episode_pin_keeps_a_moved_choice_and_rejects_a_removed_choice
 fake-store	stores/vod.rs	tests::on_surface_reserves_viewing_for_that_windows_physical_surface
+fake-store	stores/vod.rs	tests::one_retry_imports_every_failed_playlist_and_shows_each_as_it_recovers
 fake-store	stores/vod.rs	tests::open_loads_catalog_persists_sort_and_enforces_parental_redaction
 fake-store	stores/vod.rs	tests::open_trailer_normalizes_and_passes_the_link_to_the_port
 fake-store	stores/vod.rs	tests::open_trailer_reports_a_notice_when_no_handler_takes_the_link

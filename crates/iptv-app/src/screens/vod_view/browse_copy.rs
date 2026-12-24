@@ -285,6 +285,8 @@ struct ScreenOffers {
     next: Option<CatalogGroup>,
     retry: bool,
     empty: Option<EmptyAction>,
+    // Retry and Refresh now act on all of these: a changed set retires both.
+    import_targets: Vec<i64>,
     more_at: Option<usize>,
 }
 
@@ -457,6 +459,7 @@ impl BrowseModel {
                     .flatten(),
                 retry: chrome.can_retry,
                 empty: chrome.empty_action,
+                import_targets: chrome.import_targets,
                 more_at: (!chrome.busy && catalog.has_more).then_some(catalog.cards_len),
             }
         });

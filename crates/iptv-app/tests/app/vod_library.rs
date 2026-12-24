@@ -2772,9 +2772,9 @@ fn the_empty_state_covers_every_playlist_the_catalog_reads() {
     assert_eq!(app.screen().count(M3U_ONLY).unwrap(), 0);
 }
 
-/// Combined playlists: Retry of the first failed playlist imports it empty,
-/// and the second playlist's failure takes the screen. The remote leaves
-/// the action rather than retrying a playlist it was not shown.
+/// Combined playlists: one Retry imports both failed playlists again. The
+/// first is now empty and the second, still failing, takes the screen. The
+/// remote leaves the action rather than retrying a playlist it was not shown.
 #[test]
 fn tv_remote_never_moves_onto_another_playlists_action() {
     let Some(home) = isolated!() else { return };
@@ -2819,8 +2819,13 @@ fn tv_remote_never_moves_onto_another_playlists_action() {
     ));
     open_movies(&mut app);
     step(app.wait_for_import("text:Last refresh failed: no answer from the server"));
+    let before = second.lock().unwrap().requests;
     empty_action(&mut app, true, "Retry");
     step(app.wait_for_import("text:Last refresh failed: the server turned the request down"));
+    assert!(
+        second.lock().unwrap().requests > before,
+        "one Retry asks the second failed playlist too"
+    );
     step(app.wait_until(
         "second playlist Retry is visible without remote focus",
         Duration::from_secs(5),

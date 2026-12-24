@@ -99,6 +99,10 @@ impl SearchPort for LiveSearchPort {
         self.runtime.has_program_index()
     }
 
+    fn has_program_entries(&self) -> bool {
+        self.runtime.has_program_entries()
+    }
+
     fn begin_program_index(&self, version: u64) -> bool {
         self.runtime.begin_program_index(version)
     }
@@ -280,6 +284,24 @@ impl SearchPort for LiveSearchPort {
         let schedule = self.runtime.schedule();
         let c = self.runtime.resolve_search_channel(id, &*schedule)?;
         Some((c, schedule.channel_number(c), schedule.channel_name(c)))
+    }
+
+    fn channel_detail(&self, id: &ChannelId) -> Option<String> {
+        let schedule = self.runtime.schedule();
+        let c = self.runtime.resolve_search_channel(id, &*schedule)?;
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(playlist) = schedule.channel_playlist(c).map(str::trim)
+            && !playlist.is_empty()
+        {
+            parts.push(playlist.to_owned());
+        }
+        if let Some(iptv_core::guide::GroupName::Named(group)) = schedule.channel_group_label(c) {
+            let group = group.trim();
+            if !group.is_empty() {
+                parts.push(group.to_owned());
+            }
+        }
+        (!parts.is_empty()).then(|| parts.join(" · "))
     }
 
     fn channel_name(&self, channel: usize) -> String {

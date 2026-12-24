@@ -35,6 +35,67 @@ fn the_focus_model_navigates_real_data_and_gaps() {
 }
 
 #[test]
+fn missing_listings_keep_the_planned_minute_across_steps_and_a_tick() {
+    use iptv_presentation::guide::Pane;
+    use iptv_presentation::lists::{ALL, ChannelList, ListView};
+    use std::rc::Rc;
+
+    let catalog = schedule();
+    let list = ChannelList::build(ALL, &catalog, &[], &[]);
+    let s = ListView::new(Rc::new(catalog), Rc::new(list));
+    let mut f = Focus::at(14);
+    f.apply(Move::Right, &s);
+    let planned = f.program(&s);
+    assert_eq!(f.cursor, 30);
+    f.apply(Move::Down, &s);
+    assert_eq!(s.listing(f.channel, f.program(&s)), Some(Listing::Gap));
+    assert!(f.tick(15, &s));
+    assert_eq!(f.cursor, 30);
+    f.apply(Move::Right, &s);
+    assert_eq!(f.cursor, 90);
+    f.apply(Move::Left, &s);
+    assert_eq!(f.cursor, 30);
+    f.apply(Move::Up, &s);
+    assert_eq!((f.channel, f.program(&s)), (0, planned));
+
+    f.apply(Move::Down, &s);
+    f.apply(Move::Left, &s);
+    assert_eq!(f.pane, Pane::Groups);
+}
+
+#[test]
+fn gap_steps_respect_the_live_floor_and_real_program_boundaries() {
+    let s = schedule();
+    let mut f = Focus::at(14);
+    f.tap(1, 28, &s);
+    f.apply(Move::Right, &s);
+    assert_eq!(f.cursor, 88);
+    f.tick(32, &s);
+    f.apply(Move::Left, &s);
+    assert_eq!(f.cursor, 32);
+
+    // A short gap on the first row ends at the next real listing.
+    f.tap(0, 78, &s);
+    f.apply(Move::Right, &s);
+    assert_eq!(f.cursor, 90);
+    f.apply(Move::Left, &s);
+    assert_eq!(f.cursor, 60);
+}
+
+#[test]
+fn missing_listings_cannot_step_beyond_the_guide_horizon() {
+    let s = schedule();
+    let mut f = Focus::at(45);
+    let end = s.browsable(f.now).1;
+    assert_eq!(end, 195);
+    f.tap(1, 170, &s);
+    f.apply(Move::Right, &s);
+    assert_eq!(f.cursor, end - 1);
+    f.apply(Move::Right, &s);
+    assert_eq!(f.cursor, end - 1);
+}
+
+#[test]
 fn organization_filters_lists_but_preserves_playback_and_group_identity() {
     use iptv_presentation::lists::{ALL, ChannelList, FIRST_GROUP, ListId};
     let m = parse_m3u(
