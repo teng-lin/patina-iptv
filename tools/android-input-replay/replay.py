@@ -63,14 +63,21 @@ class Screen:
         )
 
 
-def settle(dev, quiet=0.8, limit=20):
-    """The first screen that stays the same, with no new key or player line, for `quiet` seconds.
+def held(lines):
+    """OK and Back act on release after a press that did nothing: is that release still to come?"""
+    last = lines[-1] if lines else None
+    return bool(last and last["key"] in ("ok", "back") and last["phase"] == "Down" and last["action"] == "None")
+
+
+def settle(dev, quiet=1.5, limit=20, keys=0):
+    """The first screen that stays the same, with no new key or player line, for `quiet` seconds,
+    once the app has logged `keys` keys and the release of a held one.
     Text that a clock drives is in `texts`, which takes no part."""
     last, since, end = None, 0, time.monotonic() + limit
     while time.monotonic() < end:
         screen = Screen(dev.nodes())
         now = {k: v for k, v in screen.state().items() if k != "texts"}, len(dev.key_lines()), len(dev.app_opens())
-        if now != last:
+        if now != last or now[1] < keys or held(dev.key_lines()):
             last, since = now, time.monotonic()
         elif time.monotonic() - since >= quiet and now[0]["package"]:
             return screen, True
@@ -169,10 +176,11 @@ def run_scenario(dev, name, steps, out):
             screen = appear(dev, command)
         sent = command(screen) if callable(command) else command
         want = len(re.findall(r"(?:^|/ )(?:key|hold) ", sent)) + sum(1 + int(n) for n in re.findall(r"repeat \w+ (\d+)", sent))
+        before = len(dev.key_lines())
         dev.inject(sent)
         if rest:  # a log line this step must cause: earlier lines do not count
             dev.wait_log(rest[0], 30, after=logged)
-        screen, settled = settle(dev)
+        screen, settled = settle(dev, keys=before + (want if "leaves" not in step else 0))
         capture(step, sent, settled)
         front = record["steps"][-1]["package"]
         if front != PKG and "leaves" not in step:  # a system dialog, or the app went away
@@ -221,7 +229,7 @@ def act(dev, args):
                 assert step in [s[0] for s in steps], f"no step {step!r}"
                 steps = [(s[0], command, *s[2:]) if s[0] == step else s for s in steps]
             run_scenario(dev, name, steps, args.out)
-        except (Failure, LookupError) as error:  # LookupError: a touch target is not on screen
+        except (Failure, LookupError, ValueError) as error:  # LookupError: a touch target is not on screen
             failed.append(name)
             print(f"  {name}: FAILED {error}", flush=True)
             dev.screenshot(args.out / f"{name}-failed.png")

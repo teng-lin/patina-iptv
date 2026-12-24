@@ -35,5 +35,10 @@ python3 compare.py before after   # exit 1 on any difference
   `compare.py` must then report it.
 - `--no-ids` and `--no-geometry` compare behavior only, for a renderer whose test
   IDs or metrics differ on purpose.
+- `compare.py --tunes` fails `touch-pan` on f01c0da50 on purpose: there a sideways
+  pan tunes, or opens the menu once it outlasts a long press. That is a defect to
+  fix, not a baseline to keep.
+- On a busy host a screen read can outlast the touch play bar; `touch-list-over-video`
+  then fails on "Channel list". Record it again on a quieter machine.
 - `scenarios.py` holds the steps. A TV runs the remote scenarios, other devices
   the touch ones. An emulator run is not physical-device verification.

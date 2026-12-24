@@ -65,6 +65,7 @@ class Device:
 
         # The store updates the TV launcher, whose promotions then open over the app.
         self.sh("pm disable-user --user 0 com.android.vending || true")
+        self.sh("settings put global hide_error_dialogs 1")  # a slow launcher on a busy host must not cover the app
 
     def set_clock(self):
         self.sh(f"cmd alarm set-time {CLOCK * 1000}")

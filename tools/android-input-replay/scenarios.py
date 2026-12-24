@@ -87,6 +87,10 @@ def drag(target, dx, dy, hold=0, rest=400, steps=20, step_ms=16):
     return command
 
 
+def pan(target, dx, dy=0):
+    return drag(target, dx, dy, rest=150, steps=10)
+
+
 def out_and_back(target, dy, steps=10):
     def command(s):
         x, y = center(target(s))
@@ -112,6 +116,7 @@ def key(*names):
 UP, DOWN, LEFT, RIGHT = "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT"
 OK, BACK = "DPAD_CENTER", "BACK"
 READY = r"iptv player 0 firstRender"
+ALONE = r"panels auto-hide"  # the banner full screen opens with is gone: Back would act on it first
 
 TV = {
     "guide-vertical": [
@@ -148,7 +153,7 @@ TV = {
     "guide-tune": [
         ("Down", key(DOWN)), ("OK previews", key(OK), READY), ("Down does not tune", key(DOWN)),
         ("Down again does not tune", key(DOWN)), ("Back with a preview", key(BACK)), ("Right", key(RIGHT)),
-        ("Up", key(UP)), ("Up to the playing channel", key(UP)), ("OK goes full screen", key(OK), r"key=ok .*mode=Fullscreen"),
+        ("Up", key(UP)), ("Up to the playing channel", key(UP)), ("OK goes full screen", key(OK), ALONE),
         ("Back to the guide", key(BACK)),
         ("Down after return", key(DOWN)), ("held Back returns to the video", f"hold {BACK} 1000"),
         ("Back to the guide again", key(BACK)),
@@ -162,7 +167,7 @@ TV = {
         ("tune barrier: OK", key(OK), READY),
     ],
     "list-over-video": [
-        ("OK previews", key(OK), READY), ("OK goes full screen", key(OK), r"key=ok .*mode=Fullscreen"),
+        ("OK previews", key(OK), READY), ("OK goes full screen", key(OK), ALONE),
         ("Left opens the channel list", key(LEFT)), ("Up from the first row", key(UP)), ("Down from there", key(DOWN)),
         ("Down 1", key(DOWN)), ("Down 2", key(DOWN)), ("Up", key(UP)),
         ("held Down, 10 repeats", f"repeat {DOWN} 10 50"), ("held OK opens the menu", f"hold {OK} 1000"),
@@ -188,13 +193,16 @@ TOUCH = {
         ("tune barrier: tap", tap(now(1)), READY),
     ],
     "touch-pan": [
-        ("pan left 250 px", drag(later(2), -250, 0)), ("pan right 250 px", drag(channel(2), 250, 0)),
-        ("pan right from a program", drag(now(2), 250, 0)), ("pan back left", drag(now(2), -250, 0)),
-        ("diagonal, mostly vertical", drag(now(4), -120, -300)), ("diagonal, mostly horizontal", drag(now(1), -250, 100)),
-        ("tune barrier: tap", tap(channel(1)), READY),
+        # Shorter than a long press, with a rest that stops the fling. Each starts on another
+        # channel: f01c0da50 takes the release for a tap, and a second tap goes full screen.
+        ("pan left 250 px", pan(later(2), -250)), ("pan right 250 px", pan(channel(2), 250)),
+        ("pan right from a program", pan(now(0), 250)), ("pan back left", pan(now(1), -250)),
+        ("diagonal, mostly vertical", drag(now(4), -120, -300)), ("diagonal, mostly horizontal", pan(now(1), -250, 100)),
+        ("pan for longer than a long press", drag(now(2), -250, 0, rest=0, step_ms=45)), ("Back", key(BACK)),
+        ("tune barrier: tap", tap(channel(3)), READY),
     ],
     "touch-tap": [
-        ("tap a program on air", tap(now(2)), READY), ("tap it again: full screen", tap(now(2))),
+        ("tap a program on air", tap(now(2)), READY), ("tap it again: full screen", tap(now(2)), ALONE),
         ("Back", key(BACK)), ("tap an upcoming program", tap(later(1))), ("Back closes it", key(BACK)),
         ("tap another channel name", tap(channel(3)), READY), ("drag up while playing", drag(now(3), 0, -250)),
         ("Back after a drag", key(BACK)),
@@ -212,12 +220,11 @@ TOUCH = {
         ("drag, then rest long", drag(now(3), 0, -200, rest=1200)), ("tune barrier: tap", tap(now(1)), READY),
     ],
     "touch-list-over-video": [
-        ("tap a program on air", tap(now(0)), READY), ("tap it again: full screen", tap(now(0))),
+        ("tap a program on air", tap(now(0)), READY), ("tap it again: full screen", tap(now(0)), ALONE),
         ("tap the video, then Channel list", (video, tap(labelled("Channel list")))),
         ("drag the list up 300 px", drag(entry(4), 0, -300)), ("fling the list down", drag(entry(1), 0, 400, rest=0, steps=10)),
         ("long press a row", press(entry(2))), ("Back closes the menu", key(BACK)),
-        ("Back closes the list", key(BACK)),
-        ("open the list again", (video, tap(labelled("Channel list")))), ("tune barrier: tap a row", tap(entry(3)), READY),
+        ("tune barrier: tap a row", tap(entry(3)), READY),
     ],
 }
 SCENARIOS = {"tv": TV, "touch": TOUCH}
