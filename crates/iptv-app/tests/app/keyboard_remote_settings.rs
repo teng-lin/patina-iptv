@@ -16,8 +16,8 @@ use std::time::Duration;
 use crate::headless::Headless;
 use crate::{device_signals, personalization};
 use iptv_settings::{Settings, Value};
-use nsh_core::Size;
 use nsh_core::prelude::px;
+use nsh_core::{Bounds, Points, Size};
 use personalization::step;
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -965,6 +965,10 @@ fn desktop_keys_and_pointer_switch_the_layout() {
 
     // The same row and choices by pointer or finger, and the arrow out.
     open_settings(app);
+    // Above the first group's heading, so it does not read as part of a group.
+    let row = bounds(app, "id:tsx-settings >> id:row-general.layout");
+    let heading = bounds(app, "id:tsx-settings >> text:Starting and leaving");
+    assert!(row.origin.y.0 < heading.origin.y.0, "{row:?} {heading:?}");
     for name in ["UHF", "Built-in"] {
         step(app.press_settings_row("general.layout", "Layout", "button"));
         step(app.press(&format!("id:tsx-settings >> role:option[{name}]")));
@@ -973,10 +977,13 @@ fn desktop_keys_and_pointer_switch_the_layout() {
     settings_close_is_the_corner_arrow(app);
 }
 
+fn bounds(app: &Headless, id: &str) -> Bounds<Points> {
+    app.screen().layout(id).unwrap().unwrap().bounds
+}
+
 /// Settings has one way out by pointer: an arrow at the panel's top left.
 #[cfg(feature = "mixed-pilot")]
 fn settings_close_is_the_corner_arrow(app: &mut Headless) {
-    let bounds = |app: &Headless, id: &str| app.screen().layout(id).unwrap().unwrap().bounds;
     let panel = bounds(app, "id:settings-content");
     let arrow = bounds(app, "id:tsx-settings >> id:close");
     assert_eq!(

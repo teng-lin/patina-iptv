@@ -42,8 +42,10 @@ pub(crate) const PAGES: &[Page] = &[
     Page {
         key: "general",
         parts: &[
-            Part::Section(Section::General),
+            // First: a local row takes no heading, so later it would read as
+            // part of the group above it ("Updates").
             Part::LocalCommand(&layout::COMMAND),
+            Part::Section(Section::General),
             Part::Section(Section::History),
         ],
     },
