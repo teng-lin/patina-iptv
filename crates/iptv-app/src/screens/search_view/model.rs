@@ -45,6 +45,9 @@ pub(crate) struct ActionState {
     close: bool,
     tabs: [bool; 3],
     counts: [usize; 3],
+    vod_tab: bool,
+    vod_count: usize,
+    vod_active: bool,
     filter: Option<bool>,
     active_tab: Tab,
 }
@@ -58,6 +61,7 @@ impl ActionState {
                 Control::Tab(Tab::Channels) => self.tabs[0],
                 Control::Tab(Tab::Programs) => self.tabs[1],
                 Control::Tab(Tab::Sports) => self.tabs[2],
+                Control::VodTab => self.vod_tab,
                 Control::Filter => self.filter.is_some(),
             }
     }
@@ -90,6 +94,7 @@ pub(crate) enum Control {
     Clear,
     Close,
     Tab(Tab),
+    VodTab,
     Filter,
 }
 
@@ -133,10 +138,25 @@ impl HeaderModel {
             focused: layout.keys_shown && state.focused,
         };
         let tabs = if results {
-            TABS.into_iter()
-                .filter(|&tab| super::tab_shown(self.search, tab))
-                .map(|tab| choice(Control::Tab(tab), super::tab_state(self.search, tab)))
-                .collect()
+            let mut list = Vec::with_capacity(4);
+            for tab in [Tab::Channels, Tab::Programs] {
+                if super::tab_shown(self.search, tab) {
+                    list.push(choice(
+                        Control::Tab(tab),
+                        super::tab_state(self.search, tab),
+                    ));
+                }
+            }
+            if super::vod_tab_shown(self.search) {
+                list.push(choice(Control::VodTab, super::vod_tab_state(self.search)));
+            }
+            if super::tab_shown(self.search, Tab::Sports) {
+                list.push(choice(
+                    Control::Tab(Tab::Sports),
+                    super::tab_state(self.search, Tab::Sports),
+                ));
+            }
+            list
         } else {
             Vec::new()
         };
@@ -165,6 +185,7 @@ impl HeaderModel {
         }
         let results = self.results_shown();
         let tabs = TABS.map(|tab| results && super::tab_shown(self.search, tab));
+        let vod_tab = results && super::vod_tab_shown(self.search);
         let controls = self.affordances.controls.get();
         self.search.read_screen(|s| ActionState {
             query_revision: s.clear_revision,
@@ -173,7 +194,11 @@ impl HeaderModel {
             close: controls && self.affordances.back.get(),
             tabs,
             counts: TABS.map(|tab| s.state.count(tab)),
-            filter: (results && s.state.filter_shown()).then(|| s.state.past_without_replay()),
+            vod_tab,
+            vod_count: s.vod.hits.len(),
+            vod_active: s.vod.active,
+            filter: (results && !s.vod.active && s.state.filter_shown())
+                .then(|| s.state.past_without_replay()),
             active_tab: s.state.tab(),
         })
     }
@@ -188,6 +213,7 @@ impl HeaderModel {
             Control::Clear => self.search.apply(SearchAction::Clear),
             Control::Close => self.search.close(),
             Control::Tab(tab) => self.search.apply(SearchAction::ShowTab(tab)),
+            Control::VodTab => self.search.show_vod_tab(),
             Control::Filter => self.search.apply(SearchAction::Pick(Focus::Filter)),
         }
     }
@@ -319,7 +345,9 @@ impl InputModel {
         }
         self.search.read_screen(|s| InputState {
             revision: s.clear_revision,
-            focused: *s.state.focus() == Focus::Input,
+            focused: *s.state.focus() == Focus::Input
+                && !s.vod.tabs_focused
+                && s.vod.focused.is_none(),
             keyboard: s.state.keyboard_visible(),
         })
     }

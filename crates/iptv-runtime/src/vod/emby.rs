@@ -158,7 +158,14 @@ async fn request(
 
 impl Runtime {
     /// Resolve catalog artwork through the saved account and the bounded image client.
-    pub async fn vod_emby_artwork(&self, key: Key, reference: String) -> Option<Vec<u8>> {
+    /// Dropping this future stops its download. `turn` (the caller's place among
+    /// its parallel downloads) is given back only once the download has ended.
+    pub async fn vod_emby_artwork(
+        &self,
+        key: Key,
+        reference: String,
+        turn: impl crate::MaybeSend + 'static,
+    ) -> Option<Vec<u8>> {
         let services = self.services();
         let source = services
             .read(move |store| {
@@ -177,18 +184,30 @@ impl Runtime {
         let request = account.api.artwork(&reference, account.token)?;
         let network = services.ports().network.clone();
         let settings = services.settings();
+        // Dropping the join only detaches the task: this end closes with the caller.
+        let (_viewer, mut gone) = futures_channel::oneshot::channel::<()>();
         let response = services
             .spawn(async move {
-                let client = network
-                    .client(&network::NetworkConfig {
-                        max_streamed_bytes: 4 << 20,
-                        max_buffered_bytes: 4 << 20,
-                        request_timeout: CHECK_IN_TIMEOUT,
-                        allow_files: false,
-                        ..crate::settings::network_config(&settings)
-                    })
-                    .ok()?;
-                client.fetch(request).await.ok()
+                let _turn = turn;
+                let mut download = std::pin::pin!(async move {
+                    let client = network
+                        .client(&network::NetworkConfig {
+                            max_streamed_bytes: 4 << 20,
+                            max_buffered_bytes: 4 << 20,
+                            request_timeout: CHECK_IN_TIMEOUT,
+                            allow_files: false,
+                            ..crate::settings::network_config(&settings)
+                        })
+                        .ok()?;
+                    client.fetch(request).await.ok()
+                });
+                std::future::poll_fn(move |cx| {
+                    if std::pin::Pin::new(&mut gone).poll(cx).is_ready() {
+                        return std::task::Poll::Ready(None);
+                    }
+                    download.as_mut().poll(cx)
+                })
+                .await
             })
             .await
             .ok()??;

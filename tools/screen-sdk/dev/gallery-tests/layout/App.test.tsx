@@ -6,8 +6,9 @@ const gallery="id:guide-gallery", builtin="id:gallery-builtin";
 const toggle="id:guide-plugins", close="id:close";
 const key="patina.guide-gallery.v1";
 
-async function enter(width:number,height:number,factor:number){
+async function enter(width:number,height:number,factor:number,installed=false){
   const app=await open("./App.tsx",{width,height,platform:"linux",clock:{time:0}});
+  await app.press(installed ? "id:installed" : "id:empty");
   await app.waitFor("text:ready");
   if(factor>1) await app.press("id:scale");
   await app.hover(toggle);
@@ -55,18 +56,41 @@ test("wide close callback",async()=>{
  await app.waitFor("text:closed");
 });
 
-test("focus probe",async()=>{
- const app=await enter(1200,800,1);
- await app.hover(first);
- await app.keyboard.press("tab");
- await app.keyboard.press("down");
- await app.keyboard.press("enter");
- console.log(JSON.stringify({active:app.storage()[key]||"builtin",open:app.count(gallery),node:app.accessibility(first)}));
- expect(app.count(gallery)).toBe(1);
- expect(app.accessibility(first)?.role).toBe("button");
- expect(app.enabled(first)).toBe(true);
-});
+for (const [width,height,factor] of [[360,640,1.5],[1200,800,1],[800,400,1.5]] as const) {
+  test(width+" installed actions and keyboard",async()=>{
+    const app=await enter(width,height,factor,true);
+    for(const e of entries) {
+      for(const action of ["update","remove"]){
+        const id="id:gallery-"+action+"-"+e.id;
+        expect(visible(app,id,width,height)).toBe(true);
+        expect(app.accessibility(id)?.role).toBe("button");
+        expect(app.accessibility(id)?.label).toContain(e.title);
+      }
+    }
+    await app.keyboard.press("right");
+    await app.keyboard.press("enter");
+    expect(app.count("id:gallery-update-cinema")).toBe(0);
+    expect(app.count("id:gallery-update-uhf")).toBe(1);
+    expect(app.enabled(builtin)).toBe(false);
+    await app.keyboard.press("enter");
+    expect(app.storage()[key]).toBe("cinema");
+    const remove = "id:gallery-remove-cinema";
+    expect(app.accessibility(remove)?.label).toContain("restore Built-in");
+    await app.keyboard.press("down");
+    await app.keyboard.press("enter");
+    expect(app.storage()[key]).toBe("builtin");
+    expect(app.count(remove)).toBe(0);
+  });
+}
 
+test("Down and Enter apply UHF",async()=>{
+  const app=await enter(1200,800,1);
+  await app.keyboard.press("down");
+  await app.keyboard.press("enter");
+  expect(app.storage()[key]).toBe("uhf");
+  await app.keyboard.press("enter");
+  expect(app.storage()[key]).toBe("builtin");
+});
 
 test("both enabled entries apply and restore on compact portrait",async()=>{
  const app=await enter(390,740,1);
@@ -97,3 +121,12 @@ for(const [width,height,factor] of [[1200,800,1],[390,740,1],[360,640,1.5],[800,
    expect(visible(app,last,width,height)).toBe(true);
  });
 }
+
+test("Tab moves from Cinema to its Update action",async()=>{
+  const app=await enter(390,740,1,true);
+  await app.keyboard.press("tab");
+  await app.keyboard.press("enter");
+  expect(app.count("id:gallery-update-cinema")).toBe(0);
+  expect(app.count("id:gallery-remove-cinema")).toBe(1);
+  expect(app.enabled(builtin)).toBe(false);
+});

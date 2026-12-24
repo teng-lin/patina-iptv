@@ -86,6 +86,26 @@ require(!(mixedTsxPilot && validationAppId != null)) {
 require(!(mixedTsxPilot && rawAndroidRenderer == "rust")) {
     "IPTV_MIXED_TSX_PILOT=1 cannot be combined with PATINA_ANDROID_RENDERER=rust"
 }
+// Verified guides are compiled into a single debug overlay. Never mutate the
+// staged stock assets shared with the other build types.
+val guidePackages = System.getenv("IPTV_ANDROID_GUIDES")
+val guideAssets = layout.buildDirectory.dir("generated/guideAssets")
+guidePackages?.let { packages ->
+    require(validationAppId == disposableAppId && androidRenderer == "mixed-screens") {
+        "IPTV_ANDROID_GUIDES requires the disposable mixed-screens validation app"
+    }
+    val compileGuides = tasks.register<Exec>("compileValidationGuides") {
+        val output = guideAssets.get().file("nsh/bundle.nshc").asFile
+        outputs.file(output)
+        // Recheck both archive pins on every validation build.
+        outputs.upToDateWhen { false }
+        workingDir(rootProject.file("../.."))
+        commandLine("python3", "-B", "mixed/android/build_guides.py", packages, output)
+    }
+    tasks.matching { it.name == "mergeDebugAssets" }.configureEach {
+        dependsOn(compileGuides)
+    }
+}
 val tsxAssetBundle = mixedTsxPilot || androidRenderer == "mixed-screens"
 val nshStageDir: File = if (mixedTsxPilot) {
     System.getenv("IPTV_MIXED_NSH_DIR")
@@ -185,6 +205,10 @@ android {
     sourceSets["main"].java.srcDirs("src/main/kotlin", "src/main/java", nshJava)
     sourceSets["main"].jniLibs.srcDirs(File(nshStageDir, "jniLibs"))
     sourceSets["main"].assets.srcDirs(File(nshStageDir, "assets"))
+
+    if (guidePackages != null) {
+        sourceSets["debug"].assets.srcDir(guideAssets)
+    }
     // Debug builds only: the display-mode experiments' request and probes.
     sourceSets["debug"].java.srcDirs("src/debug/kotlin")
 

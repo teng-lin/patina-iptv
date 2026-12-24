@@ -1,8 +1,8 @@
 import { guideServices, type CatalogSources } from "./GuideServices";
 import { wheelRows } from "./WheelRows";
 import { computed, nativeModule, untracked, windowSize } from "nsh";
-import { action, fullView, palette, slotSender, guideBackdrop, guideMount } from "./ScreenSlot";
-import type { Command, Control, Guide } from "./ViewSDK";
+import { action, fullView, mountedLibrary, palette, slotSender, guideBackdrop, guideMount } from "./ScreenSlot";
+import type { Browse, Command, Control, Detail, Guide, Recordings } from "./ViewSDK";
 import type {
   GuideHeaderFrame,
   RailFrame,
@@ -33,202 +33,208 @@ function controls(send: Send) {
     });
 }
 
+function browseSnapshot(f: VodBrowseFrame, send: Send): Browse {
+  const kind = f.isSeries ? "shows" : "movies";
+  const control = controls(send);
+  return Object.freeze({
+    kind,
+    page: "browse",
+    theme: palette,
+    close: control(f.closeLabel, f.closeAction),
+    tabs: Object.freeze(
+      f.tabs.map((t) => control(t.label, t.action, t.focused, t.selected)),
+    ),
+    tools: Object.freeze(
+      f.tools.map((t) => control(t.label, t.action, t.focused)),
+    ),
+    category: control(f.text, f.action, f.categoryFocused),
+    source: control(f.sourceLabel, f.sourceAction, f.sourceFocused),
+    previousCategory: action(send, f.previousCategory),
+    nextCategory: action(send, f.nextCategory),
+    heroTitle: f.heroTitle,
+    heroMetadata: f.heroMetadata,
+    status: f.status,
+    searchVisible: f.searchVisible,
+    loading: f.loading,
+    empty: f.empty,
+    emptyText: f.emptyText,
+    emptyAction: control(f.emptyLabel, f.emptyAction, f.emptyFocused),
+    retry: control(f.retryLabel, f.retryAction, f.retryFocused),
+    loadMore: control(f.loadMoreLabel, f.loadMoreAction),
+    offset: f.catalogOffset,
+    total: f.catalogTotal,
+    columns: f.columns,
+    hasMore: f.hasMore,
+    previousPage: action(send, f.previousPage),
+    nextPage: action(send, f.nextPage),
+    cards: Object.freeze(
+      f.catalog.map(
+        ({
+          title,
+          isSeries,
+          focused,
+          completed,
+          positionSecs,
+          durationSecs,
+          action: code,
+        }) =>
+          Object.freeze({
+            title,
+            isSeries,
+            focused,
+            completed,
+            positionSecs,
+            durationSecs,
+            select: action(send, code),
+          }),
+      ),
+    ),
+  });
+}
+
 export function browseView(f: VodBrowseFrame, dispatch: Send) {
   const kind = f.isSeries ? "shows" : "movies";
-  const send = slotSender(kind, dispatch);
+  return mountedLibrary("browse", kind, f, (current) =>
+    browseSnapshot(f, (code) => { if (current()) dispatch(code); }),
+  ) ?? fullView(kind, (draw) => draw(browseSnapshot(f, slotSender(kind, dispatch))));
+}
+
+function detailSnapshot(f: VodFrame, send: Send): Detail {
+  const kind = f.isSeries ? "shows" : "movies";
   const control = controls(send);
-  return fullView(kind, (draw) =>
-    draw(
-      Object.freeze({
-        kind,
-        page: "browse",
-        theme: palette,
-        close: control(f.closeLabel, f.closeAction),
-        tabs: Object.freeze(
-          f.tabs.map((t) => control(t.label, t.action, t.focused, t.selected)),
-        ),
-        tools: Object.freeze(
-          f.tools.map((t) => control(t.label, t.action, t.focused)),
-        ),
-        category: control(f.text, f.action, f.categoryFocused),
-        source: control(f.sourceLabel, f.sourceAction, f.sourceFocused),
-        previousCategory: action(send, f.previousCategory),
-        nextCategory: action(send, f.nextCategory),
-        heroTitle: f.heroTitle,
-        heroMetadata: f.heroMetadata,
-        status: f.status,
-        searchVisible: f.searchVisible,
-        loading: f.loading,
-        empty: f.empty,
-        emptyText: f.emptyText,
-        emptyAction: control(f.emptyLabel, f.emptyAction, f.emptyFocused),
-        retry: control(f.retryLabel, f.retryAction, f.retryFocused),
-        loadMore: control(f.loadMoreLabel, f.loadMoreAction),
-        offset: f.catalogOffset,
-        total: f.catalogTotal,
-        columns: f.columns,
-        hasMore: f.hasMore,
-        previousPage: action(send, f.previousPage),
-        nextPage: action(send, f.nextPage),
-        cards: Object.freeze(
-          f.catalog.map(
-            ({
-              title,
-              isSeries,
-              focused,
-              completed,
-              positionSecs,
-              durationSecs,
-              action: code,
-            }) =>
-              Object.freeze({
-                title,
-                isSeries,
-                focused,
-                completed,
-                positionSecs,
-                durationSecs,
-                select: action(send, code),
-              }),
-          ),
-        ),
-      }),
+  return Object.freeze({
+    kind,
+    page: "detail",
+    theme: palette,
+    title: f.title,
+    metadata: f.metadata,
+    plot: f.plot,
+    close: control("‹", f.back),
+    status: f.status,
+    statusKind: f.statusKind,
+    focusArea: f.focusArea,
+    completed: f.completed,
+    positionSecs: f.positionSecs,
+    durationSecs: f.durationSecs,
+    actions: Object.freeze(
+      f.actions.map((a) =>
+        control(a.title, a.action, a.highlighted, a.selected),
+      ),
     ),
-  );
+    seasons: Object.freeze(
+      f.seasons.map((s) =>
+        control(s.title, s.action, s.highlighted, s.selected),
+      ),
+    ),
+    previousSeason: action(send, f.previousSeason),
+    nextSeason: action(send, f.nextSeason),
+    previousPage: action(send, f.previousEpisodes),
+    nextPage: action(send, f.nextEpisodes),
+    episodes: Object.freeze(
+      f.episodes.map((e) =>
+        Object.freeze({
+          ...control(e.title, e.play, e.highlighted, e.selected),
+          select: action(send, e.select),
+          completed: e.completed,
+          positionSecs: e.positionSecs,
+          durationSecs: e.durationSecs,
+        }),
+      ),
+    ),
+  });
 }
 
 export function detailView(f: VodFrame, dispatch: Send) {
   const kind = f.isSeries ? "shows" : "movies";
-  const send = slotSender(kind, dispatch);
+  return mountedLibrary("detail", kind, f, (current) =>
+    detailSnapshot(f, (code) => { if (current()) dispatch(code); }),
+  ) ?? fullView(kind, (draw) => draw(detailSnapshot(f, slotSender(kind, dispatch))));
+}
+
+function librarySnapshot(f: RecordingsFrame, send: Send): Recordings {
+  const retired = f.retiredNotice;
   const control = controls(send);
-  return fullView(kind, (draw) =>
-    draw(
-      Object.freeze({
-        kind,
-        page: "detail",
-        theme: palette,
-        title: f.title,
-        metadata: f.metadata,
-        plot: f.plot,
-        close: control("‹", f.back),
-        status: f.status,
-        statusKind: f.statusKind,
-        focusArea: f.focusArea,
-        completed: f.completed,
-        positionSecs: f.positionSecs,
-        durationSecs: f.durationSecs,
-        actions: Object.freeze(
-          f.actions.map((a) =>
-            control(a.title, a.action, a.highlighted, a.selected),
-          ),
+  return Object.freeze({
+    kind: "recordings",
+    theme: palette,
+    title: f.title,
+    close: control(f.closeLabel, f.close),
+    status: f.statusSummary,
+    error: f.error,
+    emptyMessage: f.emptyMessage,
+    requirements: f.requirementsText,
+    focusedTitle: f.focusedTitle,
+    focusedStatus: f.focusedStatus,
+    returnToPlayer: f.nowPlaying
+      ? control(f.nowPlaying.returnLabel, f.nowPlaying.action)
+      : undefined,
+    notice: retired
+      ? Object.freeze({
+          title: retired.title,
+          description: retired.description,
+          lines: Object.freeze(retired.lines.split("\n")),
+        })
+      : undefined,
+    actions: Object.freeze(
+      f.actions.map((a) =>
+        control(
+          a.title,
+          a.disabled ? 0 : a.action,
+          a.selected,
+          a.selected,
+          a.destructive,
         ),
-        seasons: Object.freeze(
-          f.seasons.map((s) =>
-            control(s.title, s.action, s.highlighted, s.selected),
-          ),
-        ),
-        previousSeason: action(send, f.previousSeason),
-        nextSeason: action(send, f.nextSeason),
-        previousPage: action(send, f.previousEpisodes),
-        nextPage: action(send, f.nextEpisodes),
-        episodes: Object.freeze(
-          f.episodes.map((e) =>
-            Object.freeze({
-              ...control(e.title, e.play, e.highlighted, e.selected),
-              select: action(send, e.select),
-              completed: e.completed,
-              positionSecs: e.positionSecs,
-              durationSecs: e.durationSecs,
-            }),
-          ),
-        ),
-      }),
+      ),
     ),
-  );
+    offset: f.itemsOffset,
+    total: f.total,
+    active: f.active,
+    previousPage: action(send, f.prevPage),
+    nextPage: action(send, f.nextPage),
+    items: Object.freeze(
+      f.items.map(
+        ({
+          title,
+          channelName,
+          statusKind,
+          statusLabel,
+          dateLabel,
+          timeSpan,
+          durationSecs,
+          capturedMib,
+          reason,
+          focused,
+          busy,
+          playing,
+          action: code,
+          optionsAction,
+        }) =>
+          Object.freeze({
+            title,
+            channelName,
+            statusKind,
+            statusLabel,
+            dateLabel,
+            timeSpan,
+            durationSecs,
+            capturedMib,
+            reason,
+            focused,
+            busy,
+            playing,
+            select: action(send, code),
+            options: action(send, optionsAction),
+          }),
+      ),
+    ),
+  });
 }
 
 export function libraryView(f: RecordingsFrame, dispatch: Send) {
-  const send = slotSender("recordings", dispatch);
-  const control = controls(send);
-  const retired = f.retiredNotice;
-  return fullView("recordings", (draw) =>
-    draw(
-      Object.freeze({
-        kind: "recordings",
-        theme: palette,
-        title: f.title,
-        close: control(f.closeLabel, f.close),
-        status: f.statusSummary,
-        error: f.error,
-        emptyMessage: f.emptyMessage,
-        requirements: f.requirementsText,
-        focusedTitle: f.focusedTitle,
-        focusedStatus: f.focusedStatus,
-        returnToPlayer: f.nowPlaying
-          ? control(f.nowPlaying.returnLabel, f.nowPlaying.action)
-          : undefined,
-        notice: retired
-          ? Object.freeze({
-              title: retired.title,
-              description: retired.description,
-              lines: Object.freeze(retired.lines.split("\n")),
-            })
-          : undefined,
-        actions: Object.freeze(
-          f.actions.map((a) =>
-            control(
-              a.title,
-              a.disabled ? 0 : a.action,
-              a.selected,
-              a.selected,
-              a.destructive,
-            ),
-          ),
-        ),
-        offset: f.itemsOffset,
-        total: f.total,
-        active: f.active,
-        previousPage: action(send, f.prevPage),
-        nextPage: action(send, f.nextPage),
-        items: Object.freeze(
-          f.items.map(
-            ({
-              title,
-              channelName,
-              statusKind,
-              statusLabel,
-              dateLabel,
-              timeSpan,
-              durationSecs,
-              capturedMib,
-              reason,
-              focused,
-              busy,
-              playing,
-              action: code,
-              optionsAction,
-            }) =>
-              Object.freeze({
-                title,
-                channelName,
-                statusKind,
-                statusLabel,
-                dateLabel,
-                timeSpan,
-                durationSecs,
-                capturedMib,
-                reason,
-                focused,
-                busy,
-                playing,
-                select: action(send, code),
-                options: action(send, optionsAction),
-              }),
-          ),
-        ),
-      }),
-    ),
-  );
+  const kind = "recordings";
+  return mountedLibrary("recordings", kind, f, (current) =>
+    librarySnapshot(f, (code) => { if (current()) dispatch(code); }),
+  ) ?? fullView(kind, (draw) => draw(librarySnapshot(f, slotSender(kind, dispatch))));
 }
 
 // A disposed accessor must never start reading another mount's frame.
@@ -292,19 +298,26 @@ export function liveView(
       // projection that offered it, even before a lazy memo has been read.
       // One renderer per lease. Resolve the current immutable row by reference.
       // Neither a rowKey nor a previous projection can authorize a logo.
+      const { surface, mount: binding } = untracked(frame) ?? {};
       const mountedLogo: Guide["mountedLogo"] = NativeGuideLogo ? row => {
-        const stamp = computed(() => {
-          if (!mount.current()) return;
+        // Keep the row position separate from the version. A fresh projection
+        // must refresh the native stamp even when the row stays in one slot.
+        const index = computed(() => {
+          if (!mount.current()) return -1;
           const f = frame();
-          if (!f) return;
+          if (!f || f.surface !== surface || f.mount !== binding) return -1;
           const item = row();
-          if (!item?.logo) return;
-          const index = projection().rows.indexOf(item);
-          return index < 0 ? undefined : { f, index };
+          return item?.logo ? projection().rows.indexOf(item) : -1;
         });
-        return <NativeGuideLogo surface={stamp()?.f.surface ?? 0}
-          mount={stamp()?.f.mount ?? 0} version={stamp()?.f.version ?? 0}
-          index={stamp()?.index ?? 0} />;
+        const valid = computed(() => index() >= 0);
+        return (
+          <NativeGuideLogo
+            surface={valid() ? surface ?? 0 : 0}
+            mount={valid() ? binding ?? 0 : 0}
+            version={valid() ? frame()?.version ?? 0 : 0}
+            index={Math.max(0, index())}
+          />
+        );
       } : undefined;
       const services = guideServices(sources, mount.catalogs, frame, mount.current);
       const route = pageRoute(frame, dispatch, rail, mount.current);

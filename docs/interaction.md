@@ -526,8 +526,9 @@ back to live.
   the release do nothing.
 - A key without a hold action acts at once and on each repeat, so a held arrow
   keeps moving. Exceptions that act once per press: Menu (remote or `M`), so a
-  menu or the play bar does not flicker, and Favorite toggles, including custom
-  bindings.
+  menu or the play bar does not flicker, Favorite toggles, and OK in a menu,
+  dialog or page over the guide or video, so a held OK does not also answer the
+  confirmation it opened. All include custom bindings.
 - A waiting press belongs to the surface it went down on: the keymap's context
   and what owns input within it (the info card and control strip share a context
   but are different surfaces). If the surface differs when the press is decided

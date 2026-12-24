@@ -518,7 +518,8 @@ fn tv_remote_dpad_repeat_focus_choice_and_back_in_settings() {
     // 2. D-pad Right enters the Rows pane (Accent color focused), OK opens
     //    the 16-option Accent color choice editor.
     step(app.remote_tap(RemoteKey::Right));
-    step(app.remote_tap(RemoteKey::Ok));
+    // Holding OK must not also confirm the option in the new editor.
+    repeat_remote(app, RemoteKey::Ok, 3);
     if mixed {
         step(app.wait_for_within("id:tsx-settings >> id:active-option-2", WAIT));
         step(app.wait_for_within("id:tsx-settings >> id:focused-option-2", WAIT));

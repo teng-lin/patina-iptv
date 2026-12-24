@@ -23,4 +23,8 @@ export type {
   ExperienceIssue, ExperienceResult, ExperienceRegistration, ExperienceOptions,
   OfferedDestination, OfferedComponent, OfferedTheme,
 } from "./experience";
+export { channelPages } from "./pages";
+export type { ChannelPagesOptions, PageServices } from "./pages";
+export type { Destination, DestinationFrame } from "./DestinationSDK";
 export type * from "./ServiceSDK";
+export * from "./home";

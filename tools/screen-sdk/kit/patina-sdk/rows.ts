@@ -2,7 +2,7 @@
 // Visual view keys are for node reuse ONLY: never resolve a command, logo, or
 // permission from a viewKey. Host row ids must be opaque and scoped to a single
 // lease; missing, empty, or duplicate ids get no identity and redraw safely.
-import { computed } from "nsh";
+import { computed, signal, untracked } from "nsh";
 
 export type RowId = string | number | null | undefined;
 
@@ -91,8 +91,9 @@ export type RetainedRowsOptions<T> = Readonly<{
   /**
    * Optional per-row offer identity (for example a command reference or frame serial).
    * When omitted, every non-covered evaluation assigns fresh offer keys.
-   * When provided, offerKey advances whenever the offer identity, row index, or
-   * cover epoch changes.
+   * When provided, offerKey advances whenever the offer identity, row id, row
+   * index, or cover epoch changes. Rows without an id cannot be told apart, so
+   * their token must change with every command.
    */
   offer?: (row: T, index: number) => unknown;
 }>;
@@ -100,6 +101,7 @@ export type RetainedRowsOptions<T> = Readonly<{
 export type RetainedRows<T> = Readonly<{
   rows: () => readonly RetainedRow<T>[];
   covered: () => boolean;
+  /** Retires every current offer now. Call from setup or an event, never while drawing. */
   reset: () => void;
 }>;
 
@@ -122,23 +124,31 @@ export function createRetainedRows<T>(
   let wasCovered = false;
   let lastOffers = new Map<
     number,
-    { token: unknown; index: number; epoch: number; offerKey: number }
+    { id: RowId; token: unknown; index: number; epoch: number; offerKey: number }
   >();
+  // Published rows are cached until something they read changes.
+  const resets = signal(0);
 
-  function reset() {
+  function retire() {
     assign.reset();
     lastOffers.clear();
     coverEpoch++;
   }
 
+  function reset() {
+    retire();
+    resets.set(untracked(resets) + 1);
+  }
+
   const covered = computed(() => Boolean(read().covered));
 
   const rows = computed<readonly RetainedRow<T>[]>(() => {
+    resets();
     const frame = read();
     if (frame.covered) {
       if (!wasCovered) {
         wasCovered = true;
-        reset();
+        retire();
       } else {
         assign.reset();
         lastOffers.clear();
@@ -164,7 +174,7 @@ export function createRetainedRows<T>(
 
     const nextOffers = new Map<
       number,
-      { token: unknown; index: number; epoch: number; offerKey: number }
+      { id: RowId; token: unknown; index: number; epoch: number; offerKey: number }
     >();
 
     const out = list.map((row, index) => {
@@ -177,6 +187,8 @@ export function createRetainedRows<T>(
           prev &&
           prev.epoch === coverEpoch &&
           prev.index === index &&
+          // An entering row can take this view with an equal token.
+          Object.is(prev.id, ids[index]) &&
           Object.is(prev.token, token)
         ) {
           offerKey = prev.offerKey;
@@ -184,6 +196,7 @@ export function createRetainedRows<T>(
           offerKey = ++offerSeq;
         }
         nextOffers.set(viewKey, {
+          id: ids[index],
           token,
           index,
           epoch: coverEpoch,

@@ -106,7 +106,7 @@ class GalleryTests(unittest.TestCase):
             for item in self.catalog["plugins"]:
                 if item["id"] in ("lab.cinema", "lab.uhf"):
                     continue
-                for prefix in ("Gallery-", "Gallery-cached-"):
+                for prefix in ("Gallery-", "Gallery-cached-", "Gallery-remove-", "Gallery-update-"):
                     with self.subTest(item=item["id"], prefix=prefix), self.assertRaises(KeyError):
                         self.serve(prefix + item["id"][4:] + ".js")
             cache.assert_not_called()
@@ -115,8 +115,8 @@ class GalleryTests(unittest.TestCase):
     def test_index_verifies_each_entry_without_installing(self):
         other = dict(self.item, id="lab.uhf", name="Other", sha256=digest(b"other"))
         self.catalog["plugins"].append(other)
-        rows = [{"id": "cinema", "title": "Test + Pressroom", "installed": False},
-                {"id": "uhf", "title": "Other", "installed": False}]
+        rows = [{"id": "cinema", "title": "Test + Pressroom", "installed": False, "updateAvailable": False},
+                {"id": "uhf", "title": "Other", "installed": False, "updateAvailable": False}]
         self.assertEqual(self.index(), rows)
         self.assertFalse(self.root.exists())
         self.root.mkdir(parents=True)
@@ -126,6 +126,162 @@ class GalleryTests(unittest.TestCase):
         self.target.write_bytes(b"bad")
         rows[0]["installed"] = False
         self.assertEqual(self.index(), rows)
+        self.fetch.assert_not_called()
+
+    def previous(self):
+        old = b"export const title = 'Earlier';"
+        self.item["previousSha256"] = digest(old)
+        self.root.mkdir(parents=True)
+        path = self.root / (digest(old) + ".js")
+        path.write_bytes(old)
+        return path, old
+
+    def test_previous_pin_restores_offline_then_updates_once(self):
+        path, old = self.previous()
+        self.assertTrue(self.index()[0]["installed"])
+        self.assertTrue(self.index()[0]["updateAvailable"])
+        self.assertEqual(self.serve("Gallery-cached-cinema.js"), old)
+        self.assertEqual(self.serve(), old)
+        self.fetch.assert_not_called()
+        self.assertEqual(self.serve("Gallery-update-cinema.js"), CODE)
+        self.assertEqual(self.serve("Gallery-cached-cinema.js"), CODE)
+        self.assertFalse(self.index()[0]["updateAvailable"])
+        self.assertFalse(path.exists())
+        with self.assertRaises(ValueError):
+            self.serve("Gallery-update-cinema.js")
+        self.fetch.assert_called_once()
+
+    def test_failed_update_preserves_verified_previous(self):
+        path, old = self.previous()
+        cases = [(TimeoutError(), TimeoutError), (io.BytesIO(b"bad artifact"), ValueError),
+                 (self.fetch.return_value, PermissionError)]
+        for response, error in cases:
+            self.fetch.side_effect = [response]
+            with patch.object(Path, "replace", side_effect=PermissionError), self.assertRaises(error):
+                self.serve("Gallery-update-cinema.js")
+            self.assertEqual(list(self.root.iterdir()), [path])
+            self.assertEqual(self.serve("Gallery-cached-cinema.js"), old)
+            self.assertTrue(self.index()[0]["updateAvailable"])
+
+    def test_remove_during_download_cancels_update(self):
+        self.previous()
+
+        def remove_before_reply(*args, **kwargs):
+            self.serve("Gallery-remove-cinema.js")
+            return self.fetch.return_value
+
+        self.fetch.side_effect = remove_before_reply
+        with self.assertRaises(ValueError):
+            self.serve("Gallery-update-cinema.js")
+        self.assertFalse(self.index()[0]["installed"])
+
+    def test_interrupted_old_file_cleanup_still_prefers_new_pin(self):
+        path, _ = self.previous()
+        with patch.object(Path, "unlink", side_effect=PermissionError):
+            self.assertEqual(self.serve("Gallery-update-cinema.js"), CODE)
+        self.assertTrue(path.exists())
+        self.assertFalse(self.index()[0]["updateAvailable"])
+        self.assertEqual(self.serve("Gallery-cached-cinema.js"), CODE)
+        self.serve("Gallery-remove-cinema.js")
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_update_rejects_external_asset_and_ambiguous_digest(self):
+        path, old = self.previous()
+        for change in ({"file": "https://example.invalid/other.zip"},
+                       {"previousSha256": self.item["sha256"]}, {"api": 4}):
+            with patch.dict(self.item, change), self.assertRaises(ValueError):
+                self.serve("Gallery-update-cinema.js")
+        self.assertEqual(path.read_bytes(), old)
+        self.fetch.assert_not_called()
+
+    def test_remove_is_scoped_offline_and_repeatable(self):
+        path, _ = self.previous()
+        self.target.write_bytes(CODE)
+        other = self.root / (digest(b"other") + ".js")
+        other.write_bytes(b"other")
+        self.catalog["plugins"].append(dict(self.manifest, id="lab.uhf", name="UHF",
+                                            sha256=digest(b"other")))
+        for _ in range(2):
+            self.assertEqual(self.serve("Gallery-remove-cinema.js"), b"export const removed = true;")
+            self.assertFalse(self.index()[0]["installed"])
+            self.assertFalse(path.exists())
+            self.assertFalse(self.target.exists())
+            self.assertEqual(self.serve("Gallery-cached-uhf.js"), b"other")
+        self.fetch.assert_not_called()
+
+    def test_unpinned_old_cache_cannot_authorize_update_or_restore(self):
+        path, old = self.previous()
+        del self.item["previousSha256"]
+        for prefix in ("cached", "update"):
+            with self.assertRaises(ValueError):
+                self.serve(f"Gallery-{prefix}-cinema.js")
+        self.serve("Gallery-remove-cinema.js")
+        self.assertEqual(path.read_bytes(), old)
+        self.fetch.assert_not_called()
+
+    def test_update_cannot_publish_invalid_module_bytes(self):
+        path, old = self.previous()
+        for code in (b"\xff", b"x" * (gallery.MAX_BYTES + 1)):
+            self.item["sha256"] = digest(code)
+            manifest = dict(self.manifest, sha256=digest(code))
+            self.package(zipped({"Plugin.js": code, "manifest.json": json.dumps(manifest)}))
+            with self.assertRaises(ValueError):
+                self.serve("Gallery-update-cinema.js")
+            self.assertEqual(path.read_bytes(), old)
+            self.assertEqual(list(self.root.iterdir()), [path])
+
+    def test_remove_failure_does_not_report_success(self):
+        path, old = self.previous()
+        with patch.object(Path, "unlink", side_effect=PermissionError), self.assertRaises(PermissionError):
+            self.serve("Gallery-remove-cinema.js")
+        self.assertEqual(path.read_bytes(), old)
+        self.fetch.assert_not_called()
+
+    def test_unverified_previous_neither_restores_nor_updates(self):
+        path, _ = self.previous()
+        path.write_bytes(b"unknown")
+        for prefix in ("cached", "update"):
+            with self.assertRaises(ValueError):
+                self.serve(f"Gallery-{prefix}-cinema.js")
+        self.assertFalse(self.index()[0]["installed"])
+        self.assertFalse(self.index()[0]["updateAvailable"])
+        self.fetch.assert_not_called()
+
+    def test_remove_never_follows_links_or_accepts_path_pins(self):
+        path, old = self.previous()
+        outside = self.data / "outside.js"
+        outside.write_bytes(old)
+        path.unlink()
+        path.symlink_to(outside)
+        self.serve("Gallery-remove-cinema.js")
+        self.assertEqual(outside.read_bytes(), old)
+        for key in ("sha256", "previousSha256"):
+            with patch.dict(self.item, {key: "../../outside"}), self.assertRaises(ValueError):
+                self.serve("Gallery-remove-cinema.js")
+            self.assertEqual(outside.read_bytes(), old)
+        self.fetch.assert_not_called()
+
+    def test_parent_redirect_during_fetch_cannot_create_cache_elsewhere(self):
+        outside = self.data / "outside"
+        outside.mkdir()
+
+        def redirect(*args, **kwargs):
+            self.root.parent.symlink_to(outside)
+            return self.fetch.return_value
+
+        self.fetch.side_effect = redirect
+        with self.assertRaises(ValueError):
+            self.serve()
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_unsafe_gallery_parent_rejects_mutations(self):
+        outside = self.data / "outside"
+        outside.mkdir()
+        (self.data / "iptv-rs").symlink_to(outside)
+        for name in (REQUEST, "Gallery-remove-cinema.js", "Gallery-update-cinema.js"):
+            with self.assertRaises(ValueError):
+                self.serve(name)
+        self.assertEqual(list(outside.iterdir()), [])
         self.fetch.assert_not_called()
 
     def test_release_first_then_cache(self):

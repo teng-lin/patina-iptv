@@ -43,5 +43,12 @@ export type Destination = Readonly<{
     subtitle: string;
     url: string;
   }>[];
+  /** Opt in to page colors other than the viewer's, such as those of the guide
+   * in the same package. Opaque #RGB or #RRGGBB. Otherwise the host's are used. */
+  theme?: DestinationFrame["theme"];
   render: (frame: DestinationFrame) => JSX.Element;
+  /** Opt in to one view for the whole visit instead of a new one per frame.
+   * Call read inside bindings and never keep a frame. Hosts without this call
+   * render, so supply both. */
+  mounted?: (read: () => DestinationFrame) => JSX.Element | null;
 }>;

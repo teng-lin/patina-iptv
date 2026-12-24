@@ -13,11 +13,12 @@ pub use search_view::model::{
     SearchChoice, SearchHeaderFrame, SearchInputFrame, SearchInputKey, SearchRowFrame,
 };
 
-const CONTROLS: [Control; 6] = [
+const CONTROLS: [Control; 7] = [
     Control::Clear,
     Control::Close,
     Control::Tab(Tab::Channels),
     Control::Tab(Tab::Programs),
+    Control::VodTab,
     Control::Tab(Tab::Sports),
     Control::Filter,
 ];

@@ -30,6 +30,7 @@ moves.
 | Wheel and swipe | [`createGuideInput`, `createInputArbiter`](../tools/screen-sdk/kit/patina-sdk/input.ts) | Give one area two owners |
 | Keep the focused row visible | `VirtualGuide` does it. Use `scrollToIndex` in a `List` and [`revealRow`](../tools/screen-sdk/kit/patina-sdk/adaptive.ts) in a `Scroll`. | Use `reveal` on a `List` row. NSH routes those through [the list][reveal]. |
 | Several pages, parts or themes in one plugin | [`createExperiences`](../tools/screen-sdk/kit/patina-sdk/experience.ts) | Treat its capabilities as a sandbox |
+| Pages in Patina's rail, beside a guide | [`channelPages`](../tools/screen-sdk/kit/patina-sdk/pages.tsx) | Keep a channel page or its commands. Read them in a binding. |
 | Page history | [`createNavigation`](../tools/screen-sdk/kit/patina-sdk/navigation.ts) where the shell supplies its host | Expect Escape to pop NSH's [`NavStack`][nav]. See [Back](#back-and-dialogs). |
 | Motion | `createMotion` ([animation][motion]) | Write a signal on every frame |
 | Loading from an approved service | `resource` ([reactivity][resource]) and [ProviderSDK](../mixed/ProviderSDK.ts) | Show a reply after its screen has gone |
@@ -114,6 +115,9 @@ depends on the entry point.
   [`open(id)`](../mixed/DestinationSDK.ts) to show another installed
   destination above this one, and Back returns. Spread `focusable(key)` on a
   control to give it the keyboard focus again on return.
+- **A channel page (API 5)** works the same way. `channelPages` turns an
+  experience into `channelDestinations`. The view stays mounted for the whole
+  visit, also below another page. Channels and commands leave it meanwhile.
 - **A guide (API 5)** receives no navigation host, so `createNavigation` has
   nothing to connect to. Use the frame's commands. `pageRoute` opens TV Guide
   or leaves it.

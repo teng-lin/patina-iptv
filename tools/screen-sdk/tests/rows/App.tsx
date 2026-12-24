@@ -1,7 +1,7 @@
 import { cleanup, computed, mount, signal, Text, View } from "nsh";
 import { createRetainedRows, type RetainedRow, type RowId } from "./patina-sdk/rows";
 
-type Mode = "recycled" | "index" | "unsafe" | "anonymous" | "duplicate";
+type Mode = "recycled" | "index" | "unsafe" | "anonymous" | "duplicate" | "token";
 
 type DemoRow = Readonly<{
   id: RowId;
@@ -174,6 +174,8 @@ function RowBand(props: {
 function Page(props: { mode: Mode }) {
   const retained = createRetainedRows(frame, {
     id: (r) => r.id,
+    // A per-row revision says nothing about which row it belongs to.
+    offer: props.mode === "token" ? () => 1 : undefined,
   });
 
   return (
@@ -186,7 +188,7 @@ function Page(props: { mode: Mode }) {
 }
 
 const ctrl = (id: string, onPress: () => void) => (
-  <View testID={id} accessible role="button" onPress={onPress} style={{ width: 22, height: 24 }} />
+  <View testID={id} accessible role="button" onPress={onPress} style={{ width: 20, height: 24 }} />
 );
 
 mount(() => (
@@ -194,6 +196,7 @@ mount(() => (
     <View style={{ flexDirection: "row", height: 24 }}>
       {ctrl("slide-down", () => step(1, 0))}
       {ctrl("slide-up", () => step(-1, 0))}
+      {ctrl("page-down", () => step(ROWS, 0))}
       {ctrl("focus-down", () => step(0, 1))}
       {ctrl("focus-up", () => step(0, -1))}
       {ctrl("republish", () => step(0, 0))}
@@ -202,7 +205,7 @@ mount(() => (
       {ctrl("arm-slide", () => { setTimeout(() => step(1, 0), 120); })}
       {ctrl("arm-cover", () => { setTimeout(() => step(0, 0, true), 120); })}
       {ctrl("arm-republish", () => { setTimeout(() => step(0, 0), 120); })}
-      {(["recycled", "index", "unsafe", "anonymous", "duplicate"] as Mode[]).map((m) =>
+      {(["recycled", "index", "unsafe", "anonymous", "duplicate", "token"] as Mode[]).map((m) =>
         ctrl("mode-" + m, () => {
           log.set("idle");
           rowMounts.set(0);

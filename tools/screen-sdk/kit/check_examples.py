@@ -12,7 +12,7 @@ EXAMPLES = KIT.parent / "examples"
 
 def main():
     subprocess.run([sys.executable, "-B", KIT / "verify.py"], check=True, timeout=180)
-    for name in ("dial", "news", "composed"):
+    for name in ("dial", "news", "composed", "home"):
         check_example(name)
 
 

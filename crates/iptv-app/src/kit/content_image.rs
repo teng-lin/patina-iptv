@@ -3,8 +3,9 @@
 use base64::Engine;
 use futures_channel::oneshot;
 use nsh_core::prelude::*;
+use nsh_core::time::Instant;
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{Mutex, MutexGuard, OnceLock, PoisonError},
     time::Duration,
 };
@@ -17,6 +18,12 @@ use std::sync::Arc;
 
 const IMAGE_BYTES: u64 = 4 << 20;
 const CACHE_BYTES: usize = 8 << 20;
+/// Small logos reach this before the byte limit: a few screens of a guide.
+const CACHE_ENTRIES: usize = 256;
+/// How long an address that gave no image is left alone. Its host may only
+/// have been away, but a dead one holds a download's place until it times
+/// out, so a step in the guide must not ask it again.
+const FAILURE_REST: Duration = Duration::from_secs(5 * 60);
 const IMAGE_SIDE: u32 = 8192;
 const IMAGE_PIXELS: u64 = 16 * 1024 * 1024;
 
@@ -46,7 +53,10 @@ fn acceptable_dimensions(bytes: &[u8]) -> bool {
     use crate::host::Extent;
     match crate::host::image_extent(bytes) {
         Extent::Pixels(width, height) => {
-            width <= IMAGE_SIDE
+            // The browser build's probe reports an empty canvas as a size.
+            width > 0
+                && height > 0
+                && width <= IMAGE_SIDE
                 && height <= IMAGE_SIDE
                 && u64::from(width) * u64::from(height) <= IMAGE_PIXELS
         }
@@ -59,6 +69,11 @@ type Reply = oneshot::Sender<String>;
 struct Cache {
     entries: VecDeque<(String, String)>,
     bytes: usize,
+    /// Addresses that gave no image and when, oldest first. Apart from the
+    /// images, so a list of dead logos cannot push those out.
+    failed: VecDeque<(String, Instant)>,
+    /// The views waiting for each address that is queued or downloading.
+    waiting: HashMap<String, Vec<Reply>>,
 }
 impl Cache {
     fn get(&mut self, url: &str) -> Option<String> {
@@ -81,7 +96,8 @@ impl Cache {
             self.bytes -= key.len() + old.len();
         }
         let size = url.len() + value.len();
-        while self.bytes + size > CACHE_BYTES || self.entries.len() >= 64 {
+        self.failed.retain(|(key, _)| *key != url);
+        while self.bytes + size > CACHE_BYTES || self.entries.len() >= CACHE_ENTRIES {
             let Some((key, value)) = self.entries.pop_front() else {
                 break;
             };
@@ -89,6 +105,23 @@ impl Cache {
         }
         self.bytes += size;
         self.entries.push_back((url, value));
+    }
+    /// What to show for `url` without a download: its image, or no logo
+    /// while a failure rests.
+    fn known(&mut self, url: &str, now: Instant) -> Option<String> {
+        self.get(url).or_else(|| {
+            self.failed
+                .iter()
+                .any(|(key, at)| key == url && now.saturating_duration_since(*at) < FAILURE_REST)
+                .then(no_logo)
+        })
+    }
+    fn fail(&mut self, url: String, now: Instant) {
+        self.failed.retain(|(key, _)| *key != url);
+        if self.failed.len() >= CACHE_ENTRIES {
+            self.failed.pop_front();
+        }
+        self.failed.push_back((url, now));
     }
 }
 fn cache() -> MutexGuard<'static, Cache> {
@@ -104,6 +137,54 @@ fn cache() -> MutexGuard<'static, Cache> {
 fn locked(cache: &Mutex<Cache>) -> MutexGuard<'_, Cache> {
     cache.lock().unwrap_or_else(PoisonError::into_inner)
 }
+/// The one request for an address. Views that ask meanwhile join it. It ends
+/// exactly once, also when its task is dropped: an address left behind in
+/// [`Cache::waiting`] would never be asked for again.
+struct Request(Option<String>);
+
+impl Request {
+    /// `None` when `wanted` joined a request already on its way.
+    fn join(url: &str, wanted: Reply) -> Option<Self> {
+        let mut cache = cache();
+        if let Some(views) = cache.waiting.get_mut(url) {
+            // A step in the guide replaces every view: keep no trail.
+            views.retain(|view| !view.is_canceled());
+            views.push(wanted);
+            return None;
+        }
+        cache.waiting.insert(url.to_owned(), vec![wanted]);
+        Some(Self(Some(url.to_owned())))
+    }
+    /// Ends the request if no view waits any more. Checked and ended under
+    /// one lock, so no view can join in between.
+    fn abandoned(&mut self) -> bool {
+        let mut cache = cache();
+        let wanted = self
+            .0
+            .as_ref()
+            .and_then(|url| cache.waiting.get(url))
+            .is_some_and(|views| views.iter().any(|view| !view.is_canceled()));
+        if !wanted && let Some(url) = self.0.take() {
+            cache.waiting.remove(&url);
+        }
+        !wanted
+    }
+    fn answer(mut self, value: &str) {
+        let views = self.0.take().and_then(|url| cache().waiting.remove(&url));
+        for view in views.into_iter().flatten() {
+            let _ = view.send(value.to_owned());
+        }
+    }
+}
+
+impl Drop for Request {
+    fn drop(&mut self) {
+        if let Some(url) = self.0.take() {
+            cache().waiting.remove(&url);
+        }
+    }
+}
+
 /// Downloads at once at most; more wait their turn (cheaply: a pending
 /// future each), and one whose view moved on gives up its turn.
 const PARALLEL: usize = 4;
@@ -139,24 +220,41 @@ fn client(network: &dyn Network) -> Option<Client> {
 
 /// The artwork at `url` as a data URI (the no-logo image when it cannot
 /// be had), from the cache or downloaded on the shared runtime. `None`
-/// when `wanted` was dropped (its view shows something else) before its
-/// turn came.
+/// when another request for `url` answers `wanted`, or when no view waits
+/// any more (theirs show something else) once its turn comes.
 async fn fetch(network: Arc<dyn Network>, url: String, wanted: Reply) -> Option<String> {
+    let address = url.clone();
+    share(url, wanted, async move {
+        let net = client(&*network)?;
+        download(&net, &address).await
+    })
+    .await
+}
+
+/// `image` is polled only by the one request that downloads.
+async fn share(
+    url: String,
+    wanted: Reply,
+    image: impl Future<Output = Option<String>>,
+) -> Option<String> {
+    let mut request = Request::join(&url, wanted)?;
     let _turn = permits().acquire().await.ok()?;
-    if wanted.is_canceled() {
+    if request.abandoned() {
         return None;
     }
-    if let Some(value) = cache().get(&url) {
-        let _ = wanted.send(value.clone());
-        return Some(value);
-    }
-    let value = match client(&*network) {
-        Some(net) => download(&net, &url).await,
-        None => None,
-    }
-    .unwrap_or_else(no_logo);
-    cache().insert(url, value.clone());
-    let _ = wanted.send(value.clone());
+    let known = cache().known(&url, Instant::now());
+    let value = if let Some(value) = known {
+        value
+    } else if let Some(value) = image.await {
+        // Kept before the request ends: a view that asks in between finds
+        // one or the other.
+        cache().insert(url, value.clone());
+        value
+    } else {
+        cache().fail(url, Instant::now());
+        no_logo()
+    };
+    request.answer(&value);
     Some(value)
 }
 
@@ -221,7 +319,7 @@ fn image_source(input: impl Fn() -> (Option<Key>, String) + 'static) -> impl Fn(
         generation.set(current);
         let remote_artwork = key.filter(|_| url.starts_with("emby-artwork:"));
         let cached = if remote_artwork.is_none() {
-            cache().get(&url)
+            cache().known(&url, Instant::now())
         } else {
             None
         };
@@ -235,14 +333,14 @@ fn image_source(input: impl Fn() -> (Option<Key>, String) + 'static) -> impl Fn(
         }
         if let Some(key) = remote_artwork {
             drop(spawn(async move {
-                let Ok(_turn) = permits().acquire().await else {
+                let Ok(turn) = permits().acquire().await else {
                     return;
                 };
                 if generation.get_untracked() != current {
                     return;
                 }
                 let runtime = crate::wiring::runtime_owner::runtime();
-                if let Some(bytes) = runtime.vod_emby_artwork(key, url).await
+                if let Some(bytes) = runtime.vod_emby_artwork(key, url, turn).await
                     && generation.get_untracked() == current
                     && let Some(value) = encode(&bytes)
                 {
@@ -373,9 +471,46 @@ mod tests {
             c.insert(n.to_string(), "x".repeat(200_000));
         }
         assert!(c.bytes <= CACHE_BYTES);
-        assert!(c.entries.len() <= 64);
+        assert!(c.entries.len() < 100);
         assert!(c.get("99").is_some());
         assert!(c.get("0").is_none());
+        // Small ones: a list of 200 scrolled through and back stays held.
+        let mut c = Cache::default();
+        for n in 0..200 {
+            c.insert(n.to_string(), "x".repeat(20_000));
+        }
+        assert!(c.get("0").is_some());
+        let mut c = Cache::default();
+        for n in 0..=CACHE_ENTRIES {
+            c.insert(n.to_string(), "x".repeat(20_000));
+        }
+        assert!(c.bytes <= CACHE_BYTES);
+        assert_eq!(c.entries.len(), CACHE_ENTRIES);
+        assert!(c.get("1").is_some() && c.get("0").is_none());
+    }
+    #[test]
+    fn a_failure_rests_a_while_is_bounded_and_pushes_no_image_out() {
+        let mut c = Cache::default();
+        let start = Instant::now();
+        c.insert("logo".into(), "kept".into());
+        c.fail("dead".into(), start);
+        let rested = start + FAILURE_REST;
+        let before = rested.checked_sub(Duration::from_millis(1)).unwrap();
+        assert_eq!(c.known("dead", before), Some(no_logo()));
+        assert_eq!(c.known("dead", rested), None, "asked again");
+        // Failing again rests again. An image ends it.
+        c.fail("dead".into(), rested);
+        assert_eq!(c.known("dead", rested), Some(no_logo()));
+        c.insert("dead".into(), "back".into());
+        assert_eq!(c.known("dead", rested).as_deref(), Some("back"));
+        assert!(c.failed.is_empty());
+
+        for n in 0..=CACHE_ENTRIES {
+            c.fail(format!("dead-{n}"), start);
+        }
+        assert_eq!(c.failed.len(), CACHE_ENTRIES);
+        assert_eq!(c.known("dead-0", start), None);
+        assert_eq!(c.known("logo", start).as_deref(), Some("kept"));
     }
     #[test]
     fn an_address_is_held_once_and_a_repeat_makes_it_the_newest() {
@@ -390,10 +525,10 @@ mod tests {
             "a".len() + "second, longer".len() + "b".len() + "other".len()
         );
         // "a" was refreshed, so "b" is now the oldest and goes first.
-        for n in 0..62 {
+        for n in 0..CACHE_ENTRIES - 2 {
             c.insert(format!("more-{n}"), "x".into());
         }
-        assert_eq!(c.entries.len(), 64);
+        assert_eq!(c.entries.len(), CACHE_ENTRIES);
         c.insert("one-more".into(), "x".into());
         assert!(c.get("b").is_none());
         assert!(c.get("a").is_some());
@@ -407,11 +542,11 @@ mod tests {
         c.insert("b".into(), "2".into());
         // Access "a" so it is promoted to most recently used.
         assert_eq!(c.get("a").as_deref(), Some("1"));
-        // Fill up to 64 entries.
-        for n in 0..62 {
+        // Fill up to the limit.
+        for n in 0..CACHE_ENTRIES - 2 {
             c.insert(format!("more-{n}"), "x".into());
         }
-        assert_eq!(c.entries.len(), 64);
+        assert_eq!(c.entries.len(), CACHE_ENTRIES);
         // Next insertion must evict "b" (least recently used), not "a".
         c.insert("overflow".into(), "x".into());
         assert!(c.get("b").is_none(), "b should be evicted as LRU");
@@ -545,5 +680,108 @@ mod tests {
             drop(permits);
             assert_eq!(waiting.await, None);
         });
+    }
+
+    /// Every request runs to its end, so none can ask later.
+    #[test]
+    fn views_asking_for_the_same_image_share_one_download() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            for (url, image) in [
+                ("http://art.example.test/shared-marker", Some("synthetic")),
+                ("http://art.example.test/shared-dead-marker", None),
+            ] {
+                let asked = std::cell::Cell::new(false);
+                let (host, request) = oneshot::channel();
+                let download = async {
+                    asked.set(true);
+                    request.await.unwrap();
+                    image.map(str::to_owned)
+                };
+                let again = async || panic!("{url} is asked for twice");
+                let (first, first_reply) = oneshot::channel();
+                let (second, second_reply) = oneshot::channel();
+                let mut leading = std::pin::pin!(share(url.to_owned(), first, download));
+                // Another test may hold every turn: wait for this one's.
+                std::future::poll_fn(|cx| {
+                    assert!(leading.as_mut().poll(cx).is_pending());
+                    if asked.get() {
+                        std::task::Poll::Ready(())
+                    } else {
+                        std::task::Poll::Pending
+                    }
+                })
+                .await;
+                assert_eq!(share(url.to_owned(), second, again()).await, None);
+                host.send(()).unwrap();
+                let shown = image.map_or_else(no_logo, str::to_owned);
+                assert_eq!(leading.await, Some(shown.clone()));
+                assert_eq!(first_reply.await.unwrap(), shown);
+                assert_eq!(second_reply.await.unwrap(), shown);
+                // A view that comes later is served without a download.
+                let (third, third_reply) = oneshot::channel();
+                assert_eq!(
+                    share(url.to_owned(), third, again()).await,
+                    Some(shown.clone())
+                );
+                assert_eq!(third_reply.await.unwrap(), shown);
+                assert!(!cache().waiting.contains_key(url));
+            }
+        });
+    }
+
+    #[test]
+    fn a_new_view_joins_the_queued_request_of_the_one_it_replaced() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let url = "http://art.example.test/replaced-view-marker".to_owned();
+            let turns = permits().acquire_many(PARALLEL as u32).await.unwrap();
+            let (old, gone) = oneshot::channel();
+            let (new, mut reply) = oneshot::channel();
+            let mut queued = std::pin::pin!(fetch(refusing(), url.clone(), old));
+            assert!(
+                std::future::poll_fn(|cx| std::task::Poll::Ready(queued.as_mut().poll(cx)))
+                    .await
+                    .is_pending()
+            );
+            drop(gone);
+            assert_eq!(fetch(refusing(), url.clone(), new).await, None);
+            assert_eq!(
+                cache().waiting[&url].len(),
+                1,
+                "the replaced view is dropped"
+            );
+            cache().insert(url.clone(), "data:image/png;base64,synthetic".into());
+            drop(turns);
+            assert!(queued.await.is_some());
+            assert!(reply.try_recv().unwrap().is_some());
+            assert!(!cache().waiting.contains_key(&url));
+        });
+    }
+
+    #[test]
+    fn a_dropped_or_abandoned_request_leaves_the_address_free() {
+        let url = "http://art.example.test/dropped-request-marker";
+        let (view, mut reply) = oneshot::channel();
+        drop(Request::join(url, view).unwrap());
+        assert!(reply.try_recv().is_err(), "its view hears of it");
+
+        let (view, reply) = oneshot::channel();
+        let mut old = Request::join(url, view).unwrap();
+        assert!(!old.abandoned());
+        drop(reply);
+        assert!(old.abandoned());
+        // The next request is not ended by the old one going.
+        let (view, mut reply) = oneshot::channel();
+        let next = Request::join(url, view).unwrap();
+        drop(old);
+        next.answer("logo");
+        assert_eq!(reply.try_recv().unwrap().as_deref(), Some("logo"));
     }
 }

@@ -33,32 +33,43 @@ export function pluginReloader(host: Host, startup: unknown) {
   // The last package that drew before `active`. Only a render error uses it.
   let base: unknown;
   let drew = false;
-  let revision = 0;
+  // Identifies the installed package, so a refused one can hand it back.
+  let current = {};
 
   function replace(build: number, module: unknown) {
     const before = active;
     const beforeBase = base;
     const beforeDrew = drew;
+    const beforeCurrent = current;
     if (drew || base === undefined) base = active;
     active = module;
     drew = false;
-    const mine = ++revision;
+    const mine = {};
+    current = mine;
     try {
       host.install(module, {
-        drawn: () => { if (mine === revision) drew = true; },
+        drawn: () => { if (mine === current) drew = true; },
         failed: () => {
-          if (mine !== revision) return;
-          revision++;
+          if (mine !== current) return;
+          current = {};
           active = base;
           base = undefined;
           drew = false;
-          host.install(active);
+          try {
+            host.install(active);
+          } catch {
+            active = { api: 0 }; // Uninstalls, so the built-in views return.
+            host.install(active);
+            host.report(build, "failed to draw, built-in view restored");
+            return;
+          }
           host.report(build, "failed to draw, previous view restored");
         },
       });
     } catch {
-      // Installing reads every field before it changes anything.
-      revision++;
+      // Installing reads every field before it changes anything. The view kept
+      // still holds its own hooks, which must go on working.
+      current = beforeCurrent;
       active = before;
       base = beforeBase;
       drew = beforeDrew;

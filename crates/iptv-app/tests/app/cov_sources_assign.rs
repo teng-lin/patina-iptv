@@ -632,6 +632,8 @@ fn guide_assign_handoff_held_key_cover_ime_and_accessibility() {
     // 3. Covering/focus-loss and uncovering while a key is held must not leak.
     let r = t.app.remote_phase(RemoteKey::Ok, KeyPhase::Down);
     t.ok("hold ok", r);
+    // The press switches the focused filter once; nothing later in the hold does.
+    t.wait("text:3 shown · OK to switch", 2);
     let r = t.app.remote_blur();
     t.ok("blur while key held", r);
     let r = t.app.remote_phase(RemoteKey::Ok, KeyPhase::Repeat);
@@ -639,8 +641,8 @@ fn guide_assign_handoff_held_key_cover_ime_and_accessibility() {
     let r = t.app.remote_phase(RemoteKey::Ok, KeyPhase::Up);
     t.ok("release after blur", r);
     assert!(
-        t.shows(TITLE) && t.shows("text:5 shown · OK to switch"),
-        "held key across blur/focus-loss must leave Guide Assign intact and filter unchanged"
+        t.shows(TITLE) && t.shows("text:3 shown · OK to switch"),
+        "a key held across blur/focus-loss must switch the filter only once"
     );
 
     // Hold OK while closing Guide Assign via backdrop tap (uncovering the guide);

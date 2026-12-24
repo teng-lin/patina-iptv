@@ -79,10 +79,24 @@ Plugins run with app access. Enable catalog sharing only if you trust every
 plugin you may activate in this session. A cache miss requires internet
 access to fetch the pinned archive. The host verifies the download and
 caches the plugin. On the next gallery launch, a saved choice is restored
-only if its cached code still matches the embedded catalog.
+only if its cached code still matches the embedded catalog. Restore never
+downloads code. **Remove** clears that guide’s current and previous cache
+entries offline. Removing the active guide switches back to **Built-in**.
 
-This development snapshot pins [the merged gallery build](https://github.com/teng-lin/patina-plugins/actions/runs/51484231867).
-The anonymous download mirror serves the complete 158 KB artifact. The host
+**Update** appears when the cache contains a verified previous version and
+the current version is missing or invalid. It uses the same pinned package
+checks as installation. The host publishes the new file by atomic rename
+before retiring the previous file. A failed fetch, verification or rename
+leaves the previous version available.
+
+The current catalog has no previous pins. To offer an update, review the
+previous API 5 guide again and set `previousSha256` on its catalog entry to
+its old JS digest when changing `sha256` and the package and artifact pins.
+Omit that field to revoke trust in the earlier build. The host ignores
+unlisted files and accepts no package URL from the UI.
+
+This development snapshot pins [the merged gallery build](https://github.com/teng-lin/patina-plugins/actions/runs/51495918708).
+The anonymous download mirror serves the complete 159 KB artifact. The host
 checks the exact artifact digest before reading the selected ZIP and verifying
 its manifest and JS. New downloads require a new pin once the artifact expires.
 Changing guides does not unload already evaluated JS from the engine.

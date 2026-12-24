@@ -300,6 +300,7 @@ search	install_program_index
 search	is_desktop
 search	load_search_history
 search	merge_search_history
+search	open_vod_title
 search	prepare_search_channels
 search	program_timing
 search	release_program_index
@@ -308,6 +309,9 @@ search	search_channels
 search	search_history
 search	search_history_epoch
 search	search_programs
+search	search_vod_titles
+search	vod_search_offered
+search	vod_title_visible
 settings	clear_guide_data
 settings	clear_watch_history
 settings	guide_status

@@ -1,28 +1,50 @@
 //! Live runtime and host adapter for [`SearchPort`].
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use iptv_core::guide::Schedule;
+use iptv_core::parental::Target;
+use iptv_core::vod::{Key, Kind, Query, Sort};
 use iptv_epg::{ChannelKey, DAY, UnixTime};
 use iptv_guide::{EpgSchedule, combined::CombinedSchedule};
 use iptv_library::SourceId;
 use iptv_runtime::Runtime;
+use iptv_runtime::model::VodListQuery;
 use iptv_search::{
     ChannelHit, ChannelId, ChannelSearchOptions, ProgramHit, ProgramIndex, ProgramSearchOptions,
 };
 use nsh_core::time::Instant;
 
 use crate::stores::ports::BoxFuture;
-use crate::stores::search::SearchPort;
+use crate::stores::search::{SearchPort, VodTitleHit};
 
 pub(crate) struct LiveSearchPort {
     runtime: Rc<Runtime>,
+    vod_open: Rc<dyn Fn() -> bool>,
+    open_vod: Rc<dyn Fn(Key)>,
+    vod_search_generation: Rc<Cell<u64>>,
 }
 
 impl LiveSearchPort {
     pub(crate) fn new(runtime: Rc<Runtime>) -> Self {
-        Self { runtime }
+        Self {
+            runtime,
+            vod_open: Rc::new(|| false),
+            open_vod: Rc::new(|_| {}),
+            vod_search_generation: Rc::new(Cell::new(0)),
+        }
+    }
+
+    pub(crate) fn with_vod(
+        mut self,
+        vod_open: Rc<dyn Fn() -> bool>,
+        open_vod: Rc<dyn Fn(Key)>,
+    ) -> Self {
+        self.vod_open = vod_open;
+        self.open_vod = open_vod;
+        self
     }
 }
 
@@ -322,5 +344,85 @@ impl SearchPort for LiveSearchPort {
             crate::host::offset_minutes,
             crate::kit::i18n::clock_style(),
         )
+    }
+
+    fn vod_search_offered(&self) -> bool {
+        if (self.vod_open)() {
+            return false;
+        }
+        self.runtime
+            .playlists()
+            .unwrap_or_default()
+            .iter()
+            .any(|p| p.policy.enabled && (p.has_movies || p.has_series))
+    }
+
+    fn vod_title_visible(&self, key: &Key) -> bool {
+        if !matches!(key.kind, Kind::Movie | Kind::Series) {
+            return false;
+        }
+        let target = Target::vod(key);
+        self.runtime.parental_allowed(&target) && !self.runtime.parental_is_blocked(&target)
+    }
+
+    fn search_vod_titles(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> BoxFuture<Result<Vec<VodTitleHit>, ()>> {
+        let generation = Rc::clone(&self.vod_search_generation);
+        let my_gen = generation.get().wrapping_add(1);
+        generation.set(my_gen);
+
+        let runtime = Rc::clone(&self.runtime);
+        let vod_open = Rc::clone(&self.vod_open);
+        let text = query.trim().to_owned();
+        let per_kind = u32::try_from(limit).unwrap_or(u32::MAX).max(1);
+        Box::pin(async move {
+            if text.is_empty() {
+                return Ok(Vec::new());
+            }
+            let mut hits = Vec::new();
+            // Sequential reads avoid self-canceling the runtime's single catalog
+            // cancel token, and generation + vod_open guards prevent competing
+            // with newer queries or an open VOD library.
+            for kind in [Kind::Movie, Kind::Series] {
+                if generation.get() != my_gen || (vod_open)() {
+                    return Err(());
+                }
+                let list_query = VodListQuery::Catalog {
+                    query: Query {
+                        kind,
+                        text: text.clone(),
+                        sort: Sort::Name,
+                        ..Query::default()
+                    },
+                    offset: 0,
+                    at_least: per_kind,
+                };
+                let list = runtime.vod_list(list_query, false).await.map_err(|_| ())?;
+                if generation.get() != my_gen || (vod_open)() {
+                    return Err(());
+                }
+                for card in list.page.cards {
+                    hits.push(VodTitleHit {
+                        key: card.key,
+                        name: card.name,
+                        source_name: card.source_name,
+                        year: card.year,
+                        rating_x10: card.rating_x10,
+                        duration_secs: card.duration_secs,
+                    });
+                }
+            }
+            Ok(hits)
+        })
+    }
+
+    fn open_vod_title(&self, key: Key) {
+        if !self.vod_title_visible(&key) {
+            return;
+        }
+        (self.open_vod)(key);
     }
 }

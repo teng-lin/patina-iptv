@@ -117,7 +117,7 @@ export function sportsSlot(...args: Parameters<typeof Spotlight>) {
               }),
             );
       if (view) {
-        hooks?.drawn();
+        if (owner === registration) hooks?.drawn();
         return (
           <View testID="sports-plugin" style={{ flex: 1 }}>
             {view}
@@ -127,8 +127,11 @@ export function sportsSlot(...args: Parameters<typeof Spotlight>) {
       offered = false;
     } catch {
       offered = false;
-      plugin = undefined;
-      if (hooks) queueMicrotask(hooks.failed);
+      // The draw may have replaced its own package. Leave the successor alone.
+      if (owner === registration) {
+        plugin = undefined;
+        if (hooks) queueMicrotask(hooks.failed);
+      }
     }
   }
   return (

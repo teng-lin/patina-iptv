@@ -361,7 +361,7 @@
         },
         {
           "claim": "Search on the Movies page tells two films with one title apart by year and playlist, without playback, and says so when a playlist failed",
-          "surface": "native",
+          "surface": "movies",
           "evidence": [
             {
               "app": "vod_journeys::movies_search_tells_two_films_with_one_title_apart_by_year_and_playlist"
@@ -511,7 +511,7 @@
         },
         {
           "claim": "Every result belongs to the chosen genre, and none of its films is missing",
-          "surface": "native",
+          "surface": "movies",
           "evidence": [
             {
               "app": "vod_journeys::a_genre_lists_all_its_films_and_no_others"
@@ -520,7 +520,7 @@
         },
         {
           "claim": "Genres of one name from two playlists can be told apart",
-          "surface": "native",
+          "surface": "movies",
           "evidence": [],
           "gap": "The list and the heading show only the genre name. A probe confirmed it."
         }

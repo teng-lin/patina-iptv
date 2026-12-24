@@ -558,13 +558,13 @@ fn one_shot_action(
     overlay: Option<Overlay>,
 ) -> bool {
     // Info and Program details open and close the details: a held key
-    // must not do both.
+    // must not do both. Filter repeated Select on overlays here so a fresh
+    // press still reaches the focused control through its normal release.
     matches!(
         action,
         Action::ShowMenu | Action::ToggleFavorite | Action::ShowInfo | Action::ShowDetails
     ) || (action == Action::Select
-        && (matches!(overlay, Some(Overlay::AppUpdate | Overlay::AppUpdateNotice))
-            || (mode == ViewMode::Guide && context == Context::Guide)))
+        && (overlay.is_some() || (mode == ViewMode::Guide && context == Context::Guide)))
 }
 
 pub(crate) fn bind(ui: nsh_core::prelude::Owner) -> InputScope {

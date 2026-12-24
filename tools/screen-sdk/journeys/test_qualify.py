@@ -25,7 +25,7 @@ if sys.argv[1] == "--list":
     print("\\n".join(n + ": test" for n in names)); sys.exit()
 name = sys.argv[-1]
 if name != "m::empty":
-    open(os.path.join(os.environ["IPTV_RS_TEST_TIMINGS"], "ran.txt"), "w").close()
+    open(os.path.join(os.environ["IPTV_RS_TEST_TIMINGS"], name.replace("::", "-") + ".txt"), "w").write("1")
 if name == "m::hang":
     subprocess.Popen(["sleep", "60"]); time.sleep(60)
 if name in ("m::good", "m::empty") and "PATINA_TEST_SPORTS_PLUGIN" in os.environ:
@@ -57,6 +57,9 @@ class Manifest(unittest.TestCase):
         ranks = qualify.manifest()
         self.assertEqual(len(ranks), 20)
         qualify.check_sources(ranks)
+
+    def test_missing_last_rank_is_refused(self):
+        self.refused(lambda ranks: ranks.pop())
 
     def test_a_written_status_is_refused(self):
         self.refused(lambda ranks: ranks[0].update(verdict="qualified"))
@@ -102,6 +105,29 @@ class Judgement(unittest.TestCase):
             self.assertEqual(judged(message), (FAIL, message))
         self.assertEqual(judged("`id:demo-guide-0` showing never happened in 5000 ms", None)[0], FAIL)
 
+    def test_a_control_lost_after_navigation_is_a_failure(self):
+        def judged(selector):
+            output = f"{qualify.DREW}shows\nthread 'x' panicked at a.rs:1:2:\n`{selector}` showing never happened in 5000 ms\n"
+            return qualify.judge(101, output, True, DEMO)[0]
+        for selector in ("id:auxiliary-player-1 >> id:demo-shows-episode-0 >> text:/Generated Third/",
+                         "id:demo-recordings >> label:/^Generated recording 01/", "id:app-ui >> id:demo-movies",
+                         "id:demo-guide-0", "id:demo-recordings-return"):
+            with self.subTest(selector):
+                self.assertEqual(judged(selector), FAIL)
+        for selector in ("id:app-ui >> id:demo-guide-open-rail", "id:app-ui >> id:demo-top-navigation >> label:Movies",
+                         "id:app-ui >> id:demo-guide >> role:button[Movies]"):
+            with self.subTest(selector):
+                self.assertEqual(judged(selector), UNPROVEN)
+
+    def test_source_and_package_must_offer_the_same_pages(self):
+        ranks = qualify.manifest()
+        app = {("demo" if own else "stock", test): {"layer": "app", "test": test, "status": PASS, "reason": "", "drew": ["guide"],
+                                                  "offers": ["guide", "movies"] if own else None}
+               for test, own in qualify.evidence(ranks, "app")}
+        qualify.matrix(ranks, ["stock", "demo"], app, {"demo": ({"guide", "movies"}, {})})
+        with self.assertRaisesRegex(qualify.Invalid, "the app loaded pages"):
+            qualify.matrix(ranks, ["stock", "demo"], app, {"demo": ({"guide"}, {})})
+
     def test_a_repeat_can_only_lower_a_verdict(self):
         def run(status, *drew):
             return {"status": status, "reason": "why" if status != PASS else "", "drew": list(drew)}
@@ -126,6 +152,40 @@ class Judgement(unittest.TestCase):
         self.assertEqual(self.settle("guide", own, app={("demo", "m::good"): {**passed, "drew": ["guide"]}}), PASS)
         self.assertEqual(self.settle("guide", [{"host": "X.y"}]), UNPROVEN)
         self.assertEqual(self.settle("guide", [{"host": "X.y"}], "stock"), UNPROVEN)
+
+    def test_no_draw_does_not_hide_a_failure(self):
+        own = {"layer": "app", "test": "first", "status": PASS, "reason": "", "drew": ["movies"]}
+        failed = {**own, "test": "second", "status": FAIL, "reason": "panic"}
+        app = {("demo", "first"): own, ("demo", "second"): failed}
+        items = [{"app": name, "design": True} for name in ("first", "second")]
+        self.assertEqual(self.settle("guide", items, app=app), FAIL)
+
+    def test_offered_pages_include_later_runs(self):
+        run = {"status": PASS, "reason": "", "offers": ["guide"]}
+        both = qualify.agree([run, {**run, "offers": ["movies"]}])
+        self.assertEqual(both["offers"], ["guide", "movies"])
+
+    def test_stock_movies_tests_cannot_count_as_inherited_on_replaced_pages(self):
+        checks = [check for rank in qualify.manifest() for check in rank["checks"]
+                  if any(item.get("app", "").startswith("vod_journeys::") for item in check["evidence"])]
+        self.assertEqual({check["surface"] for check in checks}, {"movies"})
+
+    def test_synthetic_results_reject_duplicates_and_unexplained_exit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            (folder / "demo.host.log").write_text(qualify.OFFERS + "guide\n", encoding="utf-8")
+            xml = folder / "demo.xml"
+            case = '<testcase name="one"/>'
+            xml.write_text(f"<testsuite>{case}</testsuite>", encoding="utf-8")
+            self.assertEqual(qualify.synthetic(folder, "demo", 0, 1)[1]["one"]["status"], PASS)
+            for code in (None, 1):
+                with self.assertRaises(qualify.Invalid):
+                    qualify.synthetic(folder, "demo", code, 1)
+            xml.write_text(f"<testsuite>{case}{case}</testsuite>", encoding="utf-8")
+            with self.assertRaises(qualify.Invalid):
+                qualify.synthetic(folder, "demo", 0, 1)
+            xml.write_text('<testsuite><testcase name="one"><failure/></testcase></testsuite>', encoding="utf-8")
+            self.assertEqual(qualify.synthetic(folder, "demo", 1, 1)[1]["one"]["status"], FAIL)
 
     def test_verdicts(self):
         app, host = [{"layer": "app"}], [{"layer": "host"}]
@@ -159,6 +219,63 @@ class Running(unittest.TestCase):
             self.assertEqual(session.app("m::elsewhere", design)["drew"], ["movies"])
             self.assertIn("FAILED", Path(temp, "demo.m.bad.1.log").read_text(encoding="utf-8"))
 
+    def test_unrelated_timing_does_not_prove_start(self):
+        with tempfile.TemporaryDirectory() as temp:
+            fake = Path(temp, "app")
+            fake.write_text(FAKE.replace('name.replace("::", "-")', '"unrelated"'), encoding="utf-8")
+            fake.chmod(0o700)
+            options = types.SimpleNamespace(test_app=fake, bundle=Path("b"), mpv_lib=Path("l"), timeout=2)
+            session = qualify.Session(options, Path(temp))
+            self.assertEqual(session.app("m::good")["status"], UNPROVEN)
+
+    def test_replay_checks_every_rank_and_trial_without_executing_anything(self):
+        ranks = qualify.manifest()
+        gallery = json.loads((qualify.SDK / "dev/gallery.json").read_text(encoding="utf-8"))
+        pins = {item["id"]: item["sha256"] for item in gallery["plugins"]}
+        designs = {name: {"name": name, "sha256": pins["lab." + name], "env": {"PATINA_TEST_VIEW": name}}
+                   for name in ("cinema", "uhf")}
+        with tempfile.TemporaryDirectory() as temp:
+            bundle = Path(temp, "bundle")
+            bundle.write_text('import("Plugin.js")', encoding="utf-8")
+            out = Path(temp, "out")
+            options = types.SimpleNamespace(out=out, bundle=bundle, test_app=bundle, revision="fixture",
+                                            jobs=2, repeat=2, design=list(designs))
+
+            def trial(name, design, turn):
+                label = design["name"] if design else "stock"
+                log = qualify.log_name(label, name, turn)
+                output = (qualify.DREW + "guide\n" if design and turn == 1 else "") + OK
+                (out / log).write_text(output, encoding="utf-8")
+                return qualify.app_record(label, name, log, 0, output, True, design, 1)
+
+            with unittest.mock.patch.object(qualify, "load_design", designs.get), \
+                    unittest.mock.patch.object(qualify, "Session") as session:
+                session.return_value.app.side_effect = trial
+                session.return_value.host.return_value = (None, {})
+                results = qualify.qualify(options, ranks)
+            path = out / "results.json"
+            original = json.loads(path.read_text(encoding="utf-8"))
+            with unittest.mock.patch.object(qualify, "execute") as execute:
+                self.assertEqual(qualify.validate_results(path, "fixture", ranks), results)
+                execute.assert_not_called()
+            self.assertEqual(results["cinema"]["LIVE03"]["checks"][-1]["status"], UNPROVEN)
+            self.assertEqual(results["uhf"]["HOME01"]["verdict"], "inherited")
+            with self.assertRaises(qualify.Invalid):
+                qualify.validate_results(path, "old", ranks)
+            for mutate in (lambda d: d["results"]["stock"].pop("HOME01"),
+                           lambda d: d["results"]["uhf"]["HOME01"].update(verdict="qualified"),
+                           lambda d: d["inputs"]["designs"]["cinema"].update(sha256="0" * 64),
+                           lambda d: d.update(repeat=1)):
+                data = copy.deepcopy(original)
+                mutate(data)
+                path.write_text(json.dumps(data), encoding="utf-8")
+                with self.assertRaises(qualify.Invalid):
+                    qualify.validate_results(path, "fixture", ranks)
+            path.write_text(json.dumps(original), encoding="utf-8")
+            next(out.glob("*.log")).write_text("changed", encoding="utf-8")
+            with self.assertRaisesRegex(qualify.Invalid, "changed log"):
+                qualify.validate_results(path, "fixture", ranks)
+
     def test_nothing_starts_without_isolation(self):
         missing = unittest.mock.patch.object(qualify.subprocess, "run", side_effect=FileNotFoundError("unshare"))
         with missing, unittest.mock.patch.object(qualify, "execute") as execute, self.assertRaises(qualify.Invalid):
@@ -178,6 +295,15 @@ class Running(unittest.TestCase):
                 log.write_text(json.dumps({**entry, **change}) + "\n", encoding="utf-8")
                 with self.assertRaises(qualify.Invalid):
                     qualify.test_executable(log)
+
+    def test_mounted_library_draws_are_observed_under_their_surface_name(self):
+        plugin = "const library = {movies: read => read()};\n" + PLUGIN.replace(
+            "export { api,", "export { library as mountedViews, api,"
+        )
+        changed = qualify.instrument(plugin)
+        self.assertEqual(qualify.launch_view.exports(changed)["mountedViews"], "__journeyLibrary")
+        self.assertIn("Object.entries(library)", changed)
+        self.assertIn("__journeyDraw(name, draw) : draw", changed)
 
     def test_instrumentation_keeps_every_other_export(self):
         changed = qualify.instrument(PLUGIN)

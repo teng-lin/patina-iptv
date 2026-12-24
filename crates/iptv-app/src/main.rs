@@ -137,9 +137,10 @@ fn gallery_enabled() -> bool {
 ))]
 fn plugin_reloads() -> Option<platform::ChunkLoader> {
     if gallery_enabled() {
-        return Some(platform::ChunkLoader::new(
-            iptv_app::plugin_reload::gallery_chunk,
-        ));
+        let gallery = iptv_app::plugin_reload::Gallery::from_environment()?;
+        return Some(platform::ChunkLoader::new(move |id, owner| {
+            gallery.load(id, owner)
+        }));
     }
     let startup = local_sports_view(std::env::var_os("PATINA_LOCAL_VIEW")?)?;
     let reloads = iptv_app::plugin_reload::Reloads::from_environment(&startup)?;

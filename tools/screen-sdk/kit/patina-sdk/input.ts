@@ -31,7 +31,12 @@ export function createGuideInput(read: () => Guide, owner: () => WheelOwner = de
   }
   const context = computed(() => {
     const f = read();
-    return [route(), f.keys, f.timeline, f.compact, f.listFocus, f.columnsWidth, f.groups.label].join("/");
+    // keys only reports guide focus. Moving between the pointer and another
+    // D-pad target can leave it false throughout the entire transition.
+    return [
+      route(), f.keys, f.preview.focused, f.destinationFocus, f.listFocus, f.addPlaylist?.focused,
+      f.timeline, f.compact, f.columnsWidth, f.groups.label,
+    ].join("/");
   });
   effect(() => { context(); cancel(); });
   effect(() => {

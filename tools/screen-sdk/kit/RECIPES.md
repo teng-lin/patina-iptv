@@ -167,6 +167,35 @@ Create this once per window. Offer `command={() => shell.destination("now")?.ope
 
 For the existing host rail, use the offered `read().navigation` entries and their `run` commands. The host owns modal priority and native Back. Its reactive `scope()` changes on replacement and becomes undefined on cover. `open()` must return a fresh ticket reflected immediately by `ticket()`. `close(ticket)` releases only that ticket. Losing the scope clears history. `needs` withdraws a part when a grant disappears. `wants` is optional. Use `registration.unregister()` to retire the experience. The registry composes code already in the approved bundle.
 
+## Add pages to Patina's rail
+
+`channelPages` needs no shell of your own. Patina supplies the rail row, page history, native Back and focus return. The host shares the catalog with a page only after its owner allowed it, so draw without channels too. Append this to an API 5 guide and pass your guide's own colors as `palette` to match it. Without `palette` the pages follow the host's colors.
+
+```tsx
+import { Card, channelPages, defineExperience, type PageServices } from "patina-sdk";
+
+const pages = defineExperience<PageServices>();
+export const channelDestinations = channelPages(theme => pages.experience({
+  schema: 1, id: "desk", title: "Desk", capabilities: ["channels"],
+  destinations: [pages.destination({
+    id: "desk", title: "Desk", wants: ["channels"],
+    render: ctx => {
+      const first = () => ctx.use("channels")?.()?.rows[0];
+      return <View style={{ height: 96, margin: theme().inset }}>
+        <Card theme={theme} testID="first" label={() => first()?.channel ?? "Choose a group"}
+          command={() => first()?.tune} />
+      </View>;
+    },
+  })],
+  components: [pages.component({
+    id: "band", slot: "band",
+    render: () => <View style={{ height: 4, backgroundColor: theme().accent }} />,
+  })],
+}), { tune: true, header: "band" });
+```
+
+`header` names the slot drawn above every page. A package can add at most four pages. An experience that breaks a rule throws while the package loads, so the previous package stays.
+
 ## Optional host services
 
 For the local debug desktop host, export `const catalogServices = ["channels", "preview"]` from the mounted API 5 guide module. Run the launcher with `--share-catalog` alongside `--package`, `--trust-local` and the approved digest. Sharing is off by default. The host refuses provider access and live reload in this mode. Grant only the services the package uses. A package shares the app’s JavaScript engine, so review its code before granting access.
