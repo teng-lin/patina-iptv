@@ -1308,7 +1308,8 @@ impl SportsStore {
             self.spotlight_time.set(time);
             self.schedule_day.set(None);
             let events = self.group_events(&group);
-            let anchor = group_anchor(&group, &events, self.now.get_untracked());
+            let now = self.now.get_untracked();
+            let anchor = group_anchor(&group, &events, now);
             self.focus_group(
                 group,
                 &events,
@@ -1317,7 +1318,7 @@ impl SportsStore {
             );
             if crate::kit::layout::sports_custom() {
                 let rows = self.rows(&events, &[]);
-                if let Some((row, event)) = Self::unique_games(&rows).first() {
+                if let Some((row, event)) = Self::unique_games(&rows, now).first() {
                     self.focus.update(|f| f.select(row, event));
                 }
             }
@@ -1858,13 +1859,14 @@ impl SportsStore {
         let (events, absences) = (self.group_events(&focus.group), self.absences(&focus.group));
         let rows = self.rows(&events, &absences);
         if let Some(geometry) = crate::kit::layout::sports_geometry() {
-            let games = Self::unique_games(&rows);
+            let now = self.now.get_untracked();
+            let games = Self::unique_games(&rows, now);
             let current = games
                 .iter()
                 .position(|(_, event)| Some(&event.key) == focus.event.as_ref());
             let cells = geometry.cells(
                 games.iter().map(|(_, event)| *event),
-                self.now.get_untracked(),
+                now,
                 crate::kit::layout::sports_columns(),
             );
             match geometry.step(&cells, current, direction) {

@@ -70,6 +70,7 @@ impl SportsStore {
     /// Retain the first visible team row so commands still target a real row.
     pub(crate) fn unique_games<'r, 'e>(
         rows: &'r [sports::Row<'e>],
+        now: i64,
     ) -> Vec<(&'r sports::Row<'e>, &'e Event)> {
         let mut seen = std::collections::BTreeSet::new();
         let mut games = rows
@@ -79,7 +80,7 @@ impl SportsStore {
             .collect::<Vec<_>>();
         games.sort_by_key(|(_, game)| {
             (
-                match game.status {
+                match sports::shown_status(game.status, game.interval, now) {
                     EventStatus::Live => 0,
                     EventStatus::Scheduled => 1,
                     _ => 2,

@@ -469,7 +469,7 @@ impl Model {
         let mut events = Vec::new();
         let rows = store.rows(&group_events, &absences);
         let games = if geometry.is_some() {
-            SportsStore::unique_games(&rows)
+            SportsStore::unique_games(&rows, now)
                 .into_iter()
                 .enumerate()
                 .map(|(i, (row, event))| (0, i, row, event))

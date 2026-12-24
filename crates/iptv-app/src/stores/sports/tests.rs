@@ -3427,6 +3427,32 @@ fn a_failed_saved_club_stays_focused_with_retry_in_mixed_today() {
 }
 
 #[test]
+fn spotlight_orders_games_by_the_live_badge_then_kickoff() {
+    let games = [
+        event("next", 600, EventStatus::Scheduled),
+        event("unreported", 0, EventStatus::Unknown),
+        event("reported", -300, EventStatus::Live),
+        event("started", -600, EventStatus::Scheduled),
+        event("finished", -900, EventStatus::Final),
+    ];
+    let rows = iptv_presentation::sports::rows(&games);
+    let order = |now| {
+        SportsStore::unique_games(&rows, now)
+            .into_iter()
+            .map(|(_, game)| game.key.0.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        order(NOW),
+        ["started", "reported", "unreported", "next", "finished"]
+    );
+    assert_eq!(
+        order(NOW - 1),
+        ["started", "reported", "next", "finished", "unreported"]
+    );
+}
+
+#[test]
 fn spotlight_plays_verified_asks_for_candidates_and_falls_back_to_the_guide() {
     for expected in [Some("Verified"), Some("Favorite"), None] {
         let played = Rc::new(RefCell::new(Vec::new()));
