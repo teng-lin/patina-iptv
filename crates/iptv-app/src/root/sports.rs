@@ -287,15 +287,23 @@ pub(crate) fn open(ui: Owner) {
     open_hub(ui, true);
 }
 
-/// Live TV chosen in another section's rail (Movies, Shows, ...) that was
-/// opened over the hub: the hub goes with it and Live TV shows, as when it is
-/// chosen in the hub's own panel (#1231). Nothing happens without a hub.
+/// Live TV chosen in another section's rail (Movies, Shows, ...): the remote
+/// goes to Live TV's groups, not back to that section's place in the guide's
+/// rail. A hub the section was opened over goes with it, as when Live TV is
+/// chosen in the hub's own panel (#1231).
 pub(crate) fn live_tv_chosen(ui: Owner) {
     if let Some(store) = store(ui)
         && untracked(|| store.is_open() && !store.exploring())
     {
         store.choose_destination(iptv_presentation::browse::RailItem::Tv);
+        return;
     }
+    // A full-view layout has no rail or groups beside its guide.
+    #[cfg(feature = "mixed-screens")]
+    if crate::wiring::navigation::guide_backdrop() {
+        return;
+    }
+    crate::guide::lists::open_groups(ui);
 }
 
 fn open_hub(ui: Owner, focus_followed: bool) {

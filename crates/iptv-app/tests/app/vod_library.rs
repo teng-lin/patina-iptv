@@ -454,6 +454,42 @@ fn live_tv_in_a_section_opened_from_the_hub(
     step(app.wait_for("id:navigation-rail >> role:tab[Live TV]"));
 }
 
+/// Live TV chosen in the Movies or Shows rail puts the remote on Live TV's
+/// groups, not back on that section in the guide's rail.
+#[test]
+fn on_a_tv_live_tv_in_the_movies_or_shows_rail_focuses_the_groups() {
+    let Some(home) = isolated!() else { return };
+    let (_server, _) = seed_discovery(&home);
+    let mut app = Headless::start_controlled(engine(nsh_core::platform::Idiom::Tv)).unwrap();
+    step(app.wait_for("id:guide-row >> text:Generated live"));
+    let focused = Some((iptv_app::theme::FOCUSED_CELL << 8) | 0xff);
+    let background = |screen: &nsh_testing::Screen, target: &str| {
+        screen
+            .view_style(target)
+            .ok()
+            .flatten()
+            .and_then(|style| style.background_color)
+    };
+    for section in ["Movies", "Shows"] {
+        crate::browse_fixture::open_rail_item(&mut app, section);
+        step(app.wait_for("id:vod-screen"));
+        step(app.press("id:vod-screen >> role:tab[Live TV]"));
+        step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
+        step(app.wait_until(
+            "the groups have the focus",
+            Duration::from_secs(5),
+            |screen| background(screen, "id:guide-groups >> role:tab[All playlists]") == focused,
+        ));
+        let item = format!("id:navigation-rail >> label:{section}");
+        step(app.wait_for(&item));
+        assert_ne!(
+            background(&app.screen(), &item),
+            focused,
+            "the rail's cursor is still on {section}"
+        );
+    }
+}
+
 #[test]
 fn on_a_tv_live_tv_in_the_movies_rail_opened_from_the_hub_shows_the_guide() {
     fn here() {}
