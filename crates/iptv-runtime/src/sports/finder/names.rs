@@ -63,47 +63,6 @@ const NETWORKS: [&[&str]; 7] = [
     &["peacock", "peacocktv"],
 ];
 
-/// Broadcast markets that differ from the team's own name, and the state codes
-/// that providers print beside them.
-const NFL_MARKETS: [(&str, &[&str], &[&str]); 32] = [
-    ("ari", &["phoenix"], &["AZ"]),
-    ("atl", &["atlanta"], &["GA"]),
-    ("bal", &["baltimore"], &["MD"]),
-    ("buf", &["buffalo"], &["NY"]),
-    ("car", &["charlotte"], &["NC"]),
-    ("chi", &["chicago"], &["IL"]),
-    ("cin", &["cincinnati"], &["OH"]),
-    ("cle", &["cleveland"], &["OH"]),
-    ("dal", &["dallas", "fort worth"], &["TX"]),
-    ("den", &["denver"], &["CO"]),
-    ("det", &["detroit"], &["MI"]),
-    ("gb", &["green bay", "milwaukee"], &["WI"]),
-    ("hou", &["houston"], &["TX"]),
-    ("ind", &["indianapolis"], &["IN"]),
-    ("jax", &["jacksonville"], &["FL"]),
-    ("kc", &["kansas city"], &["MO", "KS"]),
-    ("lv", &["las vegas"], &["NV"]),
-    ("lac", &["los angeles"], &["CA"]),
-    ("lar", &["los angeles"], &["CA"]),
-    ("mia", &["miami", "fort lauderdale"], &["FL"]),
-    ("min", &["minneapolis", "st paul", "saint paul"], &["MN"]),
-    ("ne", &["boston", "providence"], &["MA", "RI"]),
-    ("no", &["new orleans"], &["LA"]),
-    ("nyg", &["new york"], &["NY", "NJ"]),
-    ("nyj", &["new york"], &["NY", "NJ"]),
-    ("phi", &["philadelphia"], &["PA"]),
-    ("pit", &["pittsburgh"], &["PA"]),
-    ("sea", &["seattle", "tacoma"], &["WA"]),
-    ("sf", &["san francisco", "oakland", "san jose"], &["CA"]),
-    ("tb", &["tampa", "st petersburg"], &["FL"]),
-    ("ten", &["nashville"], &["TN"]),
-    (
-        "was",
-        &["washington dc", "dc washington", "washington d c"],
-        &["DC"],
-    ),
-];
-
 const STATES: &str = " AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS \
                       MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY ";
 
@@ -203,7 +162,7 @@ impl Names {
             for entry in directory::teams(league) {
                 let team = result.team(&roster.namespace.key(league.key, entry.key), entry.name);
                 for (name, form) in directory::name_forms(entry) {
-                    if form == NameForm::Place && league.key != "nfl" {
+                    if form == NameForm::Place && roster.local_markets.is_empty() {
                         result.markets.push(Market {
                             phrase: name.clone(),
                             team,
@@ -212,15 +171,14 @@ impl Names {
                     }
                     result.add(name, form, team);
                 }
-                if league.key == "nfl"
-                    && let Some((_, cities, states)) =
-                        NFL_MARKETS.iter().find(|(key, _, _)| *key == entry.key)
-                {
-                    result.markets.extend(cities.iter().map(|city| Market {
-                        phrase: (*city).to_owned(),
-                        team,
-                        states,
-                    }));
+                for market in roster.local_markets.iter().filter(|m| m.team == entry.key) {
+                    result
+                        .markets
+                        .extend(market.cities.iter().map(|city| Market {
+                            phrase: (*city).to_owned(),
+                            team,
+                            states: market.states,
+                        }));
                 }
             }
         }
@@ -407,7 +365,12 @@ impl Names {
             }
         }
         let own = self.league.espn.map(|espn| espn.sport);
-        let same = |sport: &str| Some(sport) == own || sport == "football" && own == Some("soccer");
+        // "Football" alone can mean either sport.
+        let football = self.league.matchup.grammar.football_sports;
+        let same = |sport: &str| {
+            Some(sport) == own
+                || sport == "football" && own.is_some_and(|own| football.contains(&own))
+        };
         match directory::listing_sports(raw_title, category) {
             [Some(sport), _] | [None, Some(sport)] => {
                 if same(sport) {

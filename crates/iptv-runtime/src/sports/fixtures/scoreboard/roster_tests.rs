@@ -161,6 +161,7 @@ fn a_new_provider_directory_resolves_restored_team_keys_and_approvals() {
         expected_teams: 1,
         ambiguous_names: &[],
         legacy_guide_dismissals: false,
+        local_markets: &[],
     };
     let after = League {
         roster: Some(roster),
