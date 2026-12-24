@@ -62,7 +62,8 @@ store forms.
 ## Packaging and releases
 
 Desktop installer checks run on PRs that change packaging recipes, shipped
-resources or bundled runtime inputs. The [validation guide](ci.md) describes lane
+resources or bundled runtime inputs, and on every `release/v*` pull request. The
+[validation guide](ci.md#desktop-installers-on-pull-requests) describes lane
 selection and manual dispatch. Signed release packaging runs on tags or manual requests.
 
 Routine PRs compile both ARM targets and build one x86_64 debug APK when emulator

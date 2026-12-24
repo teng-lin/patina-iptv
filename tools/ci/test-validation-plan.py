@@ -1149,14 +1149,20 @@ class Selection(unittest.TestCase):
 
     def test_shipped_tsx_packaging_and_android_screens_lock_select_exact_consumers(self):
         groups = (
+            # Shipped TSX is compiled into the installers but does not build them on a PR:
+            # the Linux host job checks the release build with it embedded.
             ("shared", ("mixed/Vpn.tsx", "mixed/VodBrowse.tsx", "mixed/settingsTheme.ts",
-                        "mixed/native.d.ts", "mixed/tsconfig.json", "tools/ci/verified_ui.py",
-                        "tools/ci/previous-tsx/manifest.json", "tools/ci/previous-tsx/desktop.js.xz",
-                        "tools/ci/previous-tsx/android.js.xz", "tools/ci/previous-tsx/android.nshc.xz",
-                        "tools/ci/previous-tsx/ios.js.xz", "tools/ci/previous-tsx/ios.nshc.xz"),
+                        "mixed/native.d.ts", "mixed/tsconfig.json", "mixed/BundledGuides.ts", "mixed/guides/uhf.js"),
+             ("host", "mixed_qualify"), ("packages", "windows-package"), ()),
+            ("shared_tsx", ("mixed/Vpn.tsx", "mixed/tsconfig.json"),
+             ("android", "smoke", "ios"), ("packages", "windows-package"), ()),
+            ("previous", ("tools/ci/verified_ui.py",
+                          "tools/ci/previous-tsx/manifest.json", "tools/ci/previous-tsx/desktop.js.xz",
+                          "tools/ci/previous-tsx/android.js.xz", "tools/ci/previous-tsx/android.nshc.xz",
+                          "tools/ci/previous-tsx/ios.js.xz", "tools/ci/previous-tsx/ios.nshc.xz"),
              ("packages", "windows-package", "android", "smoke", "ios", "mixed_qualify"), (), ("linux", "macos")),
-            ("desktop", ("mixed/Lab.tsx", "mixed/build_desktop.py",
-                         "mixed/desktop_artifact.py", "mixed/check-features.py"),
+            ("desktop_tsx", ("mixed/Lab.tsx",), ("host",), ("packages", "windows-package", "android", "smoke", "ios"), ()),
+            ("desktop", ("mixed/build_desktop.py", "mixed/desktop_artifact.py", "mixed/check-features.py"),
              ("windows-package",), ("android", "smoke", "ios"), ("linux", "macos")),
             ("linux", ("mixed/linux/package_check.py",), (), ("windows-package", "android", "smoke", "ios"), ("linux",)),
             ("macos", ("mixed/macos/package.py",), (), ("windows-package", "android", "smoke", "ios"), ("macos",)),
@@ -1187,7 +1193,7 @@ class Selection(unittest.TestCase):
                     plan = v.select([path])
                     self.assert_lanes(plan, expected_true=expected_true, expected_false=expected_false,
                                       platforms=platforms, msg=path)
-                    if group == "shared" and path.startswith("tools/ci/"):
+                    if group == "previous" and path.startswith("tools/ci/"):
                         self.assertTrue(plan["host"], path)
                     if group == "android" and path.endswith(".lock"):
                         self.assertTrue(plan["advisories"], path)
@@ -1284,6 +1290,37 @@ class Selection(unittest.TestCase):
         self.assertTrue(plan["helpers_full"])
         for lane in ("packages", "windows-package", "android_package", "coverage", "smoke"):
             self.assertFalse(plan[lane], lane)
+
+    def test_a_release_pull_request_builds_every_installer(self):
+        for paths in (["CHANGELOG.md"], ["mixed/Lab.tsx"], ["Cargo.toml", "Cargo.lock", "crates/iptv-app/nsh.json"], []):
+            with self.subTest(paths=paths):
+                plan = v.select(paths, release_pr=True)
+                self.assertEqual(package_platforms(plan), ["linux", "macos"])
+                self.assertTrue(plan["windows-package"])
+                self.assertTrue(plan["release_pr"])
+        self.assertNotIn("release_pr", v.select(["mixed/Lab.tsx"]))
+        draft = v.select(["CHANGELOG.md"], release_pr=True, draft=True)
+        self.assertEqual([lane for lane in draft["deferred"] if "packag" in lane], ["packages", "windows-package"])
+        for wrong in ({"tier": "full"}, {"version_only": True}):
+            with self.assertRaises(ValueError):
+                v.select(["CHANGELOG.md"], release_pr=True, **wrong)
+
+    def test_only_a_pull_request_from_a_release_branch_is_a_release_pull_request(self):
+        self.assertTrue(v.release_pull_request({"EVENT": "pull_request", "HEAD_REF": "release/v0.3.0-beta.2"}))
+        for environment in ({"EVENT": "pull_request", "HEAD_REF": "lab/release/v1"}, {"EVENT": "pull_request"},
+                            {"EVENT": "push", "HEAD_REF": "release/v0.3.0"}):
+            self.assertFalse(v.release_pull_request(environment), environment)
+        workflow = (v.ROOT / v.WORKFLOW).read_text(encoding="utf-8")
+        self.assertIn("HEAD_REF: ${{ github.event.pull_request.head.ref }}", workflow)
+        self.assertIn("fromJSON(needs.plan.outputs.plan).release_pr == true", workflow)
+
+    def test_the_linux_app_job_checks_the_release_build_with_the_embedded_ui(self):
+        workflow = (v.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        step = workflow.split("- name: Check the release build with the embedded UI")[1].split("\n      - ")[0]
+        self.assertIn("matrix.part == 'app'", step)
+        self.assertIn('"$NSH" build mixed/Lab.tsx', step)
+        self.assertIn("PATINA_COMPILED_UI=", step)
+        self.assertIn("cargo check --locked --release -p iptv-app --bin iptv-app --features mixed-screens", step)
 
     def test_graph_changes_validate_every_pr_lane(self):
         for path in (".github/workflows/validation.yml", ".github/actions/setup/action.yml", "tools/ci/apt-install.sh",

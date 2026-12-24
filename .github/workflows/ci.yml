@@ -116,6 +116,15 @@ jobs:
           echo "$RUNNER_TEMP/linters/bin" >> "$GITHUB_PATH"
       - uses: ./.github/actions/nsh-cli
         if: matrix.part == 'app'
+      # Pull requests build no installers for shipped UI changes, so compile the
+      # release profile here with the UI embedded: build.rs checks what it ships.
+      - name: Check the release build with the embedded UI
+        if: runner.os == 'Linux' && matrix.part == 'app'
+        timeout-minutes: 20
+        run: |
+          "$NSH" build mixed/Lab.tsx -o "$RUNNER_TEMP/release-ui"
+          PATINA_COMPILED_UI="$RUNNER_TEMP/release-ui/bundle.js" \
+            cargo check --locked --release -p iptv-app --bin iptv-app --features mixed-screens
       - name: Prepare performance report and base policy
         if: matrix.part == 'app'
         env:
