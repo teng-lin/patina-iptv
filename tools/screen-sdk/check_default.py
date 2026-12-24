@@ -71,6 +71,8 @@ CASES = {
         ['DefaultRecordings'],
     "desktop_workflows::search_chrome_is_independent_across_desktop_windows_and_surface_reuse":
         ['DefaultSearchControls', 'DefaultSearchHint', 'DefaultSearchHistoryHeading', 'DefaultSearchResultsChrome', 'DefaultSearchTitle'],
+    "desktop_workflows::search_rows_keep_native_styling_focus_and_presses_across_two_windows":
+        ['DefaultSearchRow'],
     "sports_pl_hub::opening_league_requests_its_fixtures_and_failure_focuses_retry":
         ['DefaultSports', 'DefaultSportsBody', 'DefaultSportsPreview', 'DefaultSportsRail'],
     "desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import":
@@ -83,7 +85,7 @@ def trace(source):
     roles = {role for names in CASES.values() for role in names}
     start, table = source.split("export const presentation = {")
     body, end = table.split("} satisfies DefaultPresentation")
-    if sorted(s.strip() for s in body.split(",") if s.strip()) != sorted(roles) or len(roles) != 51:
+    if sorted(s.strip() for s in body.split(",") if s.strip()) != sorted(roles) or len(roles) != 52:
         raise ValueError("Update the Default journey matrix for the public renderer list")
     return start + """
 function trace<F extends (...args: any[]) => unknown>(name: string, draw: F): F {

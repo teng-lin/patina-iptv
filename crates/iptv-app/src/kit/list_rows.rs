@@ -105,7 +105,8 @@ pub fn row(size: Scale, pitch: f32, mark: impl Fn() -> Mark + 'static) -> View {
         .h(move || row_height(size, pitch))
 }
 
-fn row_background(mark: Mark, surface: Finish) -> Rgba {
+/// The fill of a row marked `mark` on a surface with this finish.
+pub(crate) fn row_background(mark: Mark, surface: Finish) -> Rgba {
     match mark {
         Mark::Focused => rgb(surface.focus(FOCUSED_CELL)),
         Mark::Current => tint(surface.accent(WHITE), RESTING_ALPHA),

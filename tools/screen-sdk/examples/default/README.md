@@ -79,13 +79,13 @@ manage remove
 
 ## Customize and verify
 
-[Plugin.tsx](Plugin.tsx) supplies all 51 functions in `DefaultPresentation`.
+[Plugin.tsx](Plugin.tsx) supplies all 52 functions in `DefaultPresentation`.
 To change one, replace its value in the table and retain its props and
 action bindings. Review the resulting source and approve a new digest for
 your own build. The host accepts one complete renderer table per engine.
 An invalid table logs a warning and leaves the built-in presentation in
 place. Rebuild and approve a new digest when upgrading from the earlier
-22-, 39- or 44-role prototypes. A valid package can still fail during a draw. Restart
+22-, 39-, 44- or 51-role tables. A valid package can still fail during a draw. Restart
 with `--builtin` to recover.
 
 The plugin renders the Guide header, ruler and empty state, rail, menus,
@@ -98,8 +98,11 @@ custom groups, organization controls, Guide source dialogs, the remote
 editor, Spotlight layout and actionable notifications.
 
 The host mounts shared components including the native grid, channel and
-search result lists, sports boards, video and text inputs. Search retains
-its native virtual rows so live badges use the theme of the correct window. It retains sensitive
+search result lists, sports boards, video and text inputs. The native Search
+list keeps each row's position, press, focus and accessibility label.
+On desktop `DefaultSearchRow` paints inside that row with colors the host
+resolved for the window that owns it. Mobile Screens keep the native row
+paint until its scrolling cost has been measured on a device. The host retains sensitive
 editors, focus routing, permissions and action validation. Call the callbacks
 from the current props and discard them when the view closes. Linux file-key
 recovery stays native so private filesystem details stay out of the plugin.

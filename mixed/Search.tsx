@@ -1,7 +1,7 @@
 import { View } from "nsh";
 import { presentation } from "./Presentation";
 import type { DefaultSearchChoice } from "./DefaultUI";
-import type { SearchChoice, SearchCommand, SearchHeaderFrame } from "./native";
+import type { SearchChoice, SearchCommand, SearchHeaderFrame, SearchRowFrame } from "./native";
 
 type Send = (command: SearchCommand) => void;
 
@@ -39,6 +39,11 @@ export function SearchResultsChrome(frame: SearchHeaderFrame, send: Send) {
     tabs: frame.tabs.map((choice) => bindChoice(frame, choice, send)),
     filter: frame.filter ? bindChoice(frame, frame.filter, send) : undefined,
   });
+}
+
+// The native list cell around this keeps identity, press and accessibility.
+export function searchRow(frame: SearchRowFrame) {
+  return presentation().DefaultSearchRow(frame);
 }
 
 export function searchChromeRenderers(send: Send) {

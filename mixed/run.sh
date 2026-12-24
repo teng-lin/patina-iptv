@@ -197,6 +197,8 @@ lab=(
     rate_match::back_during_the_notice_cancels_and_an_unanswered_trial_reverts
     rate_match::a_screen_reader_follows_the_prompts_focus
     desktop_workflows::search_chrome_is_independent_across_desktop_windows_and_surface_reuse
+    desktop_workflows::search_rows_keep_native_styling_focus_and_presses_across_two_windows
+    guide_scroll_cost::search_results_recycle_rows_while_scrolling_by_key_and_wheel
     search_history::search_tabs_switch_between_native_channel_and_program_rows
     search_history::keyboard_search_keeps_the_editor_and_reaches_named_results_at_narrow_width
     desktop_workflows::closing_the_main_window_during_a_capture_asks_whether_to_stop_and_quit

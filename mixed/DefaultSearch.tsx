@@ -34,7 +34,29 @@ export interface DefaultSearchResultsProps {
   filter?: DefaultSearchChoice;
 }
 
+/** One result or recent search. The host resolves the colors, text sizes and
+ * corner radius for the window that shows the row, and keeps its press,
+ * focus and accessibility. */
+export interface DefaultSearchRowProps {
+  kind: string;
+  title: string;
+  detail: string;
+  badge: string;
+  scale: number;
+  minHeight: number;
+  inset: number;
+  radius: number;
+  titleSize: number;
+  detailSize: number;
+  badgeSize: number;
+  background: string;
+  titleColor: string;
+  detailColor: string;
+  badgeColor: string;
+}
+
 const FONT = "Roboto, sans-serif";
+const CONDENSED = "'Roboto Condensed', Roboto, sans-serif";
 const SECONDARY = "#FFFFFFC4";
 
 export function DefaultSearchTitle(frame: DefaultSearchTextProps) {
@@ -125,6 +147,35 @@ export function DefaultSearchResultsChrome(frame: DefaultSearchResultsProps) {
           {choiceButton(frame, frame.filter, true)}
         </View>
       ) : null}
+    </View>
+  );
+}
+
+export function DefaultSearchRow(row: DefaultSearchRowProps) {
+  // Sports titles wrap, so their rows grow. The rest keep one line each and
+  // reserve the badge's gap, so titles in one list end at the same edge.
+  const lines = row.kind === "sports" ? 2 : 1;
+  return (
+    <View testID="tsx-search-row" style={{
+      width: "100%", minHeight: row.minHeight, paddingHorizontal: row.inset,
+      flexDirection: "row", alignItems: "center", gap: 16,
+      borderRadius: row.radius, backgroundColor: row.background,
+    }}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={{
+          color: row.titleColor, fontFamily: row.kind === "program" ? CONDENSED : FONT,
+          fontSize: row.titleSize, numberOfLines: lines,
+        }}>{row.title}</Text>
+        {row.kind === "history" ? null : (
+          <Text style={{
+            color: row.detailColor, fontFamily: FONT,
+            fontSize: row.detailSize, numberOfLines: lines,
+          }}>{row.detail}</Text>
+        )}
+      </View>
+      {row.kind === "sports" || row.kind === "history" ? null : (
+        <Text style={{ color: row.badgeColor, fontFamily: FONT, fontSize: row.badgeSize }}>{row.badge}</Text>
+      )}
     </View>
   );
 }

@@ -153,7 +153,7 @@ pub(crate) fn start_with_search_guide(home: crate::isolated::Home) -> Fixture {
 }
 
 #[cfg(feature = "mixed-pilot")]
-fn start_with_desk_guide(home: crate::isolated::Home, xml: String) -> Fixture {
+pub(crate) fn start_with_desk_guide(home: crate::isolated::Home, xml: String) -> Fixture {
     let guide = home.path().join("desktop-search-guide.xml");
     std::fs::write(&guide, xml).unwrap();
     let mut fixture = start_with_store(
@@ -179,7 +179,7 @@ fn start_with_desk_guide(home: crate::isolated::Home, xml: String) -> Fixture {
                 .unwrap();
         },
     );
-    step(fixture.app.wait_for_import("text:Generated bulletin"));
+    step(fixture.app.wait_for_import("text:/^Generated bulletin/"));
     fixture
 }
 
@@ -4986,6 +4986,189 @@ fn search_chrome_is_independent_across_desktop_windows_and_surface_reuse() {
         Duration::from_secs(5),
     ));
     step(app.wait_for(&status(peer3, "absent third")));
+}
+
+/// Whether the bundle under test must paint the Search rows. A bundle built
+/// before `renderSearchRow` existed leaves them native.
+#[cfg(feature = "mixed-pilot")]
+pub(crate) fn tsx_search_rows() -> bool {
+    std::env::var_os("PATINA_LAB_SLOTS").is_some()
+        && std::env::var_os("PATINA_NATIVE_SEARCH_ROWS").is_none()
+}
+
+/// The one look both renderers must produce for a live programme at 1280x720.
+#[cfg(feature = "mixed-pilot")]
+fn expected_search_row(fill: u32, title: u32, detail: u32, badge: u32) -> String {
+    let sans = "Roboto, sans-serif";
+    let condensed = format!("'Roboto Condensed', {sans}");
+    format!(
+        "Size {{ width: 1196pt, height: 45pt }} fill {fill:08X}\n\
+         {title:08X} 17.5 Some(FontFamily(\"{condensed}\")) \
+         at Point {{ x: 12pt, y: 4pt }} Size {{ width: 1112pt, height: 21pt }}\n\
+         {detail:08X} 14 Some(FontFamily(\"{sans}\")) \
+         at Point {{ x: 12pt, y: 25pt }} Size {{ width: 1112pt, height: 16pt }}\n\
+         {badge:08X} 13.125 Some(FontFamily(\"{sans}\")) \
+         at Point {{ x: 1140pt, y: 15pt }} Size {{ width: 44pt, height: 15pt }}"
+    )
+}
+
+/// What a viewer sees of the one Search result in `window`, whichever side
+/// draws it. Bounds are relative to the row, so two windows compare equal.
+#[cfg(feature = "mixed-pilot")]
+fn search_row_look(app: &Headless, window: &str, badge: &str) -> Option<String> {
+    let screen = app.screen();
+    let row = format!("{window} >> id:search-result");
+    let paint = if tsx_search_rows() {
+        format!("{row} >> id:tsx-search-row")
+    } else {
+        row.clone()
+    };
+    let origin = screen.layout(&row).ok()??.bounds;
+    let fill = screen.view_style(&paint).ok()??.background_color;
+    // TSX spells the resting fill as a transparent color, native as none.
+    let fill = fill.unwrap_or(0);
+    let fill = if fill & 0xFF == 0 { 0 } else { fill };
+    let mut look = format!("{:?} fill {fill:08X}", origin.size);
+    for text in ["Generated bulletin", "/^Desk 01 · /", badge] {
+        let text = format!("{row} >> text:{text}");
+        let style = screen.span_style(&text).ok()?;
+        let at = screen.layout(&text).ok()??.bounds;
+        look += &format!(
+            "\n{:08X} {} {:?} at {:?} {:?}",
+            style.color.0,
+            style.font_size.0,
+            style.font_family,
+            at.origin - origin.origin,
+            at.size,
+        );
+    }
+    Some(look)
+}
+
+/// Two windows show the same live programme. The accent colors its badge, the
+/// focused row takes the light pill, and only its own window follows a key.
+/// Run without a bundle, the same expectations describe the native rows.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn search_rows_keep_native_styling_focus_and_presses_across_two_windows() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_with_search_guide(home);
+    let app = &mut fixture.app;
+    let lab = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let (main, peer, settings) = (
+        "id:app-ui",
+        "id:auxiliary-player-1",
+        "id:auxiliary-player-2",
+    );
+    for window in [peer, settings] {
+        step(app.press_key("mod+n"));
+        step(app.wait_for(&format!("{window} >> id:guide-ui")));
+    }
+    let row = |window: &str| format!("{window} >> id:search-result");
+    for window in [peer, main] {
+        open_window_rail_item(app, window, "Search");
+        step(app.type_text(&format!("{window} >> id:search-field"), "Generated"));
+        step(app.run_for(Duration::from_millis(200)));
+        let programs = format!("{window} >> id:search-screen >> role:tab[/^Programs · 1$/]");
+        step(app.wait_for(&programs));
+        step(app.press(&programs));
+        step(app.wait_for(&format!("{} >> text:On now", row(window))));
+        // The renderer is display only, and it is really the one on screen.
+        assert_eq!(
+            app.screen()
+                .count(&format!("{} >> id:tsx-search-row", row(window)))
+                .unwrap(),
+            usize::from(tsx_search_rows()),
+            "search row renderer admission in {window}"
+        );
+    }
+
+    let badge_color = |app: &Headless, window: &str| {
+        app.screen()
+            .span_style(&format!("{} >> text:On now", row(window)))
+            .map(|style| style.color.0)
+    };
+    let (blue, amber) = (0x9CCB_EBFF, 0xF2CE_8CFF);
+    for window in [main, peer] {
+        assert_eq!(
+            badge_color(app, window),
+            Ok(blue),
+            "live badge color in {window}"
+        );
+    }
+    let resting = search_row_look(app, main, "On now").expect("main row");
+    assert_eq!(
+        search_row_look(app, peer, "On now").as_ref(),
+        Some(&resting)
+    );
+    assert_eq!(
+        resting,
+        expected_search_row(0, 0xE8ED_F0FF, 0xFFFF_FFC4, blue)
+    );
+
+    // Spoken once, by the native row, with the second line as its hint.
+    let node = app
+        .screen()
+        .accessibility(Some(&row(main)))
+        .unwrap()
+        .expect("the row is on screen");
+    assert!(
+        node.children.is_empty(),
+        "the paint is not read again: {node:?}"
+    );
+    step(app.wait_for(&format!(
+        "{main} >> id:search-screen >> role:button[Generated bulletin]"
+    )));
+
+    let selected = |app: &Headless, window: &str| {
+        app.screen()
+            .accessibility_state(&row(window))
+            .unwrap()
+            .selected
+    };
+    // Keys move focus in the window that has it: past the filter, to the row.
+    for _ in 0..2 {
+        assert!(!selected(app, main));
+        step(app.press_key("down"));
+    }
+    assert!(selected(app, main));
+    assert!(!selected(app, peer));
+    let focused = search_row_look(app, main, "On now").expect("focused row");
+    // Near-black at the secondary alpha: the accent would vanish on the pill.
+    assert_eq!(
+        focused,
+        expected_search_row(0xC8DD_EBFF, 0x171C_20FF, 0x171C_20C4, 0x171C_20C4)
+    );
+    assert_eq!(badge_color(app, main), Ok(0x171C_20C4));
+    assert_eq!(search_row_look(app, peer, "On now"), Some(resting));
+
+    // The accent changes under both open screens.
+    open_window_rail_item(app, settings, "Settings");
+    if lab {
+        step(app.press("id:tsx-peer-2 >> id:page-appearance"));
+        step(app.press("id:tsx-peer-2 >> id:row-appearance.accent"));
+        step(app.press("id:tsx-peer-2 >> id:option-0"));
+    } else {
+        step(app.press("id:settings-screen >> role:tab[Appearance]"));
+        step(app.press("id:settings-screen >> text:Accent color"));
+        step(app.press("id:settings-editor >> text:Amber"));
+    }
+    step(
+        app.wait_until("Amber badge", Duration::from_secs(5), |screen| {
+            screen
+                .span_style(&format!("{} >> text:On now", row(peer)))
+                .is_ok_and(|style| style.color.0 == amber)
+        }),
+    );
+    assert_eq!(badge_color(app, main), Ok(0x171C_20C4), "still focused");
+
+    // The press belongs to the native row in either mode.
+    step(app.press(&row(peer)));
+    step(app.wait_for_gone(
+        &format!("{peer} >> id:search-screen"),
+        Duration::from_secs(5),
+    ));
+    assert!(app.screen().matches(&row(main)).unwrap());
 }
 
 #[cfg(feature = "mixed-pilot")]
