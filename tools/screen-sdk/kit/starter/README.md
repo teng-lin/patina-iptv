@@ -1,5 +1,6 @@
 # Local guide
 
+Start with the [viewer walkthrough](AGENTS.md). Record the first confusing interaction and fix it before packaging.
 Set `KIT` to the unpacked kit directory and configure the offline tools as described in its README. From this project directory, run one command with a new output path.
 
 ```sh

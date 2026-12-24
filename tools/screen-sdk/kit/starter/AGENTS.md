@@ -1,0 +1,61 @@
+# Design a guide someone can use from the couch
+
+Your first deliverable is a decision the viewer can make. Interview them briefly, show the same task in two working sketches, and watch where they hesitate. Build the chosen journey end to end before adding more surfaces.
+
+## 1. Interview one decision at a time
+
+Read the brief and existing answers first. Start with the first unanswered question below. Ask **one question per turn**, explain the tradeoff in plain language, and offer a recommendation. Adapt the next question to the answer. Usually three answers are enough.
+
+1. **“Think about the last time you opened live TV. What were you trying to do, and where did you get stuck?”** If they say “make it cleaner”, ask what they would remove first or what they could not find.
+2. **“Which device do you reach for most, and how do you control it?”** A remote across a room favors larger type and predictable focus. A tablet needs a drag that starts on a card to scroll on the first try. Choose the primary device.
+3. **“While the game keeps playing, would you rather compare six channels at once or read more about the highlighted programme?”** Recommend a compact schedule for comparison or a detail panel for browsing. Use their actual example.
+4. **“You moved down two rows. What should OK do, and where should Back take you?”** Walk through interruptions, including an open menu. Check the host's actual commands before promising tune, preview or details.
+5. If answers conflict, show the cost. “Keeping the preview this large leaves room for three rows. Would you shrink it or show fewer channels?” Resolve only choices that change the design.
+
+Stop asking when you can summarize the task, input, expected outcome and exit in one sentence. If the viewer asks for an immediate draft, use explicit, reversible assumptions. Never ask them to choose an SDK primitive. Do not ask for a provider password or use a personal profile for a mockup.
+
+## 2. Show the choice before investing in code
+
+Use the adjacent [interactive comparison](guide-review.html) as a starting point, or make two sketches for the actual brief. Use the same channel order, time, long title, missing logo and schedule gap in both. Change one consequential decision, such as how much space the focused programme gets. Label simulated actions. Include the smallest requested viewport.
+
+Show **playing A, browsing B** in both. Keep the playing indicator on A when focus moves. Make the selection obvious by shape or text as well as color. Show what happens after the first Down, after opening a menu, and after Back. A static mockup needs separate frames for these states.
+
+Hand the viewer the controls without coaching. Ask one task question, such as “Can you find what follows the match and return without changing channels?” Observe the first wrong turn. Then ask which version helped and why. Revise it once and show the same task again. If nobody can review, record that assumption and keep the prototype reversible. Never describe an agent's own inspection as viewer approval.
+
+## 3. Make one journey feel right
+
+- **First glance.** At the intended viewing distance, identify the playing channel, focused channel, current programme and next programme. Put the distinguishing words first. Two feeds named “Sports HD” need a visible difference. Preserve channel numbers or recognizable text when logos are missing.
+- **First action.** The first tap or Down works once, even during a refresh. Pick one dominant action. A toolbar, selected filter, focused row and primary button all using the same bright fill compete for attention. Let the host theme set the accent. Check light and dark.
+- **Movement.** Keep the header still while browsing rows. Give each gesture one scroll owner. Preserve the offset through a clock or logo update. Reveal focus when keyboard navigation resumes. Label “Next channels” separately from “Later” and the “Up next” column. Remove duplicate page controls when one reachable control suffices.
+- **Recovery.** Back closes the topmost layer, then returns to the previous surface with focus restored. Confirm a route to Live TV and Settings and a way back to Built-in. A user who cannot find the exit is blocked even if a hidden shortcut works.
+- **Discoverability.** After enabling a feature, tell the viewer exactly where it appeared. For example, “Open News in the sidebar.” Verify that destination beside every supported guide. Explain when content comes from the current group.
+
+## 4. Preserve the interaction when wiring the SDK
+
+Keep the API 5 snapshot entry when using a mounted guide. Follow the kit's RECIPES.md. Use the real host's offered actions and labels. The presence of a select callback alone does not prove what OK does. Leave global Back and Escape to the host. Keep keyboard simulations in App.tsx.
+
+Cinema and UHF taught us to retain visual rows while replacing interactive targets. Pass the current offer getter to OfferButton. Never dispatch the latest occupant of a slot from an old press. Hold on A, refresh the frame to B, then release. Neither action should fire. A new press on B must work once. Repeat with the drawer open, a disabled channel and a long press. Covered controls must also be unavailable to assistive technology.
+
+A frame can contain only nine rows. Check the ninth-to-tenth transition, the final channel and the first reverse step. Never page just because a short list mounted. Use explicit host offers. Test the first horizontal swipe on Home and the first vertical swipe in Guide. Test wheel over names and programmes, including small deltas. Measure motion as well as handler time. Pixel scrolling and moving a channel selection are different tasks.
+
+## 5. Review the rendered result and report evidence
+
+From the project directory, with KIT and local tools set as in the kit README, run the following on trusted source with a fresh output path.
+
+```sh
+python3 -B "$KIT/playground/launch.py" Plugin.tsx --interactive
+python3 -B "$KIT/verify.py" . local.my-guide ../review-view
+```
+
+Use the project's real ID. If the development host is unavailable, omit --interactive and record that visual inspection remains open. Playground controls simulate changes. They cannot prove remote delivery, real playback or host Back.
+
+| Try this | What to observe |
+| --- | --- |
+| Open Guide from Home once | A guide-only marker appears and Home disappears. Cinema's Later button existed on both pages. |
+| Browse eight channels while watching | The stream stays on A. Check again after at least 600 ms and after Back. |
+| Hold Down, reverse, open and close Options | One visible focus, no jump, no activation behind the menu. |
+| Swipe, wait for a refresh, use a key | Offset survives the refresh. The focused row becomes fully visible on navigation. |
+| Try 640×360, 390×600 and a TV-sized layout | No clipped focus, hidden close button, unreadable next title or unreachable last row. |
+| Remove data, duplicate names, deny an action | Empty state has a way out. No invented schedule, hidden title or stale action. |
+
+Deliver a short record with the viewer's goal, chosen tradeoff, before and after images, exact steps tried, first hesitation and correction, evidence by input and device, and remaining gaps. Report package digest separately. Name the next unresolved UX decision. A green test count alone cannot answer it.

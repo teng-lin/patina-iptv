@@ -1,5 +1,7 @@
 # Verify and package an API 5 guide
 
+Read the [viewer walkthrough for coding agents](starter/AGENTS.md) before designing a guide. The scaffold copies it into each new project.
+
 Use Python 3.10+, Bash, the NSH CLI built from `24aaed6cad66d4456cbaae5145694dd9c1aafae0` and the matching TypeScript 7.0.2 compiler. Use only trusted project files and tools. The preview runs project code.
 
 See the [component recipes](RECIPES.md) and [guide playground](playground/README.md) after verifying the starter.

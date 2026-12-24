@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guide comparison · Patina</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f1ea;color:#202b2b;font:16px/1.45 system-ui,sans-serif}
+main{max-width:1120px;margin:auto;padding:3vw}
+header,nav,.status,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+small{font-weight:650;letter-spacing:.1em;text-transform:uppercase}
+h1{font:normal clamp(28px,4vw,48px)/1.1 Georgia,serif;letter-spacing:-.035em;margin:10px 0}
+button{font:inherit;font-weight:600;color:inherit;background:transparent;border:1px solid #848d89;border-radius:10px;padding:10px 16px;min-height:48px;cursor:pointer}
+button:focus-visible{outline:3px solid #ef9521;outline-offset:2px}
+button[aria-pressed=true]{background:#183c39;color:white}
+section{margin:22px 0;background:#101d25;color:#f6fbfc;border-radius:20px;padding:clamp(12px,2.4vw,32px);box-shadow:0 10px 24px #16273016}
+.status{padding-bottom:16px;border-bottom:1px solid #354651}
+#playing,.tag{color:#94e5cc}
+#detail{background:linear-gradient(105deg,#233943,#18322f);padding:18px;border-radius:12px;margin:16px 0}
+h2{margin:4px 0;font-size:clamp(24px,3vw,36px)}
+p{margin:6px 0}
+#rows{max-height:390px;overflow:auto;padding:5px}
+.row,.labels{display:grid;grid-template-columns:1fr 2fr 1.3fr;gap:16px;align-items:center}
+.labels{margin:16px 21px 8px;color:#b9cacf}
+.row{width:100%;text-align:left;margin:0 0 5px;border:0;background:#1c2c37;min-height:60px;font-size:clamp(16px,1.6vw,21px);overflow-wrap:anywhere}
+.row span:last-child{color:#c4d3df;font-weight:450}
+.row[aria-current=true]{background:#a9ebce;color:#112e2e;box-shadow:inset 5px 0 #fcffef}
+.row[aria-current=true] span{color:inherit}
+footer{margin-top:18px}
+#ok{min-width:130px;background:#e4f0ef;color:#142737}
+dialog{border:0;border-radius:18px;background:#f7f5ee;color:#142737;width:min(420px,90vw);padding:24px}
+dialog::backdrop{background:#07151abf}
+dialog nav{margin-top:22px}
+#watch{background:#183c39;color:white}
+@media(max-width:650px){
+main{padding:12px}section{margin:14px 0}.labels{display:none}
+#rows{margin-top:8px;max-height:310px}
+.row{grid-template-columns:30% 1fr;gap:2px 12px;padding:10px}
+.row span:first-child{grid-row:span 2}
+.row span:last-child{font-size:15px}.row span:last-child:before{content:"Next · "}
+nav{gap:6px}button{padding:8px 11px}
+}
+#rows{scrollbar-width:thin;scrollbar-color:#607482 #101d25;max-height:clamp(145px,calc(100dvh - 436px),400px)}
+#detail:not([hidden])~#rows{max-height:clamp(145px,calc(100dvh - 594px),360px)}
+@media(max-width:650px){#rows{max-height:clamp(144px,calc(100dvh - 426px),360px)}#detail:not([hidden])~#rows{max-height:clamp(120px,calc(100dvh - 544px),300px)}#hint{display:none}footer{justify-content:center}#ok{min-width:0}footer button{padding-inline:9px}#detail{padding:12px;margin:10px 0}.status{font-size:14px;gap:4px;padding-bottom:10px}}
+</style>
+<main>
+<header><div><small>Patina / Viewer study</small><h1>Find what follows the match.</h1></div>
+<nav aria-label="Layout"><button id="grid">A · Schedule</button><button id="panel">B · Details</button></nav></header>
+<p>Keep the news playing. Try both layouts. Which one helps you find your way back?</p>
+<section aria-label="Simulated TV guide">
+<div class="status"><b id="playing" aria-live="polite"></b><span>Wed &nbsp; 8:15 PM</span></div>
+<div id="detail" hidden></div>
+<div class="labels"><span>Channel</span><span>On now</span><span>Up next</span></div>
+<div id="rows"></div>
+<footer><div id="hint" aria-live="polite"></div>
+<nav aria-label="Remote"><button id="up" aria-label="Previous channel">↑</button><button id="down" aria-label="Next channel">↓</button><button id="ok">OK · Details</button><button id="back">Back</button></nav></footer>
+</section>
+<p><b>Simulated playback.</b> Tap a row or use ↑ ↓ to browse. Enter opens details when browsing. Back or Escape returns to the playing channel.</p>
+<p>Switch layouts at any time. The programme, focus and playback stay the same.</p>
+<dialog aria-labelledby="title"><small id="station"></small><h2 id="title"></h2><p id="then"></p><nav><button autofocus id="close">Back to guide</button><button id="watch">Watch channel</button></nav></dialog>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const shows = [
+ ["01   North","Evening News","Weather Desk","8:30"],
+ ["02   Field","City v United","The Final Whistle","9:00"],
+ ["03   Vista","Wild Coast","Under the Ice","8:45"],
+ ["04   Local","Schedule unavailable","Unknown",""],
+ ["05   World","A Railway Through the Mountains","Night Train","9:15"],
+ ["06   Field 2","Women's Doubles","Court Report","9:30"],
+ ["07   Studio","Behind the Lens","Short Films","8:50"],
+ ["08   Harbor","The Lighthouse","Shipping Forecast","9:00"],
+ ["09   Kids","Tiny Giants","Sleepy Forest","8:30"],
+ ["10   City","Late Edition","Local Weather","9:00"]
+];
+let current = 1, playing = 0, details = false;
+const modal = document.querySelector("dialog");
+const rows = shows.map(([station,now,next],i) => {
+ const row = document.createElement("button");
+ row.className = "row";
+ for (const word of [station,now,next]) {
+  const part = document.createElement("span");
+  part.textContent = word;
+  row.append(part);
+ }
+ row.onclick = () => { if(current===i) openDetails(); else show(i); };
+ $("rows").append(row);
+ return row;
+});
+function show(i) {
+ current = Math.max(0, Math.min(rows.length-1,i));
+ const [station,now,next,time] = shows[current];
+ $("grid").setAttribute("aria-pressed",String(!details));
+ $("panel").setAttribute("aria-pressed",String(details));
+ $("playing").textContent = "▶ Playing   "+shows[playing][0]+"   ·   "+shows[playing][1];
+ $("hint").textContent = "Browsing   "+station;
+ $("detail").hidden = !details;
+ $("detail").innerHTML = "<small class='tag'>"+station+"</small><h2>"+now+"</h2>"+(time?"Next at "+time+" PM · "+next:"No programme information");
+ rows.forEach((row,k) => {
+  row.setAttribute("aria-current",String(k===current));
+  row.firstChild.textContent = (k===playing?"▶ ":"")+shows[k][0];
+  row.tabIndex = k===current?0:-1;
+ });
+ const box=$("rows"), active=rows[current];
+ const rect = active.getBoundingClientRect(), area = box.getBoundingClientRect();
+ if(rect.bottom>area.bottom) box.scrollTop += rect.bottom-area.bottom+5;
+ if(rect.top<area.top) box.scrollTop -= area.top-rect.top+5;
+}
+function openDetails(){
+ const [station,now,next,time] = shows[current];
+ $("station").textContent = station;
+ $("title").textContent = now;
+ $("then").textContent = time?"Next at "+time+" PM · "+next:"No programme information";
+ modal.showModal();
+}
+$("grid").onclick=()=>{details=false;show(current);};
+$("panel").onclick=()=>{details=true;show(current);};
+$("up").onclick=()=>show(current-1);
+$("down").onclick=()=>show(current+1);
+$("back").onclick=()=>show(playing);
+$("ok").onclick=openDetails;
+$("close").onclick=()=>modal.close();
+$("watch").onclick=()=>{playing=current;modal.close();show(current);};
+modal.onclose=()=>rows[current].focus({preventScroll:true});
+document.addEventListener("keydown",e=>{
+ if(modal.open || e.altKey || e.ctrlKey || e.metaKey)return;
+ if(e.key==="ArrowUp"||e.key==="ArrowDown"||e.key==="Escape"){
+  e.preventDefault();
+  show(e.key==="Escape"?playing:current+(e.key==="ArrowDown"?1:-1));
+  rows[current].focus({preventScroll:true});
+ } else if(e.key==="Enter"&&e.target===document.body)openDetails();
+});
+show(current);
+</script>
+</html>

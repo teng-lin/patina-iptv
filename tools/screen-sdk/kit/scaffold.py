@@ -64,7 +64,7 @@ def main():
         files = list(sources(sdk))
         out.mkdir()
         try:
-            for name in ("App.tsx", "App.test.tsx", "Plugin.tsx", "nsh.json", "README.md", "tsconfig.json"):
+            for name in ("App.tsx", "App.test.tsx", "Plugin.tsx", "nsh.json", "README.md", "AGENTS.md", "guide-review.html", "tsconfig.json"):
                 shutil.copyfile(HERE / "starter" / name, out / name)
             for path in files:
                 dest = out / "patina-sdk" / path.relative_to(sdk)
