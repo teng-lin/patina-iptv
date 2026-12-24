@@ -5,6 +5,87 @@ All notable changes to Patina IPTV are recorded here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version
 is below 1.0, a minor release may change behavior.
 
+## [0.3.0-beta.2] - 2026-12-24
+
+### Added
+
+- On computers and on Android phones and tablets, choose Built-in, Cinema or
+  UHF under Settings > General > Layout. On TV, Patina uses
+  Built-in. <!-- #1468 #1475 #1477 #1482 -->
+- A tool for guide authors compares two layouts built from a viewer's answers
+  and packages the chosen one as a working plugin. <!-- #1442 -->
+
+### Changed
+
+- Sports Hub is on by default where your device supports it. If you already
+  turned it on or off, your choice is kept. <!-- #1483 -->
+- Pressing a live game in Sports plays it full screen straight away. If Patina
+  is not sure of the channel, it plays its best guess and offers to switch.
+  Hold the game, right-click it or press Menu for more choices. <!-- #1478 -->
+- Movies and Shows open the same side menu as Live TV. <!-- #1478 -->
+- Clearing the recently watched channels asks first. <!-- #1485 -->
+- A single back arrow at the top left closes full pages. <!-- #1477 -->
+- In Cinema, the top of Live TV stays in place as you scroll through
+  channels. <!-- #1473 -->
+- The Default interface now ships as a built-in experience made from the same
+  UI components available to plugin authors. <!-- #1445 -->
+- With Groups open, the TV Guide keeps the next half hour in view when its
+  time span allows. <!-- #1442 -->
+- Sports recognizes more team feeds and regional broadcasts, respects your
+  channel preferences and makes suggested mappings easier to
+  correct. <!-- #1446 -->
+- A guide design drawn over live video can keep the picture in a corner
+  preview, including while Sports is open over it. <!-- #1454 -->
+
+### Fixed
+
+- The guide picker restores remote focus after a failed switch, and Favorites
+  keeps channels with matching names separate when the guide supplies distinct
+  keys. <!-- #1441 -->
+- Sports no longer suggests a numbered channel for the next game while the
+  current one is still running. <!-- #1452 -->
+- With installed designs, Back leaves a full-screen Movies or Shows page
+  without stopping at hidden panes, and no longer lays the side menu over a
+  guide that shows its own destinations. <!-- #1454 -->
+- Rolling back the interface now returns to the version before the new default
+  screens. <!-- #1457 -->
+- Patina no longer crashes when playback returns from casting. <!-- #1484 -->
+- On TV, a paused picture says it is paused, and leaving Add screen without a
+  choice returns to the player. <!-- #1485 -->
+- Pressing OK twice on Record no longer pauses live TV, and channel names with
+  24/7 are no longer hidden as if they were scores. <!-- #1485 -->
+- The TV Guide stays where you moved it as the minutes pass. <!-- #1478 -->
+- The play bar's record button is an icon again. <!-- #1480 -->
+- The unverified-game notice now goes away by itself, and video fits the Sports
+  preview. <!-- #1461 -->
+- Swiping sideways in the Built-in, Cinema or UHF guide no longer starts a
+  channel or opens its menu. <!-- #1469 #1472 #1473 -->
+
+<!-- skipped:
+#1447 CI: iOS packaging
+#1448 test diagnostics
+#1449 portable resolver rules the app does not use yet
+#1450 macOS package rollback rehearsal
+#1451 iOS simulator rollback qualification
+#1453 tests: headless Settings coverage against TSX Settings
+#1455 Sports matching evaluation tool
+#1456 Search row styling for a renderer the app does not use yet
+#1458 developer tool that ranks channels for a game
+#1459 Android rollback package comparison
+#1460 Linux package rollback rehearsal
+#1463 recovery for the opt-in UI update build, which releases do not enable
+#1464 retired setup pages left out of embedded builds, and a test benchmark
+#1465 test tooling: Android input replay baseline
+#1466 CI: lint failure
+#1467 CI: architecture test failure
+#1470 build fix: secondary lockfiles
+#1471 unused import and guide pan test inventory
+#1474 CI: register the row benchmark test suite
+#1476 catalog lint for internal strings
+#1479 docs: getting started with the guide design tool
+#1481 CI: iOS release typecheck and bundled guide versions
+-->
+
 ## [0.3.0-beta.1] - 2026-12-24
 
 ### Added
@@ -2112,6 +2193,7 @@ First public release, for Android TV and tablets, Linux and macOS.
 - Packages: a signed Android APK, Linux `.deb`, `.rpm`, pacman package and
   AppImage, and an ad hoc signed macOS disk image.
 
+[0.3.0-beta.2]: https://github.com/teng-lin/patina-iptv/compare/v0.3.0-beta.1...v0.3.0-beta.2
 [0.3.0-beta.1]: https://github.com/teng-lin/patina-iptv/compare/v0.3.0-alpha.2...v0.3.0-beta.1
 [0.2.5-beta.6]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.5...v0.2.5-beta.6
 [0.2.5-beta.5]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.4...v0.2.5-beta.5
