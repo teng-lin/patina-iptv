@@ -290,6 +290,12 @@ fn run(ui: Owner, selected: Option<usize>) {
                 } else if fullscreen {
                     full(ui);
                 } else if playing_live(ui, channel) {
+                    crate::root::chrome::apply(
+                        ui,
+                        crate::root::chrome::ChromeCommand::ApplyMode(
+                            crate::kit::mode::Action::PlayBehindGuide,
+                        ),
+                    );
                     crate::root::guide::command(
                         ui,
                         crate::root::guide::GuideCommand::BrowsePlaying {

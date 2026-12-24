@@ -53,6 +53,51 @@ fn back_over_the_movies_screen_and_a_movie_leaves_only_where_go_back_has_nothing
     }
 }
 
+/// In the overlay layout, Back from a movie goes to its details, the list,
+/// the guide and out: the guide must not lead back into the movie.
+#[test]
+fn back_from_a_movie_in_the_overlay_layout_walks_out_to_the_platform() {
+    let Some(home) = isolated!() else { return };
+    let server = Server::start(&[("/player_api.php", SERIES_INFO.into())]);
+    seed_movie(&home, &server);
+    let mut settings = iptv_settings::Settings::new();
+    for key in ["general.resume_last_channel", "guide.autoplay"] {
+        settings
+            .set(key, iptv_settings::Value::Bool(false))
+            .unwrap();
+    }
+    settings
+        .set("guide.browse_mode", iptv_settings::Value::choice("overlay"))
+        .unwrap();
+    std::fs::write(
+        crate::isolated::data_dir(home.path()).join("settings.json"),
+        settings.to_json_string(),
+    )
+    .unwrap();
+    let mut config = EngineConfig {
+        viewport: Size::new(px(1280.0), px(800.0)),
+        ..EngineConfig::new(Root::of::<iptv_app::App>())
+    };
+    config.environment.idiom = nsh_core::platform::Idiom::Tv;
+    let mut app = Headless::start_controlled(config).unwrap();
+    let props = observe_props(&mut app);
+    step(app.wait_for_within("text:Generated group", Duration::from_secs(20)));
+    crate::browse_fixture::open_rail_item(&mut app, "Movies");
+    step(app.wait_for("id:vod-screen"));
+    step(app.wait_for("label:/^Generated Aurora ·/"));
+    step(app.press("label:/^Generated Aurora ·/"));
+    step(app.wait_for("text:Play from beginning"));
+    step(app.press("text:Play"));
+    step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
+    props.wait(
+        &mut app,
+        "movie source token",
+        Duration::from_secs(5),
+        |p| p.get("source").is_some_and(|s| !s["token"].is_null()),
+    );
+    crate::back_prediction::walks_out(&mut app, "a movie");
+}
+
 #[test]
 fn dedicated_pause_keeps_a_finished_movie_closed() {
     let Some(home) = isolated!() else { return };

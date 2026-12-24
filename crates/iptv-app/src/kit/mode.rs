@@ -68,6 +68,9 @@ impl LayoutOverride {
 enum Navigation {
     Fullscreen,
     Browse(Option<LayoutOverride>),
+    /// Back left full-screen video for the default layout. Back goes on
+    /// outward from here: returning to the video would loop.
+    LeftVideo,
 }
 
 impl Navigation {
@@ -78,6 +81,7 @@ impl Navigation {
                 .filter(|layout| layout.fits(browse))
                 .map_or(browse.default, |layout| layout.layout)
                 .view(),
+            Self::LeftVideo => browse.default.view(),
         }
     }
 
@@ -94,6 +98,8 @@ pub(crate) enum Action {
     ReturnToBrowse,
     ShowGuide,
     Back,
+    /// A channel chosen in the guide plays with the guide kept open.
+    PlayBehindGuide,
     ToggleOverlay,
     ToggleFullscreen,
     ReturnToPlayer,
@@ -111,10 +117,12 @@ fn transition(state: Navigation, action: Action, browse: BrowseLayout) -> Naviga
         ShowGuide if state == Navigation::Fullscreen => browse.open(browse.over_video),
         ShowGuide => Navigation::Browse(None),
         Back => match state.view(browse) {
-            ViewMode::Fullscreen => Navigation::Browse(None),
-            ViewMode::Overlay => Navigation::Fullscreen,
-            ViewMode::Guide => state,
+            ViewMode::Fullscreen => Navigation::LeftVideo,
+            ViewMode::Overlay if state != Navigation::LeftVideo => Navigation::Fullscreen,
+            ViewMode::Overlay | ViewMode::Guide => state,
         },
+        PlayBehindGuide if state == Navigation::LeftVideo => Navigation::Browse(None),
+        PlayBehindGuide => state,
         ToggleOverlay => {
             let layout = if state.view(browse) == browse.over_video.view() {
                 Layout::Guide
@@ -171,6 +179,12 @@ impl Mode {
     /// The layout, subscribing the calling reactive closure.
     pub fn get(self) -> ViewMode {
         self.view.get()
+    }
+
+    /// Whether Back in the guide returns to the video behind it: only in the
+    /// overlay layout, and not where Back came from that video.
+    pub(crate) fn back_returns_to_video(self) -> bool {
+        self.view.get() == ViewMode::Overlay && self.navigation.get() != Navigation::LeftVideo
     }
 
     pub(crate) fn apply(self, action: Action) {
@@ -259,9 +273,27 @@ mod tests {
     }
 
     #[test]
+    fn back_leaves_the_video_once_until_the_viewer_returns_to_it() {
+        for preference in ["preview", "overlay"] {
+            let browse = BrowseLayout::new(preference, Class::Expanded);
+            let left = transition(FULLSCREEN, Action::Back, browse);
+            assert_eq!(left.view(browse), BROWSING.view(browse));
+            assert_eq!(transition(left, Action::Back, browse), left);
+            // Opening the guide, or a channel chosen behind it, starts over.
+            for action in [Action::ShowGuide, Action::PlayBehindGuide] {
+                assert_eq!(transition(left, action, browse), BROWSING);
+            }
+            assert_eq!(transition(left, Action::ReturnToPlayer, browse), FULLSCREEN);
+        }
+        // A kept guide is still Back's way to the video, whatever its layout.
+        let overlay = BrowseLayout::new("overlay", Class::Expanded);
+        let guide = transition(BROWSING, Action::ToggleOverlay, overlay);
+        assert_eq!(transition(guide, Action::PlayBehindGuide, overlay), guide);
+    }
+
+    #[test]
     fn back_and_player_returns_resolve_the_browsing_preference() {
         let browse = BrowseLayout::new("overlay", Class::Expanded);
-        assert_eq!(transition(FULLSCREEN, Action::Back, browse), BROWSING);
         assert_eq!(transition(BROWSING, Action::Back, browse), FULLSCREEN);
         assert_eq!(
             transition(FULLSCREEN, Action::ReturnToBrowse, browse).view(browse),

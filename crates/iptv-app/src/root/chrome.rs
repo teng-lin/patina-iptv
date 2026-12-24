@@ -61,6 +61,12 @@ pub(crate) fn mode(owner: Owner) -> ViewMode {
     store(owner).map_or(ViewMode::Guide, |s| s.mode())
 }
 
+/// Whether Back in the guide returns to the video playing behind it.
+pub(crate) fn back_returns_to_video(owner: Owner) -> bool {
+    store(owner).is_some_and(|s| s.back_returns_to_video())
+        && crate::root::player::can_return(owner)
+}
+
 pub(crate) fn mode_untracked(owner: Owner) -> ViewMode {
     untracked(|| mode(owner))
 }
@@ -130,7 +136,7 @@ pub(crate) fn exit_deadline(owner: Owner) -> Option<u64> {
 }
 
 pub(crate) fn exit_deadline_untracked(owner: Owner) -> Option<u64> {
-    store(owner).and_then(|s| s.exit_deadline_untracked())
+    untracked(|| exit_deadline(owner))
 }
 
 pub(crate) fn apply(owner: Owner, cmd: ChromeCommand) {

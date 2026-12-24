@@ -57,6 +57,7 @@ root/chrome.rs	apply	entry-point	-
 root/chrome.rs	back_controls	entry-point	Both windows build and bind the play bar, and closed windows can deliver late events.
 root/chrome.rs	back_guard_armed	entry-point	-
 root/chrome.rs	back_guard_armed_reactive	entry-point	-
+root/chrome.rs	back_returns_to_video	builder-or-workflow	-
 root/chrome.rs	build_chrome_store	builder-or-workflow	-
 root/chrome.rs	exit_deadline	entry-point	The root workflow is invoked with a live or retired window Owner. Retain its centrally defined absence answer.
 root/chrome.rs	exit_deadline_untracked	entry-point	The shell forwards window lifecycle events and must tolerate absent or closed owners.

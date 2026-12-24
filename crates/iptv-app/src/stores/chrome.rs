@@ -145,6 +145,10 @@ impl ChromeStore {
         self.mode.get()
     }
 
+    pub(crate) fn back_returns_to_video(&self) -> bool {
+        self.mode.back_returns_to_video()
+    }
+
     /// Exclusive player controls, independent of the size of the video canvas.
     pub(crate) fn fullscreen_controls(&self) -> bool {
         self.mode() == ViewMode::Fullscreen
@@ -221,10 +225,6 @@ impl ChromeStore {
 
     pub(crate) fn exit_deadline(&self) -> Option<u64> {
         self.exit_deadline.get()
-    }
-
-    pub(crate) fn exit_deadline_untracked(&self) -> Option<u64> {
-        self.exit_deadline.get_untracked()
     }
 
     pub(crate) fn apply(&self, cmd: ChromeCommand) {
