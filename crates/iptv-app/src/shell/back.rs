@@ -472,17 +472,20 @@ fn shelf_step(ui: Owner) -> Option<ShelfStep> {
     }
     // A full desktop guide can cover every native navigation affordance.
     // Back must expose the named destinations even while video is playing.
-    // A shelf guide draws those destinations itself, so Back never lays the
-    // native rail over it.
-    let desktop_guide =
-        desktop::DESKTOP && facts.shelf.is_none() && crate::mixed::custom_surface("full-guide");
+    // A shelf or backdrop guide draws those destinations itself, so Back never
+    // lays the native rail over it.
+    let backdrop = crate::wiring::navigation::guide_backdrop();
+    let desktop_guide = desktop::DESKTOP
+        && facts.shelf.is_none()
+        && !backdrop
+        && crate::mixed::custom_surface("full-guide");
     if desktop_guide {
         match store.focus_pane() {
             Pane::Rail => return Some(ShelfStep::Leave),
             Pane::Guide => {}
             _ => return Some(ShelfStep::OpenRail),
         }
-    } else if facts.shelf.is_none() && !crate::wiring::navigation::guide_backdrop() {
+    } else if facts.shelf.is_none() && !backdrop {
         return None;
     }
     if store.focus_pane() != Pane::Guide {
@@ -504,6 +507,10 @@ fn shelf_step(ui: Owner) -> Option<ShelfStep> {
         ShelfStep::ClearHint
     } else if desktop_guide {
         ShelfStep::OpenRail
+    } else if desktop::DESKTOP && facts.shelf.is_none() {
+        // On a desktop repeated Back ends at the backdrop's own Home, also
+        // while a video plays behind it.
+        ShelfStep::Leave
     } else if crate::root::player::can_return(ui) {
         ShelfStep::Player
     } else {

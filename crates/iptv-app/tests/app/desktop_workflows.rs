@@ -6698,6 +6698,60 @@ fn mixed_shelf_back_never_opens_the_native_rail() {
     panic!("Back never reached the exit question");
 }
 
+/// A backdrop design with its own top navigation is left by Back one level at a
+/// time, and repeated Back stays at its Home. Patina's panel never opens.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_repeated_back_ends_at_the_designs_own_home() {
+    if std::env::var_os("PATINA_TEST_TOP_NAV").is_none() {
+        return;
+    }
+    let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let home_page = format!("id:app-ui >> id:{prefix}-home-guide");
+    let guide_page = format!("id:app-ui >> id:{prefix}-home-open");
+    step(app.wait_for(&home_page));
+    let panel = |app: &Headless| {
+        bounds_width(app, "id:navigation-rail") + bounds_width(app, "id:guide-groups")
+    };
+    for playing in [false, true] {
+        if playing {
+            step(app.press_key("enter"));
+            step(app.wait_for_gone(&home_page, Duration::from_secs(5)));
+            step(app.press_key("escape"));
+            step(app.wait_for(&home_page));
+        }
+        step(app.press(&home_page));
+        step(app.wait_for(&guide_page));
+        // An open drawer is one level: Back closes it over the same page.
+        step(app.press_key("left"));
+        step(
+            app.wait_until("the groups open", Duration::from_secs(5), |screen| {
+                screen
+                    .layout("id:guide-groups")
+                    .ok()
+                    .flatten()
+                    .is_some_and(|groups| groups.bounds.size.width.0 > 1.0)
+            }),
+        );
+        step(app.press_key("escape"));
+        app.settle();
+        assert!(panel(app) < 1.0, "Back left a drawer open");
+        assert!(app.screen().matches(&guide_page).unwrap());
+        for press in 0..5 {
+            step(app.press_key("escape"));
+            app.settle();
+            assert!(panel(app) < 1.0, "Back {press} opened Patina's panel");
+            assert!(
+                app.screen().matches(&home_page).unwrap(),
+                "Back {press} left Home, playing: {playing}"
+            );
+        }
+    }
+}
+
 /// A design that draws the section rail itself never has Patina's panel laid
 /// over it. The remote walks its rail on Live TV and in the Sports hub, and
 /// Back leaves the rail for the page.
