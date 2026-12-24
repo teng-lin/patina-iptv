@@ -36,6 +36,8 @@ pub(crate) struct FakeRecordingsState {
     pub(crate) calls: RefCell<Vec<String>>,
     pub(crate) notices: RefCell<Vec<StoreNotice>>,
     pub(crate) played: Cell<usize>,
+    /// What Record now would capture; none refuses the press.
+    pub(crate) capture: RefCell<Option<CaptureSelection>>,
 }
 
 pub(crate) struct FakeRecordingsPort {
@@ -197,7 +199,9 @@ impl RecordingsPort for FakeRecordingsPort {
         true
     }
     fn origin_request(&self, _origin: Origin) -> Option<(CaptureSelection, i64)> {
-        None
+        let capture = self.state.capture.borrow().clone()?;
+        let start = capture.original().start;
+        Some((capture, start))
     }
     fn origin_airing(&self, _origin: Origin) -> Option<AiringTarget> {
         None

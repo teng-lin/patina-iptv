@@ -25,6 +25,10 @@ fn separated_score(text: &str, has_end_marker: bool) -> bool {
             }
             let (prefix, left) = start.split_at(start.len() - left_len);
             let (right, suffix) = end.split_at(right_len);
+            // The 7 of "24/7: 101 Films" belongs to its fraction.
+            if prefix.strip_suffix('/').is_some_and(ends_with_number) {
+                return false;
+            }
             // Skip both ends of a chain such as 1-2-3, but keep looking for other scores.
             if prefix
                 .trim_end()
@@ -322,6 +326,22 @@ mod tests {
         .chain(NUMBER_CHAINS.iter().copied())
         {
             assert!(!programme_title_looks_scored(title, || false), "{title}");
+        }
+    }
+
+    #[test]
+    fn a_channel_that_plays_around_the_clock_is_no_score() {
+        for name in [
+            "24/7: 101 Harbor Tales",
+            "24/7 - 90 Day Garden",
+            "24/7: 3 Lanterns",
+        ] {
+            assert!(!looks_scored(name), "{name}");
+            assert!(!programme_title_looks_scored(name, || false), "{name}");
+        }
+        // A score beside it is still one.
+        for name in ["24/7: Thornwick 3 - 1 Calderby", "24/7 Sports 3-1"] {
+            assert!(looks_scored(name), "{name}");
         }
     }
 

@@ -1022,6 +1022,7 @@ fn clearing_recent_during_a_switch_keeps_the_game_that_starts_later() {
     open_recent_strip(app);
     step(app.wait_for("id:recent-strip-channel >> text:Local B"));
     step(app.press("id:recent-strip-clear"));
+    step(app.press("id:chooser-items >> text:Yes"));
     step(app.wait_for_gone("id:recent-strip-channel", WAIT));
     step(app.back());
     step(app.wait_for_gone("id:recent-strip", WAIT));

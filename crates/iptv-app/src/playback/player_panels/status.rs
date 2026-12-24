@@ -6,6 +6,8 @@
 #[cfg(feature = "mixed-screens")]
 use std::rc::Rc;
 
+use iptv_presentation::panels::Shown;
+use nsh_core::platform::Idiom;
 use nsh_core::prelude::*;
 
 use super::{PANEL_ALPHA, WHITE};
@@ -22,6 +24,7 @@ use crate::{ViewMode, tint};
 #[derive(Clone, Debug, PartialEq)]
 enum Status {
     Hidden,
+    /// The small pill: what playback waits for, or that it is paused.
     Waiting(String),
     Failed {
         title: String,
@@ -96,6 +99,17 @@ fn status_of(store: PanelsStore) -> Status {
         return Status::Hidden;
     }
     match health {
+        // A TV's paused picture says so, except under the bar and the card,
+        // which say it themselves: else it is a frozen picture.
+        MainHealthFact::Hidden
+            if idiom() == Idiom::Tv
+                && (hooks.mode)() == ViewMode::Fullscreen
+                && (hooks.is_paused)()
+                && !(hooks.play_bar_captures)()
+                && matches!(store.shown(), Shown::Hidden | Shown::Banner) =>
+        {
+            Status::Waiting(tr("Paused").to_owned())
+        }
         MainHealthFact::Hidden => Status::Hidden,
         MainHealthFact::Over => Status::Over {
             fixture_replay: (hooks.replay_labels)()
