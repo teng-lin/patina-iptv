@@ -42,13 +42,28 @@ python3 "$cli" remove --profile "$profile"
 Close Patina before installing or removing. Restart it afterward. Installation
 requires an existing directory owned by the current user with no group or other access (normally mode 0700), rejects symlink path components and
 refuses to replace an existing file. Keep your source file for reinstallation.
+If an install is interrupted, run remove and install again. Patina ignores an
+incomplete file.
 Inspect reports the on-disk rule count. The app loads a fixed snapshot for
 each profile owner and ignores an absent or invalid package.
 
 Use original provider group and station labels, including case. A rule applies
 across the profile, so avoid labels that could mean different things on two
-playlists. Ambiguous duplicate labels among eligible candidates are skipped.
-Changing a playlist can change which stations match. Review rules after changes.
+playlists. Changing a playlist can change which stations match. Review rules
+after changes.
+
+When two channels share the same original group and station labels, for
+example on two playlists, Patina can't tell which one the rule means:
+
+- With no other evidence about either channel, neither is suggested.
+- A channel stops counting as a duplicate once it's saved as a team's preferred
+  feed, it or its group has a saved mapping, or Patina detects its team from the
+  guide ID or name. The rule skips that channel, which follows its own evidence.
+  If one matching channel is left, the rule applies to it and it's offered as
+  **Possible**.
+- Ignore suggestion is a saved mapping too. The ignored channel isn't suggested
+  for the team or league you ignored, but the other channel can now be offered
+  as **Possible**. Ignore both to hide both.
 
 A team rule needs the exact roster key, a participating team, a fresh fixture
 and an unoccupied guide window. It must last through the end of the fixture.
