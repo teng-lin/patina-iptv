@@ -11,6 +11,8 @@ import { computed, Overlay, untracked, windowSize } from "nsh";
 import type { GuideHeaderFrame, RailCommand, RailFrame } from "./native";
 import { destinations, palette } from "./ScreenSlot";
 import type { Destination, DestinationFrame } from "./DestinationSDK";
+import { createServices, type ServiceGrant } from "./CatalogServices";
+import type { CatalogSources } from "./GuideServices";
 import { createNavigation, type Page } from "./navigation";
 
 const { GuideHeaderPilot, RailPilot } =
@@ -49,6 +51,7 @@ function page(
   guide: () => GuideHeaderFrame,
   closeAll: () => void,
   find: (id: string) => Destination | undefined,
+  sources?: CatalogSources,
 ) {
   const d = shown.route;
   const starred = signal<string[]>([]);
@@ -66,7 +69,23 @@ function page(
   const temporary = () => {
     if (alive) message.set("Favorites are available for this session only");
   };
-  if (d.source !== "lineup") {
+  const catalog = d.source === "channels" && sources ? sources : undefined;
+  const mount = computed(() => {
+    if (!catalog || !shown.live()) return;
+    const f = catalog.channels();
+    return f.visible && f.mount && f.surface === guide().surface ? f.mount : undefined;
+  });
+  const grant = computed<ServiceGrant | undefined>(() => {
+    if (!mount()) return;
+    const scope: ServiceGrant = Object.freeze({
+      current: (): boolean => active() && untracked(grant) === scope,
+      channels: true, tune: d.tune === true, media: false, preview: false, record: false, resume: false,
+    });
+    return scope;
+  });
+  const service = computed(() => catalog && grant()
+    ? createServices(grant, catalog.channels, catalog.media) : undefined);
+  if (!d.source) {
     // A page that just closed may still be saving the same list.
     saving
       .then(() => Storage.getItem(key))
@@ -94,7 +113,9 @@ function page(
     const visible = filter();
     try {
       let items: DestinationFrame["items"];
-      if (d.source === "lineup") {
+      if (d.source === "channels") {
+        items = [];
+      } else if (d.source === "lineup") {
         const f = guide();
         const command = (action: number) =>
           !action
@@ -165,6 +186,7 @@ function page(
       return d.render(
         Object.freeze({
           title: d.title,
+          channels: service()?.channels(),
           theme: palette,
           items: Object.freeze(items),
           favoritesOnly: visible,
@@ -240,6 +262,7 @@ export function openDestination(
   rail: () => RailFrame,
   selection: () => string,
   guide: () => GuideHeaderFrame,
+  sources?: CatalogSources,
 ) {
   let held: RailCommand | undefined;
   const nav = createNavigation<Destination>({
@@ -300,7 +323,7 @@ export function openDestination(
                     visibility: covered() ? "hidden" : "visible",
                   }}
                 >
-                  {page(p(), guide, nav.closeAll, find)}
+                  {page(p(), guide, nav.closeAll, find, sources)}
                 </View>
               );
             }}
@@ -314,7 +337,7 @@ export function destinationRows(
   rail: RailFrame,
   open: (id: string, rail: RailFrame) => void,
 ) {
-  const entries = destinations();
+  const entries = destinations().filter(d => d.source !== "channels" || rail.surface === 0);
   if (!entries.length) return null;
   return (
     <View>
@@ -338,7 +361,7 @@ export function destinationRows(
               numberOfLines: 1,
             }}
           >
-            ♫ {d.title}
+            {d.source === "channels" ? d.title : "♫ " + d.title}
           </Text>
         </View>
       ))}

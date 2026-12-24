@@ -20,7 +20,7 @@ MIXED = ROOT / "mixed"
 FIXTURE = Path("test-fixtures/plugin-pages")
 LOOKUP = 'nativeModule<typeof import("./native")>("patina/desktop")'
 STAND_IN = "(globalThis as any).patinaDesktop"
-CASES = 35
+CASES = 37
 
 
 class PluginPageTests(unittest.TestCase):

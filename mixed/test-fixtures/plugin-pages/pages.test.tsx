@@ -76,3 +76,30 @@ for (const [page, left] of [[channels, 0], [songs, 1]] as const)
     expect(app.count(channels)).toBe(0);
     expect(app.count(songs)).toBe(1);
   });
+
+for (const custom of [false, true])
+  test("a channel destination preserves " + (custom ? "a custom guide" : "the built-in guide"), async () => {
+    const app = await open("./News.tsx", {platform:"linux",width:900,height:700});
+    if (custom) await app.press("id:custom");
+    const title = custom ? "Custom guide" : "Built-in guide";
+    await app.press("id:peer");
+    expect(app.count("id:destination-news")).toBe(0);
+    await app.press("id:peer");
+    expect(app.shows(title)).toBe(true);
+    await app.press("id:destination-news");
+    expect(app.shows("Local news")).toBe(true);
+    await app.press("id:close");
+    expect(app.count(back)).toBe(0);
+    expect(app.shows(title)).toBe(true);
+    // Dispatching a stale offer would call the unavailable native module.
+    await app.press("id:replay");
+    await app.press("id:destination-news");
+    await app.press("id:foreign");
+    expect(app.shows("Unavailable")).toBe(true);
+    expect(app.shows("Local news")).toBe(false);
+    await app.press("id:remove");
+    expect(app.shows(title)).toBe(true);
+    expect(app.count("id:destination-news")).toBe(0);
+    expect(app.count(back)).toBe(0);
+    await app.press("id:replay");
+  });
