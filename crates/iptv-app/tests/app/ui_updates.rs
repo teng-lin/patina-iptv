@@ -26,6 +26,11 @@ use nsh_package::{App, Certificate, Contents, SecretKey, TrustStore, build, cert
 const ID: &str = "com.patina.ui.desktop.vtest";
 const SHIPPED: u64 = 1;
 
+/// What ends a trial.
+type Verdict = fn(&dyn Trial);
+/// The paths a feed serves, with their content.
+type FeedFiles = Vec<(String, Vec<u8>)>;
+
 struct Channel {
     root: SecretKey,
     release: SecretKey,
@@ -397,7 +402,7 @@ fn a_newer_app_runs_its_own_ui_over_older_packages() {
 #[test]
 fn a_bad_trial_goes_back_to_the_installed_ui() {
     // The process died, the UI failed, or it never showed anything.
-    let verdicts: [(&str, fn(&dyn Trial)); 3] = [
+    let verdicts: [(&str, Verdict); 3] = [
         ("died", |_| {}),
         ("failed", |trial| {
             trial.failed(&fatal());
@@ -494,14 +499,14 @@ const DOWNLOAD: &str = "PATINA_TEST_UI_DOWNLOAD";
 struct Feed {
     url: String,
     public: String,
-    files: Arc<Mutex<Vec<(String, Vec<u8>)>>>,
+    files: Arc<Mutex<FeedFiles>>,
     ranges: Arc<Mutex<Vec<usize>>>,
 }
 
 impl Feed {
     fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let files: Arc<Mutex<Vec<(String, Vec<u8>)>>> = Arc::default();
+        let files: Arc<Mutex<FeedFiles>> = Arc::default();
         let ranges: Arc<Mutex<Vec<usize>>> = Arc::default();
         let feed = Self {
             url: format!("http://{}/latest.json", listener.local_addr().unwrap()),
@@ -546,7 +551,7 @@ impl Feed {
 
 fn serve(
     stream: TcpStream,
-    files: &Mutex<Vec<(String, Vec<u8>)>>,
+    files: &Mutex<FeedFiles>,
     ranges: &Mutex<Vec<usize>>,
     held: &mut Option<TcpStream>,
 ) {

@@ -779,13 +779,15 @@ fn row(
         cell::cell(
             store,
             (kit, touch),
-            (at, i),
+            cell::Place {
+                index: i,
+                #[cfg(feature = "mixed-pilot")]
+                slot,
+            },
             (programs, channel, cell_key),
             focus,
             now,
             (pan, size),
-            #[cfg(feature = "mixed-pilot")]
-            slot,
         )
     };
     let cells = view()

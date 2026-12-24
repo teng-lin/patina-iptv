@@ -73,16 +73,26 @@ enum Hold {
     Canceled,
 }
 
+/// Which program of the row a cell shows.
+pub(super) struct Place {
+    pub(super) index: usize,
+    /// Benchmark only: the slot that paints the cell instead.
+    #[cfg(feature = "mixed-pilot")]
+    pub(super) slot: Option<super::row_slot::RowSlot>,
+}
+
 pub(super) fn cell(
     store: GuideStore,
     (kit, touch): (Kit, TouchHook),
-    (_at, i): (Position, usize),
+    place: Place,
     (programs, channel, key): CellContent,
     focus: RowFocus,
     now: Memo<i32>,
     (pan, size): (Pan, Scale),
-    #[cfg(feature = "mixed-pilot")] slot: Option<super::row_slot::RowSlot>,
 ) -> impl IntoElement {
+    let i = place.index;
+    #[cfg(feature = "mixed-pilot")]
+    let slot = place.slot;
     let program = move || {
         let program = programs.with(|ps| ps.get(i).copied())?;
         if store.facts().game_guide.is_some() {
