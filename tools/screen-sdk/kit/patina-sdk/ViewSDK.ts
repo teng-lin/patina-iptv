@@ -94,6 +94,11 @@ type GuideRow = Lineup["rows"][number] & Interval &
    * Never bind commands, gestures or logos by this key. */
   Readonly<{ rowKey?: string }> &
   Readonly<{ next: Lineup["next"] & Interval }> &
+  /** Every known programme near the cursor, in order, with the row's own and
+   * `next` among them. It covers half an hour before the cursor to three hours
+   * after, so a timeline draws these: `next` alone leaves short programmes'
+   * rows empty. Missing from an older Patina. */
+  Readonly<{ airings?: readonly (Lineup["next"] & Interval)[] }> &
   Readonly<{ playing?: boolean; logo?: () => JSX.Element; select?: Command; menu?: Command }>;
 export type Guide = Omit<Lineup, "rows"> &
   Readonly<{
@@ -150,6 +155,14 @@ export type Guide = Omit<Lineup, "rows"> &
     }>;
     openRail?: Command;
     closeColumns?: Command;
+    /** Only with guideControls "keys", and only on a television. The guide moves
+     * the focus everywhere but among its programmes: on the page without them
+     * always, and beside them from Left at the earliest one. While active, every
+     * key of this visit is here, oldest first: u, d, l and r, o for OK, m for
+     * Menu, b for Back, g out of the groups to what lies left of them, and c for
+     * a chosen group. Call leave to go back among the programmes, and root(true)
+     * where Back leaves the app. A new entry starts a new visit. */
+    controls?: Readonly<{ active: boolean; entry: number; keys: string; leave: Command; root: (at: boolean) => void }>;
     rowUp?: Command;
     rowDown?: Command;
     wheelRows?: (steps: number) => void;
@@ -186,4 +199,8 @@ export type GuideOptions = Readonly<{
   guidePreview?: "corner";
   guideNavigation?: "shelf";
   guideReturn?: "direct";
+  /** "keys" gives a mounted backdrop guide the keys of a television's remote, in
+   * guide.controls, and keeps the picture in the top right corner of both
+   * its pages. Export it only where the guide draws that focus. */
+  guideControls?: "keys";
 }>;

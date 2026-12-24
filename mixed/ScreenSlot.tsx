@@ -1,7 +1,7 @@
 import { liveSender } from "./slotCommands";
 import type { Destination } from "./DestinationSDK";
 import type { GuideOptions, Views } from "./ViewSDK";
-import { batch, cleanup, computed, effect, ErrorBoundary, signal, untracked, View, type JSX } from "nsh";
+import { batch, cleanup, computed, effect, ErrorBoundary, platform, signal, untracked, View, type JSX } from "nsh";
 import type { Screens, Palette } from "./ScreenSDK";
 import { PATINA_THEME } from "./settingsTheme";
 import type { Hooks } from "./PluginReload";
@@ -29,6 +29,7 @@ type Installed = {
   corner?: boolean;
   shelf?: boolean;
   directReturn?: boolean;
+  controls?: boolean;
   theme?: Destination["theme"];
 };
 let installed: Installed = { screens: {}, views: {}, extensions: [] };
@@ -237,6 +238,7 @@ function enabled() {
     .concat(guideCorner() ? ["guide-preview"] : [])
     .concat(guideBackdrop() && installed.shelf ? ["guide-shelf"] : [])
     .concat(installed.directReturn && views.guide ? ["guide-return-direct"] : [])
+    .concat(platform.idiom === "tv" && guideBackdrop() && installed.mountedGuide && installed.controls ? ["guide-controls"] : [])
     .concat(channelCatalog ? ["channel-catalog"] : [])
     .concat(views.guide && installed.catalogs?.includes("media") ? ["media-catalog"] : [])
     .concat(extensions.map((d) => "extension-" + d.id))
@@ -310,6 +312,7 @@ function readPackage(module: unknown): Installed {
     guidePreview?: string;
     guideNavigation?: string;
     guideReturn?: string;
+    guideControls?: string;
     extensionTheme?: Destination["theme"];
     destinations?: Record<string, Destination>;
     channelDestinations?: Record<string, Destination>;
@@ -335,6 +338,7 @@ function readPackage(module: unknown): Installed {
       .filter(d => d.source === "channels");
     next.shelf = item.guideNavigation === "shelf";
     next.directReturn = item.guideReturn === "direct";
+    next.controls = item.guideControls === "keys";
     next.theme = item.extensionTheme;
     next.backdrop = item.guideLayout === "backdrop";
     next.corner = next.backdrop && item.guidePreview === "corner";

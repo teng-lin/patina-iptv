@@ -69,6 +69,8 @@ pub(crate) enum Action {
     AddPlaylist,
     OpenRail,
     CloseColumns,
+    LeaveControls,
+    ControlsRoot(bool),
     Rows(isize),
     Minutes(i32),
 }
@@ -544,6 +546,10 @@ impl Model {
                 if store.facts().game_guide.is_some() {
                     return;
                 }
+                // The other page opens on its channels.
+                store.command(GuideCommand::Controls(
+                    crate::stores::guide::ControlStep::Leave,
+                ));
                 if !show {
                     store.command(GuideCommand::CloseColumns { clear_hint: true });
                     store.command(GuideCommand::JumpToNow);
@@ -581,6 +587,12 @@ impl Model {
             Action::CloseColumns => {
                 store.command(GuideCommand::CloseColumns { clear_hint: true });
             }
+            Action::LeaveControls => store.command(GuideCommand::Controls(
+                crate::stores::guide::ControlStep::Leave,
+            )),
+            Action::ControlsRoot(root) => store.command(GuideCommand::Controls(
+                crate::stores::guide::ControlStep::Root(root),
+            )),
             Action::Rows(delta) => self.look(GuideCommand::Page { delta }),
             Action::Minutes(minutes) => self.look(GuideCommand::StepTime {
                 minutes,

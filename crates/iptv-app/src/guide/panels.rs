@@ -278,23 +278,29 @@ pub(crate) fn group_column(
                             .text_size(px(crate::kit::fonts::LIST_ITEM))
                             .text_color(rgb(0xFFFFFF)),
                     )
-                    .child(
-                        view()
-                            .role(AccessibilityRole::Button)
-                            .label(crate::kit::i18n::tr("Close"))
-                            .on_press(move || {
-                                touch.notify();
-                                store.command(crate::stores::guide::GuideCommand::CloseColumns {
-                                    clear_hint: true,
-                                });
-                            })
-                            .p(px(10.0))
-                            .child(
-                                text("×")
-                                    .text_size(px(crate::kit::fonts::TITLE))
-                                    .text_color(rgb(0xDDDEE6)),
-                            ),
-                    )
+                    .child(when(
+                        // A remote has no way to it, and closes the groups with Back.
+                        || !crate::mixed::custom_surface("guide-controls"),
+                        move || {
+                            view()
+                                .role(AccessibilityRole::Button)
+                                .label(crate::kit::i18n::tr("Close"))
+                                .on_press(move || {
+                                    touch.notify();
+                                    store.command(
+                                        crate::stores::guide::GuideCommand::CloseColumns {
+                                            clear_hint: true,
+                                        },
+                                    );
+                                })
+                                .p(px(10.0))
+                                .child(
+                                    text("×")
+                                        .text_size(px(crate::kit::fonts::TITLE))
+                                        .text_color(rgb(0xDDDEE6)),
+                                )
+                        },
+                    ))
             },
         ))
         .child(entries.flex_1())

@@ -402,7 +402,11 @@ pub(crate) fn layout_rect(owner: Owner, surface: usize) -> (f32, f32, f32, f32) 
     // Laid over the video, a page that paints around the corner still needs
     // the picture inside it.
     #[cfg(feature = "mixed-screens")]
-    let corner = mode == ViewMode::Overlay && crate::wiring::navigation::guide_corner();
+    let corner = mode == ViewMode::Overlay
+        && (crate::wiring::navigation::guide_corner()
+            || crate::root::guide::store(owner)
+                .and_then(|store| store.remote_corner())
+                .is_some());
     #[cfg(not(feature = "mixed-screens"))]
     let corner = false;
     if mode != ViewMode::Guide && !corner {

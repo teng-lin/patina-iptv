@@ -90,6 +90,20 @@ pub struct GuideFullFrame {
     pub open_all: u32,
     pub open_rail: u32,
     pub close_columns: u32,
+    /// The guide moves its own focus for a television's remote.
+    pub remote: bool,
+    /// Returns the remote to the programmes.
+    pub leave_controls: u32,
+    /// Tell whether Back leaves the app from here, as from a menu.
+    pub at_root: u32,
+    pub not_at_root: u32,
+    /// Whether the guide moves the focus, and not the app.
+    pub controls_active: bool,
+    /// Which visit `control_keys` belongs to.
+    pub control_entry: u32,
+    /// The keys of this visit, oldest first: `u`, `d`, `l` and `r`, `o` for OK,
+    /// `m` for Menu, `b` for Back, `g` out of the groups, `c` a chosen group.
+    pub control_keys: String,
     pub row_up: u32,
     pub row_down: u32,
     /// Signed wheel grants at index 9 + delta. Empty when disabled.
@@ -154,6 +168,18 @@ impl Model {
         if frame.visible {
             frame.lineup_keys = self.keys_shown.get() && self.store.focus_pane() == Pane::Guide;
             if frame.full.active {
+                let controls = self.store.controls();
+                frame.full.controls_active =
+                    self.store.remote_place().is_some_and(|place| place.own());
+                frame.lineup_keys &= !frame.full.controls_active;
+                if let Some((x, y, width, height)) = self.store.remote_corner() {
+                    frame.full.preview_x = x;
+                    frame.full.preview_y = y;
+                    frame.full.preview_width = width;
+                    frame.full.preview_height = height;
+                }
+                frame.full.control_entry = controls.entry;
+                frame.full.control_keys = controls.keys;
                 frame.full.preview_focused =
                     self.keys_shown.get() && self.store.focus_pane() == Pane::Preview;
                 return;
@@ -496,6 +522,22 @@ impl Model {
                 open_groups: offer(true, Action::OpenGroups),
                 open_rail: offer(true, Action::OpenRail),
                 close_columns: offer(columns_open, Action::CloseColumns),
+                leave_controls: offer(
+                    crate::mixed::custom_surface("guide-controls"),
+                    Action::LeaveControls,
+                ),
+                at_root: offer(
+                    crate::mixed::custom_surface("guide-controls"),
+                    Action::ControlsRoot(true),
+                ),
+                not_at_root: offer(
+                    crate::mixed::custom_surface("guide-controls"),
+                    Action::ControlsRoot(false),
+                ),
+                remote: crate::mixed::custom_surface("guide-controls"),
+                controls_active: false,
+                control_entry: 0,
+                control_keys: String::new(),
                 row_up: offer(row > 0, Action::Rows(-1)),
                 row_down: offer(row + 1 < len, Action::Rows(1)),
                 wheel_rows: Vec::new(),

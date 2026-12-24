@@ -21,6 +21,14 @@ const BESIDE: usize = 3;
 /// Rows a layout for the whole screen gets.
 pub(super) const PAGE: usize = 9;
 
+/// How far a row's programmes reach before and after the cursor, in minutes. A
+/// timeline starts at the half hour before the cursor.
+const BEFORE: i32 = 30;
+const AFTER: i32 = 180;
+
+/// The most programmes read on each side, for a guide made of tiny ones.
+const AIRINGS: usize = 40;
+
 /// Which rows to read.
 #[derive(Clone, Copy)]
 pub(super) enum Extent {
@@ -51,6 +59,10 @@ pub struct GuideLineupRow {
     pub start_offset_minutes: Option<i32>,
     pub end_offset_minutes: Option<i32>,
     pub next: GuideLineupNext,
+    /// Every known programme near the cursor, in order, with the row's own and
+    /// `next`: from half an hour before it to three hours after. Empty outside a
+    /// full-screen layout.
+    pub airings: Vec<GuideLineupNext>,
     /// Plays the row or opens its details. On an `unavailable` row it asks
     /// for the PIN or says it is blocked. 0 outside a full-screen layout.
     pub select: u32,
@@ -154,6 +166,44 @@ fn words(listing: Option<Listing>) -> (&'static str, String) {
     (if safe.is_empty() { "hidden" } else { state }, safe)
 }
 
+/// The programmes around `program`, which is at the cursor, in order. Gaps are
+/// among them. Stops where reading on could start a page load.
+fn around(catalog: &dyn Schedule, place: Place, channel: usize, program: Program) -> Vec<Program> {
+    let at = |minute: i32| {
+        place
+            .readable(catalog, channel, minute)
+            .then(|| catalog.program_at(channel, minute))
+    };
+    let mut programs = std::collections::VecDeque::from([program]);
+    let mut first = program;
+    for _ in 0..AIRINGS {
+        if first.start <= place.cursor.saturating_sub(BEFORE) {
+            break;
+        }
+        match at(first.start.saturating_sub(1)) {
+            Some(before) if before.start < first.start && before.end <= first.start => {
+                programs.push_front(before);
+                first = before;
+            }
+            _ => break,
+        }
+    }
+    let mut last = program;
+    for _ in 0..AIRINGS {
+        if last.end >= place.cursor.saturating_add(AFTER) {
+            break;
+        }
+        match at(last.end) {
+            Some(after) if after.start >= last.end && after.end > last.end => {
+                programs.push_back(after);
+                last = after;
+            }
+            _ => break,
+        }
+    }
+    programs.into()
+}
+
 /// `allows` answers for a catalog channel, and `includes` for one of its
 /// programmes. A channel either refuses is left out without a trace.
 pub(super) fn read(
@@ -192,21 +242,32 @@ pub(super) fn read(
             if !includes(channel, program) {
                 return refused();
             }
-            let mut next = GuideLineupNext::default();
-            if place.readable(catalog, channel, program.end) {
-                let after = catalog.program_at(channel, program.end);
-                if after.start >= program.end && includes(channel, after) {
-                    let (state, title) = words(catalog.listing(channel, after));
-                    if state == "title" && !title.is_empty() {
-                        next = GuideLineupNext {
-                            title,
-                            time_span: span(after),
-                            start_offset_minutes: Some(after.start.saturating_sub(place.cursor)),
-                            end_offset_minutes: Some(after.end.saturating_sub(place.cursor)),
-                        };
-                    }
+            let named = |program: Program| {
+                if !includes(channel, program) {
+                    return None;
                 }
-            }
+                let (state, title) = words(catalog.listing(channel, program));
+                (state == "title" && !title.is_empty()).then(|| GuideLineupNext {
+                    title,
+                    time_span: span(program),
+                    start_offset_minutes: Some(program.start.saturating_sub(place.cursor)),
+                    end_offset_minutes: Some(program.end.saturating_sub(place.cursor)),
+                })
+            };
+            let next = place
+                .readable(catalog, channel, program.end)
+                .then(|| catalog.program_at(channel, program.end))
+                .filter(|after| after.start >= program.end)
+                .and_then(named)
+                .unwrap_or_default();
+            let airings = if matches!(extent, Extent::Page) {
+                around(catalog, place, channel, program)
+                    .into_iter()
+                    .filter_map(named)
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let (state, title) = words(catalog.listing(channel, program));
             let target = catalog.channel_key(channel).map(|key| ProgramTarget {
                 channel: ChannelTarget::Key(key),
@@ -229,6 +290,7 @@ pub(super) fn read(
                 live: program.airing(place.now) == Airing::Live,
                 focused: row == place.row,
                 next,
+                airings,
                 select: 0,
                 menu: 0,
             };
@@ -421,6 +483,58 @@ mod tests {
             );
             // Nothing is listed after it.
             assert_eq!(later.next, GuideLineupNext::default());
+        });
+    }
+
+    #[test]
+    fn a_page_row_carries_every_programme_its_timeline_shows() {
+        in_runtime(|| {
+            const MINUTE: i64 = 60;
+            let half = 30 * MINUTE;
+            let view = view(schedule(
+                1,
+                &[
+                    (0, NOW - 10 * HOUR, NOW - HOUR, "Too early"),
+                    (0, NOW - 20 * MINUTE, NOW, "Amber"),
+                    (0, NOW, NOW + half, "Birch"),
+                    (0, NOW + half, NOW + 2 * half, "Cedar"),
+                    (0, NOW + 2 * half, NOW + 3 * half, "Dune"),
+                    // Nothing from 90 to 120.
+                    (0, NOW + 4 * half, NOW + 5 * half, "Elm"),
+                    (0, NOW + 9 * half, NOW + 10 * half, "Too late"),
+                ],
+            ));
+            let read = |extent, hidden: &str| {
+                let hidden = hidden.to_owned();
+                let listed = view.catalog().clone();
+                let titled =
+                    move |channel, program| words(listed.listing(channel, program)).1 != hidden;
+                let page = read(&view, place(0, 5), extent, |_| true, titled, |name| name);
+                page.rows[0].clone()
+            };
+            let titles = |row: &GuideLineupRow| {
+                let of = |a: &GuideLineupNext| (a.title.clone(), a.start_offset_minutes.unwrap());
+                row.airings.iter().map(of).collect::<Vec<_>>()
+            };
+            let row = read(Extent::Page, "");
+            assert_eq!(
+                titles(&row),
+                [
+                    ("Amber".into(), -25),
+                    ("Birch".into(), -5),
+                    ("Cedar".into(), 25),
+                    ("Dune".into(), 55),
+                    ("Elm".into(), 115)
+                ]
+            );
+            assert_eq!(row.title, "Birch");
+            assert_eq!(row.next, row.airings[2]);
+            // One the viewer may not see is left out, not the ones after it.
+            let titles = titles(&read(Extent::Page, "Cedar"));
+            assert_eq!(titles.len(), 4);
+            assert!(titles.iter().all(|(title, _)| title != "Cedar"));
+            // The small summary beside the native grid needs only the next one.
+            assert!(read(Extent::Beside(None), "").airings.is_empty());
         });
     }
 

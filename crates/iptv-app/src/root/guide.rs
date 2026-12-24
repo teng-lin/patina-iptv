@@ -236,7 +236,9 @@ pub(crate) fn preview_rect(owner: Owner) -> (f32, f32, f32, f32) {
         && !crate::root::sports::visible(owner)
     {
         let size = crate::kit::viewport::size();
-        return (0.0, 0.0, size.width.0, size.height.0);
+        return store(owner)
+            .and_then(|store| store.remote_corner())
+            .unwrap_or((0.0, 0.0, size.width.0, size.height.0));
     }
     let top = safe_area().top.0;
     let (_, w, h) = header_now();

@@ -2060,6 +2060,9 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
             guide_store.command(crate::stores::guide::GuideCommand::Shelf(
                 shelf.then_some(crate::stores::guide::Shelf::Home),
             ));
+            guide_store.command(crate::stores::guide::GuideCommand::Controls(
+                crate::stores::guide::ControlStep::Leave,
+            ));
         });
         let entering = computed(move || {
             full.get()

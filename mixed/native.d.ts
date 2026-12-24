@@ -525,6 +525,22 @@ export interface GuideFullFrame {
   openAll: number;
   openRail: number;
   closeColumns: number;
+  /** The guide moves its own focus for a television's remote. */
+  remote: boolean;
+  /** Returns the remote to the programmes. */
+  leaveControls: number;
+  /** Tell whether Back leaves the app from here, as from a menu. */
+  atRoot: number;
+  notAtRoot: number;
+  /** Whether the guide moves the focus, and not the app. */
+  controlsActive: boolean;
+  /** Which visit `controlKeys` belongs to. */
+  controlEntry: number;
+  /**
+   * The keys of this visit, oldest first: `u`, `d`, `l` and `r`, `o` for OK,
+   * `m` for Menu, `b` for Back, `g` out of the groups, `c` a chosen group.
+   */
+  controlKeys: string;
   rowUp: number;
   rowDown: number;
   /** Signed wheel grants at index 9 + delta. Empty when disabled. */
@@ -633,6 +649,8 @@ export interface GuideLineupRow {
   startOffsetMinutes?: number | null;
   endOffsetMinutes?: number | null;
   next: GuideLineupNext;
+  /** Every known programme near the cursor, in order, with the row's own and `next`: from half an hour before it to three hours after. Empty outside a full-screen layout. */
+  airings: GuideLineupNext[];
   /** Plays the row or opens its details. On an `unavailable` row it asks for the PIN or says it is blocked. 0 outside a full-screen layout. */
   select: number;
   /** Focuses the row and opens its menu. */

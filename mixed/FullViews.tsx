@@ -372,7 +372,7 @@ function guideSnapshot(
     }
   }
   const backdrop = guideBackdrop();
-  const plane = backdrop && !guideCorner() ? windowSize() : undefined;
+  const plane = backdrop && !guideCorner() && !g.remote ? windowSize() : undefined;
   const control = controls(send);
   // Rail action zero is valid. Keep its own mount and revision, and also
   // retire these shortcuts when the rendering guide slot goes away.
@@ -437,6 +437,13 @@ function guideSnapshot(
         }),
         openRail: action(send, g.openRail),
         closeColumns: action(send, g.closeColumns),
+        controls: g.remote ? Object.freeze({
+          active: g.controlsActive,
+          entry: g.controlEntry,
+          keys: g.controlKeys,
+          leave: action(send, g.leaveControls) ?? unavailable,
+          root: (at: boolean) => action(send, at ? g.atRoot : g.notAtRoot)?.(),
+        }) : undefined,
         rowUp: action(send, g.rowUp),
         rowDown: action(send, g.rowDown),
         wheelRows: wheelRows(g, send),
@@ -462,6 +469,7 @@ function guideSnapshot(
               live,
               focused,
               next,
+              airings,
               select,
               menu,
             }, index) =>
@@ -480,6 +488,12 @@ function guideSnapshot(
                 live,
                 focused,
                 favorite: focused && f.favorite,
+                airings: Object.freeze(airings.map(airing => Object.freeze({
+                  startOffsetMinutes: airing.startOffsetMinutes ?? undefined,
+                  endOffsetMinutes: airing.endOffsetMinutes ?? undefined,
+                  title: airing.title,
+                  timeSpan: airing.timeSpan,
+                }))),
                 select: action(send, select),
                 menu: action(send, menu),
                 next: Object.freeze({

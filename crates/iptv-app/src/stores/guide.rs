@@ -83,6 +83,8 @@ pub(crate) enum GuideCommand {
     Shelf(Option<Shelf>),
     #[cfg(feature = "mixed-screens")]
     TimelinePage(bool),
+    #[cfg(feature = "mixed-screens")]
+    Controls(ControlStep),
     ClearHint,
     ToggleGroups(ListView),
     StepTime {
@@ -356,9 +358,86 @@ pub(crate) enum Shelf {
     List(usize),
 }
 
+/// What the remote does with the parts of a full guide that the guide itself
+/// moves through: everything but its rows of programmes.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ControlStep {
+    /// The first key starts a visit.
+    Key(char),
+    /// Back among the programmes.
+    Leave,
+    /// The guide says it is at its outermost place, where Back leaves.
+    Root(bool),
+}
+
+/// The keys a full guide got since the remote left its programmes.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ControlKeys {
+    pub(crate) active: bool,
+    /// Which visit the keys belong to.
+    pub(crate) entry: u32,
+    /// Oldest first, as `GuideFullFrame::control_keys` describes them.
+    pub(crate) keys: String,
+    pub(crate) root: bool,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl ControlKeys {
+    fn apply(&mut self, step: ControlStep) {
+        match step {
+            ControlStep::Key(key) => {
+                if !self.active {
+                    *self = Self {
+                        active: true,
+                        entry: self.entry.wrapping_add(1),
+                        ..Self::default()
+                    };
+                }
+                self.keys.push(key);
+                // Any other key can lead inwards. The guide says so again if not.
+                self.root &= matches!(key, 'u' | 'd');
+            }
+            ControlStep::Leave => {
+                self.active = false;
+                self.root = false;
+            }
+            ControlStep::Root(root) => self.root = root && self.active,
+        }
+    }
+}
+
+/// Where the remote is in a guide that moves its own focus.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RemotePlace {
+    pub(crate) pane: Pane,
+    /// The page without programmes, where every key is the guide's.
+    pub(crate) home: bool,
+    /// Beside the programmes of the other page.
+    pub(crate) active: bool,
+    /// At the outermost place, by the guide's own word.
+    pub(crate) root: bool,
+    /// The focused programme is on now.
+    pub(crate) live: bool,
+    /// Left goes no further back in time.
+    pub(crate) edge: bool,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl RemotePlace {
+    /// The guide moves the focus, and not the app.
+    pub(crate) fn own(self) -> bool {
+        self.pane == Pane::Guide && (self.home || self.active)
+    }
+}
+
 /// Per-window guide state.
 #[derive(Clone, Copy)]
 pub(crate) struct GuideStore {
+    #[cfg(feature = "mixed-screens")]
+    controls: Signal<ControlKeys>,
     #[cfg(feature = "mixed-screens")]
     shelf: Signal<Option<Shelf>>,
     #[cfg(feature = "mixed-screens")]
@@ -383,6 +462,8 @@ impl GuideStore {
     pub(crate) fn new(initial_list: Rc<ChannelList>, hooks: GuideHooks) -> Self {
         Self {
             focus: signal(Focus::default()),
+            #[cfg(feature = "mixed-screens")]
+            controls: signal(ControlKeys::default()),
             #[cfg(feature = "mixed-screens")]
             shelf: signal(None),
             #[cfg(feature = "mixed-screens")]
@@ -415,6 +496,8 @@ impl GuideStore {
         Self {
             focus: signal(focus),
             #[cfg(feature = "mixed-screens")]
+            controls: signal(ControlKeys::default()),
+            #[cfg(feature = "mixed-screens")]
             shelf: signal(None),
             #[cfg(feature = "mixed-screens")]
             timeline_page: signal(false),
@@ -432,6 +515,54 @@ impl GuideStore {
             hooks: stored(Rc::new(hooks)),
             game_guide: signal(None),
         }
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn controls(&self) -> ControlKeys {
+        self.controls.get()
+    }
+
+    /// Where a guide that moves its own focus shows the picture: x, y, width and
+    /// height, on both of its pages.
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn remote_corner(&self) -> Option<(f32, f32, f32, f32)> {
+        self.remote_place()?;
+        let width = crate::kit::viewport::size().width.0;
+        Some((width - 240.0, 27.0, 192.0, 108.0))
+    }
+
+    /// Where the remote is, for a guide that moves its own focus. `None` for any
+    /// other guide, and in a game's guide, whose keys the app keeps.
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn remote_place(&self) -> Option<RemotePlace> {
+        if !crate::mixed::custom_surface("guide-controls") || self.game_guide.get().is_some() {
+            return None;
+        }
+        let focus = self.focus.get();
+        let (live, edge) = if self.list_len() == 0 {
+            (true, true)
+        } else {
+            let view = (self.hooks().list_view)();
+            let program = focus.program(&view);
+            let days = self
+                .list_channel(focus.channel)
+                .map_or(0, |channel| view.catalog().catchup_days(channel));
+            // Past what can be replayed there is nothing to choose.
+            let replayable = focus.now - i32::from(days) * 24 * 60;
+            (
+                program.airing(focus.now) == iptv_core::guide::Airing::Live,
+                program.start <= focus.now
+                    && (days == 0 || program.start <= focus.floor(&view).max(replayable)),
+            )
+        };
+        Some(self.controls.with(|c| RemotePlace {
+            pane: focus.pane,
+            home: !self.timeline_page.get(),
+            active: c.active,
+            root: c.root,
+            live,
+            edge,
+        }))
     }
 
     pub(crate) fn hooks(self) -> Rc<GuideHooks> {
@@ -672,6 +803,16 @@ impl GuideStore {
             GuideCommand::Shelf(page) => self.shelf.set(page),
             #[cfg(feature = "mixed-screens")]
             GuideCommand::TimelinePage(open) => self.timeline_page.set(open),
+            #[cfg(feature = "mixed-screens")]
+            GuideCommand::Controls(step) => {
+                let before = self.controls.get_untracked();
+                let mut next = before.clone();
+                next.apply(step);
+                if next == before {
+                    return;
+                }
+                self.controls.set(next);
+            }
             GuideCommand::ClearHint => {
                 self.focus.update(|f| f.hint = false);
             }

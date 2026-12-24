@@ -447,6 +447,12 @@ fn guide_back(ui: Owner, mode: ViewMode) -> bool {
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ShelfStep {
+    /// A guide that moves its own focus gets the key.
+    Remote(char),
+    /// Its groups lead on to its menu.
+    RemoteMenu,
+    Groups,
+    Now,
     CloseTimeline,
     OpenRail,
     CloseColumns,
@@ -464,6 +470,9 @@ fn shelf_step(ui: Owner) -> Option<ShelfStep> {
     use iptv_presentation::lists::ALL;
     let store = crate::root::guide::store(ui)?;
     let facts = store.facts();
+    if let Some(place) = store.remote_place() {
+        return Some(remote_back(place));
+    }
     if facts.timeline_page && facts.game_guide.is_none() && store.focus_pane() == Pane::Guide {
         return Some(ShelfStep::CloseTimeline);
     }
@@ -511,14 +520,37 @@ fn shelf_step(ui: Owner) -> Option<ShelfStep> {
     })
 }
 
+/// Back in a guide that moves its own focus: to now, the groups, the guide's
+/// menu, and out. On its home the groups are a button's, so they close onto it.
+#[cfg(feature = "mixed-screens")]
+fn remote_back(place: crate::stores::guide::RemotePlace) -> ShelfStep {
+    match place.pane {
+        Pane::Guide if place.own() && place.root => ShelfStep::Leave,
+        Pane::Guide if place.own() => ShelfStep::Remote('b'),
+        Pane::Guide if !place.live => ShelfStep::Now,
+        Pane::Guide => ShelfStep::Groups,
+        Pane::Groups if !place.home => ShelfStep::RemoteMenu,
+        _ => ShelfStep::CloseColumns,
+    }
+}
+
 #[cfg(feature = "mixed-screens")]
 fn shelf_back(ui: Owner, step: ShelfStep) -> bool {
-    use crate::stores::guide::{GuideCommand, Shelf};
+    use crate::stores::guide::{ControlStep, GuideCommand, Shelf};
     use iptv_presentation::{browse::RailItem, lists::ALL};
     let Some(store) = crate::root::guide::store(ui) else {
         return false;
     };
     match step {
+        ShelfStep::Remote(key) => {
+            store.command(GuideCommand::Controls(ControlStep::Key(key)));
+        }
+        ShelfStep::RemoteMenu => {
+            store.command(GuideCommand::CloseColumns { clear_hint: true });
+            store.command(GuideCommand::Controls(ControlStep::Key('g')));
+        }
+        ShelfStep::Groups => lists::open_groups(ui),
+        ShelfStep::Now => store.command(GuideCommand::JumpToNow),
         ShelfStep::CloseTimeline => {
             store.command(GuideCommand::TimelinePage(false));
             store.command(GuideCommand::JumpToNow);
@@ -617,6 +649,52 @@ mod tests {
             assert_eq!(crate::root::chrome::mode(ui), ViewMode::Fullscreen);
             fx.dispose();
         });
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn back_from_a_guides_programmes_goes_to_now_the_groups_the_menu_and_out() {
+        use crate::stores::guide::RemotePlace;
+        let rows = RemotePlace {
+            pane: Pane::Guide,
+            home: false,
+            active: false,
+            root: false,
+            live: false,
+            edge: false,
+        };
+        let live = RemotePlace { live: true, ..rows };
+        let groups = RemotePlace {
+            pane: Pane::Groups,
+            ..live
+        };
+        let beside = RemotePlace {
+            active: true,
+            ..live
+        };
+        let menu = RemotePlace {
+            root: true,
+            ..beside
+        };
+        let home = RemotePlace { home: true, ..live };
+        for (place, step) in [
+            (rows, ShelfStep::Now),
+            (live, ShelfStep::Groups),
+            (groups, ShelfStep::RemoteMenu),
+            (beside, ShelfStep::Remote('b')),
+            (menu, ShelfStep::Leave),
+            (home, ShelfStep::Remote('b')),
+            (RemotePlace { root: true, ..home }, ShelfStep::Leave),
+            (
+                RemotePlace {
+                    pane: Pane::Groups,
+                    ..home
+                },
+                ShelfStep::CloseColumns,
+            ),
+        ] {
+            assert!(remote_back(place) == step, "{place:?}");
+        }
     }
 
     #[test]
