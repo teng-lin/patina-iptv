@@ -10,7 +10,13 @@ PLATFORMS = ("desktop", "android")
 
 
 def app_id(platform: str, root: Path = ROOT) -> str:
-    """Bind the ID to the host contract, leaving UI source free to change."""
+    """Bind the ID to the host contract.
+
+    Screens in mixed/ may change freely. The Default views may not: they are
+    part of the public SDK, and sdk.pin covers every byte of it. The pin
+    cannot tell an interface change from an edit inside a view, so any SDK
+    change needs a new native build.
+    """
     if platform not in PLATFORMS:
         raise ValueError(f"Unsupported UI platform: {platform}")
 
