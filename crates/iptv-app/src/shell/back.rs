@@ -452,21 +452,12 @@ enum ShelfStep {
     CloseColumns,
     AllChannels,
     Home,
-    Shortcuts,
     ClearHint,
-    Player,
     Leave,
 }
 
 #[cfg(feature = "mixed-screens")]
 fn shelf_step(ui: Owner) -> Option<ShelfStep> {
-    shelf_step_for(ui, desktop::DESKTOP)
-}
-
-/// On a desktop a design's own Home is the end of Back, also while a video
-/// plays. On a TV, Home still leads to its shortcuts and then to the video.
-#[cfg(feature = "mixed-screens")]
-fn shelf_step_for(ui: Owner, desktop: bool) -> Option<ShelfStep> {
     use crate::stores::guide::Shelf;
     use iptv_presentation::lists::ALL;
     let store = crate::root::guide::store(ui)?;
@@ -482,8 +473,10 @@ fn shelf_step_for(ui: Owner, desktop: bool) -> Option<ShelfStep> {
     // A shelf or backdrop guide draws those destinations itself, so Back never
     // lays the native rail over it.
     let backdrop = crate::wiring::navigation::guide_backdrop();
-    let desktop_guide =
-        desktop && facts.shelf.is_none() && !backdrop && crate::mixed::custom_surface("full-guide");
+    let desktop_guide = desktop::DESKTOP
+        && facts.shelf.is_none()
+        && !backdrop
+        && crate::mixed::custom_surface("full-guide");
     if desktop_guide {
         match store.focus_pane() {
             Pane::Rail => return Some(ShelfStep::Leave),
@@ -503,12 +496,12 @@ fn shelf_step_for(ui: Owner, desktop: bool) -> Option<ShelfStep> {
     } else if let Some(page) = facts.shelf {
         match page {
             Shelf::Timeline => return Some(ShelfStep::Home),
-            Shelf::Home if desktop => {}
-            Shelf::Home => return Some(ShelfStep::Shortcuts),
-            Shelf::Destination(_) | Shelf::List(_) | Shelf::AddPlaylist if desktop => {
+            // A design's own Home is the end of Back on every device, also
+            // while a video plays.
+            Shelf::Home => {}
+            Shelf::Destination(_) | Shelf::List(_) | Shelf::AddPlaylist => {
                 return Some(ShelfStep::Home);
             }
-            Shelf::Destination(_) | Shelf::List(_) | Shelf::AddPlaylist => {}
         }
     }
     // An empty list with no All shortcut is already at the root.
@@ -516,10 +509,6 @@ fn shelf_step_for(ui: Owner, desktop: bool) -> Option<ShelfStep> {
         ShelfStep::ClearHint
     } else if desktop_guide {
         ShelfStep::OpenRail
-    } else if desktop {
-        ShelfStep::Leave
-    } else if crate::root::player::can_return(ui) {
-        ShelfStep::Player
     } else {
         ShelfStep::Leave
     })
@@ -550,14 +539,7 @@ fn shelf_back(ui: Owner, step: ShelfStep) -> bool {
             store.command(GuideCommand::Shelf(Some(Shelf::Home)));
             store.command(GuideCommand::JumpToNow);
         }
-        ShelfStep::Shortcuts => {
-            store.command(GuideCommand::Shelf(Some(Shelf::Destination(RailItem::Tv))))
-        }
         ShelfStep::ClearHint => store.command(GuideCommand::ClearHint),
-        ShelfStep::Player => crate::root::chrome::apply(
-            ui,
-            crate::root::chrome::ChromeCommand::ApplyMode(mode::Action::ReturnToPlayer),
-        ),
         // Hand off once to go_back's existing confirmation / platform path.
         ShelfStep::Leave => return false,
     }
@@ -573,7 +555,7 @@ mod tests {
 
     #[cfg(feature = "mixed-screens")]
     #[test]
-    fn shelf_back_reaches_shortcuts_then_returns_to_video_or_yields_to_the_host() {
+    fn back_ends_at_the_designs_home_also_while_a_video_plays() {
         use crate::stores::guide::{GuideCommand, Shelf};
         use iptv_presentation::{
             browse::RailItem,
@@ -584,7 +566,6 @@ mod tests {
             let ui = fx.owner;
             let store = fx.guide;
             let mut focus = Focus::at(120);
-            focus.cursor = 150;
             focus.pane = Pane::Rail;
             store.command(GuideCommand::RestoreCatalog {
                 list: std::rc::Rc::new(ChannelList::new(ALL, vec![0])),
@@ -592,65 +573,13 @@ mod tests {
                 default_row: false,
                 opening: Opening::Settled,
             });
+            let back = || guide_back(ui, ViewMode::Guide);
+            // An open drawer is one level, over the same page.
             store.command(GuideCommand::Shelf(Some(Shelf::Timeline)));
-            let leaves = ui
-                .run(move || computed(move || shelf_step_for(ui, false) == Some(ShelfStep::Leave)));
-
-            // A TV's steps. Each press takes one, even with the rail open.
-            let back = || shelf_back(ui, shelf_step_for(ui, false).unwrap());
-            assert!(!leaves.get());
+            assert_eq!(store.focus_pane(), Pane::Rail);
             assert!(back());
             assert_eq!(store.focus_pane(), Pane::Guide);
             assert!(store.facts().shelf == Some(Shelf::Timeline));
-            assert_eq!(store.focus().cursor, 150);
-            assert!(!leaves.get());
-            assert!(back());
-            assert!(store.facts().shelf == Some(Shelf::Home));
-            assert_eq!(store.focus().cursor, 120);
-            assert!(!leaves.get());
-            assert!(back());
-            assert!(store.facts().shelf == Some(Shelf::Destination(RailItem::Tv)));
-
-            // No wrap to Home, no native Groups step and no second dispatch.
-            for shortcut in [
-                Shelf::Destination(RailItem::Tv),
-                Shelf::Destination(RailItem::Search),
-                Shelf::List(ALL),
-                Shelf::AddPlaylist,
-            ] {
-                store.command(GuideCommand::Shelf(Some(shortcut)));
-                assert!(leaves.get());
-                assert!(!back());
-                assert!(store.facts().shelf == Some(shortcut));
-                assert_eq!(store.focus_pane(), Pane::Guide);
-            }
-            fx.player.stream(0).play.set_row(Some(0));
-            assert!(!leaves.get());
-            assert!(back());
-            assert_eq!(crate::root::chrome::mode(ui), ViewMode::Fullscreen);
-            fx.dispose();
-        });
-    }
-
-    #[cfg(feature = "mixed-screens")]
-    #[test]
-    fn desktop_back_ends_at_the_designs_home_also_while_a_video_plays() {
-        use crate::stores::guide::{GuideCommand, Shelf};
-        use iptv_presentation::{
-            browse::RailItem,
-            guide::Focus,
-            lists::{ALL, ChannelList, Opening},
-        };
-        with_fixture(|fx| {
-            let ui = fx.owner;
-            let store = fx.guide;
-            store.command(GuideCommand::RestoreCatalog {
-                list: std::rc::Rc::new(ChannelList::new(ALL, vec![0])),
-                focus: Focus::at(120),
-                default_row: false,
-                opening: Opening::Settled,
-            });
-            let back = || shelf_back(ui, shelf_step_for(ui, true).unwrap());
             for playing in [false, true] {
                 if playing {
                     fx.player.stream(0).play.set_row(Some(0));
@@ -666,7 +595,7 @@ mod tests {
                     assert!(back());
                     for _ in 0..3 {
                         assert!(store.facts().shelf == Some(Shelf::Home));
-                        assert!(shelf_step_for(ui, true) == Some(ShelfStep::Leave));
+                        assert!(shelf_step(ui) == Some(ShelfStep::Leave));
                         assert!(!back());
                     }
                     assert_eq!(crate::root::chrome::mode(ui), mode);

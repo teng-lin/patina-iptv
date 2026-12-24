@@ -6719,11 +6719,41 @@ fn mixed_shelf_back_never_opens_the_native_rail() {
 #[cfg(feature = "mixed-pilot")]
 #[test]
 fn mixed_back_ends_at_the_designs_home_from_every_section() {
+    fn here() {}
+    back_journey(std::any::type_name_of_val(&here), None);
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_back_gesture_ends_at_the_designs_home_on_a_phone() {
+    fn here() {}
+    let shape = (Idiom::Phone, 390.0, 844.0);
+    back_journey(std::any::type_name_of_val(&here), Some(shape));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_back_gesture_ends_at_the_designs_home_on_a_tablet() {
+    fn here() {}
+    let shape = (Idiom::Pad, 1280.0, 800.0);
+    back_journey(std::any::type_name_of_val(&here), Some(shape));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_back_button_ends_at_the_designs_home_on_a_tv() {
+    fn here() {}
+    let shape = (Idiom::Tv, 960.0, 540.0);
+    back_journey(std::any::type_name_of_val(&here), Some(shape));
+}
+
+/// `shape` is a device with the platform's own Back. At Home it is handed back
+/// to the platform. Without one, a desktop's Escape.
+#[cfg(feature = "mixed-pilot")]
+fn back_journey(name: &str, shape: Option<(Idiom, f32, f32)>) {
     let Ok(prefix) = std::env::var("PATINA_TEST_HOME") else {
         return;
     };
-    fn here() {}
-    let name = std::any::type_name_of_val(&here);
     let layout = [("PATINA_SPORTS_MATCHDAY", "1")];
     let Some(home) = crate::isolated::run_with_env(name, &layout) else {
         return;
@@ -6738,11 +6768,22 @@ fn mixed_back_ends_at_the_designs_home_from_every_section() {
         0,
     );
     let app = &mut fixture.app;
+    if let Some((idiom, width, height)) = shape {
+        step(app.set_environment("the device", |env| {
+            env.idiom = idiom;
+            env.os = Os::Android;
+        }));
+        step(app.set_viewport(Size::new(px(width), px(height))));
+    }
     let home_page = format!("id:app-ui >> id:{prefix}-home-guide");
     let guide_page = format!("id:app-ui >> id:{prefix}-home-open");
     let shows = |app: &Headless, selector: &str| app.screen().matches(selector).unwrap();
     let back = |app: &mut Headless, place: &str| {
-        step(app.press_key("escape"));
+        if shape.is_none() {
+            step(app.press_key("escape"));
+        } else if app.back().is_err() {
+            assert!(shows(app, &home_page), "Back left from {place}, not Home");
+        }
         app.settle();
         let panel = bounds_width(app, "id:navigation-rail") + bounds_width(app, "id:guide-groups");
         assert!(panel < 1.0, "Back opened Patina's panel: {place}");
@@ -6762,7 +6803,13 @@ fn mixed_back_ends_at_the_designs_home_from_every_section() {
                 step(app.press(&home_page));
                 step(app.wait_for(&guide_page));
             }
-            click(app, &format!("id:{prefix}-guide >> label:{section}"));
+            let entry = format!("id:{prefix}-guide >> label:{section}");
+            if from_guide && !shows(app, &entry) {
+                // A narrow TV Guide offers its sections on Home.
+                back(app, &place);
+                step(app.wait_for(&home_page));
+            }
+            step(app.press(&entry));
             let screen = format!("id:app-ui >> {screen}");
             step(app.wait_for(&screen));
             for _ in 0..3 {
@@ -6780,6 +6827,9 @@ fn mixed_back_ends_at_the_designs_home_from_every_section() {
                 app.screen().texts()
             );
         }
+    }
+    if shape.is_some_and(|(idiom, ..)| idiom != Idiom::Tv) {
+        return; // No arrow keys to open a drawer with.
     }
     // A drawer is one level of its own, over the same page.
     step(app.press(&home_page));

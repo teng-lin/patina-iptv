@@ -193,8 +193,8 @@ export type SectionRail = Readonly<{
  * without it still reports the whole window there.
  * A backdrop guide has its own Home and draws `guide.navigation` on it. Back
  * then belongs to the host, and is the same from every section: it closes the
- * section or drawer onto the guide, goes from TV Guide to Home, and on a desktop
- * ends there. It never opens Patina's own panel.
+ * section or drawer onto the guide, goes from TV Guide to Home, and ends
+ * there on every device. It never opens Patina's own panel.
  * "direct" returns from unobstructed live playback to the Guide without
  * consuming a Back press for a passive banner or leaving OS fullscreen.
  * Interactive controls and protective dialogs still take precedence.

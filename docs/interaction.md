@@ -1107,7 +1107,7 @@ press (`go_back` in `crates/iptv-app/src/shell/back.rs`). The main steps:
 9. In the guide: the hint card, the programs on air (from a past or upcoming
    program), the groups column, the rail, then [leave](#leaving-the-app).
    `guide.back_returns_to_now` is retired and its stored value ignored (#281).
-   On desktop, a guide design that fills the page over a video backdrop goes from
+   A guide design that fills the page over a video backdrop goes from
    its TV guide to its own Home instead, and more presses stay there, also
    while a video plays. That holds after closing any section opened from it.
    Patina's rail never opens over it.
