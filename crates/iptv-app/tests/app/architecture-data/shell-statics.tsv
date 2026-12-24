@@ -77,6 +77,7 @@ shell/desktop.rs	QUITTING	Stop and quit in progress (no second ask).
 shell/desktop.rs	TRAVELED	Last pointer place, for Keys to Pointer.
 shell/desktop.rs	WINDOW	Native window handle.
 shell/input.rs	REPEATS	test-support-only keyboard repeat mirror.
+shell/mixed.rs	ROOT_MOUNTED	Process latch: a UI bundle mounted the main screen, read by the UI update trial.
 shell/ports/settings/sports_layout.rs	CATALOG	Debug launcher layout catalog, read once per process.
 stores/backup.rs	PICKERS_FOR_TEST	Synthetic picker injection (headless tests).
 wiring/capture_limits.rs	REPORTED	The host's report of what can stop a capture.

@@ -18,8 +18,8 @@ test = false
 # Desktop embedding uses the JS runtime for the full Screens TSX surface
 # without test-support, fixture ports or input injection.
 mixed-screens = ["dep:nsh-engine", "nsh-platform-linux/js", "nsh-platform-macos/js", "nsh-platform-windows/js"]
-ui-ota = ["mixed-screens", "nsh-engine/updater", "nsh-platform-linux/net", "nsh-platform-windows/net"]
-mixed-pilot = ["mixed-screens", "nsh-core/declarations", "nsh-engine/js", "nsh-engine/updater", "test-support"]
+ui-ota = ["mixed-screens", "dep:nsh-package", "nsh-engine/updater", "nsh-platform-linux/net", "nsh-platform-windows/net"]
+mixed-pilot = ["mixed-screens", "dep:nsh-package", "nsh-core/declarations", "nsh-engine/js", "nsh-engine/updater", "test-support"]
 # Linux development builds include the separately built engine.
 vpn = []
 # Opt-in desktop lab. Every provider request requires the Patina gateway.
@@ -34,6 +34,7 @@ work-ledger = ["iptv-import/work-ledger"]
 
 [dependencies]
 nsh-engine = { workspace = true, optional = true }
+nsh-package = { workspace = true, optional = true }
 iptv-runtime.workspace = true
 iptv-sync.workspace = true
 iptv-library.workspace = true

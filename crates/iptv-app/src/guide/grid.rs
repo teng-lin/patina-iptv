@@ -25,6 +25,8 @@ pub(crate) mod keys;
 #[cfg(feature = "mixed-screens")]
 pub(crate) mod missing_favorites;
 mod pan;
+#[cfg(feature = "mixed-pilot")]
+pub(crate) mod row_slot;
 mod ruler;
 mod wheel;
 
@@ -771,6 +773,8 @@ fn row(
         selected,
     };
     let cell_key = key;
+    #[cfg(feature = "mixed-pilot")]
+    let slot = row_slot::RowSlot::current();
     let cell = move |i| {
         cell::cell(
             store,
@@ -780,7 +784,29 @@ fn row(
             focus,
             now,
             (pan, size),
+            #[cfg(feature = "mixed-pilot")]
+            slot,
         )
+    };
+    let cells = view()
+        .absolute()
+        .inset_0()
+        .bind_translate_x(&pan.offset())
+        .children((0..17).map(cell))
+        .child(when(
+            move || pan.minutes() > iptv_presentation::guide::timeline::BAND,
+            move || {
+                view()
+                    .absolute()
+                    .inset_0()
+                    .pointer_events(PointerEvents::BoxNone)
+                    .children((17..MAX_CELLS).map(cell))
+            },
+        ));
+    #[cfg(feature = "mixed-pilot")]
+    let cells = match slot {
+        Some(slot) => cells.child(slot.view(at, move || cell::slot_metrics(size))),
+        None => cells,
     };
     view()
         .test_id("guide-row")
@@ -807,23 +833,7 @@ fn row(
                         PointerEvents::Auto
                     }
                 })
-                .child(
-                    view()
-                        .absolute()
-                        .inset_0()
-                        .bind_translate_x(&pan.offset())
-                        .children((0..17).map(cell))
-                        .child(when(
-                            move || pan.minutes() > iptv_presentation::guide::timeline::BAND,
-                            move || {
-                                view()
-                                    .absolute()
-                                    .inset_0()
-                                    .pointer_events(PointerEvents::BoxNone)
-                                    .children((17..MAX_CELLS).map(cell))
-                            },
-                        )),
-                ),
+                .child(cells),
         )
         .child(order_outline_kit(kit, move || editing.get() == Some(true)))
 }
