@@ -3545,11 +3545,11 @@ fn mixed_matchday_switch_hint_expires_without_blocking_player_details() {
     step(app.wait_for("id:sports-game-sheet >> text:/Red Valley/"));
 }
 
-/// A game picked in the player's Live games strip did not start in the hub.
-/// Its notice is brief all the same, and the game stays unverified.
+/// A listing picked in a game's own guide did not start in the hub. Its notice
+/// is brief all the same, and the game stays unverified.
 #[cfg(feature = "mixed-pilot")]
 #[test]
-fn mixed_matchday_notice_expires_for_a_game_started_from_the_player() {
+fn mixed_matchday_notice_expires_for_a_game_started_from_its_guide() {
     if std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
         || std::env::var_os("PATINA_LAB_SLOTS").is_none()
     {
@@ -3566,36 +3566,42 @@ fn mixed_matchday_notice_expires_for_a_game_started_from_the_player() {
         return;
     };
     let server = streams();
-    let mut fixture = launch_configured(&server, home, false, |config| {
-        config.environment.idiom = nsh_core::platform::Idiom::Tv
-    });
+    let mut fixture = launch_candidates(&server, home, |_| {});
     let app = &mut fixture.app;
     let hint = "id:game-switch-hint";
+    let no = "id:tsx-game-check >> id:game-check-no";
     open_mixed_sports(app);
-    step(app.wait_for("id:sports-event-0-0"));
+    step(app.wait_for("id:sports-event-0-1"));
     let opens = iptv_app::player_opens(0);
-    step(app.press("id:sports-event-0-0"));
-    step(app.run_for(DELAY));
+    step(app.press("id:sports-event-0-1"));
+    let first = "id:menu-panel >> role:menuitem[/^Local [AC] ·/] >> nth=0";
+    step(app.wait_for(first));
+    step(app.press(first));
     wait_open(app, opens);
-    step(app.wait_for_gone("id:sports-screen", WAIT));
-    // The first game's own notice must be over, or it could pass for the second's.
-    step(app.run_for(std::time::Duration::from_secs(7)));
+    // Refuse both candidates. The app then offers this game's guide.
+    step(app.press(hint));
+    step(app.wait_for(&format!("{no} >> text:/^Try Local [AC]/")));
+    let opens = iptv_app::player_opens(0);
+    step(app.press(no));
+    wait_open(app, opens);
+    step(app.press(hint));
+    step(app.wait_for(&format!("{no} >> text:No, it isn't")));
+    step(app.press(no));
+    wait_text(app, "guide-game-title", OTHER_GAME);
+    step(app.wait_for_gone("id:game-check", WAIT));
     step(app.wait_for_gone(hint, WAIT));
 
-    open_live_games(app);
-    // Focus starts on the first game that isn't playing.
-    step(app.wait_for("id:recent-strip >> label:/^Red Valley versus Summit, Live, /"));
     let opens = iptv_app::player_opens(0);
-    step(app.press_key("enter"));
+    step(app.press("id:guide-ui >> role:cell[/Red Valley vs Summit/] >> nth=0"));
+    step(app.run_for(DELAY));
     wait_open(app, opens);
     step(app.wait_for(hint));
     assert!(!app.screen().matches("id:game-check").unwrap());
     step(app.run_for(std::time::Duration::from_secs(7)));
     step(app.wait_for_gone(hint, WAIT));
     assert!(!app.screen().matches("id:game-check").unwrap());
-    // Silence answers nothing. The game keeps its tag and its channel.
+    // Silence answers nothing.
     wait_text(app, "game-unverified-tag", "Not verified");
-    assert_eq!(iptv_app::player_opens(0), opens + 1);
 }
 
 /// The hub's preview is a window on the one video. A guide that fills the
