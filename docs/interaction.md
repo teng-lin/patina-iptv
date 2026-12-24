@@ -684,6 +684,8 @@ captures the arrows and OK while it shows, so they never zap or seek behind it.
 
 The remote skips unavailable controls; the advanced strip names the reason where
 one applies (for example "Picture in picture · Play a channel first").
+While a recording starts or stops, Record keeps its place and the focus, and
+waits. On a TV, a paused picture shows **Paused** unless the bar or the card does.
 
 While a game plays (Sports), the browsing group ends with **Live games**, one
 press Left from the initial Play/pause focus on a TV remote. The label is

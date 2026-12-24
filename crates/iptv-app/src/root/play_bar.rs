@@ -299,7 +299,14 @@ impl PlayBarCoord {
     }
 
     fn offered(self, control: Control) -> bool {
-        self.enabled(control) || self.explains(control)
+        self.enabled(control) || self.explains(control) || self.waits(control)
+    }
+
+    /// Shown but not ready: a press waits for the last one's result. Gone
+    /// from the row, it would hand the remote's focus to Play/pause, which
+    /// the next OK then presses.
+    fn waits(self, control: Control) -> bool {
+        control == Control::Record && crate::root::recordings::record_control_waits(self.0)
     }
 
     fn shown_control(self, control: Control) -> bool {
