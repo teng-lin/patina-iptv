@@ -47,6 +47,7 @@ iptv-core/src/sports/leagues.rs	europa league
 iptv-core/src/sports/leagues.rs	fifa world cup
 iptv-core/src/sports/leagues.rs	formula 1
 iptv-core/src/sports/leagues.rs	formula one
+iptv-core/src/sports/leagues.rs	league pass
 iptv-core/src/sports/leagues.rs	major league baseball
 iptv-core/src/sports/leagues.rs	men s college basketball
 iptv-core/src/sports/leagues.rs	mens college basketball
@@ -63,6 +64,7 @@ iptv-core/src/sports/leagues.rs	olympic games
 iptv-core/src/sports/leagues.rs	pga golf
 iptv-core/src/sports/leagues.rs	pga tour
 iptv-core/src/sports/leagues.rs	premier league
+iptv-core/src/sports/leagues.rs	team feeds
 iptv-core/src/sports/leagues.rs	uefa champions league
 iptv-core/src/sports/leagues.rs	uefa conference league
 iptv-core/src/sports/leagues.rs	uefa europa conference league

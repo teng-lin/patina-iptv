@@ -17,7 +17,7 @@ use crate::kit::i18n::tr;
 use crate::kit::list_rows::ROW;
 use crate::kit::scale::{Scale, tv_hint_size};
 use crate::kit::sports_words;
-use crate::stores::sports::{Pane, SportsControl, SportsStore};
+use crate::stores::sports::{ChannelNotice, Pane, SportsControl, SportsStore};
 use crate::theme::{BRIGHT_TEXT, with_alpha};
 
 const TEAM_WIDTH: f32 = 310.0;
@@ -1303,6 +1303,8 @@ fn game(
             });
             if confirmed.get() {
                 format!("{time} · {}", tr("Confirmed by you"))
+            } else if let Some(notice @ ChannelNotice::ListingEnded) = facts.notice {
+                format!("{time} · {}", super::channel_notice_text(notice))
             } else {
                 sports_words::with_candidate_status(time, facts.candidates)
             }

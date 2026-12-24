@@ -1932,7 +1932,8 @@ fn next_candidate(ui: Owner, game: &Game) -> Option<(usize, WatchOption)> {
     let archive = replaying(ui);
     let guide_candidate = game.guide_reason.is_some();
     let at_time = runtime_now(&runtime);
-    game.candidates
+    let available = game
+        .candidates
         .iter()
         .enumerate()
         .skip(at + 1)
@@ -1945,10 +1946,30 @@ fn next_candidate(ui: Owner, game: &Game) -> Option<(usize, WatchOption)> {
                         option.airing.contains(at_time)
                     }
             })
-        })
-        .filter(|(_, option)| guide_candidate || channel_allowed(&runtime, &option.channel))
-        .min_by_key(|(_, option)| !channel_allowed(&runtime, &option.channel))
-        .map(|(at, option)| (at, option.clone()))
+        });
+    preferred_candidate(available, guide_candidate, |(_, option)| {
+        channel_allowed(&runtime, &option.channel)
+    })
+    .map(|(at, option)| (at, option.clone()))
+}
+
+// A locked guide listing can still go through the PIN flow, but only if
+// no accessible candidate remains. Keep this decision local to one read.
+fn preferred_candidate<T>(
+    available: impl Iterator<Item = T>,
+    guide_candidate: bool,
+    mut allowed: impl FnMut(&T) -> bool,
+) -> Option<T> {
+    let mut locked = None;
+    for candidate in available {
+        if allowed(&candidate) {
+            return Some(candidate);
+        }
+        if guide_candidate && locked.is_none() {
+            locked = Some(candidate);
+        }
+    }
+    locked
 }
 
 /// A key while the card shows: Left and Right move between its buttons,
@@ -2433,6 +2454,23 @@ mod tests {
     };
     use crate::stores::player::PlayerCommand;
     use crate::stores::shared::SharedCommand;
+
+    #[test]
+    fn candidate_access_stops_at_the_first_allowed_channel_and_refreshes_each_read() {
+        for guide in [false, true] {
+            let mut checked = Vec::new();
+            let next = preferred_candidate(1..=4, guide, |channel| {
+                checked.push(*channel);
+                *channel == 2
+            });
+            assert_eq!(next, Some(2));
+            assert_eq!(checked, [1, 2]);
+
+            let locked = preferred_candidate(1..=4, guide, |_| false);
+            assert_eq!(locked, guide.then_some(1));
+            assert_eq!(preferred_candidate(1..=4, guide, |_| true), Some(1));
+        }
+    }
 
     /// The game over video is as sure as the guide's proof first, then the
     /// viewer's answer: the game panel's tag names them the other way round

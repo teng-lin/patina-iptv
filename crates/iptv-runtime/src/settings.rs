@@ -287,6 +287,7 @@ fn path(directory: &Path) -> PathBuf {
 
 /// Loads the saved settings (startup).
 pub(crate) fn load(owner: &super::Runtime) {
+    owner.sports_state().load_resolver(owner);
     let services = owner.services();
     let (settings, read_only) = read_file(services.files(), &path(services.directory()));
     owner.settings.read_only.set(read_only);

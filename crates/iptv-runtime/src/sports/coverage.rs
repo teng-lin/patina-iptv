@@ -269,6 +269,8 @@ fn read_profile(
             },
         )?;
         let plan = super::FeedPlan {
+            // Aggregate provider coverage deliberately excludes personal plugins.
+            resolver: Default::default(),
             preferred: prefs.team_channels,
             channels,
             // The coverage report describes the lineup, not viewing habits.

@@ -395,6 +395,20 @@ pub struct League {
 }
 
 impl League {
+    /// Provider group and station decorations for dedicated team feeds.
+    /// These have no meaning in programme-title or fixture matching.
+    pub fn feed_prefixes(&self) -> &'static [&'static str] {
+        match self.key {
+            "nba" => &["league pass", "lp", "team feeds"],
+            _ => &[],
+        }
+    }
+
+    /// Whether feed language and home/away suffixes decorate roster labels.
+    pub fn has_team_editions(&self) -> bool {
+        matches!(self.key, "nba" | "nfl" | "mlb" | "nhl")
+    }
+
     /// Leagues whose canonical team directories can establish exact game identity.
     pub fn supports_exact_team_identity(&self) -> bool {
         self.roster.is_some()

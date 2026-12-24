@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "kind": "sport",
+      "scope": "nba",
+      "group": "Team feeds",
+      "channel": "Local A",
+      "target": "nba:atl"
+    }
+  ]
+}

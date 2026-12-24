@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "kind": "news",
+      "scope": "North",
+      "group": "Bulletins",
+      "channel": "Desk B",
+      "target": "North Desk"
+    }
+  ]
+}

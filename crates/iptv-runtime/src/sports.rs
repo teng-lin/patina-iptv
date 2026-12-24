@@ -61,6 +61,8 @@ pub fn team_enabled(key: &TeamKey) -> bool {
 /// The catalog owner's Sports fixtures, exact-airing decisions and reminder timers.
 #[derive(Default)]
 pub(super) struct State {
+    // Fixed for the life of this profile, including cached queries and open prompts.
+    resolver: std::cell::OnceCell<Arc<iptv_core::resolver::Resolver>>,
     fixtures: fixtures::Cache,
     artwork: fixtures::ArtworkRegistry,
     dismissals: fence::State,
@@ -69,6 +71,26 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(super) fn load_resolver(&self, owner: &Runtime) {
+        self.resolver.get_or_init(|| {
+            let services = owner.services();
+            let path = services.directory().join("resolvers.json");
+            let data = std::fs::symlink_metadata(&path)
+                .ok()
+                .filter(|metadata| metadata.is_file())
+                .and_then(|_| {
+                    services
+                        .files()
+                        .read_limited(&path, iptv_core::resolver::MAX_BYTES as u64)
+                });
+            Arc::new(
+                data.as_deref()
+                    .and_then(iptv_core::resolver::Resolver::parse)
+                    .unwrap_or_default(),
+            )
+        });
+    }
+
     pub(super) fn quiesce(&self) {
         self.fixtures.visible(false);
         self.reminders.retire();
@@ -769,6 +791,7 @@ fn project_guide<E>(
         broadcasters::Viewer {
             preferred: &plan.preferred,
             rules: &plan.channels,
+            resolver: &plan.resolver,
             plays: &plan.plays,
         },
         &mut snapshot.team_feeds,
@@ -830,6 +853,12 @@ impl Runtime {
         let fixtures = self.sports_state().fixtures.clone();
         let initial = observe_fixtures(&fixtures, window, now);
         let broadcasts = broadcasters::games(&initial, now);
+        let resolver = self
+            .sports_state()
+            .resolver
+            .get()
+            .cloned()
+            .unwrap_or_default();
         let guide = authorized_query(
             self,
             control,
@@ -970,6 +999,7 @@ impl Runtime {
                     &retrieval,
                     broadcasts,
                     &FeedPlan {
+                        resolver,
                         preferred,
                         channels,
                         plays,

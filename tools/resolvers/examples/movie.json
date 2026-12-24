@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "kind": "movie",
+      "scope": "en",
+      "group": "Screenings",
+      "channel": "Screen C",
+      "target": "A Lantern for Orbit"
+    }
+  ]
+}

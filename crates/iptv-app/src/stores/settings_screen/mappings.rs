@@ -27,6 +27,8 @@ impl Line {
     }
 }
 
+const PRIORITIES: [Priority; 3] = [Priority::Preferred, Priority::Fallback, Priority::Ignore];
+
 fn priority_label(priority: Priority) -> &'static str {
     match priority {
         Priority::Preferred => tr("Preferred"),
@@ -184,25 +186,30 @@ impl EditorState {
             }
             View::Item(subject) => {
                 if let Some(entry) = self.entry(subject) {
-                    rows.push(Line::new(
+                    let mut add = Line::new(
                         Pick::Open(View::Targets(subject.clone())),
                         tr("Add mapping"),
-                    ));
-                    let assigned = entry
-                        .rules
-                        .iter()
-                        .map(|r| (&r.target, priority_label(r.priority)));
+                    );
+                    add.note = format!("{} · {}", tr("Sport"), tr("Team or league"));
+                    rows.push(add);
+                    let assigned = entry.rules.iter().map(|r| (&r.target, Some(r.priority)));
                     let inferred = entry
                         .detected
                         .iter()
                         .filter(|t| !entry.rules.iter().any(|r| &r.target == *t))
-                        .map(|t| (t, tr("Automatic")));
-                    for (target, status) in assigned.chain(inferred) {
+                        .map(|t| (t, None));
+                    for (target, priority) in assigned.chain(inferred) {
                         let mut row = Line::new(
                             Pick::Open(View::Priority(subject.clone(), target.clone())),
                             self.target_name(target),
                         );
-                        row.value = status.into();
+                        if let Some(priority) = priority {
+                            row.value = priority_label(priority).into();
+                            row.note = format!("{} · {}", tr("Edit"), tr("Remove"));
+                        } else {
+                            row.value = tr("Automatic").into();
+                            row.note = PRIORITIES.map(priority_label).join(" · ");
+                        }
                         rows.push(row);
                     }
                 }
@@ -230,7 +237,7 @@ impl EditorState {
                         .iter()
                         .find(|r| &r.target == target)
                         .map(|r| r.priority);
-                    for priority in [Priority::Preferred, Priority::Fallback, Priority::Ignore] {
+                    for priority in PRIORITIES {
                         let label = priority_label(priority);
                         let title = if current == Some(priority) {
                             trf("Selected · {state}", &[("state", label.into())])
@@ -504,6 +511,71 @@ impl MappingControls for SettingsStore {
 mod tests {
     use super::*;
     use crate::stores::fakes::{guide_assign::FakePort, settings as fake};
+    #[test]
+    fn detected_team_and_saved_override_offer_distinct_actions() {
+        use iptv_core::sports::{TeamKey, mappings::Binding};
+
+        let subject = Subject {
+            source: 1,
+            incarnation: "fixture".into(),
+            item: Item::Channel("city".into()),
+        };
+        let team = Target::Team(TeamKey("nba:cedar".into()));
+        let mut state = EditorState {
+            targets: Rc::new(vec![(team.clone(), "Cedar".into(), "NBA".into())]),
+            entries: Rc::new(vec![Entry {
+                subject: subject.clone(),
+                name: "City TV".into(),
+                source_name: "Demo".into(),
+                detected: Some(team.clone()),
+                rules: vec![],
+            }]),
+            ..Default::default()
+        };
+        state
+            .browser
+            .activate(Pick::Open(View::Item(subject.clone())));
+        state.rebuild();
+        assert_eq!(state.rows[state.focus()].note, "Sport · Team or league");
+        let team_row = |state: &EditorState| {
+            let mut rows = state.rows.iter().filter(|r| r.title == "Cedar");
+            let row = rows.next().unwrap().clone();
+            assert!(rows.next().is_none());
+            row
+        };
+        let detected = team_row(&state);
+        assert_eq!(detected.value, "Automatic");
+        assert_eq!(detected.note, "Preferred · Fallback · Ignore suggestion");
+        state.browser.activate(detected.action);
+        state.rebuild();
+        assert!(
+            state
+                .rows
+                .iter()
+                .any(|r| r.action == Pick::Set(Some(Priority::Ignore)))
+        );
+        assert!(!state.rows.iter().any(|r| r.action == Pick::Set(None)));
+
+        state.browser.saved();
+        Rc::make_mut(&mut state.entries)[0].rules.push(Binding {
+            subject,
+            target: team,
+            priority: Priority::Ignore,
+        });
+        state.rebuild();
+        let saved = team_row(&state);
+        assert_eq!(saved.value, "Ignore suggestion");
+        assert_eq!(saved.note, "Edit · Remove");
+        state.browser.activate(saved.action);
+        state.rebuild();
+        assert!(state.rows.iter().any(|r| r.action == Pick::Set(None)));
+
+        state.browser.saved();
+        Rc::make_mut(&mut state.entries)[0].rules.clear();
+        state.rebuild();
+        assert_eq!(team_row(&state).value, "Automatic");
+    }
+
     #[test]
     fn search_assign_review_and_remove_a_provider_mapping() {
         let runtime = nsh_core::element::Runtime::default();
