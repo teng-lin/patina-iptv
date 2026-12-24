@@ -95,7 +95,7 @@ fn native_navigation(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -
                 ui_kit::round_back(
                     ui_kit::TOUCH,
                     0.0,
-                    || crate::tint(0xFFFFFF, ui_kit::RESTING_ALPHA),
+                    || crate::tint(0xFFFFFF, crate::theme::RESTING_ALPHA),
                     || tr("Close"),
                     move || {
                         touch.notify();
