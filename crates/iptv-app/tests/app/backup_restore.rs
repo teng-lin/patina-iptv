@@ -46,6 +46,12 @@ fn backup_export_cancel_restore_and_restart_preserve_personalized_library() {
                     .env("LOCALAPPDATA", &child_home)
                     .output()
                     .unwrap();
+                // The SDK journey checks actual plugin draws in the nested app process.
+                for line in String::from_utf8_lossy(&output.stderr).lines() {
+                    if line.ends_with("] DEFAULT_RENDER/DefaultLibrary") {
+                        eprintln!("{line}");
+                    }
+                }
                 assert!(
                     output.status.success(),
                     "{phase} check failed: {}\n{}",

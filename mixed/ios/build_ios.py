@@ -33,9 +33,14 @@ MINIMUM_OS = "15.0"
 BUILD = ROOT / "target/mixed-ios"
 SHIPPING = ROOT / "crates/iptv-app/nsh.json"
 MOBILE_SCREENS_TSX = (
-    "DefaultGuide.tsx", "DefaultMedia.tsx", "DefaultMenu.tsx",
-    "DefaultPlayback.tsx", "DefaultRail.tsx", "DefaultRecordings.tsx",
+    "DefaultConfirmation.tsx", "DefaultGameCheck.tsx", "DefaultGuide.tsx",
+    "DefaultInfo.tsx", "DefaultInspect.tsx", "DefaultLibrary.tsx",
+    "DefaultMedia.tsx", "DefaultMenu.tsx", "DefaultMissing.tsx",
+    "DefaultMultiview.tsx", "DefaultPicker.tsx", "DefaultPip.tsx",
+    "DefaultPlayback.tsx", "DefaultPlayerPanels.tsx", "DefaultPlaylists.tsx",
+    "DefaultRail.tsx", "DefaultRecordings.tsx", "DefaultRecovery.tsx",
     "DefaultSearch.tsx", "DefaultSettings.tsx", "DefaultSports.tsx",
+    "DefaultStatus.tsx", "DefaultToast.tsx",
     "DefaultTheme.ts", "DefaultUI.ts",
     "Settings.tsx", "SettingsPageView.tsx", "TextEditor.tsx", "Vpn.tsx",
     "editorIdentity.ts", "settingsTheme.ts", "native.d.ts",

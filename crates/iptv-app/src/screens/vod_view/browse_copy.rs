@@ -946,6 +946,9 @@ impl BrowseCopy {
         size: Scale,
         text: impl Fn() -> SharedString + Copy + 'static,
     ) -> AnyElement {
+        #[cfg(all(patina_embedded_ui, not(test)))]
+        let native = view;
+        #[cfg(any(test, not(patina_embedded_ui)))]
         let native = move || ui_kit::body(size, text).test_id("vod-browse-empty-native");
         let Some(renderer) = self.renderer else {
             return native().into_element();

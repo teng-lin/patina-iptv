@@ -50,7 +50,11 @@ import("./Plugin")
   .then((module) => {
     const startup = module as { api: number; presentation?: unknown };
     if (startup.api === 7) {
-      installPresentation(startup.presentation);
+      try {
+        installPresentation(startup.presentation);
+      } catch {
+        console.warn("Incompatible Default presentation. Rebuild the package with the matching SDK. Using built-in views.");
+      }
       return;
     }
     installPlugin(module);

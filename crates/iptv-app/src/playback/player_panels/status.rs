@@ -169,6 +169,7 @@ fn status_of(store: PanelsStore) -> Status {
     }
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 /// The status over the video, in the player's rectangle.
 pub fn status(
     store: PanelsStore,
@@ -206,6 +207,7 @@ pub fn status(
         ))
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn native_status_children(
     store: PanelsStore,
     kit: Kit,
@@ -712,6 +714,14 @@ pub(crate) fn mixed_status(
     cast_ended: impl Fn() -> bool + 'static,
     cast_inset: impl Fn() -> f32 + Copy + 'static,
 ) -> AnyElement {
+    #[cfg(all(patina_embedded_ui, not(test)))]
+    let render = {
+        // Screens supplies this binding for every player window. Treat an
+        // absent route like a dropped prop, within the same video rectangle.
+        let _ = touch;
+        render.unwrap_or_else(|| Prop::new(None))
+    };
+    #[cfg(any(test, not(patina_embedded_ui)))]
     let Some(render) = render else {
         return status(store, kit, touch, cast_ended, cast_inset).into_element();
     };
@@ -789,6 +799,15 @@ pub(crate) fn mixed_status(
                 },
             )
             .otherwise(move || {
+                #[cfg(all(patina_embedded_ui, not(test)))]
+                return when(
+                    move || {
+                        cast_visible_memo.get() || !matches!(current_status.get(), Status::Hidden)
+                    },
+                    move || crate::kit::missing_renderer(move || covered_memo.get()),
+                )
+                .into_element();
+                #[cfg(any(test, not(patina_embedded_ui)))]
                 native_status_children(
                     store,
                     kit,

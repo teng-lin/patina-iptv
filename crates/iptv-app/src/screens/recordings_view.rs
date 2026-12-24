@@ -4,6 +4,7 @@
 //! `Ui`, no `WindowSet`, and no direct runtime/settings access.
 
 use iptv_core::recording::{Job, Status};
+#[cfg(any(test, not(patina_embedded_ui)))]
 use iptv_presentation::recording::status_label;
 use nsh_core::prelude::*;
 
@@ -67,6 +68,7 @@ fn translated_reason(message: &str) -> &str {
     }
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn action_view(store: RecordingsStore, touch: TouchHook, size: Scale) -> impl IntoElement {
     view()
         .child(
@@ -152,6 +154,7 @@ fn requirements(store: RecordingsStore) -> &'static str {
     }
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn message(store: RecordingsStore) -> String {
     store.read_screen(|s| {
         s.error
@@ -161,6 +164,7 @@ fn message(store: RecordingsStore) -> String {
     })
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn library_content(store: RecordingsStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
     view()
         .absolute()
@@ -271,6 +275,7 @@ fn library_sections(store: RecordingsStore, touch: TouchHook, size: Scale) -> Vi
         ))
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn library(store: RecordingsStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
     view()
         .absolute()
@@ -303,6 +308,7 @@ fn library(store: RecordingsStore, kit: Kit, touch: TouchHook, size: Scale) -> V
         ))
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 pub(crate) fn layer(
     store: RecordingsStore,
     kit: Kit,
@@ -343,6 +349,16 @@ pub(crate) fn mixed_layer(
     kit: Kit,
     touch: TouchHook,
 ) -> impl IntoElement {
+    #[cfg(all(patina_embedded_ui, not(test)))]
+    let fallback = move || {
+        when(
+            move || store.is_open(),
+            move || crate::kit::missing_renderer(covered),
+        )
+    };
+    #[cfg(any(test, not(patina_embedded_ui)))]
+    let fallback = move || layer(store, kit, touch, covered);
+
     if let Some(render) = render {
         let size = Scale::new();
         return when(
@@ -468,10 +484,10 @@ pub(crate) fn mixed_layer(
                     ))
             },
         )
-        .otherwise(move || layer(store, kit, touch, covered))
+        .otherwise(fallback)
         .into_element();
     }
-    layer(store, kit, touch, covered).into_element()
+    fallback().into_element()
 }
 
 fn recording_list(

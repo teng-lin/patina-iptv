@@ -10,6 +10,34 @@ SDK = Path(__file__).resolve().parent
 KIT = SDK / "kit"
 EXAMPLE = SDK / "examples/default"
 CASES = {
+    "backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library":
+        ['DefaultLibrary'],
+    "desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet":
+        ['DefaultPlaylistsHeader', 'DefaultPlaylistsModal'],
+    "foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount":
+        ['DefaultInspect'],
+    "multiview_menu::changing_picker_group_or_query_reveals_selection_after_touch_scrolling":
+        ['DefaultPickerTitle', 'DefaultPickerActions'],
+    "play_bar_controls::mixed_mobile_player_status_mounts_fences_and_falls_back":
+        ['DefaultStatus'],
+    # The digit 9 produces a passive toast. Undo uses a separate host control.
+    "play_bar_controls::mixed_mobile_playback_controls_keep_the_native_player_and_overlays":
+        ['DefaultToast'],
+    "desktop_workflows::mixed_player_info_actions_follow_focus_and_reject_retired_sessions":
+        ['DefaultPlayerPanels', 'DefaultInfo'],
+    "sports_watch::mixed_game_check_routes_typed_answers_and_replaces_candidate_safely":
+        ['DefaultGameCheck'],
+    "combined_playlists::mixed_missing_favorites_banner_renders_tsx_and_removes_or_falls_back":
+        ['DefaultMissing'],
+    "corrupt_library_recovery::corrupt_library_start_fresh_requires_confirmation_defaults_to_cancel_and_opens_wizard":
+        ['DefaultRecovery', 'DefaultConfirmation'],
+    # The two mixed_multiview_* controls probe tests skip on the stock bundle.
+    "multiview_heard::multiview_exit_stays_available_beside_an_update_notice":
+        ['DefaultMultiviewControls'],
+    "multiview_heard::mixed_multiview_menu_routes_focus_sound_and_rejects_a_reused_tile_command":
+        ['DefaultMultiviewMenu'],
+    "multiview_heard::one_of_the_main_player_and_its_windows_is_heard_and_each_shows_it":
+        ['DefaultPip'],
     "recordings::upcoming_guide_menu_and_search_open_the_same_airing_details":
         ['DefaultDescription'],
     "desktop_workflows::mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions":
@@ -40,7 +68,7 @@ def trace(source):
     roles = {role for names in CASES.values() for role in names}
     start, table = source.split("export const presentation = {")
     body, end = table.split("} satisfies DefaultPresentation")
-    if sorted(s.strip() for s in body.split(",") if s.strip()) != sorted(roles) or len(roles) != 22:
+    if sorted(s.strip() for s in body.split(",") if s.strip()) != sorted(roles) or len(roles) != 39:
         raise ValueError("Update the Default journey matrix for the public renderer list")
     return start + """
 function trace<F extends (...args: any[]) => unknown>(name: string, draw: F): F {

@@ -474,9 +474,9 @@ class DesktopArtifact(unittest.TestCase):
     def test_required_renderer_registry_matches_lab_sources(self):
         lab = (build_desktop.ROOT / build_desktop.SCREENS_ENTRY).read_text()
         for prop, binding, component in (
-            ("renderPlayerStatus", "playerStatusChrome", "PlayerStatus.tsx"),
-            ("renderPlayerInfo", "playerInfoChrome", "PlayerInfo.tsx"),
-            ("renderStartupRecovery", "startupRecoveryChrome", "Recovery.tsx"),
+            ("renderPlayerStatus", "playerStatusChrome", "DefaultStatus.tsx"),
+            ("renderPlayerInfo", "playerInfoChrome", "DefaultInfo.tsx"),
+            ("renderStartupRecovery", "startupRecoveryChrome", "DefaultRecovery.tsx"),
             ("renderVodBrowse", "vodBrowseText", "DefaultMedia.tsx"),
             ("renderVodDetail", "renderVodDetail", "Vod.tsx"),
             ("renderRecordings", "recordingsChrome", "DefaultRecordings.tsx"),

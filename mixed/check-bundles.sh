@@ -40,10 +40,11 @@ PATINA_SCREENS_GATE_TEST=present PATINA_MIXED_BUNDLE="$dir/legacy-pip/bundle.js"
 
 # A badge which intercepts the pointer can still bubble hover to the overlay.
 # The mounted pointer-props check must reject it.
-sed 's/pointerEvents: "none"/pointerEvents: "auto"/' mixed/PipControls.tsx >"$dir/PipControls.tsx"
+grep -Fq 'pointerEvents: "none"' mixed/DefaultPip.tsx
+sed 's/pointerEvents: "none"/pointerEvents: "auto"/' mixed/DefaultPip.tsx >"$dir/DefaultPip.tsx"
 cp mixed/Lab.tsx "$dir/Lab-pip-intercepts.tsx"
 "$cli" build "$dir/Lab-pip-intercepts.tsx" -o "$dir/pip-intercepts"
-cp mixed/PipControls.tsx "$dir/"
+cp mixed/DefaultPip.tsx "$dir/"
 if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/pip-intercepts/bundle.js" \
     "$bin" --exact "$pip_badge" >"$dir/pip-intercepts.log" 2>&1; then
     echo "An intercepting PiP badge escaped mounted pointer verification" >&2

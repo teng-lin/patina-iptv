@@ -1,8 +1,25 @@
 import { expect, open, test } from "nsh/test";
 import { api, presentation } from "./Plugin";
 
-test("API 7 exports exactly the 22 Default renderers", () => {
+test("API 7 exports exactly the 39 Default renderers", () => {
   const roles = [
+    "DefaultConfirmation",
+    "DefaultGameCheck",
+    "DefaultInfo",
+    "DefaultMissing",
+    "DefaultMultiviewControls",
+    "DefaultMultiviewMenu",
+    "DefaultPip",
+    "DefaultPlayerPanels",
+    "DefaultRecovery",
+    "DefaultStatus",
+    "DefaultToast",
+    "DefaultLibrary",
+    "DefaultPickerTitle",
+    "DefaultPickerActions",
+    "DefaultPlaylistsHeader",
+    "DefaultPlaylistsModal",
+    "DefaultInspect",
     "DefaultGuideHeader",
     "DefaultGuideRuler",
     "DefaultGuideEmpty",

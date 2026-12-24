@@ -2222,21 +2222,17 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                     });
                     let size = crate::kit::scale::Scale::new();
                     let render = move || {
-                        if lease.is_some() || missing_banner.is_some() {
-                            grid::mixed_guide(
-                                has_ruler,
-                                has_empty,
-                                lease.is_some().then_some(ruler_binding),
-                                missing_banner,
-                                guide_store,
-                                kit,
-                                touch,
-                                rows,
-                            )
-                            .into_element()
-                        } else {
-                            grid::guide(guide_store, kit, touch, rows).into_element()
-                        }
+                        grid::mixed_guide(
+                            has_ruler,
+                            has_empty,
+                            lease.is_some().then_some(ruler_binding),
+                            missing_banner,
+                            guide_store,
+                            kit,
+                            touch,
+                            rows,
+                        )
+                        .into_element()
                     };
                     let grid_host = crate::mixed::guide(primary_surface, render);
                     let grid_area = if let Some((ruler, empty, lease)) =

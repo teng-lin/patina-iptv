@@ -556,6 +556,7 @@ impl GuideRepairStore {
         self.port().local_offset_minutes(unix)
     }
 
+    #[cfg(any(test, not(patina_embedded_ui)))]
     pub(crate) fn focused_index(&self) -> Option<usize> {
         self.state(|s| s.rows().iter().position(|r| *r == s.focus))
             .flatten()

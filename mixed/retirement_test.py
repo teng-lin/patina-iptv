@@ -20,6 +20,22 @@ INVENTORY_PATH = Path(__file__).resolve().parent / "retirement-inventory.json"
 
 
 class SettingsRetirementGateTests(unittest.TestCase):
+    def test_unqualified_tsx_only_inventory_still_requires_rollback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._stage_minimal_repo(Path(tmp))
+            data = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
+            for entry in data["entries"]:
+                if entry["settings_renderer"] == "rust-native":
+                    entry.update(settings_renderer="tsx-embedded", compile_status="tsx-unverified",
+                                 artifact_status="tsx-unverified", runtime_status="tsx-unverified")
+            inventory = root / "inventory.json"
+            inventory.write_text(json.dumps(data), encoding="utf-8")
+            self.assertEqual(retirement.verify(root, inventory), [])
+            rel = data["rust_renderer_files"][0]
+            (root / rel).unlink()
+            errors = retirement.verify(root, inventory)
+            self.assertTrue(any(f"renderer file, missing: {rel}" in e for e in errors), errors)
+
     def _verify_mutated_inventory(self, mutator) -> list[str]:
         data = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
         mutated = copy.deepcopy(data)

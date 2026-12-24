@@ -1,5 +1,6 @@
-import { Image, nativeModule, View } from "nsh";
+import { nativeModule, View } from "nsh";
 import type { PipControlsFrame } from "./native";
+import { presentation } from "./Presentation";
 
 const { PipControlsPilot } = nativeModule<typeof import("./native")>("patina/desktop");
 
@@ -12,131 +13,38 @@ const ACTION_NEXT = 6;
 
 export function PipControls(frame: PipControlsFrame) {
   if (!frame.mount) return null;
-  const send = (action: number) =>
-    PipControlsPilot.send({
-      surface: frame.surface,
-      mount: frame.mount,
-      version: frame.version,
-      action,
-    });
-
-  const button = (
-    id: string,
-    label: string,
-    iconMarkup: string,
-    size: number,
-    action: number,
-    extraStyle?: Record<string, unknown>,
-  ) => (
-    <View
-      testID={id}
-      accessible
-      role="button"
-      accessibilityLabel={label}
-      class="bg-[#00000099] hover:bg-[#303030e0]"
-      onPress={() => send(action)}
-      style={{
-        width: size,
-        height: size,
-        borderRadius: size / 2,
-        alignItems: "center",
-        justifyContent: "center",
-        ...extraStyle,
-      }}
-    >
-      <Image
-        accessible={false}
-        src={`data:image/svg+xml,${encodeURIComponent(iconMarkup)}`}
-        style={{ width: size * 0.55, height: size * 0.55 }}
-      />
-    </View>
-  );
-
-  const controls = frame.open ? (
-    <View
-      style={{
-        position: "absolute",
-        top: 0,
-        right: 0,
-        bottom: 0,
-        left: 0,
-        pointerEvents: "box-none",
-        backgroundColor: frame.scrimBg,
-      }}
-    >
-      {button("pip-back", frame.backLabel, frame.backIcon, 32, ACTION_BACK, {
-        position: "absolute",
-        top: 8,
-        left: 8,
-      })}
-      {button("pip-close", frame.closeLabel, frame.closeIcon, 32, ACTION_CLOSE, {
-        position: "absolute",
-        top: 8,
-        right: 8,
-      })}
-      {frame.listenVisible
-        ? button("pip-listen", frame.listenLabel, frame.listenIcon, 32, ACTION_LISTEN, {
-            position: "absolute",
-            bottom: 8,
-            right: 8,
-          })
-        : null}
-      <View
-        style={{
-          position: "absolute",
-          top: 0,
-          right: 0,
-          bottom: 0,
-          left: 0,
-          alignItems: "center",
-          justifyContent: "center",
-          flexDirection: "row",
-          gap: 16,
-          pointerEvents: "box-none",
-        }}
-      >
-        {frame.zappable
-          ? button("pip-previous", frame.previousLabel, frame.previousIcon, 32, ACTION_PREVIOUS)
-          : null}
-        {button("pip-play", frame.playLabel, frame.playIcon, 48, ACTION_PLAY_PAUSE)}
-        {frame.zappable
-          ? button("pip-next", frame.nextLabel, frame.nextIcon, 32, ACTION_NEXT)
-          : null}
-      </View>
-    </View>
-  ) : null;
+  const { surface, mount, version } = frame;
+  const button = (label: string, icon: string, action: number) => ({
+    label,
+    icon,
+    onPress: () => PipControlsPilot.send({ surface, mount, version, action }),
+  });
 
   return (
     <View
       testID="tsx-pip-controls"
       style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, pointerEvents: "box-none" }}
     >
-      {frame.soundBadgeId ? (
-        <View
-          testID={frame.soundBadgeId}
-          accessible
-          accessibilityLabel={frame.soundBadgeLabel}
-          style={{
-            position: "absolute",
-            left: 8,
-            bottom: 8,
-            width: 24,
-            height: 24,
-            borderRadius: 12,
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: "#00000099",
-            pointerEvents: "none",
-          }}
-        >
-          <Image
-            accessible={false}
-            src={`data:image/svg+xml,${encodeURIComponent(frame.soundBadgeIcon)}`}
-            style={{ width: 14, height: 14 }}
-          />
-        </View>
-      ) : null}
-      {controls}
+      {presentation().DefaultPip({
+        badge: frame.soundBadgeId
+          ? { id: frame.soundBadgeId, label: frame.soundBadgeLabel, icon: frame.soundBadgeIcon }
+          : undefined,
+        controls: frame.open
+          ? {
+              scrimBg: frame.scrimBg,
+              back: button(frame.backLabel, frame.backIcon, ACTION_BACK),
+              close: button(frame.closeLabel, frame.closeIcon, ACTION_CLOSE),
+              listen: frame.listenVisible
+                ? button(frame.listenLabel, frame.listenIcon, ACTION_LISTEN)
+                : undefined,
+              previous: frame.zappable
+                ? button(frame.previousLabel, frame.previousIcon, ACTION_PREVIOUS)
+                : undefined,
+              play: button(frame.playLabel, frame.playIcon, ACTION_PLAY_PAUSE),
+              next: frame.zappable ? button(frame.nextLabel, frame.nextIcon, ACTION_NEXT) : undefined,
+            }
+          : undefined,
+      })}
     </View>
   );
 }

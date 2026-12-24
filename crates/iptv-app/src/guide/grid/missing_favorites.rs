@@ -128,14 +128,14 @@ pub(crate) fn banner_view<E: IntoElement>(
     kit: Kit,
     touch: TouchHook,
     size: Scale,
-    native: impl Fn() -> E + Copy + 'static,
+    fallback: impl Fn() -> E + Copy + 'static,
 ) -> AnyElement {
     let Some(host) = host else {
-        return native().into_element();
+        return fallback().into_element();
     };
     dynamic(move || {
         if host.renderer.get().is_none() {
-            return native().into_element();
+            return fallback().into_element();
         }
         when(
             move || (store.hooks().missing_favorites_banner)().is_some(),

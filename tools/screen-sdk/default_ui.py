@@ -7,7 +7,7 @@ from pathlib import Path
 from kit.native_css import parse_css
 
 ROOT = Path(__file__).resolve().parent
-VIEWS = "Guide Media Menu Playback Rail Recordings Search Settings Sports".split()
+VIEWS = "Guide Media Menu Playback Rail Recordings Search Settings Sports Confirmation GameCheck Info Missing Multiview Pip PlayerPanels Recovery Status Toast Library Picker Playlists Inspect".split()
 FILES = {"Default" + name + ".tsx" for name in VIEWS} | {"DefaultUI.ts", "DefaultTheme.ts"}
 
 

@@ -12,6 +12,7 @@ use nsh_core::{element::input, prelude::*};
 
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{LIST_ITEM, LIST_SECONDARY};
+#[cfg(any(test, not(patina_embedded_ui)))]
 use crate::kit::guide_source::inspection_error_text;
 use crate::kit::i18n::{clock_style, tr};
 use crate::kit::list_rows::{self, Mark, ROW_TWO};
@@ -289,6 +290,7 @@ fn interactive_body(
         )
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 fn native_chrome(store: GuideInspectStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
     view()
         .gap(move || size.px(12.0))
@@ -383,6 +385,7 @@ fn inspection_layer<E: IntoElement>(
     )
 }
 
+#[cfg(any(test, not(patina_embedded_ui)))]
 pub(crate) fn layer(
     store: GuideInspectStore,
     kit: Kit,
@@ -407,9 +410,21 @@ pub(crate) fn mixed_layer(
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> AnyElement {
     let Some(render) = render else {
+        #[cfg(all(patina_embedded_ui, not(test)))]
+        return when(
+            move || store.is_open(),
+            move || crate::kit::missing_renderer(covered),
+        )
+        .into_element();
+        #[cfg(any(test, not(patina_embedded_ui)))]
         return layer(store, kit, touch, covered).into_element();
     };
     inspection_layer(store, kit, touch, covered, move |size| {
+        #[cfg(all(patina_embedded_ui, not(test)))]
+        let fallback = move || crate::kit::renderer_alert(covered).py(move || size.px(12.0));
+        #[cfg(any(test, not(patina_embedded_ui)))]
+        let fallback = move || native_chrome(store, kit, touch, size);
+
         // A renderer change only replaces the chrome. The native body keeps
         // its window owner and its editor and list keep their element refs.
         when(
@@ -430,7 +445,7 @@ pub(crate) fn mixed_layer(
                 })
             },
         )
-        .otherwise(move || native_chrome(store, kit, touch, size))
+        .otherwise(fallback)
     })
     .into_element()
 }

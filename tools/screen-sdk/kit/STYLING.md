@@ -69,6 +69,11 @@ Import them by name from `patina-sdk`. See the [rail fixture](../tests/default-r
 for a working example. The components cover Guide header, ruler and empty
 state, Search, media browse and detail, recording banner, playback controls,
 menus, Settings rows, Sports and navigation tabs.
+They also include [player panels](../tests/default-player-panels/App.tsx),
+[pickers](../tests/default-picker/App.tsx), confirmations, library panels,
+Guide inspection, playlist dialogs, multiview and picture-in-picture controls.
+The [standalone Default plugin](../examples/default/README.md) shows how
+to supply the entire presentation table.
 
 The host supplies data and binds actions. An API 5 guide still receives only
 its offered guide capabilities. Reusing a component does not grant access to

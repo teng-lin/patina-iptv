@@ -59,18 +59,26 @@ manage remove
 
 ## Customize and verify
 
-[Plugin.tsx](Plugin.tsx) supplies all 22 functions in `DefaultPresentation`.
+[Plugin.tsx](Plugin.tsx) supplies all 39 functions in `DefaultPresentation`.
 To change one, replace its value in the table and retain its props and
 action bindings. Review the resulting source and approve a new digest for
 your own build. The host accepts one complete renderer table per engine.
-An invalid table leaves the built-in presentation in place. A valid package
-can still fail during a draw. Restart with `--builtin` to recover.
+An invalid table logs a warning and leaves the built-in presentation in
+place. Rebuild and approve a new digest when upgrading from the earlier
+22-role prototype. A valid package can still fail during a draw. Restart
+with `--builtin` to recover.
 
 The plugin renders the Guide header, ruler and empty state, rail, menus,
 search, Sports, media, recording banner, playback controls and Settings rows.
-The host still owns the native grid, channel list, video, sensitive editors,
-focus routing, permissions and action validation. The native grid and list
-are mounted from host TSX. They are not public plugin capabilities.
+The same table now covers player panels, status, programme information,
+game checks, missing favorites, confirmations, recovery, multiview,
+picture-in-picture controls, toasts, library panels, playlist headers and
+dialogs, Guide inspection and picker controls.
+
+The host mounts the native grid, channel list and video. It retains sensitive
+editors, focus routing, permissions and action validation. Call the callbacks
+from the current props and discard them when the view closes. Linux file-key
+recovery stays native so private filesystem details stay out of the plugin.
 
 Run `bash tools/screen-sdk/test.sh` with the mixed-pilot test executable
 and split bundle as its two arguments. The test labels each non-null draw

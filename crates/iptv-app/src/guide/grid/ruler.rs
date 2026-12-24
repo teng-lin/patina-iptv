@@ -61,6 +61,16 @@ pub(super) fn ruler(
             move || button(|| tr("Now")).on_press(move || pan.to_now()),
         )
     };
+    let native_label = move || {
+        view()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex_row()
+            .items_center()
+            .gap(move || size.px(6.0))
+            .child(date_time(store, kit, size, pan).flex_1().min_w(px(0.0)))
+            .child(make_now_button())
+    };
     // Opening both side panels can leave less than one clock label per
     // programme slot. Space ticks independently of the programme grid.
     let minimum_pitch = computed(move || {
@@ -125,33 +135,12 @@ pub(super) fn ruler(
                             #[cfg(feature = "mixed-screens")]
                             {
                                 when(move || tsx_ruler_label.get(), || view().flex_1())
-                                    .otherwise(move || {
-                                        view()
-                                            .flex_1()
-                                            .min_w(px(0.0))
-                                            .flex_row()
-                                            .items_center()
-                                            .gap(move || size.px(6.0))
-                                            .child(
-                                                date_time(store, kit, size, pan)
-                                                    .flex_1()
-                                                    .min_w(px(0.0)),
-                                            )
-                                            .child(make_now_button())
-                                    })
+                                    .otherwise(native_label)
                                     .into_element()
                             }
                             #[cfg(not(feature = "mixed-screens"))]
                             {
-                                view()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(move || size.px(6.0))
-                                    .child(date_time(store, kit, size, pan).flex_1().min_w(px(0.0)))
-                                    .child(make_now_button())
-                                    .into_element()
+                                native_label().into_element()
                             }
                         }),
                 )

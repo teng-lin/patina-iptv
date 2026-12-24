@@ -239,3 +239,71 @@ Retain the supplied item identity when activating a league or tab.
 ## DefaultSports
 
 Pass the original projected item to the offered callback. Only the host can authorize playback.
+
+## DefaultConfirmation
+
+Keep cancel and confirm distinct. Preserve disabled buttons, the focused row and its reveal callbacks.
+
+## DefaultGameCheck
+
+Show only offered choices for the current game. A later candidate has its own callbacks.
+
+## DefaultInfo
+
+Display channel, title and badges above playback. Keep rates and next programme in the footer.
+
+## DefaultMissing
+
+Explain missing favorites. Offer Review and Dismiss only while the host supplies the actions.
+
+## DefaultMultiviewControls
+
+Use the supplied tile controls and labels. Leave the video surfaces in their host positions.
+
+## DefaultMultiviewMenu
+
+Distinguish the selected tile from keyboard focus. Forward presses using the row's own callback.
+
+## DefaultPip
+
+Keep Back, Close and sound controls in the supplied order and preserve the audio badge.
+
+## DefaultPlayerPanels
+
+Preserve dimmed actions that can explain a limit when pressed.
+
+## DefaultRecovery
+
+Preserve scroll reveal, the focused recovery action and disabled states during recovery.
+
+## DefaultStatus
+
+Keep the status text and retry control over the existing player. Display the diagnostic detail slot as supplied.
+
+## DefaultToast
+
+Show a passive, non-interactive notice for the lifetime chosen by the host.
+
+## DefaultLibrary
+
+Keep the scroll position across updates and reveal the focused action when keyboard navigation resumes.
+
+## DefaultPlaylistsHeader
+
+Show only the supplied labels and preserve the host's detail slot for private provider information.
+
+## DefaultPlaylistsModal
+
+Keep masked fields in the supplied slot. Respect disabled actions and the current confirmation selection.
+
+## DefaultPickerTitle
+
+Use the offered title and guide assignment instructions above the existing list.
+
+## DefaultPickerActions
+
+Bind each action to its own callback and leave focus in the picker until the host closes it.
+
+## DefaultInspect
+
+Keep the inspected time range, loading status and navigation actions synchronized.

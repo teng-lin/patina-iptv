@@ -6,6 +6,21 @@ An embedded default does not certify a release or permit deletion of fallback co
 The rollout checker reports `hold-release` for an embedded target with missing
 evidence and `hold-rust-default` for a target still configured to use Rust.
 
+## Default presentation in embedded builds
+
+The [Default example](../tools/screen-sdk/examples/default/README.md) uses the
+same public TSX components as the built-in presentation. In production
+`patina_embedded_ui` builds, Rust omits duplicate presentation code for the
+missing-favorites banner, player status and information, recording and VOD
+controls, Guide inspection and repair, backup review and playlist controls.
+Shared lists, editors, video and command validation still run in the host.
+Required bindings are checked at startup. If a required renderer disappears
+later, its open surface shows the existing unavailable message.
+
+Plain Rust hosts, optional pilots and test builds keep their rollback paths.
+Linux file-key recovery requires native controls even in an embedded build.
+Check Settings retirement separately before removing the remaining sources.
+
 ## Single Source of Truth
 
 Platform rollout eligibility is evaluated directly from `mixed/retirement-inventory.json` via `mixed/rollout.py` (which delegates inventory integrity verification to `mixed/retirement.py`). Do **not** maintain a second status registry.

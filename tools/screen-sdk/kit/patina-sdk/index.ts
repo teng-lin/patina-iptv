@@ -30,6 +30,23 @@ export type * from "./ServiceSDK";
 export * from "./home";
 export * from "./DefaultUI";
 export type DefaultPresentation = Pick<typeof import("./DefaultUI"),
+  | "DefaultConfirmation"
+  | "DefaultGameCheck"
+  | "DefaultInfo"
+  | "DefaultMissing"
+  | "DefaultMultiviewControls"
+  | "DefaultMultiviewMenu"
+  | "DefaultPip"
+  | "DefaultPlayerPanels"
+  | "DefaultRecovery"
+  | "DefaultStatus"
+  | "DefaultToast"
+  | "DefaultLibrary"
+  | "DefaultPickerTitle"
+  | "DefaultPickerActions"
+  | "DefaultPlaylistsHeader"
+  | "DefaultPlaylistsModal"
+  | "DefaultInspect"
   | "DefaultGuideHeader"
   | "DefaultGuideRuler"
   | "DefaultGuideEmpty"
