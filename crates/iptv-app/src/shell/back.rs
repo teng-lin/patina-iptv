@@ -448,6 +448,7 @@ fn guide_back(ui: Owner, mode: ViewMode) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ShelfStep {
     CloseTimeline,
+    OpenRail,
     CloseColumns,
     AllChannels,
     Home,
@@ -466,12 +467,19 @@ fn shelf_step(ui: Owner) -> Option<ShelfStep> {
     if facts.timeline_page && facts.game_guide.is_none() && store.focus_pane() == Pane::Guide {
         return Some(ShelfStep::CloseTimeline);
     }
-    // Backdrop views without a shelf own their Home page too. Never step
-    // through the stock list and rail on the way out of that page.
-    if facts.shelf.is_none() && !crate::wiring::navigation::guide_backdrop() {
+    if facts.game_guide.is_some() {
         return None;
     }
-    if facts.game_guide.is_some() {
+    // A full desktop guide can cover every native navigation affordance.
+    // Back must expose the named destinations even while video is playing.
+    let desktop_guide = desktop::DESKTOP && crate::mixed::custom_surface("full-guide");
+    if desktop_guide {
+        match store.focus_pane() {
+            Pane::Rail => return Some(ShelfStep::Leave),
+            Pane::Guide => {}
+            _ => return Some(ShelfStep::OpenRail),
+        }
+    } else if facts.shelf.is_none() && !crate::wiring::navigation::guide_backdrop() {
         return None;
     }
     if store.focus_pane() != Pane::Guide {
@@ -491,6 +499,8 @@ fn shelf_step(ui: Owner) -> Option<ShelfStep> {
     // An empty list with no All shortcut is already at the root.
     Some(if store.focus().hint {
         ShelfStep::ClearHint
+    } else if desktop_guide {
+        ShelfStep::OpenRail
     } else if crate::root::player::can_return(ui) {
         ShelfStep::Player
     } else {
@@ -510,6 +520,7 @@ fn shelf_back(ui: Owner, step: ShelfStep) -> bool {
             store.command(GuideCommand::TimelinePage(false));
             store.command(GuideCommand::JumpToNow);
         }
+        ShelfStep::OpenRail => lists::open_rail(ui, Some(RailItem::Tv)),
         ShelfStep::CloseColumns => store.command(GuideCommand::CloseColumns { clear_hint: true }),
         ShelfStep::AllChannels => {
             (store.hooks().activate_entry)(ALL);
