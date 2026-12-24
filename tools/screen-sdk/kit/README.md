@@ -3,6 +3,8 @@
 See [native CSS and Default components](STYLING.md) for styling and reuse.
 See [standalone Default](../examples/default/README.md) for the experimental API 7 desktop plugin.
 
+New to Patina? Give your coding agent [these step-by-step instructions](GETTING_STARTED.md).
+
 Read the [viewer walkthrough for coding agents](starter/AGENTS.md) before designing a guide. The scaffold copies it into each new project.
 
 Try the [Patina design system](DESIGN.md). Run `python3 -B design.py components` here for the offline reference. After setting up the preview tools, run `python3 -B design.py preview --interactive` to try the [component gallery](gallery/README.md).

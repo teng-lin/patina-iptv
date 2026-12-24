@@ -105,10 +105,6 @@ pub(crate) fn fixture_explore_offered(ui: Owner) -> bool {
 /// settings explorer, where Back returns (the same cases as
 /// `SportsStore::back`, which the Back prediction must agree with).
 pub(crate) fn in_panel(ui: Owner) -> bool {
-    // A custom screen opens a dismissible drawer over the selected event.
-    if crate::kit::layout::sports_drawer() {
-        return false;
-    }
     let searching = ui
         .run(crate::stores::window::WindowSet::lookup)
         .regular(|main| main.surfaces)
@@ -167,7 +163,7 @@ pub(crate) fn search_offered(ui: Owner) -> bool {
 
 fn notice_allowed_on(store: SportsStore) -> bool {
     use crate::stores::sports::Pane;
-    !matches!(store.pane(), Pane::StartOver(..) | Pane::FixtureConsent(..))
+    !matches!(store.pane(), Pane::FixtureConsent(..))
 }
 
 pub(crate) fn watch_notice_allowed(ui: Owner) -> bool {
@@ -603,7 +599,6 @@ pub(crate) fn install(
             };
             let choice = find_choice(index, &option);
             if watch_enabled
-                && crate::kit::layout::sports_custom()
                 && action == PlaybackIntent::Live
                 && option.status == iptv_core::sports::WatchStatus::Possible
             {

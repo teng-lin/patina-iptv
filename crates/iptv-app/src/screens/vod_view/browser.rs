@@ -5,8 +5,6 @@
 use iptv_core::vod::Sort;
 use iptv_core::vod::{Card, Kind};
 use iptv_presentation::browse::RailItem;
-#[cfg(any(test, not(patina_embedded_ui)))]
-use iptv_presentation::vod::Destination;
 use iptv_presentation::vod::{CatalogGroup, Control};
 use nsh_base::input;
 use nsh_core::prelude::*;
@@ -14,7 +12,7 @@ use nsh_core::prelude::*;
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::i18n::{tr, trf};
 use crate::kit::scale::Scale;
-use crate::kit::ui_kit;
+use crate::kit::{navigation_rail as rail, ui_kit};
 use crate::stores::vod::VodStore;
 
 use super::browse_copy::{BrowseCopy, Part};
@@ -33,105 +31,85 @@ fn rail_labels(store: VodStore) -> bool {
     store.chrome().control == Control::Navigation && !store.chrome().one_pane
 }
 
+/// The top of the ‹ that closes the page, as on every full page. The panel is
+/// too narrow for its usual left, so it stands over the icons.
+pub(super) const ARROW_TOP: f32 = 16.0;
+
+pub(super) fn rail_item_height(store: VodStore, kit: Kit) -> f32 {
+    let above = if kit.back_controls() {
+        ARROW_TOP - rail::PADDING_Y + ui_kit::TOUCH + rail::ITEM_MARGIN
+    } else {
+        0.0
+    };
+    rail::item_height_below(above, store.chrome().destinations.len())
+}
+
+pub(super) fn rail_focused(store: VodStore, kit: Kit, item: RailItem) -> bool {
+    let chrome = store.chrome();
+    chrome.control == Control::Navigation && chrome.destination == item && kit.keys_shown()
+}
+
+pub(super) fn rail_selected(store: VodStore, item: RailItem) -> bool {
+    match item {
+        RailItem::Movies => store.chrome().kind == Kind::Movie,
+        RailItem::Shows => store.chrome().kind == Kind::Series,
+        _ => false,
+    }
+}
+
 #[cfg(any(test, not(patina_embedded_ui)))]
 fn native_navigation(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
+    let part = move |bottom: bool| {
+        view().children(
+            rail::ITEMS
+                .into_iter()
+                .filter(move |item| item.at_bottom() == bottom)
+                .map(move |item| {
+                    rail::item_button(
+                        kit,
+                        touch,
+                        size,
+                        item,
+                        rail::ItemState {
+                            visible: move || store.chrome().destinations.contains(&item),
+                            expanded: move || rail_labels(store),
+                            focused: move || rail_focused(store, kit, item),
+                            selected: move || rail_selected(store, item),
+                            height: move || rail_item_height(store, kit),
+                        },
+                        move || store.choose_destination(item),
+                    )
+                }),
+        )
+    };
     view()
-        .w(move || size.px(if rail_labels(store) { 275.0 } else { 70.0 }))
+        .w(move || px(rail::width(rail_labels(store))))
         .h_full()
         .flex_shrink_0()
+        .overflow_hidden()
         .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
-        .pt(move || size.px(16.0))
-        .pb(move || size.px(24.0))
-        .gap(move || size.px(10.0))
+        .py(px(rail::PADDING_Y))
         .child(when(
             move || kit.back_controls(),
             move || {
-                ui_kit::corner_page_back(size, move || {
-                    touch.notify();
-                    store.close();
-                })
-                .ml(move || size.px(20.0))
+                ui_kit::round_back(
+                    ui_kit::TOUCH,
+                    0.0,
+                    || crate::tint(0xFFFFFF, crate::theme::RESTING_ALPHA),
+                    || tr("Close"),
+                    move || {
+                        touch.notify();
+                        store.close();
+                    },
+                )
+                .mx(px((rail::RAIL_W - ui_kit::TOUCH) / 2.0))
+                .mt(px(ARROW_TOP - rail::PADDING_Y))
+                .mb(px(rail::ITEM_MARGIN))
             },
         ))
+        .child(part(false))
         .child(view().flex_1())
-        .children(
-            [
-                (Destination::Live, RailItem::Tv, tr("Live TV")),
-                (Destination::Sports, RailItem::Sports, tr("Sports")),
-                (Destination::Movies, RailItem::Movies, tr("Movies")),
-                (Destination::Shows, RailItem::Shows, tr("Shows")),
-                (
-                    Destination::Recordings,
-                    RailItem::Recordings,
-                    tr("Recordings"),
-                ),
-            ]
-            .into_iter()
-            .map(move |(destination, item, label)| {
-                let offered = move || store.chrome().destinations.contains(&destination);
-                when(offered, move || {
-                    let focused = move || {
-                        store.chrome().control == Control::Navigation
-                            && store.chrome().destination == destination
-                    };
-                    view()
-                        .h(move || size.px(52.0))
-                        .mx(move || size.px(6.0))
-                        .items_center()
-                        .justify_center()
-                        .rounded(move || size.px(crate::theme::RADIUS))
-                        .bg(move || {
-                            if focused() {
-                                rgb(crate::theme::FOCUSED_CELL)
-                            } else {
-                                crate::tint(0, 0)
-                            }
-                        })
-                        .role(AccessibilityRole::Tab)
-                        .label(label)
-                        .accessibility_state(move || AccessibilityState {
-                            selected: match destination {
-                                Destination::Movies => store.chrome().kind == Kind::Movie,
-                                Destination::Shows => store.chrome().kind == Kind::Series,
-                                _ => false,
-                            },
-                            ..Default::default()
-                        })
-                        .on_press(move || {
-                            touch.notify();
-                            store.choose_destination(destination);
-                        })
-                        .flex_row()
-                        .gap(move || size.px(14.0))
-                        .child(
-                            svg(ui_kit::icons::rail(item))
-                                .size(move || size.px(26.0))
-                                .text_color(move || {
-                                    rgb(if focused() {
-                                        crate::theme::FOCUSED_TEXT
-                                    } else {
-                                        crate::theme::LIST_TEXT
-                                    })
-                                }),
-                        )
-                        .child(when(
-                            move || rail_labels(store),
-                            move || {
-                                ui_kit::label(size, label).number_of_lines(1).text_color(
-                                    move || {
-                                        rgb(if focused() {
-                                            crate::theme::FOCUSED_TEXT
-                                        } else {
-                                            crate::theme::LIST_TEXT
-                                        })
-                                    },
-                                )
-                            },
-                        ))
-                })
-            }),
-        )
-        .child(view().flex_1())
+        .child(part(true))
 }
 
 fn category_button(

@@ -97,8 +97,8 @@ impl Default for Visibility {
 impl Visibility {
     /// Whether a control can appear in the row or in More. The host still
     /// decides which of these controls are available during playback.
-    /// Live games needs no switch of its own: Sports is opt-in already, and
-    /// the host offers it only while a game plays.
+    /// Live games needs no switch of its own: the Sports setting covers it,
+    /// and the host offers it only while a game plays.
     pub const fn shows(self, control: Control) -> bool {
         match control {
             Control::LiveGames => true,

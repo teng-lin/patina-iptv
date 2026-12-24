@@ -654,7 +654,7 @@ fn a_sports_tile_is_not_offered_while_a_cast_target_is_present() {
     assert!(!iptv_app::player_has_source(1));
 }
 
-const START_OVER: &str = "id:sports-start-over >> role:button[Start from beginning]";
+const START_OVER: &str = "id:menu-panel >> role:menuitem[/^Start from beginning/]";
 
 /// Casting, a Sports replay (Start from beginning) is refused locally, as Live
 /// TV refuses catch-up: through `refuse_local_playback`, whose notice shows
@@ -678,7 +678,7 @@ fn a_sports_replay_with_a_cast_target_is_refused_with_the_notice() {
     back_to_guide(app);
     open_loaded_hub(app);
     let opens = iptv_app::player_opens(0);
-    step(app.press_key("enter"));
+    step(app.press_key("m"));
     step(app.wait_for(START_OVER));
     let rejected = iptv_app::sports_rejections();
     step(app.press(START_OVER));
@@ -709,7 +709,7 @@ fn a_sports_replay_without_a_cast_target_opens_the_player() {
     back_to_guide(app);
     open_loaded_hub(app);
     let opens = iptv_app::player_opens(0);
-    step(app.press_key("enter"));
+    step(app.press_key("m"));
     step(app.wait_for(START_OVER));
     step(app.press(START_OVER));
     step(app.run_for(DELAY));

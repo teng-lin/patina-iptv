@@ -1,4 +1,5 @@
 use super::*;
+use crate::browse::{VodAvailability, rail_items_with_sports};
 use iptv_core::vod::{DISCOVERY_PAGE, Episode, Progress};
 fn card(id: &str) -> Card {
     Card {
@@ -1871,58 +1872,48 @@ fn back_from_a_played_movie_shows_its_progress_on_the_list() {
 }
 
 #[test]
-fn the_rail_leaves_out_destinations_that_can_never_show_anything() {
+fn the_panel_has_the_items_it_has_beside_live_tv() {
+    let items = rail_items_with_sports(VodAvailability::default(), true);
     let mut s = Screen::default();
-    assert_eq!(
-        s.destinations(),
-        [
-            Destination::Live,
-            Destination::Movies,
-            Destination::Shows,
-            Destination::Recordings
-        ]
-    );
-    // Every enabled playlist is M3U, and the host never records.
-    s.set_navigation(false, false);
-    s.begin(Kind::Movie);
-    assert_eq!(s.destinations(), [Destination::Live], "kept across begin");
-    s.browse_horizontal(-1);
-    assert_eq!(s.control, Control::Navigation);
-    assert_eq!(s.destination, Destination::Live, "not the hidden Movies");
-    s.browse_vertical(1);
-    assert_eq!(s.destination, Destination::Live);
-    // An Xtream playlist arrives: Movies and Shows come back.
-    s.set_navigation(true, false);
-    s.browse_vertical(1);
-    assert_eq!(s.destination, Destination::Movies);
-    s.browse_vertical(5);
-    assert_eq!(s.destination, Destination::Shows, "no Recordings");
-    // And go again with the remote on them.
-    s.set_navigation(false, true);
-    assert_eq!(s.destination, Destination::Live);
-    s.browse_vertical(1);
-    assert_eq!(s.destination, Destination::Recordings);
+    s.set_destinations(items.clone());
+    for kind in [Kind::Movie, Kind::Series] {
+        s.begin(kind);
+        assert_eq!(s.destinations(), items, "kept across begin");
+        s.browse_horizontal(-1);
+        assert_eq!(s.control, Control::Navigation);
+        assert_eq!(
+            s.destination,
+            if kind == Kind::Movie {
+                RailItem::Movies
+            } else {
+                RailItem::Shows
+            }
+        );
+        // Every item is reached, first to last, and the ends hold.
+        s.browse_vertical(-20);
+        for item in &items {
+            assert_eq!(s.destination, *item);
+            s.browse_vertical(1);
+        }
+        assert_eq!(s.destination, RailItem::Settings);
+    }
+    s.begin_shelf(Shelf::RecentlyAdded);
+    assert_eq!(s.destinations(), items, "kept across a shelf");
 }
 
 #[test]
-fn sports_availability_survives_catalog_switching_and_clears_focus_when_disabled() {
-    let mut screen = Screen::default();
-    assert!(!screen.destinations().contains(&Destination::Sports));
-    screen.set_sports_navigation(true);
-
-    for kind in [Kind::Movie, Kind::Series] {
-        screen.begin(kind);
-        screen.browse_horizontal(-1);
-        assert_eq!(screen.control, Control::Navigation);
-        screen.browse_vertical(if kind == Kind::Movie { -1 } else { -2 });
-        assert_eq!(screen.destination, Destination::Sports);
-    }
-
-    screen.set_navigation(true, false);
-    assert_eq!(screen.destination, Destination::Sports);
-    screen.set_sports_navigation(false);
-    assert_eq!(screen.destination, Destination::Live);
-    assert!(!screen.destinations().contains(&Destination::Sports));
+fn a_panel_item_that_goes_sends_the_remote_to_live_tv() {
+    let mut s = Screen::default();
+    s.set_destinations(rail_items_with_sports(VodAvailability::default(), true));
+    s.begin(Kind::Movie);
+    s.browse_horizontal(-1);
+    // Every enabled playlist is M3U now.
+    s.set_destinations(vec![RailItem::Search, RailItem::Tv, RailItem::Settings]);
+    assert_eq!(s.destination, RailItem::Tv);
+    // The panel opens on Live TV where it has no Movies.
+    s.begin(Kind::Movie);
+    s.browse_horizontal(-1);
+    assert_eq!(s.destination, RailItem::Tv);
 }
 
 #[test]

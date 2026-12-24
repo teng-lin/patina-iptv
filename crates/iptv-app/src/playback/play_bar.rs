@@ -598,7 +598,6 @@ fn native_actions(store: PlayBarStore, kit: Kit, touch: TouchHook, controls: Mem
         .items_center()
         .gap(move || px(group_gap()))
         .child(side(
-            store,
             controls,
             Edge::Leading,
             (
@@ -612,7 +611,6 @@ fn native_actions(store: PlayBarStore, kit: Kit, touch: TouchHook, controls: Mem
         ))
         .child(group(store, kit, touch, controls, order::TRANSPORT))
         .child(side(
-            store,
             controls,
             Edge::Trailing,
             (
@@ -677,31 +675,6 @@ fn button_accessibility(
     }
 }
 
-/// Use only spare width on the trailing side. Borrowing from the leading
-/// half would move the transport even when the whole row still fits.
-fn record_caption(store: PlayBarStore, layout: Memo<Layout>) -> Option<(String, f32)> {
-    if !layout.with(|l| l.row.contains(&Control::Record)) {
-        return None;
-    }
-    let end = (store.hooks().record_end)()?;
-    let label = format!("{} → {end}", control_label_tr(Control::Record));
-    let font = crate::kit::fonts::roboto_font(crate::kit::scale::text_room(LIVE_GAMES_LABEL_SIZE));
-    let extra = (measure_text(&font, &label).0.ceil() + 24.0 - target()).max(0.0);
-    let width = store
-        .size()
-        .map_or_else(|| crate::kit::viewport::size().width.0, |s| s.width.0);
-    let room = width - 2.0 * (bar_margin() + panel_padding());
-    let fits = layout.with(|l| {
-        let size = measures(l.label_live_games);
-        let transport = size.group(order::TRANSPORT, &l.row);
-        let spare = room - transport - 2.0 * size.group_gap;
-        let leading = size.side(order::ADJUST, order::BROWSE, &l.row);
-        let trailing = size.side(order::PROGRAM, order::VIEW, &l.row);
-        trailing + extra <= spare - leading.max(spare / 2.0)
-    });
-    fits.then_some((label, extra))
-}
-
 /// An icon button shared by touch, pointer and D-pad. Admission and actions
 /// are resolved from the same stable identity on every input path.
 fn button(
@@ -713,7 +686,6 @@ fn button(
 ) -> View {
     let size = target();
     let caption = computed(move || match control {
-        Control::Record => record_caption(store, layout),
         Control::LiveGames if layout.with(|l| l.label_live_games) => Some((
             control_label_tr(control).to_owned(),
             measures(true).live_games_extra,
@@ -728,6 +700,7 @@ fn button(
         .then(nsh_core::element::desktop::current_window);
     let icon_window = target_window.clone();
     let accessibility_hooks = hooks.clone();
+    let hooks_record_end = hooks.record_end.clone();
     let control_shown = hooks.control_shown.clone();
     let recording_active_color = hooks.recording_active.clone();
     let control_label_hook = hooks.control_label.clone();
@@ -768,8 +741,11 @@ fn button(
         .label(move || control_label_hook(control))
         // Why a control drawn disabled cannot act, said on focus (#279).
         .optional_accessibility_description(move || {
+            // The button stays an icon; the stop time is only spoken.
             if control == Control::Record {
-                return caption.get().map(|(text, _)| SharedString::from(text));
+                return (hooks_record_end)().map(|end| {
+                    SharedString::from(format!("{} → {end}", control_label_tr(control)))
+                });
             }
             (control == Control::Multiview)
                 .then(|| multiview_disabled_reason().map(playback_words::reason))
@@ -782,11 +758,7 @@ fn button(
             move || caption.with(Option::is_some),
             move || {
                 text(move || caption.get().map_or_else(String::new, |(text, _)| text))
-                    .test_id(if control == Control::Record {
-                        "bar-record-end"
-                    } else {
-                        "play-bar-live-games-label"
-                    })
+                    .test_id("play-bar-live-games-label")
                     .number_of_lines(1)
                     .font_family(crate::kit::fonts::SANS)
                     .text_size(move || crate::kit::scale::font_px(LIVE_GAMES_LABEL_SIZE))
@@ -861,7 +833,6 @@ enum Edge {
 /// `trailing` group, packed against `edge` with the room to spare between
 /// them and the transport (`iptv_presentation::play_bar::layout`).
 fn side(
-    store: PlayBarStore,
     controls: Memo<Layout>,
     edge: Edge,
     (leading, leading_view): (&'static [Control], View),
@@ -875,11 +846,7 @@ fn side(
         })
     };
     let side = view().flex_row().items_center().flex_1().min_w(move || {
-        let extra = match edge {
-            Edge::Leading => 0.0,
-            Edge::Trailing => record_caption(store, controls).map_or(0.0, |(_, extra)| extra),
-        };
-        px(controls.with(|l| measures(l.label_live_games).side(leading, trailing, &l.row)) + extra)
+        px(controls.with(|l| measures(l.label_live_games).side(leading, trailing, &l.row)))
     });
     match edge {
         Edge::Leading => side.justify_start(),

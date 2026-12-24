@@ -321,7 +321,7 @@ impl PlayBarCoord {
                 crate::root::panels::enabled(ui, iptv_presentation::panels::Control::Record)
             }
             Control::Favorite | Control::Details => crate::root::player::playing(ui).is_some(),
-            // Only while a game plays: Sports is opt-in already.
+            // Only while a game plays.
             Control::LiveGames => crate::root::sports_watch::playing(ui),
             Control::Tracks => {
                 !crate::root::cast::is_remote(ui)

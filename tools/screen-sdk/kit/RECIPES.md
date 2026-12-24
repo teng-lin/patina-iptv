@@ -105,7 +105,7 @@ The adapter exposes only rows supplied by the host. For a large catalog supply a
 
 ### Past the ninth row
 
-The host sends nine positions around the viewer's row and slides them as that row moves. Append this helper to the virtual list above and use it in place of `listGuide`.
+The host sends nine positions around the viewer's row (with `guideRows: "fill"`, enough to reach the bottom of the window) and slides them as that row moves. Append this helper to the virtual list above and use it in place of `listGuide`.
 
 ```tsx
 import { createGuideWindow, GuideMoveButton, type GuideMove } from "patina-sdk";
