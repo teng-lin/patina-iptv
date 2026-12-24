@@ -79,7 +79,7 @@ export function createNewsGuide(accessory?: () => JSX.Element | null) {
             <ChannelTile
               theme={theme}
               command={slot.select}
-              focused={slot.focused}
+              focused={slot.keyFocused}
               playing={slot.playing}
               testID={"trial-select-" + index}
               label={label}

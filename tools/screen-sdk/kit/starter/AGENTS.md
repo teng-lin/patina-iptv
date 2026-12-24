@@ -56,6 +56,24 @@ Hand the viewer the controls without coaching. Ask one task question, such as �
 - **Recovery.** Back closes the topmost layer, then returns to the previous surface with focus restored. Confirm a route to Live TV and Settings and a way back to Built-in. A user who cannot find the exit is blocked even if a hidden shortcut works.
 - **Discoverability.** After enabling a feature, tell the viewer exactly where it appeared. For example, “Open News in the sidebar.” Verify that destination beside every supported guide. Explain when content comes from the current group.
 
+### Choose controls by input
+
+Read `python3 -B "$KIT/design.py" controls` before choosing interactions.
+Run the relevant walkthrough for each supported input. Record the exact
+action, visible response and next focus target. Use separate evidence for
+desktop keyboard and mouse. A click cannot prove that Enter works.
+
+| Primary input | Familiar starting point | First interruption to test |
+| --- | --- | --- |
+| Desktop keyboard | Arrows, Enter, Home, Tab for Groups, Escape | Open a menu and return to the row |
+| Desktop mouse or trackpad | Click, right-click, vertical channels, sideways time | Wheel then Down before settling |
+| Phone or tablet touch | Tap, hold, swipe, visible controls | Drag from a card and release at a boundary |
+| TV remote | D-pad, OK, one layer per Back | First Down and return from Groups |
+
+Ask what the viewer expects when switching inputs. Keep the playing marker
+when the key ring disappears. Repeat the test with remapped keys where
+available. Record unsupported actions rather than inventing gestures.
+
 ## 5. Preserve the interaction when wiring the SDK
 
 Keep the API 5 snapshot entry when using a mounted guide. Follow the kit's RECIPES.md. Use the real host's offered actions and labels. The presence of a select callback alone does not prove what OK does. Leave global Back and Escape to the host. Keep keyboard simulations in App.tsx.

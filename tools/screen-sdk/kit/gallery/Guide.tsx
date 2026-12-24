@@ -49,7 +49,7 @@ export function mountedGuide(read: () => Guide) {
       }}>
         <View style={{ width: width() }}>
           <ChannelTile testID={"gallery-tile-" + i} theme={theme}
-            command={slot.select} focused={slot.focused} playing={slot.playing}
+            command={slot.select} focused={slot.keyFocused} playing={slot.playing}
             selected={selected} label={label}>
             <View style={{ flex: 1, justifyContent: "center", paddingHorizontal: theme().gap }}>
               <Text style={{ fontSize: theme().bodySize, color: slot.select() ? theme().text : theme().muted,

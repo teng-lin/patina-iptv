@@ -26,11 +26,11 @@ export function mountedGuide(read: () => Guide) {
   const input = createGuideInput(read);
   const rows = Array.from({ length: 9 }, (_, i) => {
     const slot = guide.row(i);
-    const label = () => [slot.channel(), slot.title()].filter(Boolean).join(" · ");
+    const label = () => [slot.playing() ? "Playing" : "", slot.channel(), slot.title()].filter(Boolean).join(" · ");
     return () => !guide.covered() && slot.visible() ? (
       <View style={{ height: theme().target + 12, flexShrink: 0 }}>
         <ChannelTile theme={theme} testID={"station-" + i}
-          label={label} command={slot.select} focused={slot.focused} />
+          label={label} command={slot.select} focused={slot.keyFocused} playing={slot.playing} />
       </View>
     ) : null;
   });

@@ -5,13 +5,16 @@ try “Keep Cedar playing, find what follows Workshop, then pin that channel.”
 If someone presses a station to see its schedule and changes playback, revisit the
 interaction before adjusting colors.
 
-Start with [the interview and mockup](starter/AGENTS.md). Use the kit directory
+Start with [the interview and mockup](starter/AGENTS.md) and [input conventions](CONTROLS.md). Use the kit directory
 for these commands. Reference lookup works offline with Python alone. Preview
 runs trusted TSX using the [pinned NSH tools](README.md).
 
 ```sh
 python3 -B design.py components
 python3 -B design.py component ChannelTile
+python3 -B design.py controls desktop
+python3 -B design.py controls mobile
+python3 -B design.py controls tv
 python3 -B design.py tokens
 python3 -B design.py themes
 python3 -B design.py patterns
@@ -81,7 +84,7 @@ Separate what is playing from where the viewer is looking.
 ```tsx
 <ChannelTile theme={theme} testID="station" command={slot.select}
   label={() => [slot.playing() ? "Playing" : "", slot.channel(), slot.title()].filter(Boolean).join(", ")}
-  focused={slot.focused} playing={slot.playing} />
+  focused={slot.keyFocused} playing={slot.playing} />
 ```
 
 Localize the label. Pass selected only for a distinct choice such as a pin.

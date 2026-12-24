@@ -38,6 +38,18 @@ class DesignTests(unittest.TestCase):
         for token in ("playing", "focusRing", "selected", "nowIndicator", "live"):
             self.assertIn(token, self.cli("tokens").stdout)
 
+    def test_each_input_has_a_discoverable_walkthrough(self):
+        for mode, action in (("mouse", "Right-click"), ("keyboard", "Shift+F10"),
+                             ("touch", "Drag vertically"), ("remote", "D-pad")):
+            self.assertIn(action, self.cli("controls", mode).stdout)
+            self.assertIn(action, self.cli("controls").stdout)
+        self.assertEqual(self.cli("controls", "mobile").stdout, self.cli("controls", "touch").stdout)
+        self.assertEqual(self.cli("controls", "tv").stdout, self.cli("controls", "remote").stdout)
+        desktop = self.cli("controls", "desktop").stdout
+        self.assertIn("Shift+F10", desktop)
+        self.assertIn("Right-click", desktop)
+        self.assertNotEqual(self.cli("controls", "unknown").returncode, 0)
+
     def test_audit_requires_observations(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "report.json"

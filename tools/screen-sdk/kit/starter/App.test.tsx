@@ -25,3 +25,15 @@ test("a reused position selects its current offer and disappears under cover", a
   await app.press(slot);
   expect(app.texts()).toContain("Selected River");
 });
+
+test("pointer hides the key ring and the next key restores it on the same station", async () => {
+  const app = await open("./App.tsx");
+  const ring = "id:live >> id:station-0-focus";
+  await app.waitFor(ring);
+  await app.press("id:mode");
+  expect(app.count(ring)).toBe(0);
+  expect(app.count("id:live >> role:button[River · Morning]")).toBe(1);
+  await app.press("id:mode");
+  await app.waitFor(ring);
+  expect(app.texts()).toContain("No selection");
+});

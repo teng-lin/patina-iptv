@@ -25,7 +25,7 @@ export function mountedGuide(read: () => Guide) {
       <View ref={anchor.ref} onLayout={anchor.onLayout}
         style={{ height: theme().target + 12, flexShrink: 0, marginBottom: theme().gap }}>
         <ChannelTile theme={theme} command={slot.select} label={label}
-          focused={slot.focused} playing={slot.playing} testID={"station-" + index} />
+          focused={slot.keyFocused} playing={slot.playing} testID={"station-" + index} />
       </View>
     ) : null;
   });

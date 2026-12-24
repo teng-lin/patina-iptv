@@ -27,6 +27,11 @@ def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(dest="command", required=True)
     docs = sections("DESIGN.md")
+    inputs = {name.lower(): body for name, body in sections("CONTROLS.md").items()}
+    inputs.update(desktop="Keyboard\n\n" + inputs["keyboard"] + "\n\nMouse\n\n" + inputs["mouse"],
+                  mobile=inputs["touch"], tv=inputs["remote"])
+    controls = commands.add_parser("controls", help="look up input conventions and a walkthrough")
+    controls.add_argument("mode", nargs="?", choices=inputs)
     names = [name for name in docs if name not in ("Tokens", "Themes", "Patterns")]
     commands.add_parser("components", help="list the documented controls")
     commands.add_parser("component", help="look up an import and interaction contract").add_argument(
@@ -43,7 +48,9 @@ def main(argv=None):
             sys.executable, "-B", ROOT / "playground/launch.py", args.entry.absolute(),
             *(["--interactive"] if args.interactive else []),
         ])
-    if args.command == "components":
+    if args.command == "controls":
+        print(inputs[args.mode] if args.mode else (ROOT / "CONTROLS.md").read_text(encoding="utf-8"))
+    elif args.command == "components":
         for name in names:
             print(name, "—", docs[name].splitlines()[0])
     elif args.command == "component":
