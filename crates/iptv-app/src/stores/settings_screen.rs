@@ -455,6 +455,26 @@ struct DraftBaseline {
     conflict_revision: u64,
 }
 
+/// The controls a renderer shows around the pages and rows.
+#[cfg(feature = "mixed-screens")]
+pub(crate) struct RendererControls {
+    /// The keys are on the UI update control.
+    pub(crate) updates_focused: bool,
+    /// How often OK pressed it.
+    pub(crate) updates_request: u32,
+    /// The Guides control, if shown.
+    pub(crate) guides: Option<GuidesControl>,
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) struct GuidesControl {
+    /// The keys are on it, or in its open list.
+    pub(crate) focused: bool,
+    pub(crate) open: bool,
+    /// The keys the open list got ([`Screen::guides_keys`]).
+    pub(crate) keys: String,
+}
+
 /// Feature store owning the settings screen state and commands.
 #[derive(Clone, Copy)]
 pub(crate) struct SettingsStore {
@@ -480,6 +500,8 @@ pub(crate) struct SettingsStore {
     updates_shown: Signal<bool>,
     /// Counts presses of that control. The renderer owns what a press does.
     updates_presses: Signal<u32>,
+    /// Whether this window's renderer shows a Guides control.
+    guides_shown: Signal<bool>,
     revision: Signal<u64>,
     port: Stored<Rc<dyn SettingsPort>>,
     tasks: Stored<Rc<dyn TaskPort>>,
@@ -513,6 +535,7 @@ impl SettingsStore {
             last_page: signal("general"),
             updates_shown: signal(false),
             updates_presses: signal(0),
+            guides_shown: signal(false),
             revision: signal(0),
             port: stored(Rc::new(port) as Rc<dyn SettingsPort>),
             tasks: stored(Rc::new(tasks) as Rc<dyn TaskPort>),
@@ -949,34 +972,59 @@ impl SettingsStore {
             let mut screen = Screen::opened(PAGES, self.last_page.get_untracked(), &ctx);
             screen.set_playlists(self.playlist_rows());
             screen.set_updates(self.updates_shown.get_untracked());
+            screen.set_guides(self.guides_shown.get_untracked());
             self.screen.set(Some(screen));
             self.refresh_vpn_summary();
             log::info!("iptv settings: open");
         }
     }
 
-    /// The renderer shows its UI update control, or no longer does.
+    /// Which controls of its own the renderer shows around the pages and rows.
     #[cfg(feature = "mixed-screens")]
-    pub(crate) fn show_updates(&self, shown: bool) {
-        if self.updates_shown.get_untracked() == shown {
+    pub(crate) fn show_controls(&self, updates: bool, guides: bool) {
+        if self.updates_shown.get_untracked() == updates
+            && self.guides_shown.get_untracked() == guides
+        {
             return;
         }
-        self.updates_shown.set(shown);
+        self.updates_shown.set(updates);
+        self.guides_shown.set(guides);
         self.update_screen(|s| {
             if let Some(s) = s {
-                s.set_updates(shown);
+                s.set_updates(updates);
+                s.set_guides(guides);
             }
         });
     }
 
-    /// Whether the keys are on the UI update control, and its press count.
+    /// What those controls show now.
     #[cfg(feature = "mixed-screens")]
-    pub(crate) fn updates_control(&self) -> (bool, u32) {
-        let focused = self.screen.with(|s| {
-            s.as_ref()
-                .is_some_and(|s| s.pane() == Pane::Updates && s.editor().is_none())
+    pub(crate) fn controls(&self) -> RendererControls {
+        let guides_shown = self.guides_shown.get();
+        let updates_request = self.updates_presses.get();
+        self.screen.with(|s| RendererControls {
+            updates_focused: s
+                .as_ref()
+                .is_some_and(|s| s.pane() == Pane::Updates && s.editor().is_none()),
+            updates_request,
+            guides: s.as_ref().filter(|_| guides_shown).map(|s| GuidesControl {
+                focused: s.pane() == Pane::Guides,
+                open: s.guides_open(),
+                keys: s.guides_keys().to_owned(),
+            }),
+        })
+    }
+
+    /// A tap on the Guides control.
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn press_guides(&self) {
+        self.mapping.set(None);
+        self.draft.set(None);
+        self.update_screen(|s| {
+            if let Some(s) = s {
+                s.press_guides();
+            }
         });
-        (focused, self.updates_presses.get())
     }
 
     pub(crate) fn close(&self) {
@@ -1089,11 +1137,6 @@ impl SettingsStore {
         }
         self.apply_effect(effect);
         self.sync_draft_open();
-        true
-    }
-
-    pub(crate) fn back(&self) -> bool {
-        self.key(Action::Back);
         true
     }
 
@@ -1807,7 +1850,9 @@ impl SettingsStore {
             (Pane::Rows, None) if self.focused_playlist().is_some() => {
                 tr("▲▼ move   ◀▶ playlist controls   OK select   Back pages")
             }
-            (Pane::Rows | Pane::Updates, None) => tr("▲▼ move   OK change   ◀ Back pages"),
+            (Pane::Rows | Pane::Updates | Pane::Guides, None) => {
+                tr("▲▼ move   OK change   ◀ Back pages")
+            }
         }
     }
 

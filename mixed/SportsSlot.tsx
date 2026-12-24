@@ -1,5 +1,6 @@
 import { installPresentation } from "./Presentation";
 import { startGallery } from "./GuideGallery";
+import { guides } from "./BundledGuides";
 import { restoreNews } from "./NewsSetting";
 import {installScreens} from "./ScreenSlot";
 import { installSurface } from "./SurfaceSlot";
@@ -15,9 +16,7 @@ type Extension =
       geometry: "cards" | "list" | "rows";
       render: (screen: Screen) => ReturnType<typeof View>;
     };
-type BundledGuide = Readonly<{ id: string; title: string; version: string }>;
-// NSH's chunk import. A desktop host answers only for the guides it embeds. A
-// debug host started for reload or the gallery also answers those names.
+// NSH's chunk import. Only a debug host started for reload answers these names.
 declare const __nsh_import: (id: string, needs: string[]) => Promise<unknown>;
 let plugin: Extension | undefined;
 // A fresh identity also fences reinstalling the same package.
@@ -48,15 +47,16 @@ export function installPlugin(module: unknown, reload?: Hooks) {
   redraw.set(++revision);
 }
 
-/** Offers the reviewed guides inside this executable. A host without them
- * refuses the first name, and the built-in views stay. */
-async function bundledGuides() {
-  const host = await __nsh_import("Guides.js", []).catch(() => undefined) as
-    { guides: readonly BundledGuide[] } | undefined;
-  if (!host) return;
-  const entries = host.guides.map((g) => ({ ...g, installed: true, bundled: true }));
-  await startGallery(async (id) => id === "index" ? { entries } : __nsh_import(`Guide-${id}.js`, []), installPlugin)
-    .catch(() => { console.warn("Bundled guides unavailable"); });
+/** Offers the reviewed guides inside this bundle. */
+function bundledGuides() {
+  if (!guides.length) return;
+  const entries = guides.map(({ load: _, ...guide }) => ({ ...guide, installed: true, bundled: true }));
+  void startGallery(async (id) => {
+    if (id === "index") return { entries };
+    const guide = guides.find((g) => g.id === id);
+    if (!guide) throw Error("Unknown bundled guide");
+    return guide.load();
+  }, installPlugin).catch(() => { console.warn("Bundled guides unavailable"); });
 }
 
 import("./Plugin")

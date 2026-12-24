@@ -130,6 +130,7 @@ def main(binary, bundle):
         for source in (SDK.parents[1] / "mixed").glob("*.ts*"):
             if source.is_file():
                 shutil.copyfile(source, host / source.name)
+        shutil.copytree(SDK.parents[1] / "mixed/guides", host / "guides")
         linked = host / "BundledDefault.ts"
         linked.write_text(trace(linked.read_text()))
         output = root / "desktop"

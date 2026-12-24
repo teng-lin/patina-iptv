@@ -374,7 +374,7 @@ const extensionTheme = {
 function gJoin(parts, separator = "  ·  ") {
 	return parts.filter(Boolean).join(separator);
 }
-function gReveal(focused) {
+function gReveal(focused, vertical = "nearest") {
 	if (!focused) return {};
 	let node = null;
 	return {
@@ -384,7 +384,7 @@ function gReveal(focused) {
 		onLayout: () => {
 			node?.reveal({
 				horizontal: "nearest",
-				vertical: "nearest",
+				vertical,
 				animated: false
 			});
 			node = null;
@@ -702,7 +702,7 @@ function homeFrame(wide) {
 	};
 }
 function gBand(row, index, wide, keys, time) {
-	const reveal = gReveal(keys && row.focused);
+	const reveal = gReveal((keys || !isTouch()) && row.focused, "end");
 	const title = (row.favorite ? "★ " : "") + row.channel;
 	const h = gRowHeight(wide);
 	const listing = gListing(row);
@@ -798,8 +798,8 @@ function gShelf(first, wide, read) {
 				bindProp(__nsh_hv19, "accessibilityLabel", () => gJoin([row.channel, listing.title]));
 				prop(__nsh_hv19, "hoverStyle", { opacity: .86 });
 				prop(__nsh_hv19, "activeStyle", { opacity: .67 });
-				bindProp(__nsh_hv19, "onPress", () => row.select);
-				bindProp(__nsh_hv19, "onLongPress", () => row.menu);
+				bindProp(__nsh_hv19, "onPress", () => unlessPanned(row.select));
+				bindProp(__nsh_hv19, "onLongPress", () => unlessPanned(row.menu));
 				bindProp(__nsh_hv19, "onContextMenu", () => row.menu);
 				bindProp(__nsh_hv19, "style", () => ({
 					width: w,
@@ -857,6 +857,7 @@ function gToolPills(f) {
 function gStrip(...parts) {
 	return (() => {
 		const __nsh_hv22 = element("view");
+		spread(__nsh_hv22, panWatch());
 		prop(__nsh_hv22, "style", {
 			height: 54,
 			flexShrink: 0
@@ -1252,7 +1253,7 @@ function chromeTools(f) {
 const RUNWAY = 50;
 const MIDDLE = 4;
 const WINDOW = 9;
-function touchRows(read, pitch, page) {
+function touchRows(read, pitch, page, spot) {
 	let y = 0, view = 0, top = 0, way = 0, before = 0;
 	let held = /* @__PURE__ */ new Map();
 	let spent;
@@ -1286,8 +1287,12 @@ function touchRows(read, pitch, page) {
 	exact = atStart(first);
 	before = !atStart(first) ? RUNWAY : 0;
 	held = names(first);
-	const start = { y: before * untracked(pitch) };
+	const start = { y: before * untracked(pitch) + untracked(() => spot?.at?.(first) ?? 0) };
 	y = start.y;
+	if (spot) spot.at = (f) => {
+		const [name] = names(f).keys();
+		return !isTouch() || f.keys || name === void 0 || held.get(name) !== 0 ? 0 : Math.max(0, y - before * pitch());
+	};
 	const runway = signal(before);
 	effect(() => {
 		const f = read(), next = names(f);
@@ -1376,7 +1381,7 @@ function timeDrag(read, half) {
 		onResponderTerminate: end
 	};
 }
-function guideRows(read, stamps, wide, height, page) {
+function guideRows(read, stamps, wide, height, page, spot) {
 	const hook = untracked(() => read().mountedLogo);
 	const logo = typeof hook === "function" ? hook : void 0;
 	const keys = computed(() => read().keys);
@@ -1393,7 +1398,7 @@ function guideRows(read, stamps, wide, height, page) {
 		}));
 	});
 	const input = createGuideInput(read);
-	const touch = touchRows(read, () => height() + 8, page);
+	const touch = touchRows(read, () => height() + 8, page, spot);
 	let axis = 0;
 	const follow = () => !isTouch() || keys();
 	return {
@@ -1625,6 +1630,7 @@ function mountedGuide(live) {
 		const f = read();
 		return !f.compact && !f.covered && f.toggleLayout ? "home/" + f.columnsWidth : "";
 	});
+	const spot = {};
 	return (() => {
 		const __nsh_hv57 = element("view");
 		bindProp(__nsh_hv57, "accessibilityElementsHidden", () => behind());
@@ -1633,11 +1639,14 @@ function mountedGuide(live) {
 			minHeight: 0
 		});
 		insert(__nsh_hv57, () => {
-			if (timeline()) return mountedTimeline(read, wide());
-			if (!home()) return renderGuide(read());
+			if (timeline()) {
+				spot.at = void 0;
+				return mountedTimeline(read, wide());
+			}
+			if (!home()) return renderGuide(read(), spot);
 			const w = wide();
 			windowSize();
-			return untracked(() => mountedHome(read, w));
+			return untracked(() => mountedHome(read, w, spot));
 		});
 		return __nsh_hv57;
 	})();
@@ -1649,7 +1658,7 @@ function routeButton(read, offer, draw) {
 	});
 	return each(() => run() ? [run()] : [], (command) => untracked(() => draw(command(), () => read().keys)), (command) => command);
 }
-function mountedHome(read, wide) {
+function mountedHome(read, wide, spot) {
 	const first = untracked(read);
 	const { hero, shelf, detail } = homeFrame(wide);
 	let page = null;
@@ -1657,15 +1666,15 @@ function mountedHome(read, wide) {
 	const rows = guideRows(read, computed(() => [{
 		key: ++serial,
 		frame: read()
-	}]), wide, () => gRowHeight(wide), () => page);
+	}]), wide, () => gRowHeight(wide), () => page, spot);
 	const part = (draw) => () => {
 		const f = read();
 		return draw(f, f.rows.find((row) => row.focused));
 	};
 	const actions = [
-		part((f, current) => [f.preview.playing && f.preview.open ? gPill("cinema-guide-preview", "Return to player", f.preview.open, { selected: f.preview.focused }) : null, current?.select ? gPill("cinema-home-play", current.live ? "Watch live" : "Open", current.select, { selected: !f.preview.focused }) : null]),
+		part((f, current) => [f.preview.playing && f.preview.open ? gPill("cinema-guide-preview", "Return to player", f.preview.open, { selected: f.preview.focused }) : null, current?.select ? gPill("cinema-home-play", current.live ? "Watch live" : "Open", unlessPanned(current.select), { selected: !f.preview.focused }) : null]),
 		routeButton(read, (f) => f.toggleLayout, (run, keys) => gPill("cinema-home-guide", "TV Guide", run, void 0, "TV Guide", keys)),
-		part((_, current) => gStep("cinema-home-options", "Options", current?.menu))
+		part((_, current) => gStep("cinema-home-options", "Options", unlessPanned(current?.menu)))
 	];
 	return (() => {
 		const __nsh_hv58 = element("view");
@@ -1703,6 +1712,7 @@ function mountedHome(read, wide) {
 			() => hero ? (() => {
 				const __nsh_hv60 = element("view");
 				prop(__nsh_hv60, "testID", "cinema-live-home");
+				spread(__nsh_hv60, panWatch());
 				prop(__nsh_hv60, "style", {
 					height: hero,
 					flexShrink: 0,
@@ -1734,6 +1744,7 @@ function mountedHome(read, wide) {
 			})() : gFocusLine() ? part((f) => gFocusText(gFocus(f))) : null,
 			() => shelf ? (() => {
 				const __nsh_hv63 = element("view");
+				spread(__nsh_hv63, panWatch());
 				prop(__nsh_hv63, "style", {
 					height: shelf,
 					flexShrink: 0,
@@ -1748,10 +1759,6 @@ function mountedHome(read, wide) {
 		], __nsh_hv64);
 		append(__nsh_hv58, __nsh_hv59);
 		insert(__nsh_hv58, () => part((f) => gNavigation(f, wide, () => {
-			page?.scrollTo({
-				y: 0,
-				animated: false
-			});
 			if (f.columnsOpen) f.closeColumns?.();
 			else f.now.run?.();
 		})), __nsh_hv59);
@@ -1792,7 +1799,7 @@ function gEmpty(f) {
 		return __nsh_hv67;
 	})()];
 }
-function renderGuide(f) {
+function renderGuide(f, spot) {
 	const { preview } = f;
 	const current = f.rows.find((row) => row.focused);
 	const wide = windowSize().width - f.columnsWidth >= 720 && windowSize().height >= 480;
@@ -1813,9 +1820,9 @@ function renderGuide(f) {
 	} : homeFrame(wide);
 	const actions = f.compact || f.covered ? [] : [
 		preview.playing && preview.open ? gPill("cinema-guide-preview", "Return to player", preview.open, { selected: preview.focused }) : null,
-		current?.select ? gPill("cinema-home-play", current.live ? "Watch live" : "Open", current.select, { selected: !preview.focused }) : null,
+		current?.select ? gPill("cinema-home-play", current.live ? "Watch live" : "Open", unlessPanned(current.select), { selected: !preview.focused }) : null,
 		gStep("cinema-home-guide", "TV Guide", f.toggleLayout),
-		gStep("cinema-home-options", "Options", current?.menu)
+		gStep("cinema-home-options", "Options", unlessPanned(current?.menu))
 	];
 	return (() => {
 		const __nsh_hv68 = element("view");
@@ -1838,6 +1845,7 @@ function renderGuide(f) {
 		prop(__nsh_hv75, "ref", (node) => {
 			page = node;
 		});
+		bindProp(__nsh_hv75, "contentOffset", () => ({ y: f.compact ? 0 : untracked(() => spot?.at?.(f) ?? 0) }));
 		prop(__nsh_hv75, "style", {
 			flex: 1,
 			minHeight: 0
@@ -1862,6 +1870,7 @@ function renderGuide(f) {
 			() => hero && !f.covered ? (() => {
 				const __nsh_hv71 = element("view");
 				prop(__nsh_hv71, "testID", "cinema-live-home");
+				spread(__nsh_hv71, panWatch());
 				prop(__nsh_hv71, "style", {
 					height: hero,
 					flexShrink: 0,
@@ -1893,6 +1902,7 @@ function renderGuide(f) {
 			})() : null,
 			() => shelf && !f.covered ? (() => {
 				const __nsh_hv74 = element("view");
+				spread(__nsh_hv74, panWatch());
 				prop(__nsh_hv74, "style", {
 					height: shelf,
 					flexShrink: 0,

@@ -8,7 +8,8 @@ fn main() {
     println!("cargo:rerun-if-changed=build_version.rs");
     println!("cargo:rerun-if-changed=bundled_guides.rs");
     println!("cargo:rerun-if-changed=desktop_bundle.rs");
-    println!("cargo:rerun-if-changed=guides");
+    println!("cargo:rerun-if-changed=../../mixed/guides");
+    println!("cargo:rerun-if-changed=../../mixed/BundledGuides.ts");
     println!("cargo:rerun-if-changed=screens_renderers.rs");
     println!("cargo:rerun-if-changed=../../nsh.rev");
     println!(
@@ -160,9 +161,10 @@ fn main() {
             desktop_bundle::read_verified(&bundle)
                 .and_then(|payload| std::fs::write(out.join("patina-ui.js"), payload))
                 .expect("stage compiled desktop UI");
-            bundled_guides::stage(std::path::Path::new("guides"), &out)
-                .expect("stage the bundled guides");
         }
+        // Every platform compiles this crate, so no build ships unreviewed guides.
+        bundled_guides::verify(std::path::Path::new("../../mixed"))
+            .expect("check the bundled guides");
         println!("cargo:rustc-cfg=patina_embedded_ui");
     }
     println!("cargo:rustc-check-cfg=cfg(patina_airplay_probe)");

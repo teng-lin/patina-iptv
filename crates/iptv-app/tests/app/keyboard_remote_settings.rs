@@ -841,3 +841,113 @@ fn desktop_keys_reach_and_run_the_ui_update_check() {
         step(app.press_key(if key == "ok" { "enter" } else { key }));
     });
 }
+
+/// Opens the guide list from the pages with keys alone, switches to both
+/// bundled guides and back, then leaves with Back.
+#[cfg(feature = "mixed-pilot")]
+fn switch_bundled_guides(app: &mut Headless, mut tap: impl FnMut(&mut Headless, &str)) {
+    const FOCUSED: &str = "id:tsx-settings >> id:focused-guides";
+    step(app.wait_for_within("id:tsx-settings >> id:plain-guides", WAIT));
+    tap(app, "up");
+    step(app.wait_for_within(FOCUSED, WAIT));
+    tap(app, "down");
+    step(app.wait_for_within("id:tsx-settings >> id:plain-guides", WAIT));
+    tap(app, "up");
+    tap(app, "ok");
+    step(app.wait_for_within("id:gallery-builtin >> text:Active", WAIT));
+
+    // The list opens on Cinema, the first guide that is not in use.
+    tap(app, "ok");
+    step(app.wait_for_within("id:gallery-cinema >> text:Active", WAIT));
+    // The focus moved to Built-in, two rows above UHF without Cinema's.
+    tap(app, "down");
+    tap(app, "ok");
+    step(app.wait_for_within("id:gallery-uhf >> text:Active", WAIT));
+    step(app.back());
+    step(app.wait_for_gone("id:guide-gallery", WAIT));
+    assert!(
+        shows(app, "id:settings-content"),
+        "Back closes only the list"
+    );
+    step(app.wait_for_within(FOCUSED, WAIT));
+
+    // Reopened, the list still knows the choice. Built-in is above Cinema.
+    tap(app, "ok");
+    step(app.wait_for_within("id:gallery-uhf >> text:Active", WAIT));
+    tap(app, "up");
+    tap(app, "ok");
+    step(app.wait_for_within("id:gallery-builtin >> text:Active", WAIT));
+    step(app.back());
+    step(app.wait_for_gone("id:guide-gallery", WAIT));
+    tap(app, "down");
+    step(app.back());
+    step(app.wait_for_gone("id:settings-content", WAIT));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn tv_remote_switches_the_bundled_guides() {
+    use nsh_core::platform::{Idiom, Os};
+    use nsh_tv::RemoteKey;
+    fn here() {}
+    if !crate::headless::mixed_settings_active() {
+        return;
+    }
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_DEVICE_SIGNALS", "1")],
+    ) else {
+        return;
+    };
+    iptv_app::use_remote_key_phases();
+    let mut settings = Settings::new();
+    settings.set("guide.autoplay", Value::Bool(false)).unwrap();
+    let mut fixture = personalization::launch(
+        home,
+        settings,
+        |config| {
+            config.environment.idiom = Idiom::Tv;
+            config.environment.os = Os::Android;
+            config.viewport = Size::new(px(960.0), px(540.0));
+        },
+        |_| {},
+    );
+    let app = &mut fixture.app;
+    device_signals::report(app, "tv", false, true);
+    open_settings(app);
+    switch_bundled_guides(app, |app, key| {
+        step(app.remote_tap(match key {
+            "up" => RemoteKey::Up,
+            "down" => RemoteKey::Down,
+            "ok" => RemoteKey::Ok,
+            other => panic!("unexpected key {other}"),
+        }));
+    });
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn desktop_keys_switch_the_bundled_guides() {
+    fn here() {}
+    if !crate::headless::mixed_settings_active() {
+        return;
+    }
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_DEVICE_SIGNALS", "1")],
+    ) else {
+        return;
+    };
+    let mut fixture = personalization::focus_guide(personalization::launch(
+        home,
+        Settings::new(),
+        |_| {},
+        |_| {},
+    ));
+    let app = &mut fixture.app;
+    device_signals::report(app, "desktop", true, false);
+    open_settings(app);
+    switch_bundled_guides(app, |app, key| {
+        step(app.press_key(if key == "ok" { "enter" } else { key }));
+    });
+}

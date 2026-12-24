@@ -26,7 +26,7 @@ class GuideImpact(unittest.TestCase):
             "crates/iptv-guide/src/lib.rs",
             "crates/iptv-epg/src/lib.rs",
             "mixed/GuideGallery.tsx",
-            "mixed/android/build_guides.py",
+            "mixed/guides/cinema.js",
             "tools/screen-sdk/kit/starter/Plugin.tsx",
         ):
             with self.subTest(path=path):

@@ -185,6 +185,7 @@ export async function mountMobileScreens({
         renderRecordings={recordingsChrome}
         primarySettingsOnly={true}
         supportsUiUpdates={uiUpdatesAvailable()}
+        supportsGuides={galleryAvailable()}
         recoveryDialog={<View>{() => Confirmation(recoveryDialog(), DialogPilot.sendRecovery)}</View>}
         renderStartupRecovery={startupRecoveryChrome}
         renderSettings={({ surface }) =>

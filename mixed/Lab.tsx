@@ -32,6 +32,7 @@ import { chooserSlot } from "./Chooser";
 import { sportsChrome, sportsPreviewChrome, sportsRailChrome } from "./Sports";
 import { updatesFor } from "./Updates";
 import { uiUpdatesAvailable } from "./UiUpdates";
+import { available as galleryAvailable } from "./GuideGallery";
 import { renderWizard } from "./Wizard";
 import { organizationChrome } from "./Organization";
 import { favoritesChrome } from "./Favorites";
@@ -324,6 +325,7 @@ mount(() => {
         peerRail2={<DesktopRail frame={peerRail2} selection={selectedScreens} guide={guideHeaderPeer2} />}
         peerRail3={<DesktopRail frame={peerRail3} selection={selectedScreens} guide={guideHeaderPeer3} />}
         supportsUiUpdates={uiUpdatesAvailable()}
+        supportsGuides={galleryAvailable()}
         renderSettings={settingsRenderer([main, peer, peer2, peer3])}
       />
     </>
