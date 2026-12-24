@@ -3,7 +3,7 @@
 pub(super) struct RowKeys {
     serial: u64,
     scope: Option<(u64, (u64, u64, u64))>,
-    // Only the immediately preceding permitted page, at most nine entries.
+    // Only the immediately preceding permitted page, one entry a row.
     previous: Vec<(usize, String, u64)>,
 }
 

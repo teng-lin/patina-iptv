@@ -120,6 +120,15 @@ pub(crate) fn guide_corner() -> bool {
     guide_backdrop() && crate::mixed::custom_surface("guide-preview")
 }
 
+/// Whether the guide wants channels down to the bottom of any window, not a
+/// fixed number of them.
+pub(crate) fn guide_fills() -> bool {
+    #[cfg(feature = "mixed-screens")]
+    return crate::mixed::custom_surface("guide-rows");
+    #[cfg(not(feature = "mixed-screens"))]
+    false
+}
+
 /// Who draws the menu of sections. Every other rule about Patina's rail over
 /// the guide follows from this one. The rail keeps the focus and the commands
 /// where the guide draws the menu, but takes no space.

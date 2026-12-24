@@ -21,6 +21,20 @@ const BESIDE: usize = 3;
 /// Rows a layout for the whole screen gets.
 pub(super) const PAGE: usize = 9;
 
+/// The least height of a row in a guide that fills its page, so that a window of
+/// any height gets rows down to its bottom.
+const FILLED_ROW: f32 = 56.0;
+/// The most rows such a guide gets.
+const FILLED_MOST: usize = 32;
+
+/// How many rows a guide for the whole screen gets: `PAGE`, or enough to fill a
+/// window this tall when it asks for that (`guideRows = "fill"`).
+pub(super) fn page_rows(fill: Option<f32>) -> usize {
+    fill.map_or(PAGE, |height| {
+        ((height / FILLED_ROW).ceil() as usize).clamp(PAGE, FILLED_MOST)
+    })
+}
+
 /// How far a row's programmes reach before and after the cursor, in minutes. A
 /// timeline starts at the half hour before the cursor.
 const BEFORE: i32 = 30;
@@ -34,9 +48,9 @@ const AIRINGS: usize = 40;
 pub(super) enum Extent {
     /// Those beside the focus that the native grid shows.
     Beside(Option<(usize, usize)>),
-    /// `PAGE` rows around the focus. The focused row always has a place, so a
-    /// refused channel stands there without its name.
-    Page,
+    /// This many rows around the focus ([`page_rows`]). The focused row always
+    /// has a place, so a refused channel stands there without its name.
+    Page(usize),
 }
 
 /// One channel at the cursor's minute.
@@ -142,11 +156,11 @@ fn shown(row: usize, visible: Option<(usize, usize)>) -> std::ops::RangeInclusiv
     }
 }
 
-/// `PAGE` rows with the focus in the middle, or as near as the list's ends let
+/// `rows` rows with the focus in the middle, or as near as the list's ends let
 /// it be.
-fn page(row: usize, len: usize) -> std::ops::RangeInclusive<usize> {
-    let first = row.saturating_sub(PAGE / 2).min(len.saturating_sub(PAGE));
-    first..=(first + PAGE - 1).max(row)
+fn page(row: usize, len: usize, rows: usize) -> std::ops::RangeInclusive<usize> {
+    let first = row.saturating_sub(rows / 2).min(len.saturating_sub(rows));
+    first..=(first + rows - 1).max(row)
 }
 
 /// A listing's words and what they are. A title that looks scored stays
@@ -217,13 +231,13 @@ pub(super) fn read(
     let catalog = &**view.catalog();
     let range = match extent {
         Extent::Beside(visible) => shown(place.row, visible),
-        Extent::Page => page(place.row, view.channel_count()),
+        Extent::Page(rows) => page(place.row, view.channel_count(), rows),
     };
     let (rows, metadata): (Vec<_>, Vec<_>) = range
         .filter_map(|row| {
             let channel = view.channel(row)?;
             let refused = || {
-                (matches!(extent, Extent::Page) && row == place.row).then(|| {
+                (matches!(extent, Extent::Page(_)) && row == place.row).then(|| {
                     let row = GuideLineupRow {
                         state: "unavailable".to_owned(),
                         focused: true,
@@ -260,7 +274,7 @@ pub(super) fn read(
                 .filter(|after| after.start >= program.end)
                 .and_then(named)
                 .unwrap_or_default();
-            let airings = if matches!(extent, Extent::Page) {
+            let airings = if matches!(extent, Extent::Page(_)) {
                 around(catalog, place, channel, program)
                     .into_iter()
                     .filter_map(named)
@@ -516,7 +530,7 @@ mod tests {
                 let of = |a: &GuideLineupNext| (a.title.clone(), a.start_offset_minutes.unwrap());
                 row.airings.iter().map(of).collect::<Vec<_>>()
             };
-            let row = read(Extent::Page, "");
+            let row = read(Extent::Page(PAGE), "");
             assert_eq!(
                 titles(&row),
                 [
@@ -530,7 +544,7 @@ mod tests {
             assert_eq!(row.title, "Birch");
             assert_eq!(row.next, row.airings[2]);
             // One the viewer may not see is left out, not the ones after it.
-            let titles = titles(&read(Extent::Page, "Cedar"));
+            let titles = titles(&read(Extent::Page(PAGE), "Cedar"));
             assert_eq!(titles.len(), 4);
             assert!(titles.iter().all(|(title, _)| title != "Cedar"));
             // The small summary beside the native grid needs only the next one.
@@ -558,6 +572,21 @@ mod tests {
     }
 
     #[test]
+    fn a_guide_that_fills_its_page_gets_rows_down_to_the_bottom() {
+        assert_eq!(page_rows(None), PAGE);
+        assert_eq!(page_rows(Some(300.0)), PAGE);
+        for height in [800.0, 1080.0, 1678.0] {
+            assert!(page_rows(Some(height)) as f32 * FILLED_ROW >= height);
+        }
+        assert_eq!(page_rows(Some(9000.0)), FILLED_MOST);
+        // The focus is mid-page, and the page stays full at the list's ends.
+        assert_eq!(page(30, 60, 20), 20..=39);
+        assert_eq!(page(2, 60, 20), 0..=19);
+        assert_eq!(page(59, 60, 20), 40..=59);
+        assert_eq!(page(3, 5, 20), 0..=19, "a short list ends the rows itself");
+    }
+
+    #[test]
     fn a_page_keeps_its_size_at_the_ends_and_hides_who_a_refused_focus_is() {
         in_runtime(|| {
             let view = view(schedule(20, &[(5, NOW, NOW + HOUR, "Amber")]));
@@ -565,7 +594,7 @@ mod tests {
                 read(
                     &view,
                     place(row, 0),
-                    Extent::Page,
+                    Extent::Page(PAGE),
                     allows,
                     |_, _| true,
                     |name| name,

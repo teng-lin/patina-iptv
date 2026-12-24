@@ -2325,6 +2325,7 @@ const guideLayout = "backdrop";
 const guidePreview = "corner";
 const guideNavigation = "shelf";
 const guideReturn = "direct";
+const guideRows = "fill";
 function compactTab(id, label, icon, run, focused, selected = false) {
 	const reveal = gReveal(focused);
 	const color = focused ? gInk : selected ? gLive : gText;
@@ -2694,8 +2695,9 @@ function mountedHome(read) {
 				gap: 8,
 				padding: 7
 			});
-			insert(__nsh_hv163, () => f.rows.map((row) => (() => {
+			insert(__nsh_hv163, () => nearby(f.rows).map((row) => (() => {
 				const __nsh_hv164 = element("view");
+				prop(__nsh_hv164, "testID", "uhf-home-dot");
 				bindProp(__nsh_hv164, "style", () => ({
 					width: 7,
 					height: 7,
@@ -3618,7 +3620,12 @@ function scheduleTools(read, wide) {
 	})();
 }
 const byTouch = () => platform.idiom === "phone" || platform.idiom === "pad";
-const middle = 4;
+const middle = (f) => Math.floor(f.rows.length / 2);
+const nearby = (rows) => {
+	const at = Math.max(0, rows.findIndex((row) => row.focused));
+	const first = Math.max(0, Math.min(at - 4, rows.length - 9));
+	return rows.slice(first, first + 9);
+};
 function createGlide(read, axis, pitch, halfHour) {
 	const along = signal(0);
 	const drift = signal(0);
@@ -3641,8 +3648,8 @@ function createGlide(read, axis, pitch, halfHour) {
 	function bound(f, want) {
 		const most = Math.max(0, f.rows.length * pitch() - view);
 		const at = focusAt(f);
-		const low = at < middle || !f.rowUp ? 0 : -view;
-		const high = f.rows.length - 1 - at < middle || !f.rowDown ? most : most + view;
+		const low = at < middle(f) || !f.rowUp ? 0 : -view;
+		const high = f.rows.length - 1 - at < middle(f) || !f.rowDown ? most : most + view;
 		return Math.max(low, Math.min(high, want));
 	}
 	function reveal(f) {
@@ -4042,4 +4049,4 @@ const views = {
 };
 
 //#endregion
-export { api, extensionTheme, guideLayout, guideNavigation, guidePreview, guideReturn, mountedGuide, sectionRail, views };
+export { api, extensionTheme, guideLayout, guideNavigation, guidePreview, guideReturn, guideRows, mountedGuide, sectionRail, views };

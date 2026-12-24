@@ -651,7 +651,7 @@ fn continue_watching_refreshes_without_reopening_after_a_queued_save() {
     step(app.wait_for("text:Play from beginning"));
     step(app.press("id:vod-screen >> label:Close"));
     step(app.wait_for("id:vod-continue"));
-    step(app.press("id:vod-screen >> label:Close"));
+    step(app.press("id:vod-screen >> role:tab[Live TV]"));
     step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
     crate::browse_fixture::open_rail_item(&mut app, "Continue watching");
     step(app.wait_for("text:/^Generated Aurora · Film · Generated beta/"));
@@ -1891,7 +1891,7 @@ fn exercise_admission(
         |screen| screen.count("id:vod-title") == Ok(1),
     ));
     step(app.wait_for("text:/^Generated Aurora/"));
-    step(app.press("id:vod-screen >> label:Close"));
+    step(app.press("id:vod-screen >> role:tab[Live TV]"));
     crate::browse_fixture::open_rail_item(&mut app, "Shows");
     step(app.wait_for("id:vod-screen"));
     step(app.wait_for("label:/^Generated Voyage ·/"));
@@ -3369,7 +3369,9 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
     let close = format!("{replacement} >> id:vod-screen >> label:Close");
     step(app.press(&close));
     step(app.wait_for(&format!("{replacement} >> id:vod-title")));
-    step(app.press(&close));
+    step(app.press(&format!(
+        "{replacement} >> id:vod-screen >> role:tab[Live TV]"
+    )));
     step(app.wait_for_gone(
         &format!("{replacement} >> id:vod-screen"),
         Duration::from_secs(5),

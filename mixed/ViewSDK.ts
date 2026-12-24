@@ -223,5 +223,9 @@ export type GuideOptions = Readonly<{
    * in it. A guide with neither this nor `sectionRail` keeps Patina's panel,
    * which is then the only way to the other sections. */
   sectionMenu?: "top";
+  /** `guide.rows` holds nine channels. With `"fill"` it holds enough to reach the
+   * bottom of the window, up to 32, for rows at least 56 points tall. Put them in
+   * a scroll view and keep the focused one in sight. */
+  guideRows?: "fill";
   guideReturn?: "direct";
 }>;
