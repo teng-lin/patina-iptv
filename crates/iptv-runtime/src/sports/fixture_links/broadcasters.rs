@@ -129,16 +129,16 @@ impl SuggestedChannel {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Station {
-    name: String,
-    language: Option<&'static str>,
-    country: Option<&'static str>,
+pub(in crate::sports) struct Station {
+    pub(in crate::sports) name: String,
+    pub(in crate::sports) language: Option<&'static str>,
+    pub(in crate::sports) country: Option<&'static str>,
     side: Option<&'static str>,
 }
 
-struct Label {
-    station: Station,
-    quality: u8,
+pub(in crate::sports) struct Label {
+    pub(in crate::sports) station: Station,
+    pub(in crate::sports) quality: u8,
     inferred_network: bool,
 }
 
@@ -191,6 +191,22 @@ fn call_sign(word: &str) -> bool {
 }
 
 fn network_affiliation(words: &[String]) -> Option<&'static str> {
+    affiliation(words, call_sign)
+}
+
+/// Older stations have three-letter call signs, which are too short to trust alone.
+fn dashed_affiliation(name: &str) -> Option<&'static str> {
+    let short_call = |word: &str| {
+        word.len() == 3
+            && word.starts_with(['k', 'w'])
+            && name.to_ascii_lowercase().contains(&format!("({word})"))
+    };
+    affiliation(&iptv_search::tokens(name), |word| {
+        call_sign(word) || short_call(word)
+    })
+}
+
+fn affiliation(words: &[String], call: impl Fn(&str) -> bool) -> Option<&'static str> {
     if words.iter().any(|word| {
         matches!(
             word.as_str(),
@@ -201,7 +217,7 @@ fn network_affiliation(words: &[String]) -> Option<&'static str> {
     }
     let local_edition = words
         .iter()
-        .any(|word| call_sign(word) || matches!(word.as_str(), "east" | "west"));
+        .any(|word| call(word) || matches!(word.as_str(), "east" | "west"));
     ["abc", "cbs", "nbc", "fox", "cw"]
         .into_iter()
         .find(|network| {
@@ -286,17 +302,27 @@ impl Label {
     }
 }
 
-struct Channel<'a> {
+pub(in crate::sports) struct Channel<'a> {
     row: &'a SportsChannel,
-    label: Label,
-    aliases: Vec<Label>,
+    pub(in crate::sports) label: Label,
+    pub(in crate::sports) aliases: Vec<Label>,
     matchups: BTreeSet<Matchup>,
-    event_slot: bool,
-    replay: bool,
+    pub(in crate::sports) event_slot: bool,
+    pub(in crate::sports) replay: bool,
 }
 
 impl<'a> Channel<'a> {
     fn new(row: &'a SportsChannel) -> Self {
+        Self::build(row, false)
+    }
+
+    /// Read `CBS - OH - Cleveland (WAAA)` as a local station. [`Channel::new`]
+    /// takes its dashes for "versus" and treats the station as an event slot.
+    pub(in crate::sports) fn with_dashed_stations(row: &'a SportsChannel) -> Self {
+        Self::build(row, true)
+    }
+
+    fn build(row: &'a SportsChannel, dashed_stations: bool) -> Self {
         let name = row.station_name.as_deref().unwrap_or(&row.name);
         let mut label = Label::new(name);
         let display = (name != row.name).then(|| Label::new(&row.name));
@@ -332,7 +358,12 @@ impl<'a> Channel<'a> {
                 .flatten()
             })
             .collect();
-        let event_slot = !matchups.is_empty() || names.clone().any(numbered_slot);
+        let numbered = names.clone().any(numbered_slot);
+        let dashed_station = dashed_stations
+            && !numbered
+            && names.clone().all(|name| !prints_versus(name))
+            && dashed_affiliation(name).is_some();
+        let event_slot = numbered || !matchups.is_empty() && !dashed_station;
         let replay = names.clone().any(|name| {
             iptv_search::tokens(name)
                 .iter()
@@ -344,7 +375,12 @@ impl<'a> Channel<'a> {
             if let Some(call) = call_signs.next().filter(|_| call_signs.next().is_none()) {
                 aliases.push(Label::new(call));
             }
-            if let Some(network) = network_affiliation(&words) {
+            let network = if dashed_station {
+                dashed_affiliation(name)
+            } else {
+                network_affiliation(&words)
+            };
+            if let Some(network) = network {
                 let mut alias = Label::new(network);
                 alias.inferred_network = true;
                 aliases.push(alias);
@@ -359,6 +395,13 @@ impl<'a> Channel<'a> {
             replay,
         }
     }
+}
+
+fn prints_versus(name: &str) -> bool {
+    name.contains('@')
+        || iptv_search::tokens(name)
+            .iter()
+            .any(|word| matches!(word.as_str(), "vs" | "v" | "versus" | "at"))
 }
 
 fn numbered_slot(name: &str) -> bool {
@@ -596,9 +639,9 @@ fn team_hint_for_league(
     }
 }
 
-struct Offer {
-    keys: Vec<String>,
-    language: Option<&'static str>,
+pub(in crate::sports) struct Offer {
+    pub(in crate::sports) keys: Vec<String>,
+    pub(in crate::sports) language: Option<&'static str>,
     country: Option<&'static str>,
     side: Option<&'static str>,
     specific: bool,
@@ -608,7 +651,7 @@ struct Offer {
 mod offer_tests;
 
 impl Offer {
-    fn new(offer: &BroadcastOffer) -> Self {
+    pub(in crate::sports) fn new(offer: &BroadcastOffer) -> Self {
         let (label, words) = Label::parse(&offer.network);
         let network = label.station;
         let affiliate = offer
@@ -698,7 +741,7 @@ impl Offer {
         result
     }
 
-    fn accepts(&self, station: &Station) -> bool {
+    pub(in crate::sports) fn accepts(&self, station: &Station) -> bool {
         let compatible = |local: Option<&str>, remote: Option<&str>| {
             local
                 .zip(remote)
