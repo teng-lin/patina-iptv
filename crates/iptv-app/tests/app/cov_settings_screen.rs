@@ -341,6 +341,18 @@ fn settings(app: &mut Headless, home: &Path) {
     const BACKUP: &str = "text:Write playlists with their logins, settings and history to an unencrypted backup file.";
     step(app.press_key("right"));
     step(app.wait_for(ROWS_HINT));
+    // Screens that offer a layout put its row above them. The native ones and
+    // the rollback bundle offer none.
+    if app
+        .screen()
+        .matches("id:tsx-settings >> id:row-general.layout")
+        .unwrap()
+    {
+        step(
+            app.wait_for("text:Choose how Patina looks. Your channels and settings stay the same."),
+        );
+        step(app.press_key("down"));
+    }
     step(app.wait_for(FIRST));
     for _ in 0..10 {
         if app.screen().matches(BACKUP).unwrap() {
