@@ -60,6 +60,11 @@ POSITIVE_TSX_SETTINGS_TESTS = (
     "secret_fields::editing_a_portal_masks_its_mac_address_while_typed",
     "vod_library::the_empty_state_covers_every_playlist_the_catalog_reads",
 )
+# Behavior the pinned previous UI does not have. Run only on the bundle built here.
+CURRENT_UI_TESTS = (
+    "keyboard_remote_settings::tv_remote_reaches_and_runs_the_ui_update_check",
+    "keyboard_remote_settings::desktop_keys_reach_and_run_the_ui_update_check",
+)
 STRICT_CONTROL = "desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet"
 NATIVE_REJECT_CONTROL = (
     "cov_settings_screen::settings_renderer_assertion_rejects_native_fallback_when_tsx_expected"
@@ -231,12 +236,13 @@ def run_smoke(
     bundle = _prepare_bundle(nsh, bundle_dir, reuse_bundle, root=root, env=env, runner=runner)
 
     # 1. Normal Screens TSX Settings positive smoke (exact count + names).
+    tests = POSITIVE_TSX_SETTINGS_TESTS + (CURRENT_UI_TESTS if reuse_bundle is None else ())
     print("==> Screens TSX Settings positive smoke", flush=True)
     tsx_argv = [
         str(app_bin),
         f"--test-threads={test_threads}",
         "--exact",
-        *POSITIVE_TSX_SETTINGS_TESTS,
+        *tests,
     ]
     tsx_res = _run_captured(
         tsx_argv,
@@ -247,7 +253,7 @@ def run_smoke(
     if tsx_res.returncode != 0:
         print(f"TSX Settings positive smoke failed (exit {tsx_res.returncode})", file=sys.stderr)
         return tsx_res.returncode or 1
-    if errors := verify_exact_libtest_run(tsx_res.stdout, POSITIVE_TSX_SETTINGS_TESTS):
+    if errors := verify_exact_libtest_run(tsx_res.stdout, tests):
         for err in errors:
             print(f"TSX Settings execution proof failed: {err}", file=sys.stderr)
         return 1
@@ -326,7 +332,7 @@ def run_smoke(
         return strict.returncode or 1
 
     print(
-        f"TSX Settings smoke OK: {len(POSITIVE_TSX_SETTINGS_TESTS)} TSX positive + "
+        f"TSX Settings smoke OK: {len(tests)} TSX positive + "
         "1 native reject control + 1 stripped-bundle negative control + "
         "1 explicit native fallback control + 1 strict omission control.",
         flush=True,
@@ -348,7 +354,7 @@ def main(argv: list[str] | None = None) -> int:
         "--bundle",
         type=Path,
         default=None,
-        help="Reuse an already compiled mixed/Lab.tsx bundle.js instead of building it",
+        help="Reuse a compiled bundle.js, such as the pinned previous UI. Skips tests of current-only behavior",
     )
     parser.add_argument("--nsh", type=Path, default=DEFAULT_NSH, help="Pinned nsh CLI executable")
     parser.add_argument("--test-threads", type=int, default=1)

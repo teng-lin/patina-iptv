@@ -38,13 +38,17 @@
         }
       ],
       "settings_renderer": "tsx-embedded",
-      "compile_status": "tsx-unverified",
+      "compile_status": "tsx-verified",
       "artifact_status": "tsx-unverified",
-      "runtime_status": "tsx-unverified",
+      "runtime_status": "tsx-headless-only",
       "retirement_ready": false,
-      "evidence_paths": [],
+      "evidence_paths": [
+        "mixed/linux/interaction_check.py",
+        "mixed/linux/interaction_driver.py"
+      ],
       "blocking_evidence": [
-        "Verify the packaged current and previous TSX routes on the same isolated profile, including upgrade and recovery. Debug builds do not qualify release artifacts."
+        "Unsigned local .deb packages of both UIs, built by package-linux.sh at f01c0da50, passed a same-profile Settings edit, rollback, restart and recovery in an offline headless Ubuntu 24.04 container. Release-signed packages and later revisions are unverified.",
+        "Rollback with the rpm, pacman and AppImage packages, the in-app updater, a physical display and input, assistive technology, playback, VPN and rollback between published versions remain outstanding."
       ]
     },
     {

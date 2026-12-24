@@ -31,6 +31,7 @@ import { startupRecoveryChrome } from "./Recovery";
 import { chooserSlot } from "./Chooser";
 import { sportsChrome, sportsPreviewChrome, sportsRailChrome } from "./Sports";
 import { updatesFor } from "./Updates";
+import { uiUpdatesAvailable } from "./UiUpdates";
 import { renderWizard } from "./Wizard";
 import { organizationChrome } from "./Organization";
 import { favoritesChrome } from "./Favorites";
@@ -322,6 +323,7 @@ mount(() => {
         peerRail={<DesktopRail frame={peerRail} selection={selectedScreens} guide={guideHeaderPeer} />}
         peerRail2={<DesktopRail frame={peerRail2} selection={selectedScreens} guide={guideHeaderPeer2} />}
         peerRail3={<DesktopRail frame={peerRail3} selection={selectedScreens} guide={guideHeaderPeer3} />}
+        supportsUiUpdates={uiUpdatesAvailable()}
         renderSettings={settingsRenderer([main, peer, peer2, peer3])}
       />
     </>

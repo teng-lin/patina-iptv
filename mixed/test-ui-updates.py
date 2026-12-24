@@ -42,7 +42,7 @@ class UiUpdatesTests(unittest.TestCase):
             self.assertEqual(source.count('"nsh/updater"'), 1)
             panel.write_text(source.replace('"nsh/updater"', '"./fake"'), encoding="utf-8")
             run(*check)
-            self.assertIn("4 passed, 0 failed", run("test", "."))
+            self.assertIn("5 passed, 0 failed", run("test", "."))
 
 
 if __name__ == "__main__":

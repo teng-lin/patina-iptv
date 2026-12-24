@@ -317,4 +317,142 @@ mod tests {
         assert_eq!(touches.get_untracked(), 1);
         owner.dispose();
     }
+
+    /// Two surfaces with their own theme and finish, showing the same live
+    /// result. The app has one theme today, so only a fixture can tell a frame
+    /// resolved for its own surface from one that read another surface's.
+    #[component]
+    fn TwoThemes() -> impl IntoElement {
+        use crate::{
+            Input,
+            kit::{
+                facts::{InputFacts, Kit, ThemeFacts},
+                presentation::{Finish, SurfaceColors},
+            },
+            stores::{
+                fakes::search::{FakeSearchPort, hooks},
+                ports::{BoxFuture, KeyboardPort, NoticePort, StoreNotice, TaskPort},
+                search::{SearchRegistry, SearchStore},
+                surfaces::SurfacesStore,
+            },
+            theme::{ACCENTS, Theme},
+        };
+        use iptv_presentation::search::SearchAction;
+
+        struct Quiet;
+        impl TaskPort for Quiet {
+            fn spawn(&self, _task: BoxFuture<()>) {}
+        }
+        impl NoticePort for Quiet {
+            fn notify(&self, _notice: StoreNotice) {}
+        }
+        impl KeyboardPort for Quiet {
+            fn dismiss_keyboard(&self) {}
+        }
+
+        crate::kit::viewport::provide(nsh_core::geometry::Size::new(px(1280.0), px(800.0)));
+        let row = Prop::bind(|| {
+            Some(Renderer::new(|row: &SearchRowFrame| {
+                text(format!(
+                    "{} badge {} fill {} radius {}",
+                    row.title, row.badge_color, row.background, row.radius
+                ))
+            }))
+        });
+        let renderers = SearchRenderers {
+            input: Prop::bind(|| None),
+            bind_input,
+            title: Prop::bind(|| None),
+            controls: Prop::bind(|| None),
+            hint: Prop::bind(|| None),
+            history: Prop::bind(|| None),
+            results: Prop::bind(|| None),
+            row,
+        };
+        let pane = move |surface: usize, accent: usize, colors: Option<SurfaceColors>| {
+            let program = iptv_search::ProgramHit {
+                identity: iptv_search::ChannelId::new(None, "generated"),
+                channel: 3,
+                start: 0,
+                end: 1800,
+                title: "Generated".into(),
+                airing: iptv_core::guide::Airing::Live,
+                catchup: false,
+                score: iptv_search::MatchQuality::Exact,
+            };
+            let search = SearchStore::new(
+                surface,
+                SearchRegistry::new(),
+                FakeSearchPort::with_program(program),
+                Quiet,
+                Quiet,
+                Quiet,
+                SurfacesStore::new(),
+                hooks(),
+            );
+            search.open();
+            search.apply(SearchAction::Type("Generated".into()));
+            search.search_again();
+            search.apply(SearchAction::ShowTab(Tab::Programs));
+            let kit = Kit::new(
+                ThemeFacts::new(signal(Theme {
+                    accent: ACCENTS[accent],
+                    ..Theme::default()
+                })),
+                InputFacts::new(signal(Input::Pointer)),
+            );
+            let id = format!("pane-{surface}");
+            // A branch owns its context, as each window's root does.
+            when(
+                || true,
+                move || {
+                    provide_context(Finish::from(colors));
+                    view()
+                        .test_id(&id)
+                        .relative()
+                        .flex_1()
+                        .child(search_view::mixed_layer(
+                            Some(renderers),
+                            move |model| bind(surface, model),
+                            search,
+                            kit,
+                            TouchHook::new(|| {}),
+                            || false,
+                        ))
+                },
+            )
+        };
+        view()
+            .flex_1()
+            .flex_row()
+            .child(pane(0, 2, None))
+            .child(pane(
+                1,
+                0,
+                Some(SurfaceColors {
+                    panel: 0x101820,
+                    focus: 0xFFFFFF,
+                    accent: 0x64EBC9,
+                    radius: 14.0,
+                }),
+            ))
+    }
+
+    #[test]
+    fn each_surface_resolves_its_own_badge_color_and_finish() {
+        let mut config =
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::new::<TwoThemes>(|| ()));
+        config.viewport = nsh_core::geometry::Size::new(px(1280.0), px(800.0));
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        // Blue with the native finish, beside Amber with a rounder one.
+        for (pane, look) in [
+            (0, "Generated badge #9CCBEBFF fill #FFFFFF00 radius 6"),
+            (1, "Generated badge #F2CE8CFF fill #FFFFFF00 radius 14"),
+        ] {
+            app.wait_for(&format!(
+                "id:pane-{pane} >> id:search-result >> text:{look}"
+            ))
+            .unwrap();
+        }
+    }
 }

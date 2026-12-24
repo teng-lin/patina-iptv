@@ -192,6 +192,11 @@ jobs:
         if: matrix.part == 'app'
         timeout-minutes: 15
         run: python3 tools/screen-sdk/ci.py "$RUNNER_TEMP/patina-harnesses.json"
+      # No package enables this feature, so nothing else compiles its host adapter.
+      - name: Compile the signed UI update host
+        if: matrix.part == 'app'
+        timeout-minutes: 15
+        run: NSH_CLI="$NSH" python3 tools/ci/check-ui-ota.py
       # A ready PR may reuse these exact draft jobs. Repeat before granting that evidence.
       - name: Repeat changed Rust tests
         if: github.event_name == 'pull_request' && runner.os == 'Linux'

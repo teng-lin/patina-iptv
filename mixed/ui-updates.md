@@ -2,10 +2,12 @@
 
 Patina can use NSH to update the whole Screens UI on the next launch. The feature is opt-in at build time. In a configured host, open **Settings → Check for UI updates**. Review the offered version, choose **Download UI update**, quit and reopen. On mobile, start the app from a cold launch. The panel reports which UI is actually running. Opening Settings makes no network request.
 
+On a TV remote or keyboard, press Down past the last page or the last row to reach the button, then OK. Up returns to where you were. Back returns to the pages.
+
 | Delivery | Use |
 |---|---|
-| Native packages | Rust, player, permissions, NSH, incompatible bridge changes, trusted keys or server changes |
-| Signed NSH package | A compatible, reviewed first-party UI and optionally its bundled guides |
+| Native packages | Rust, player, permissions, NSH, any bridge or public SDK change (including every Default view), trusted keys or server changes |
+| Signed NSH package | Reviewed first-party screens in `mixed/` outside the public SDK, and optionally bundled guides |
 | Plugin gallery | Independent guide selection, installation and removal where the host provides the gallery |
 
 Desktop uses the same host adapter on Linux, Windows and macOS. Android support is restricted to a disposable validation debug variant. iOS keeps its embedded launcher. Ordinary release builds have no configured OTA feed. Keep store distribution separate pending review.
@@ -30,7 +32,11 @@ PATINA_COMPILED_UI="$lab/embedded/bundle.js" PATINA_UI_OTA_CONFIG="$lab/host.jso
   cargo build --locked -p iptv-app --bin iptv-app --features ui-ota
 ```
 
-The config validator checks the platform ID at build time. The ID incorporates the bridge declarations, SDK pin and NSH revision. Keep bridge declarations current. This fingerprint cannot detect a semantic change to a native callback with an unchanged signature. Use a new native build for such changes. The OS identity and Rust profile are preserved. NSH storage and package history are scoped to the contract ID.
+The config validator checks the platform ID at build time. The ID incorporates the bridge declarations, SDK pin and NSH revision. Installed hosts refuse a package with another ID.
+
+The pin covers every byte of `patina-sdk`, including the `Default*.tsx` views. **A signed update therefore cannot change a Default view**, even by a comment. Ship that change in a native build. This is deliberate. The pin cannot tell an interface change from an edit inside a view, and leaving it out would let installed hosts accept packages they refuse today.
+
+Keep bridge declarations current. This fingerprint cannot detect a semantic change to a native callback with an unchanged signature. Use a new native build for such changes. The OS identity and Rust profile are preserved. NSH storage and package history are scoped to the contract ID.
 
 For Android, generate a separate config and certificate for `android`. Build fresh native artifacts from the current Android Screens entry first. Set `IPTV_VALIDATION_APP_ID=com.hantekllc.iptvrs.validation` and `IPTV_ANDROID_UI_UPDATER` to the absolute config path for the debug Gradle build. Do not combine with the separate guide overlay, pilot, or previous-TSX renderer.
 

@@ -127,6 +127,9 @@ pub struct MixedRootProps {
     pub render_play_bar_header:
         Prop<Option<Renderer<crate::playback::play_bar::info::PlayBarHeaderFrame>>>,
     pub render_settings: Prop<Option<Renderer<SettingsSurface>>>,
+    /// The primary Settings shows a UI update control that follows
+    /// `updatesFocused` and `updatesRequest`. Older bundles have none.
+    pub supports_ui_updates: Prop<Option<bool>>,
     /// Mobile entries bind Settings and surface-indexed slots only on the primary surface.
     pub primary_settings_only: Prop<Option<bool>>,
     pub render_backup: Prop<Option<Renderer<backup_view::model::BackupFrame>>>,
@@ -861,6 +864,15 @@ pub(crate) fn tracked_settings_renderer(
     surface: usize,
 ) -> Option<Prop<Option<Renderer<SettingsSurface>>>> {
     tracked_surface_route(surface, |props| props.render_settings)
+}
+/// Whether this surface's Settings shows a UI update control the keys can reach.
+pub(crate) fn shows_ui_updates(surface: usize) -> bool {
+    surface == 0
+        && global::<Option<MixedRootProps>>().with(|props| {
+            props
+                .as_ref()
+                .is_some_and(|props| props.supports_ui_updates.get() == Some(true))
+        })
 }
 pub(crate) use sports::bind as bind_sports;
 pub(crate) fn sports_renderers() -> Option<crate::screens::sports_view::SportsRenderers> {

@@ -1859,6 +1859,12 @@ class ScopedCiInputs(unittest.TestCase):
         self.assertEqual([lane for lane in v.LANES if plan[lane]], ["host"])
         self.assertEqual(v.gate(plan, Aggregate.successful_needs(plan)), [])
 
+    def test_the_ui_update_host_check_runs_when_its_inputs_change(self):
+        for path in ("tools/ci/check-ui-ota.py", "tools/ci/ui_updater.py", "tools/ci/ui_contract.py"):
+            with self.subTest(path=path):
+                plan = v.select([path])
+                self.assertEqual([lane for lane in v.LANES if plan[lane]], ["host"])
+
     def test_run_xvfb_selects_only_host_lane_and_keeps_full_coverage(self):
         plan = v.select(["tools/ci/run-xvfb.py"])
         self.assertEqual([lane for lane in v.LANES if plan[lane]], ["host"])

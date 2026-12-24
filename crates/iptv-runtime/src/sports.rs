@@ -7,6 +7,7 @@ pub mod coverage;
 mod directory;
 mod evidence;
 pub(crate) mod fence;
+pub mod finder;
 mod fixture_links;
 pub mod fixtures;
 mod local;
