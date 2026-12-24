@@ -6850,6 +6850,35 @@ fn back_journey(name: &str, shape: Option<(Idiom, f32, f32)>) {
     assert!(shows(app, &home_page));
 }
 
+/// Up opens the menu of a design's Home from any card, not only the first. Right
+/// returns to the same card, and Back does too.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_up_opens_the_menu_of_the_designs_home() {
+    if std::env::var_os("PATINA_TEST_SHELF").is_none() {
+        return;
+    }
+    let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let menu = format!("id:{prefix}-nav-focus");
+    let card = format!("id:{prefix}-home-focus >> text:{}", channel(4));
+    step(app.wait_for(&format!("id:{prefix}-guide-0")));
+    for _ in 0..3 {
+        step(app.press_key("right"));
+    }
+    step(app.wait_for(&card));
+    for leave in ["right", "escape"] {
+        assert_eq!(app.screen().count(&menu).unwrap(), 0);
+        step(app.press_key("up"));
+        step(app.wait_for(&format!("{menu} >> text:Live TV")));
+        step(app.press_key(leave));
+        step(app.wait_for_gone(&menu, Duration::from_secs(3)));
+        step(app.wait_for(&card));
+    }
+}
+
 /// A design that draws the section rail itself never has Patina's panel laid
 /// over it. The remote walks its rail on Live TV and in the Sports hub, and
 /// Back leaves the rail for the page.

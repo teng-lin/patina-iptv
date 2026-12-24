@@ -1111,6 +1111,8 @@ press (`go_back` in `crates/iptv-app/src/shell/back.rs`). The main steps:
    its TV guide to its own Home instead, and more presses stay there, also
    while a video plays. That holds after closing any section opened from it.
    Patina's rail never opens over it.
+   Where that Home is a row of cards beside a menu, Up opens the menu and Right
+   returns to the card.
 
 Long Back is covered under [Remote keys](#remote-keys); player windows have their
 own Escape rule ([Closing](#closing)).

@@ -173,6 +173,8 @@ fn shelf_action(ui: Owner, action: Action) -> bool {
             Action::MoveLeft if store.focus_untracked().channel == 0 => {
                 set(Shelf::Destination(RailItem::Tv))
             }
+            // The menu from any card. The channels move with Left and Right.
+            Action::MoveUp => set(Shelf::Destination(RailItem::Tv)),
             Action::MoveLeft => crate::guide::lists::navigate(ui, Move::Up),
             Action::MoveRight => crate::guide::lists::navigate(ui, Move::Down),
             Action::ShowGuide => set(Shelf::Timeline),
