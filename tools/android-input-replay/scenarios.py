@@ -44,7 +44,7 @@ def program(screen, row, when):
 
 def labelled(text, rid=None):
     def find(screen):
-        found = [n for n in screen.nodes if n["label"] == text and n["click"] and (rid is None or n["id"] == rid)]
+        found = [n for n in screen.nodes if n["label"] == text and (rid is None or n["id"] == rid)]
         return found[0]
     return find
 
@@ -207,17 +207,17 @@ TOUCH = {
     "touch-long-press": [
         ("long press a program", press(now(2))), ("Back closes the menu", key(BACK)),
         ("long press a channel name", press(channel(1))), ("Back closes the menu again", key(BACK)),
-        ("long press an upcoming program", press(later(2))), ("Back closes it", key(BACK)),
+        ("long press an upcoming program", press(later(1))), ("Back closes it", key(BACK)),
         ("hold, then drag", drag(now(3), 0, -250, hold=900)), ("Back", key(BACK)),
         ("drag, then rest long", drag(now(3), 0, -200, rest=1200)), ("tune barrier: tap", tap(now(1)), READY),
     ],
     "touch-list-over-video": [
         ("tap a program on air", tap(now(0)), READY), ("tap it again: full screen", tap(now(0))),
-        ("tap the video: play bar", video), ("tap Channel list", tap(labelled("Channel list"))),
+        ("tap the video, then Channel list", (video, tap(labelled("Channel list")))),
         ("drag the list up 300 px", drag(entry(4), 0, -300)), ("fling the list down", drag(entry(1), 0, 400, rest=0, steps=10)),
         ("long press a row", press(entry(2))), ("Back closes the menu", key(BACK)),
-        ("Back closes the list", key(BACK)), ("tap the video again", video),
-        ("tap Channel list again", tap(labelled("Channel list"))), ("tune barrier: tap a row", tap(entry(3)), READY),
+        ("Back closes the list", key(BACK)),
+        ("open the list again", (video, tap(labelled("Channel list")))), ("tune barrier: tap a row", tap(entry(3)), READY),
     ],
 }
 SCENARIOS = {"tv": TV, "touch": TOUCH}

@@ -122,6 +122,19 @@ def setup(dev, args):
     print("seeded:", dev.app(f"du -s {SEED}"))
 
 
+def appear(dev, command, limit=5):
+    """The first screen on which `command` finds its target."""
+    end = time.monotonic() + limit
+    while True:
+        screen = Screen(dev.nodes())
+        try:
+            command(screen)
+            return screen
+        except LookupError:
+            if time.monotonic() > end:
+                raise
+
+
 def run_scenario(dev, name, steps, out):
     began = time.monotonic()
     reset(dev)
@@ -149,9 +162,13 @@ def run_scenario(dev, name, steps, out):
         raise Failure(f"the Guide is not in front at the start: {screen.state()['package']}")
     capture("start", "", settled)
     for step, command, *rest in steps:
+        logged = len(dev.log())
+        if isinstance(command, tuple):  # the first input shows a control that hides itself: use it once it is there
+            first, command = command
+            dev.inject(first(screen))
+            screen = appear(dev, command)
         sent = command(screen) if callable(command) else command
         want = len(re.findall(r"(?:^|/ )(?:key|hold) ", sent)) + sum(1 + int(n) for n in re.findall(r"repeat \w+ (\d+)", sent))
-        logged = len(dev.log())
         dev.inject(sent)
         if rest:  # a log line this step must cause: earlier lines do not count
             dev.wait_log(rest[0], 30, after=logged)
