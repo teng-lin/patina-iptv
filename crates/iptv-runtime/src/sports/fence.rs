@@ -70,9 +70,8 @@ mod tests {
     use iptv_library::{SourceId, inspection::ChannelRef};
     use iptv_providers::ContentId;
 
-    #[test]
-    fn dismissal_invalidates_only_matching_admissions_even_if_write_finishes() {
-        let original = SportsDismissal {
+    fn dismissal() -> SportsDismissal {
+        SportsDismissal {
             channel: ChannelRef {
                 source: SourceId(1),
                 content: ContentId::from_stored("generated"),
@@ -80,7 +79,50 @@ mod tests {
             source_incarnation: "generated-owner".into(),
             event: "generated-event".into(),
             revision: "generated-evidence".into(),
+        }
+    }
+
+    #[test]
+    fn pending_write_is_scoped_to_one_game_and_source_incarnation() {
+        let original = dismissal();
+        let next_game = SportsDismissal {
+            event: "next-game".into(),
+            ..original.clone()
         };
+        let replacement = SportsDismissal {
+            source_incarnation: "replacement".into(),
+            ..original.clone()
+        };
+        let state = State::default();
+        let next = state.admit(&next_game).unwrap();
+        let replaced = state.admit(&replacement).unwrap();
+        let write = state.begin_write(&original);
+        assert!(next.current());
+        assert!(replaced.current());
+        assert!(state.admit(&original).is_none());
+        drop(write);
+        assert!(state.admit(&original).unwrap().current());
+    }
+
+    #[test]
+    fn successive_writes_invalidate_each_generation_of_admissions() {
+        let state = State::default();
+        let key = dismissal();
+        let first = state.admit(&key).unwrap();
+        drop(state.begin_write(&key));
+        let second = state.admit(&key).unwrap();
+        assert!(!first.current());
+        assert!(second.current());
+
+        drop(state.begin_write(&key));
+        assert!(!first.current());
+        assert!(!second.current());
+        assert!(state.admit(&key).unwrap().current());
+    }
+
+    #[test]
+    fn dismissal_invalidates_only_matching_admissions_even_if_write_finishes() {
+        let original = dismissal();
         let alternative = SportsDismissal {
             revision: "generated-alternative".into(),
             ..original.clone()

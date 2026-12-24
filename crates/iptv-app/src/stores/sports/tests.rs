@@ -2831,6 +2831,45 @@ fn a_failed_refresh_keeps_the_display_order_of_the_retained_game() {
 }
 
 #[test]
+fn possible_channels_keep_runtime_order_after_viewer_preferences() {
+    with_store(
+        Hooks {
+            favorite_channel: Rc::new(|option| option.name == "Favorite"),
+            ..Hooks::default()
+        },
+        |store| {
+            let live = event("generated-game", -120, EventStatus::Live);
+            let possible = |name, number| {
+                let mut feed = choice(&live, name);
+                feed.option.status = WatchStatus::Possible;
+                feed.number = number;
+                feed
+            };
+            let first = possible("Matchup", None);
+            let second = possible("Regional", Some(2));
+            let third = possible("Alternate", Some(1));
+            let favorite = possible("Favorite", Some(9));
+            let options = vec![
+                first.clone(),
+                second.clone(),
+                third.clone(),
+                favorite.clone(),
+            ];
+            store.publish(Some(Snapshot {
+                events: vec![live.clone()],
+                options: options.clone(),
+                ..Snapshot::default()
+            }));
+            assert_eq!(store.choices(&live.key, ChoiceOrder::SNAPSHOT), options);
+            let expected = [favorite, first, second, third];
+            assert_eq!(store.choices(&live.key, ChoiceOrder::PANEL), expected);
+            assert_eq!(store.lineup(&live.key, NOW), expected);
+            assert!(store.preferred_live_choice(&live.key).is_none());
+        },
+    );
+}
+
+#[test]
 fn the_game_panel_expands_ranked_channels_and_keeps_shared_actions_single() {
     use iptv_presentation::{menu::SportsItem, sports::PanelTag};
 
@@ -2916,13 +2955,14 @@ fn the_game_panel_expands_ranked_channels_and_keeps_shared_actions_single() {
             let second = store.panel_rows(&page_two).unwrap();
             let channels = channels(&second);
             assert_eq!(channels.len(), 3);
-            assert_eq!(channels[0].0, "Regional 4");
+            // Unverified rows retain the runtime order across page boundaries.
+            assert_eq!(channels[0].0, "Regional 7");
             assert_eq!(channels[0].1, PanelTag::NotVerified);
             assert!(channels[0].2.starts_with("Guide says"));
             let first_added = second
                 .rows
                 .iter()
-                .find(|(_, line)| line.title == "Regional 4");
+                .find(|(_, line)| line.title == "Regional 7");
             assert!(first_added.is_some_and(|(row, _)| {
                 matches!(row, iptv_presentation::menu::Row::Action {
                     item: iptv_presentation::menu::MenuItem::Sports(item), enabled: true,
@@ -2947,7 +2987,7 @@ fn the_game_panel_expands_ranked_channels_and_keeps_shared_actions_single() {
                     .count(),
                 1
             );
-            assert!(last.rows.iter().any(|(_, line)| line.title == "Regional 7"));
+            assert!(last.rows.iter().any(|(_, line)| line.title == "Regional 4"));
             let PanelOutcome::ChangeChannelPage(back, _) =
                 store.panel_choose(&page_two, SportsItem::PreviousChannels)
             else {
@@ -3673,7 +3713,7 @@ fn playable_candidates_precede_the_guide_and_get_initial_focus_in_every_league()
                 .collect::<Vec<_>>();
             assert!(
                 matches!(expected.as_slice(), [(SportsItem::Watch(_), first), (SportsItem::Watch(_), second), ..]
-                    if first == "Generated candidate Alpha" && second == "Generated candidate Beta"),
+                    if first == "Generated candidate Beta" && second == "Generated candidate Alpha"),
                 "{league}: {expected:?}"
             );
             assert_eq!(rows.initial, Some(expected[0].0), "{league}");

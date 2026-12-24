@@ -106,7 +106,19 @@ pub(in crate::sports) struct Suggestions {
 
 pub(in crate::sports) struct SuggestedChannel {
     pub(in crate::sports) choice: SportsOption,
-    named_slot: bool,
+    // Keep every alias so a newly published game can invalidate this slot alone.
+    named_slot: Option<BTreeSet<Matchup>>,
+}
+
+impl SuggestedChannel {
+    fn competes_with(&self, game: &Game) -> bool {
+        self.named_slot.as_ref().is_some_and(|matchups| {
+            matchups.iter().any(|alias| match alias {
+                Matchup::Canonical(pair) => game.teams.as_ref() == Some(pair),
+                Matchup::Names(names) => game.team_names.as_ref() == Some(names),
+            })
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -200,13 +212,28 @@ fn network_affiliation(words: &[String]) -> Option<&'static str> {
 
 impl Label {
     fn new(label: &str) -> Self {
+        Self::parse(label).0
+    }
+
+    // Keep token boundaries for exact regional aliases on fixture offers.
+    fn parse(label: &str) -> (Self, Vec<String>) {
+        let label = label.trim();
         let prefix = label
-            .split_once(['|', ':'])
+            .strip_prefix('[')
+            .and_then(|rest| rest.split_once(']'))
+            .or_else(|| label.split_once(['|', ':']))
+            .or_else(|| label.split_once(" - "))
             .and_then(|(prefix, body)| Some((country(&iptv_search::fold(prefix))?, body)));
         let (country, name) = prefix.map_or((None, label), |(country, name)| (Some(country), name));
         let mut words = iptv_search::tokens(name);
         let quality_rank = words.iter().map(|word| quality(word)).max().unwrap_or(0);
-        words.retain(|word| quality(word) == 0 && word != "hevc" && word != "h264");
+        words.retain(|word| {
+            quality(word) == 0
+                && !matches!(
+                    word.as_str(),
+                    "hevc" | "h264" | "h265" | "1080i" | "hdr" | "50fps" | "60fps"
+                )
+        });
 
         let mut audio = words.last().and_then(|word| language(word));
         if audio.is_some() && words.last().is_some_and(|word| word != "deportes") {
@@ -226,7 +253,7 @@ impl Label {
         {
             words.pop();
         }
-        Self {
+        let label = Self {
             station: Station {
                 name: words.concat(),
                 language: audio,
@@ -235,7 +262,8 @@ impl Label {
             },
             quality: quality_rank,
             inferred_network: false,
-        }
+        };
+        (label, words)
     }
 
     fn epg_id(id: &str) -> Self {
@@ -344,6 +372,9 @@ fn without_country(label: &str) -> &str {
         .map_or(label, |(_, rest)| rest)
 }
 
+#[cfg(test)]
+mod team_tests;
+
 pub(in crate::sports) fn group_league(group: &str) -> Option<&'static str> {
     let group = iptv_search::fold(group);
     let label = without_country(&group);
@@ -351,6 +382,12 @@ pub(in crate::sports) fn group_league(group: &str) -> Option<&'static str> {
         .strip_suffix(" team channels")
         .or_else(|| label.strip_suffix(" teams"))
         .unwrap_or(label);
+    if let Some((prefix, suffix)) = league_name.split_once(' ')
+        && let Some(league) = iptv_core::sports::leagues::league(prefix)
+        && league.feed_prefixes().contains(&suffix)
+    {
+        return Some(league.key);
+    }
     let directory::GuideLeague::Competition(league) = directory::category_league(league_name)?
     else {
         return None;
@@ -490,7 +527,11 @@ fn team_hint_for_league(
     {
         return None;
     }
-    let station = iptv_search::fold(station?);
+    let station = station?;
+    if station.contains('@') {
+        return None;
+    }
+    let station = iptv_search::fold(station);
     let mut name = without_country(&station);
     if let Some((prefix, rest)) = directory::title_league(name) {
         if !prefix.accepts(league) {
@@ -498,11 +539,36 @@ fn team_hint_for_league(
         }
         name = rest;
     }
+    let metadata = iptv_core::sports::leagues::league(league)?;
+    if let Some(rest) = metadata
+        .feed_prefixes()
+        .iter()
+        .find_map(|prefix| name.strip_prefix(prefix)?.strip_prefix(' '))
+    {
+        name = rest;
+        if directory::title_league(name).is_some_and(|(prefix, _)| !prefix.accepts(league)) {
+            return None;
+        }
+    }
+    // Keep decorations at the edge so the roster still checks the entire label.
+    let team_feeds = metadata.has_team_editions();
     while let Some((rest, suffix)) = name.rsplit_once(' ') {
-        if quality(suffix) == 0 {
+        if quality(suffix) == 0
+            && !(team_feeds
+                && (side(suffix).is_some()
+                    || language(suffix).is_some()
+                    || matches!(suffix, "feed" | "hevc" | "h264")))
+        {
             break;
         }
         name = rest;
+    }
+    // The mapping catalog also calls this without Channel's event-slot filter.
+    if name.split_whitespace().any(|word| {
+        word.bytes().all(|byte| byte.is_ascii_digit())
+            || matches!(word, "vs" | "v" | "at" | "versus")
+    }) {
+        return None;
     }
     let from_name = directory::team_from_name(league, name);
     match (from_id, from_name) {
@@ -521,14 +587,17 @@ struct Offer {
     specific: bool,
 }
 
+#[cfg(test)]
+mod offer_tests;
+
 impl Offer {
     fn new(offer: &BroadcastOffer) -> Self {
-        let network = Label::new(&offer.network).station;
+        let (label, words) = Label::parse(&offer.network);
+        let network = label.station;
         let affiliate = offer
             .affiliate
             .as_deref()
-            .map(Label::new)
-            .filter(|label| !label.station.name.is_empty());
+            .map(|name| Label::new(name).station);
         let area = offer.region.as_deref().map(iptv_search::fold);
         let market = area.as_deref().and_then(country);
         let side = area.as_deref().and_then(side);
@@ -540,8 +609,14 @@ impl Offer {
                     "" | "local" | "regional" | "national" | "international"
                 )
         });
-        let (mut keys, specific) = if let Some(affiliate) = &affiliate {
-            let affiliate = &affiliate.station.name;
+        // An unusable affiliate must not turn into a network-wide hint.
+        let (mut keys, specific) = if affiliate
+            .as_ref()
+            .is_some_and(|label| !label.name.chars().any(char::is_alphabetic))
+        {
+            (Vec::new(), true)
+        } else if let Some(affiliate) = &affiliate {
+            let affiliate = &affiliate.name;
             (
                 vec![
                     affiliate.clone(),
@@ -551,24 +626,32 @@ impl Offer {
                 true,
             )
         } else if let Some(region) = region {
+            // Regions are literal market names. Parsing them as station labels
+            // could discard a region that happens to be a language code.
             let area_words = iptv_search::tokens(region);
-            let region = Label::new(region).station.name;
-            let network = &network.name;
-            // Some broadcaster names already include their region.
-            let matches_region = iptv_search::tokens(&offer.network)
+            let region = area_words.concat();
+            let name = &network.name;
+            let keys = if !name.chars().any(char::is_alphabetic) {
+                Vec::new()
+            } else if let Some(rest) = words.strip_prefix(area_words.as_slice()) {
+                vec![name.clone(), format!("{}{region}", rest.concat())]
+            } else if let Some(rest) = words.strip_suffix(area_words.as_slice()) {
+                vec![name.clone(), format!("{region}{}", rest.concat())]
+            } else if words
                 .windows(area_words.len())
-                .any(|words| words == area_words);
-            let mut keys = vec![format!("{network}{region}"), format!("{region}{network}")];
-            if matches_region {
-                keys.push(network.clone());
-            }
+                .any(|part| part == area_words)
+            {
+                vec![name.clone()]
+            } else {
+                vec![format!("{name}{region}"), format!("{region}{name}")]
+            };
             (keys, true)
         } else {
-            (vec![network.name], false)
+            (vec![network.name.clone()], false)
         };
         keys.retain(|key| key.chars().any(char::is_alphabetic));
 
-        Self {
+        let mut result = Self {
             keys,
             language: offer
                 .language
@@ -578,12 +661,35 @@ impl Offer {
                         .first()
                         .and_then(|word| language(word))
                 })
-                .or_else(|| affiliate.as_ref().and_then(|label| label.station.language))
+                .or_else(|| affiliate.as_ref().and_then(|label| label.language))
                 .or(network.language),
-            country: market.or(network.country),
-            side: side.or(network.side),
+            country: market
+                .or(network.country)
+                .or_else(|| affiliate.as_ref().and_then(|label| label.country)),
+            side: side
+                .or(network.side)
+                .or_else(|| affiliate.as_ref().and_then(|label| label.side)),
             specific,
+        };
+        if !result.accepts(&network)
+            || affiliate
+                .as_ref()
+                .is_some_and(|label| !result.accepts(label))
+        {
+            result.keys.clear();
         }
+        result
+    }
+
+    fn accepts(&self, station: &Station) -> bool {
+        let compatible = |local: Option<&str>, remote: Option<&str>| {
+            local
+                .zip(remote)
+                .is_none_or(|(local, remote)| local == remote)
+        };
+        compatible(station.language, self.language)
+            && compatible(station.country, self.country)
+            && compatible(station.side, self.side)
     }
 }
 
@@ -603,15 +709,7 @@ fn match_offer(channel: &Channel<'_>, alias: &Label, offer: &Offer) -> Option<Ra
     let audio = label.language.or(alias.station.language);
     let country = label.country.or(alias.station.country);
     let side = label.side.or(alias.station.side);
-    let compatible = |local: Option<&str>, remote: Option<&str>| {
-        local
-            .zip(remote)
-            .is_none_or(|(local, remote)| local == remote)
-    };
-    if !compatible(audio, offer.language)
-        || !compatible(country, offer.country)
-        || !compatible(side, offer.side)
-    {
+    if !offer.accepts(label) || !offer.accepts(&alias.station) {
         return None;
     }
     Some(Rank {
@@ -655,6 +753,7 @@ pub(in crate::sports) fn collect_with_feeds<'a>(
     feeds: &mut Vec<TeamFeed>,
 ) -> Vec<Suggestions> {
     let viewer = Viewer {
+        resolver: &Default::default(),
         preferred,
         rules,
         plays: &BTreeMap::new(),
@@ -662,10 +761,10 @@ pub(in crate::sports) fn collect_with_feeds<'a>(
     collect_for_viewer(games, guide_window, rows, choices, viewer, feeds)
 }
 
-/// What the viewer chose or watched. It orders matched channels only: it never
-/// adds a candidate or changes how sure the app is of one.
+/// Reviewed suggestions and separate viewer ranking inputs. Neither grants playback.
 #[derive(Clone, Copy)]
 pub(in crate::sports) struct Viewer<'a> {
+    pub resolver: &'a iptv_core::resolver::Resolver,
     pub preferred: &'a BTreeMap<TeamKey, Identity>,
     pub rules: &'a BTreeMap<ChannelRef, Vec<Binding>>,
     /// Live plays by channel. Channels outside the authorized read are ignored.
@@ -693,6 +792,7 @@ pub(in crate::sports) fn collect_for_viewer<'a>(
     feeds: &mut Vec<TeamFeed>,
 ) -> Vec<Suggestions> {
     let Viewer {
+        resolver,
         preferred,
         rules,
         plays,
@@ -720,9 +820,14 @@ pub(in crate::sports) fn collect_for_viewer<'a>(
     let mut assigned = BTreeMap::new();
     let mut preferred_indices = BTreeMap::new();
     let mut by_team = BTreeMap::<TeamKey, Vec<usize>>::new();
+    // Identical provider labels across eligible sources are ambiguous.
+    let mut proposed = BTreeMap::new();
     let mut by_station = BTreeMap::<&str, Vec<(usize, &Label)>>::new();
     let mut fixtures_by_matchup = BTreeMap::<Matchup, Vec<usize>>::new();
     for (index, game) in games.iter().enumerate() {
+        if !game.upcoming_or_live {
+            continue;
+        }
         for matchup in [
             game.teams.clone().map(Matchup::Canonical),
             game.team_names.clone().map(Matchup::Names),
@@ -765,6 +870,18 @@ pub(in crate::sports) fn collect_for_viewer<'a>(
                 row.epg_id.as_deref(),
                 bindings,
             );
+            if detected.is_none()
+                && !mapped.contains_key(&identity)
+                && bindings.is_empty()
+                && let (Some(group), Some(station)) = (&row.group_name, &row.station_name)
+            {
+                for (team, expires) in resolver.teams(Some(group), Some(station)) {
+                    proposed
+                        .entry((team, group, station))
+                        .and_modify(|slot| *slot = None)
+                        .or_insert(Some((index, expires)));
+                }
+            }
             if let Some(team) = &detected {
                 by_team.entry(team.clone()).or_default().push(index);
             }
@@ -835,6 +952,12 @@ pub(in crate::sports) fn collect_for_viewer<'a>(
     let usual_language = usual(&watched.iter().map(|s| s.language).collect::<Vec<_>>());
     let usual_country = usual(&watched.iter().map(|s| s.country).collect::<Vec<_>>());
 
+    let mut resolved = BTreeMap::<&str, Vec<_>>::new();
+    for ((team, _, _), row) in proposed {
+        if let Some(pair) = row {
+            resolved.entry(team).or_default().push(pair);
+        }
+    }
     let mut remaining = MAX_SUGGESTIONS;
     let mut output = Vec::new();
     for ((game, slots), broadcasters) in games.into_iter().zip(slots_by_fixture).zip(&offers) {
@@ -864,7 +987,15 @@ pub(in crate::sports) fn collect_for_viewer<'a>(
         // A dedicated station can carry successive fixtures for the same
         // team. Unlike a named event slot, it is not tied to a single game.
         for team in game.teams.iter().flatten() {
-            for &index in by_team.get(team).into_iter().flatten() {
+            // Only offer rules valid through the entire game, so a short
+            // assignment cannot expire inside the cached fixture interval.
+            let extra = resolved
+                .get(team.0.as_str())
+                .into_iter()
+                .flatten()
+                .filter(|(_, expires)| expires.is_none_or(|end| game.interval.end() <= end))
+                .map(|(index, _)| index);
+            for &index in by_team.get(team).into_iter().flatten().chain(extra) {
                 let channel = &channels[index];
                 // Independent broadcaster evidence retains its own rank and rules.
                 matches.entry(index).or_insert(Rank {
@@ -1000,7 +1131,7 @@ pub(in crate::sports) fn collect_for_viewer<'a>(
             .take(MAX_PER_GAME.min(remaining))
             .map(|(index, rank)| SuggestedChannel {
                 choice: local::channel_hint(channels[index].row, game.key.clone(), game.interval),
-                named_slot: rank.matchup,
+                named_slot: rank.matchup.then(|| channels[index].matchups.clone()),
             })
             .collect();
         if !options.is_empty() {
@@ -1053,18 +1184,16 @@ pub(in crate::sports) fn current(
                 .get(&set.game.identity)
                 .is_some_and(|game| set.game.same_publication(game))
         })
-        .flat_map(|set| {
-            let ambiguous = set.options.iter().any(|option| option.named_slot)
-                && current.values().any(|other| {
-                    other.identity != set.game.identity
-                        && (set.game.teams.is_some() && set.game.teams == other.teams
-                            || set.game.team_names.is_some()
-                                && set.game.team_names == other.team_names)
-                });
-            set.options
-                .into_iter()
-                .filter(move |option| !option.named_slot || !ambiguous)
-                .map(|option| option.choice)
+        .flat_map(|mut set| {
+            set.options.retain(|option| {
+                option.named_slot.is_none()
+                    || !current.values().any(|other| {
+                        other.upcoming_or_live
+                            && other.identity != set.game.identity
+                            && option.competes_with(other)
+                    })
+            });
+            set.options.into_iter().map(|option| option.choice)
         })
         .collect()
 }

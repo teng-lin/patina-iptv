@@ -27,6 +27,7 @@ link to it instead of repeating it.
 | Android, iOS, accessibility and performance verification | [Testing](testing.md) |
 | Writing flake-free tests, wait patterns and boundary delays | [Test stability](test-stability.md) · [Helpers](test-helper-catalog.md) · [Audit and evidence](test-stability-audit.md) |
 | Sports matching fixtures, grammar labels and collision regeneration | [Sports matching corpus](sports-matching-corpus.md) |
+| Sports channel mappings, local model assistance and resolver rules | [Channel resolvers](../tools/resolvers/README.md) |
 | CI selection and required checks | [Validation tiers](ci.md) |
 | Publishing, signing, updates, store submission and privacy disclosures | [Release runbook](release.md) |
 | Encryption, backups and trust boundaries | [Security model](security.md), [vulnerability reporting](../SECURITY.md) |

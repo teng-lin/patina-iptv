@@ -275,6 +275,7 @@ jobs:
           python3 tools/ci/check-package-lock.py
           for script in tools/ci/test-*.py; do python3 "$script"; done
           python3 -m unittest discover -s tools -p test_version.py
+          python3 -m unittest discover -s tools/resolvers
           python3 tools/performance/test_journeys.py
           python3 tools/mpv-runtime-ios/test_build.py
           python3 tools/mpv-runtime/test_prepare.py

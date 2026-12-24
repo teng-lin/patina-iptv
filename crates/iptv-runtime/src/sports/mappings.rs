@@ -5,6 +5,7 @@ use iptv_core::sports::mappings::{Binding, Entry, Item, Priority, Subject, Targe
 
 #[derive(Default)]
 pub(super) struct FeedPlan {
+    pub resolver: Arc<iptv_core::resolver::Resolver>,
     pub preferred: BTreeMap<TeamKey, Identity>,
     pub channels: BTreeMap<ChannelRef, Vec<Binding>>,
     /// Live plays of recently watched channels. They order hints only.

@@ -2597,22 +2597,27 @@ impl SportsStore {
             })
             .collect();
         self.hooks.with(|hooks| {
-            sports::rank_channels(&mut choices, |choice| sports::ChannelRank {
-                trusted: channel_row::trusted(choice.option.status, || {
+            sports::rank_channels(&mut choices, |choice| {
+                let trusted = channel_row::trusted(choice.option.status, || {
                     (hooks.confirmed)(&choice.option)
-                }),
-                preferred: preferred
-                    .as_ref()
-                    .is_some_and(|(id, _)| id == &choice.option.channel),
-                pinned: preferred
-                    .as_ref()
-                    .is_some_and(|(id, saved)| *saved && id == &choice.option.channel),
-                mapping: event.as_ref().and_then(|e| {
-                    mapping_priority(&snapshot, &choice.option.channel, &e.league, &teams)
-                }),
-                favorite: (hooks.favorite_channel)(&choice.option),
-                plays: choice.plays,
-                number: choice.number,
+                });
+                sports::ChannelRank {
+                    trusted,
+                    preferred: preferred
+                        .as_ref()
+                        .is_some_and(|(id, _)| id == &choice.option.channel),
+                    pinned: preferred
+                        .as_ref()
+                        .is_some_and(|(id, saved)| *saved && id == &choice.option.channel),
+                    mapping: event.as_ref().and_then(|e| {
+                        mapping_priority(&snapshot, &choice.option.channel, &e.league, &teams)
+                    }),
+                    favorite: (hooks.favorite_channel)(&choice.option),
+                    plays: choice.plays,
+                    // Stable ties keep the runtime's candidate order. Guide numbers
+                    // break ties only for verified or viewer-confirmed channels.
+                    number: if trusted { choice.number } else { None },
+                }
             });
         });
         choices

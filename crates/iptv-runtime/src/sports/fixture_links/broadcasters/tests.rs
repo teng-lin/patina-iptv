@@ -4,6 +4,10 @@ use iptv_core::sports::{Event, LeagueKey, Team};
 use iptv_library::SourceId;
 use iptv_providers::ContentId;
 
+#[cfg(test)]
+#[path = "bench_tests.rs"]
+mod bench;
+
 fn guide_window() -> Interval {
     Interval::new(1_000, 4 * 86_400).unwrap()
 }
@@ -615,6 +619,7 @@ fn ranked_for(
         .map(|(id, count)| (channel(id, "").key, *count))
         .collect();
     let viewer = Viewer {
+        resolver: &Default::default(),
         preferred,
         rules,
         plays: &plays,
@@ -796,4 +801,129 @@ fn a_live_game_and_a_later_one_in_the_same_league_keep_their_own_channels() {
         ),
         ["live", "next"]
     );
+}
+
+#[cfg(test)]
+#[path = "slot_tests.rs"]
+mod slot_tests;
+
+#[test]
+fn reviewed_hints_require_the_whole_fixture_and_never_bypass_viewer_controls() {
+    use iptv_core::resolver::Resolver;
+    use iptv_core::sports::mappings::Subject;
+
+    let mut game = fixture("sample", 1_600);
+    game.identity.league = "nba".into();
+    game.identity.sport = "basketball".into();
+    game.event.league = LeagueKey("nba".into());
+    game.event.participants[0].key = TeamKey("nba:atl".into());
+    game.event.participants[1].key = TeamKey("nba:bos".into());
+    game.broadcasts.clear();
+    let schedule = fixtures::Observations::collect([(
+        game.event.league.clone(),
+        fixtures::FixtureSnapshot {
+            records: vec![game],
+            coverage: fixtures::FixtureCoverage::Partial,
+            covered_interval: None,
+            observed_at: Some(1_000),
+        },
+    )]);
+    let row = grouped("a", "Team feeds", "Local A");
+    let one = std::slice::from_ref(&row);
+    let resolve = |rows: &[SportsChannel], expires: i64, ignored: bool| {
+        let json = format!(
+            r#"{{"version":1,"rules":[{{"kind":"sport","scope":"nba","group":"Team feeds","channel":"Local A","target":"nba:atl","expires":{expires}}}]}}"#
+        );
+        let resolver = Resolver::parse(json.as_bytes()).unwrap();
+        let mut rules = BTreeMap::new();
+        if ignored {
+            rules.insert(
+                row.key.clone(),
+                vec![Binding {
+                    subject: Subject {
+                        source: 1,
+                        incarnation: row.source_incarnation.clone(),
+                        item: Item::Channel("a".into()),
+                    },
+                    target: Target::Team(TeamKey("nba:atl".into())),
+                    priority: Priority::Ignore,
+                }],
+            );
+        }
+        let mut feeds = Vec::new();
+        let hints = collect_for_viewer(
+            games(&schedule, 1_000),
+            guide_window(),
+            rows,
+            &[],
+            Viewer {
+                resolver: &resolver,
+                preferred: &BTreeMap::new(),
+                rules: &rules,
+                plays: &BTreeMap::new(),
+            },
+            &mut feeds,
+        );
+        assert!(feeds.iter().all(|feed| feed.team.is_none()));
+        current(hints, &schedule, 1_000)
+    };
+    let choices = resolve(one, 8_800, false);
+    assert_eq!(choices.len(), 1);
+    assert_eq!(choices[0].option.status, WatchStatus::Possible);
+    assert!(choices[0].proof().is_err());
+    assert!(resolve(one, 8_799, false).is_empty());
+    assert!(resolve(one, 8_800, true).is_empty());
+    let mut duplicate = grouped("other", "Team feeds", "Local A");
+    duplicate.key.source = SourceId(2);
+    assert!(
+        resolve(
+            &[grouped("a", "Team feeds", "Local A"), duplicate],
+            8_800,
+            false
+        )
+        .is_empty()
+    );
+    let mut conflicting = grouped("a", "Team feeds", "Local A");
+    conflicting
+        .occupied
+        .push(iptv_library::inspection::TimeWindow {
+            from: 1_999,
+            to: 2_000,
+        });
+    assert!(resolve(&[conflicting], 8_800, false).is_empty());
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn resolver_install_and_removal_take_effect_only_for_new_owners() {
+    let profile = tempfile::tempdir().unwrap();
+    let path = profile.path().join("resolvers.json");
+    let launch = || {
+        let owner = crate::Runtime::new(crate::Ports::new(profile.path().to_owned(), |_| {
+            Ok(crate::model::DatabaseKey::from_bytes([0x74; 32]))
+        }));
+        owner.load_settings();
+        owner
+    };
+    let active = |owner: &crate::Runtime| {
+        owner
+            .sports_state()
+            .resolver
+            .get()
+            .unwrap()
+            .teams(Some("Team feeds"), Some("Local A"))
+            .count()
+    };
+    let first = launch();
+    assert_eq!(active(&first), 0);
+    std::fs::write(&path,br#"{"version":1,"rules":[{"kind":"sport","scope":"nba","group":"Team feeds","channel":"Local A","target":"nba:atl"}]}"#).unwrap();
+    first.load_settings();
+    assert_eq!(active(&first), 0);
+    let installed = launch();
+    assert_eq!(active(&installed), 1);
+    std::fs::write(&path, b"invalid").unwrap();
+    assert_eq!(active(&launch()), 0);
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(active(&installed), 1);
+    assert_eq!(active(&launch()), 0);
 }

@@ -1397,6 +1397,7 @@ screens/sports_view/model/pilot.rs	stores::sports::Pane
 screens/sports_view/model/pilot.rs	stores::sports::SportsControl
 screens/sports_view/model/pilot.rs	stores::sports::SportsStore
 screens/sports_view/model/pilot.rs	stores::sports::SpotlightTime
+screens/sports_view/timeline.rs	stores::sports::ChannelNotice
 screens/sports_view/timeline.rs	stores::sports::ChoiceOrder
 screens/sports_view/timeline.rs	stores::sports::Pane
 screens/sports_view/timeline.rs	stores::sports::SportsControl

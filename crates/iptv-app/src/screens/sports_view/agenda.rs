@@ -926,11 +926,10 @@ mod tests {
             .child(super::super::timeline::grid(store, kit, touch, size))
     }
 
-    /// Today's behaviour (logic plan L-033, L-100): when a live match's listing
-    /// has ended, the hub header and the agenda card say so instead of the
-    /// candidate count, and the timeline shows the count and no notice.
+    /// An unlisted candidate can remain after the only guide listing ends.
+    /// The spoken timeline cell should give the same warning as the header and card.
     #[test]
-    fn an_ended_listing_replaces_the_count_in_the_header_and_card_but_not_on_the_timeline() {
+    fn an_ended_listing_replaces_the_count_in_the_header_card_and_timeline_label() {
         const ENDED: &str = "The guide listing has ended";
         const COUNT: &str = "Not sure which channel · 1 might be showing it";
         for ended in [false, true] {
@@ -964,17 +963,16 @@ mod tests {
                 Some(says),
                 "agenda card, ended = {ended}"
             );
-            // The timeline: each game cell still speaks the count, and the
-            // only places the notice is written are the header and the card.
-            assert!(
+            let cell_mentions = |status: &str| {
                 screen
-                    .matches("label:/^Juniper – Alder · .*1 might be showing it/")
-                    .unwrap(),
-                "timeline count, ended = {ended}"
-            );
+                    .matches(&format!("label:/^Juniper – Alder · .*{status}/"))
+                    .unwrap()
+            };
+            assert!(cell_mentions(says), "timeline status, ended = {ended}");
+            let unexpected = if ended { "might be showing it" } else { ENDED };
             assert!(
-                !screen.matches(&format!("label:/{ENDED}/")).unwrap(),
-                "no spoken label carries the notice, ended = {ended}"
+                !cell_mentions(unexpected),
+                "conflicting timeline status, ended = {ended}"
             );
             assert_eq!(
                 screen.count(&format!("text:{ENDED}")).unwrap(),
