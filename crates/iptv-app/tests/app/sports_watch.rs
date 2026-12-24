@@ -543,11 +543,27 @@ fn a_press_plays_a_guess_on_a_custom_sports_screen_too() {
 /// it (see `tablet_gestures`): the long press comes while the finger moves
 /// and the press after the lift. Neither may act on the game or its team.
 #[test]
-fn a_pan_android_ends_with_a_press_opens_no_game_or_team() {
+fn a_pan_android_ends_with_a_press_opens_no_game() {
+    let Some(home) = sports_home!() else { return };
+    pan_over(
+        home,
+        "id:sports-timeline >> role:cell[/^Northport – Lake City/] >> nth=0",
+    );
+}
+
+#[test]
+fn a_pan_android_ends_with_a_press_opens_no_team() {
+    let Some(home) = sports_home!() else { return };
+    pan_over(
+        home,
+        "id:sports-timeline >> id:sports-team-channel >> nth=0",
+    );
+}
+
+fn pan_over(home: crate::isolated::Home, cell: &str) {
     use crate::tablet_gestures::send_press;
     use nsh_core::{EventKind, Point, prelude::px};
 
-    let Some(home) = sports_home!() else { return };
     let server = streams();
     let mut fixture = launch_configured(&server, home, true, |config| {
         config.environment.idiom = nsh_core::platform::Idiom::Pad;
@@ -558,7 +574,6 @@ fn a_pan_android_ends_with_a_press_opens_no_game_or_team() {
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     wait_preferences(app);
-    let team = "id:sports-timeline >> id:sports-team-channel >> nth=0";
     let game = "id:sports-timeline >> role:cell[/^Northport – Lake City/] >> nth=0";
     let menu_open = |app: &Headless| {
         app.screen()
@@ -573,30 +588,26 @@ fn a_pan_android_ends_with_a_press_opens_no_game_or_team() {
     let opens = iptv_app::player_opens(0);
     let mut acted = Vec::new();
 
-    // There and back, so that each pan has room.
-    for (cell, what, by) in [(team, "team", -40.0), (game, "game", 40.0)] {
-        step(app.wait_for(cell));
-        let (node, before) = (app.screen().id(cell).unwrap(), width(app));
-        step(app.drag_and_hold(cell, Point::new(px(by), px(2.0))));
-        assert_ne!(width(app), before, "{what}: the timeline panned");
-        assert_eq!(app.screen().id(cell).unwrap(), node, "{what}: same cell");
-        send_press(app, node, EventKind::LongPress, 1);
-        if menu_open(app) {
-            acted.push(format!("{what}: a menu while panning"));
-            step(app.back());
-        }
-        step(app.drop_held());
-        send_press(app, node, EventKind::Press, 1);
-        step(app.run_for(DELAY));
-        if menu_open(app) {
-            acted.push(format!("{what}: a menu after the pan"));
-            step(app.back());
-        }
-        if iptv_app::player_opens(0) != opens {
-            acted.push(format!("{what}: a stream"));
-        }
+    step(app.wait_for(cell));
+    let (node, before) = (app.screen().id(cell).unwrap(), width(app));
+    step(app.drag_and_hold(cell, Point::new(px(-40.0), px(2.0))));
+    assert_ne!(width(app), before, "the timeline panned");
+    assert_eq!(app.screen().id(cell).unwrap(), node, "same cell");
+    send_press(app, node, EventKind::LongPress, 1);
+    if menu_open(app) {
+        acted.push("a menu while panning");
+        step(app.back());
     }
-    assert_eq!(acted, Vec::<String>::new(), "a pan is no choice");
+    step(app.drop_held());
+    send_press(app, node, EventKind::Press, 1);
+    step(app.run_for(DELAY));
+    if menu_open(app) {
+        acted.push("a menu after the pan");
+    }
+    if iptv_app::player_opens(0) != opens {
+        acted.push("a stream");
+    }
+    assert_eq!(acted, Vec::<&str>::new(), "a pan is no choice");
 
     // With that pan the last touch, a screen reader's press still plays the
     // game. A finger's own long press still opens its details.
