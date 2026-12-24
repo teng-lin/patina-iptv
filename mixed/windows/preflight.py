@@ -144,6 +144,8 @@ SCREENS_TSX_SOURCES = (
     "CatalogServices.ts",
     "GuideServices.ts",
     "GuideGallery.tsx",
+    "BundledGuides.ts",
+    "guides/cinema.js", "guides/uhf.js",
     "PluginReload.ts",
     "Presentation.ts",
     "ServiceSDK.ts",

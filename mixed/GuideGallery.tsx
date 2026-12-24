@@ -1,4 +1,4 @@
-import { cleanup, effect, signal, Storage, Scroll, Text, View, windowSize, type ViewRef } from "nsh";
+import { cleanup, effect, signal, Storage, untracked, Scroll, Text, View, windowSize, type ViewRef } from "nsh";
 import { PATINA_THEME as colors } from "./settingsTheme";
 import { newsAvailable, newsEnabled, setNews } from "./NewsSetting";
 import type { Hooks } from "./PluginReload";
@@ -261,11 +261,16 @@ export async function startGallery(load: Load, install: Install) {
   if (restore) await change(restore, "apply", true);
 }
 
-export function Gallery() {
+// A host that captures keys hands them over in `keys`. Elsewhere they arrive
+// at the focused view.
+export function Gallery(host: { keys?: () => string }) {
   const focus = signal("");
   type Preview = { entry: Entry; action: Action; activeId: string };
   const preview = signal<Preview | null>(null);
   const nodes = new Map<string, ViewRef>();
+  const presses = new Map<string, () => void>();
+  // The highlight cannot wait for the focus event. The next key may be here.
+  const go = (id: string) => { focus.set(id); nodes.get(id)?.focus(); };
   const actions = (entry: Entry): Action[] => entry === builtin || !entry.installed || entry.bundled
     ? ["apply"] : entry.updateAvailable ? ["apply", "update", "remove"] :
       entry.rollbackAvailable ? ["apply", "rollback", "remove"] : ["apply", "remove"];
@@ -279,9 +284,22 @@ export function Gallery() {
   effect(() => {
     const current = active();
     if (current !== previous && !busy() && focus() === current) {
-      nodes.get(previous)?.focus();
+      go(previous);
     }
     previous = current;
+  });
+  let seen = 0;
+  effect(() => {
+    const keys = host.keys?.() ?? "";
+    // The rows of a list that just opened are not mounted yet.
+    if (keys.length > seen) queueMicrotask(() => untracked(() => {
+      while (live && seen < keys.length) {
+        const pressed = keys[seen++]!;
+        const direction = ({u:"ArrowUp", d:"ArrowDown", l:"ArrowLeft", r:"ArrowRight"} as Record<string, string>)[pressed];
+        if (direction || !focus()) move(direction ?? "");
+        else presses.get(focus())?.();
+      }
+    }));
   });
   function move(direction: string) {
     const rows = [builtin, ...entries()].map(e => actions(e)
@@ -291,19 +309,20 @@ export function Gallery() {
     if (canCheck()) rows.unshift(["check"]);
     if (preview()) rows.splice(0, rows.length, ["cancel", "confirm"]);
     const row = rows.findIndex(ids => ids.includes(focus()));
-    if (row < 0) return;
+    // Without a focus the first key only shows where it is.
+    if (row < 0) return go(rows[0]![0]!);
     const ids = rows[row]!;
     const next = direction === "ArrowUp" ? rows[row - 1]?.[0] :
       direction === "ArrowDown" ? rows[row + 1]?.[0] :
       ids[ids.indexOf(focus()) + (direction === "ArrowLeft" ? -1 : 1)];
-    if (next) nodes.get(next)?.focus();
+    if (next) go(next);
   }
   function choose(entry: Entry, action: Action) {
     if (busy()) return;
-    if (action === "check" || (action === "apply" && entry.installed)) void press(entry, action);
+    if (action === "check" || (action === "apply" && entry.installed)) void run(entry, action);
     else preview.set({entry, action, activeId:active()});
   }
-  async function press(entry: Entry, action: Action) {
+  async function run(entry: Entry, action: Action) {
     const before = focus();
     const previousGuide = active();
     if (await change(entry, action) === false) return;
@@ -312,7 +331,7 @@ export function Gallery() {
     if (!live || (focus() && focus() !== before)) return;
     const target = action === "check" ? key(entry,action) : entry.id !== active() ? entry.id :
       entry === builtin ? (entries().find(e => e.id === previousGuide) ?? entries()[0])?.id : builtin.id;
-    if (target) nodes.get(target)?.focus();
+    if (target) go(target);
   }
   const installedVersion = (entry: Entry) =>
     entry.installedVersion || (entry.updateAvailable ? "previous build" : "current build");
@@ -321,6 +340,7 @@ export function Gallery() {
     const main = action === "apply";
     const selected = () => main && active() === entry.id;
     const focused = () => focus() === id;
+    const press = () => { if (!selected() && !busy()) choose(entry, action); };
     const label = () => action === "check" ? "Check for updates" :
       action === "rollback" ? "Roll back" : action === "remove" ? "Remove" : action === "update" ? "Update" :
       selected() ? "Active" : busy() === entry.id ? "Working…" :
@@ -333,9 +353,10 @@ export function Gallery() {
       ref={node => {
         if (!node) return;
         nodes.set(id, node);
+        presses.set(id, press);
         if (initial && main && !selected()) {
           initial = false;
-          node.focus();
+          go(id);
         }
       }}
       focusable={!selected()} onFocus={() => focus.set(id)}
@@ -343,7 +364,7 @@ export function Gallery() {
       accessibilityLabel={action === "check" ? label() : main ? entry.title + " · " + details + " · " + label() :
         label() + " " + entry.title + (action === "remove" && active() === entry.id ? " and restore Built-in" : "")}
       accessibilityState={{selected:selected(), busy:busy() === (action === "check" ? "check" : entry.id)}}
-      disabled={selected() || !!busy()} onPress={() => choose(entry, action)}
+      disabled={selected() || !!busy()} onPress={press}
       style={{flex:main ? 1 : undefined, minHeight:48, justifyContent:"center", gap:2,
         paddingHorizontal:10, paddingVertical:6, borderRadius:8,
         backgroundColor:focused() ? colors.focusedCell : colors.restingBg}}>
@@ -375,22 +396,24 @@ export function Gallery() {
         (action === "update" ? entry.version || "current build" : entry.previousVersion || "previous build") + "?";
     function option(id: string, title: string) {
       const focused = () => focus() === id;
+      const press = () => {
+        if (preview() !== item) return;
+        preview.set(null);
+        if (id === "cancel") go(key(entry, action));
+        else if (activeId === active() && entries().includes(entry)) void run(entry,action);
+        else status.set("The guide changed. Review your choice again.");
+      };
       return <View accessible role="button" testID={"gallery-" + id}
         ref={node => {
           if (!node) return;
           nodes.set(id,node);
-          if (id === "cancel") node.focus();
+          presses.set(id,press);
+          if (id === "cancel") go(id);
         }}
         focusable onFocus={() => focus.set(id)}
         onBlur={() => { if (focused()) focus.set(""); }}
         accessibilityLabel={title + " · " + message}
-        onPress={() => {
-          if (preview() !== item) return;
-          preview.set(null);
-          if (id === "cancel") nodes.get(key(entry, action))?.focus();
-          else if (activeId === active() && entries().includes(entry)) void press(entry,action);
-          else status.set("The guide changed. Review your choice again.");
-        }}
+        onPress={press}
         style={{flex:1,minHeight:48,borderRadius:8,justifyContent:"center",alignItems:"center",
           backgroundColor:focused() ? colors.focusedCell : colors.restingBg}}>
         <Text style={{fontSize:16,fontWeight:"600",color:focused() ? colors.focusedText :
@@ -425,9 +448,10 @@ export function Gallery() {
       ref={node => {
         if (!node) return;
         nodes.set(id,node);
+        presses.set(id,toggleNews);
         if (initial && !entries().length) {
           initial = false;
-          node.focus();
+          go(id);
         }
       }}
       onFocus={() => focus.set(id)} onBlur={() => { if (focused()) focus.set(""); }}

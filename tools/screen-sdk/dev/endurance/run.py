@@ -159,6 +159,8 @@ def stage(project, packages, cycles, steps, output, fault):
         if (project / source.name).exists():
             raise Unusable(f"mixed now has its own {source.name}")
         shutil.copyfile(source, project / source.name)
+    # The fixture starts its own gallery with the packages under test.
+    (project / "BundledGuides.ts").write_text("export const guides: never[] = [];\n")
     (project / "tsconfig.json").write_text('{"extends":"./.nsh/tsconfig.json","include":["App.tsx","Reload.tsx","*.test.tsx","native.d.ts"]}\n')
     # The scenario reads its own memory from /proc and writes only its samples.
     (project / "nsh.json").write_text(json.dumps({

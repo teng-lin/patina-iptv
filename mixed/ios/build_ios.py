@@ -124,6 +124,7 @@ def bundle_ui(cli, staging, config):
     source.mkdir(parents=True)
     for name in MOBILE_SCREENS_TSX:
         shutil.copyfile(ROOT / "mixed" / name, source.parent / name)
+    shutil.copyfile(ROOT / "mixed/ios/BundledGuides.ts", source.parent / "BundledGuides.ts")
     entry = "Screens.tsx"
     shutil.copyfile(Path(__file__).with_name(entry), source / entry)
     check_entry_source(source.parent / "MobileScreens.tsx", wrapper_path=source / entry)
