@@ -16,8 +16,10 @@ use std::time::Duration;
 use crate::headless::Headless;
 use crate::{device_signals, personalization};
 use iptv_settings::{Settings, Value};
+use nsh_core::Size;
 use nsh_core::prelude::px;
-use nsh_core::{Bounds, Points, Size};
+#[cfg(feature = "mixed-pilot")]
+use nsh_core::{Bounds, Points};
 use personalization::step;
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -977,6 +979,7 @@ fn desktop_keys_and_pointer_switch_the_layout() {
     settings_close_is_the_corner_arrow(app);
 }
 
+#[cfg(feature = "mixed-pilot")]
 fn bounds(app: &Headless, id: &str) -> Bounds<Points> {
     app.screen().layout(id).unwrap().unwrap().bounds
 }
