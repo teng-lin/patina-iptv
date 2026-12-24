@@ -92,10 +92,10 @@ fn startup_and_periodic_refresh_skip_disabled_sources_and_failures_keep_the_cach
     std::fs::write(&file_a, playlist("A", 2)).unwrap();
     std::fs::write(&file_b, playlist("B", 2)).unwrap();
     std::fs::write(&file_c, playlist("C", 2)).unwrap();
-    let mut app = Headless::start_controlled(EngineConfig {
+    let mut app = Headless::start_controlled(crate::headless::settings_config(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
+    }))
     .unwrap();
     step(app.wait_for_within("id:guide-row >> text:/^A 0$/", Duration::from_secs(20)));
     step(app.open_playlist_actions("Synthetic A"));
