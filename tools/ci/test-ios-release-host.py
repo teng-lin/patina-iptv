@@ -215,7 +215,8 @@ class IosReleaseHostTests(unittest.TestCase):
 
     def test_typecheck_stages_every_module_the_ios_screens_import(self):
         def check(args, **kwargs):
-            entry = Path(args[2])
+            # Resolved, as the modules below are: macOS temporary folders sit behind a symlink.
+            entry = Path(args[2]).resolve()
             waiting, seen = [entry], set()
             while waiting:
                 path = waiting.pop()
@@ -230,7 +231,7 @@ class IosReleaseHostTests(unittest.TestCase):
                     if found.suffix != ".json":
                         waiting.append(found.resolve())
             # The guide list the iOS bundle ships, not the desktop one.
-            self.assertIn(entry.parents[1].resolve() / "BundledGuides.ts", {path.resolve() for path in seen})
+            self.assertIn(entry.parents[1] / "BundledGuides.ts", seen)
             self.assertEqual((entry.parents[1] / "BundledGuides.ts").read_bytes(), (HOST.ROOT / "mixed/ios/BundledGuides.ts").read_bytes())
 
         with mock.patch.object(HOST.subprocess, "run", side_effect=check) as run:
