@@ -1338,6 +1338,8 @@ screens/recordings_view/model/pilot.rs	stores::recordings::RecordingsStore
 screens/search_view.rs	stores::search::LIMIT
 screens/search_view.rs	stores::search::ProgramSearch
 screens/search_view.rs	stores::search::SearchStore
+screens/search_view.rs	stores::search::VodSearchStatus
+screens/search_view.rs	stores::search::VodTitleHit
 screens/search_view/model.rs	stores::search::SearchStore
 screens/settings_view/device.rs	stores::settings_screen::EditorAction
 screens/settings_view/device.rs	stores::settings_screen::SettingsStore
@@ -1810,6 +1812,7 @@ shell/ports/recordings.rs	stores::recordings::RecordingsPort
 shell/ports/remote_editor.rs	stores::remote_editor::RemoteEditorPort
 shell/ports/search.rs	stores::ports::BoxFuture
 shell/ports/search.rs	stores::search::SearchPort
+shell/ports/search.rs	stores::search::VodTitleHit
 shell/ports/settings.rs	stores::ports::BoxFuture
 shell/ports/settings.rs	stores::settings_screen::SettingsPort
 shell/ports/updates.rs	stores::ports::BoxFuture
