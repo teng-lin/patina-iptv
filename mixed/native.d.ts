@@ -634,7 +634,7 @@ export interface GuideLineupRow {
   endOffsetMinutes?: number | null;
   next: GuideLineupNext;
   /** Every known programme near the cursor, in order, with the row's own and `next`: from half an hour before it to three hours after. Empty outside a full-screen layout. */
-  airings: GuideLineupNext[];
+  airings: (GuideLineupNext)[];
   /** Plays the row or opens its details. On an `unavailable` row it asks for the PIN or says it is blocked. 0 outside a full-screen layout. */
   select: number;
   /** Focuses the row and opens its menu. */
@@ -1363,6 +1363,7 @@ export interface RailRow {
   label: string;
   icon: string | ImageAsset;
   bottom: boolean;
+  /** A page of the app, not Search, Settings or a shelf of titles. */
   section: boolean;
   focused: boolean;
   selected: boolean;
@@ -1684,6 +1685,7 @@ export interface SportsFrame {
   controls: (SportsItem)[];
   events: (SportsItem)[];
   dialog?: DialogFrame | null;
+  /** Always false: a press on a live game asks no question. It stays for screens written when one did. */
   dialogWatch: boolean;
 }
 
