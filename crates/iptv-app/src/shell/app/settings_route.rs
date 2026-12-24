@@ -67,9 +67,10 @@ pub(crate) fn mixed_settings_layer_with_policy(
     let route = settings_route(surface, embedded);
     // The keys may only go to a control this window's renderer really shows.
     effect(move || {
-        let shown = matches!(route.get(), SettingsRoute::Js { .. })
-            && crate::mixed::shows_ui_updates(surface);
-        untracked(|| store.show_updates(shown));
+        let js = matches!(route.get(), SettingsRoute::Js { .. });
+        let updates = js && crate::mixed::shows_ui_updates(surface);
+        let guides = js && crate::mixed::shows_guides(surface);
+        untracked(|| store.show_controls(updates, guides));
     });
     let mixed = move || {
         settings_view::mixed_layer(
@@ -582,7 +583,7 @@ mod tests {
                             "btn-back",
                             Box::new(move || {
                                 if !intercept_unavailable(0, true, &store, iptv_nav::Action::Back) {
-                                    store.back();
+                                    store.key(iptv_nav::Action::Back);
                                 }
                                 update_probe();
                             }),

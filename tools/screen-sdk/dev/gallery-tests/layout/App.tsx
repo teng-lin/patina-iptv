@@ -19,7 +19,10 @@ function Fixture() {
   const selection = screenSelection();
   const factor = signal(1);
   const state = signal("waiting");
-  const read = () => ({surface:0, mount:1, form:"pages", pages:[], rows:[], title:"Settings",
+  // Stands in for the host, which owns whether the list is open.
+  const GUIDES = 7;
+  const open = signal(false);
+  const read = () => ({guides:GUIDES, guidesFocused:false, guidesOpen:open(), guidesKeys:"", surface:0, mount:1, form:"pages", pages:[], rows:[], title:"Settings",
     textFactor:factor(), close:42, hint:"", panelBg:"#222222"}) as unknown as Frame;
   function start(installed: boolean, bundled = false) {
     if (!bundled) void restoreNews();
@@ -44,7 +47,7 @@ function Fixture() {
       <View testID="installed" onPress={()=>start(true)}><Text>Installed</Text></View>
       <View testID="empty" onPress={()=>start(false)}><Text>Empty</Text></View>
     </View> : null}
-    <SettingsPagesLayout read={read} sender={()=>()=>state.set("closed")} />
+    <SettingsPagesLayout read={read} sender={()=>action=>action===GUIDES ? open.set(!open()) : state.set("closed")} />
     <View style={{position:"absolute", left:0,top:0,width:22,height:24}} testID="scale" onPress={()=>factor.set(1.5)}>
       <Text>{state}</Text>
       <Text>{() => (selection() || "host") + (hasBundledTable() ? "-bundled" : "-other")}</Text>

@@ -7,7 +7,7 @@ On a TV remote or keyboard, press Down past the last page or the last row to rea
 | Delivery | Use |
 |---|---|
 | Native packages | Rust, player, permissions, NSH, any bridge or public SDK change (including every Default view), trusted keys or server changes |
-| Signed NSH package | Reviewed first-party screens in `mixed/` outside the public SDK, and optionally bundled guides |
+| Signed NSH package | Reviewed first-party screens in `mixed/` outside the public SDK, and the bundled guides |
 | Plugin gallery | Independent guide selection, installation and removal where the host provides the gallery |
 
 Desktop uses the same host adapter on Linux, Windows and macOS. Android support is restricted to a disposable validation debug variant. iOS keeps its embedded launcher. Ordinary release builds have no configured OTA feed. Keep store distribution separate pending review.
@@ -38,7 +38,7 @@ The pin covers every byte of `patina-sdk`, including the `Default*.tsx` views. *
 
 Keep bridge declarations current. This fingerprint cannot detect a semantic change to a native callback with an unchanged signature. Use a new native build for such changes. The OS identity and Rust profile are preserved. NSH storage and package history are scoped to the contract ID.
 
-For Android, generate a separate config and certificate for `android`. Build fresh native artifacts from the current Android Screens entry first. Set `IPTV_VALIDATION_APP_ID=com.hantekllc.iptvrs.validation` and `IPTV_ANDROID_UI_UPDATER` to the absolute config path for the debug Gradle build. Do not combine with the separate guide overlay, pilot, or previous-TSX renderer.
+For Android, generate a separate config and certificate for `android`. Build fresh native artifacts from the current Android Screens entry first. Set `IPTV_VALIDATION_APP_ID=com.hantekllc.iptvrs.validation` and `IPTV_ANDROID_UI_UPDATER` to the absolute config path for the debug Gradle build. Do not combine with the pilot or previous-TSX renderer.
 
 ## Prepare a release
 
@@ -52,7 +52,7 @@ python3 tools/ci/ui_release.py --platform desktop --config "$lab/host.json" \
 "$NSH_CLI" verify "$lab/dist/"*.nshpkg --root "$lab/root.pub"
 ```
 
-To include Cinema and UHF, add `--guides /absolute/path/to/archives`. The builder checks the existing gallery authorization for `cinema.zip` and `uhf.zip`, including archive and code digests. Keep supplying both on subsequent releases if the channel offers guides. Each update replaces the whole UI. Bundled code shares the host's JS realm. Never sign unreviewed user plugins into this feed.
+Every package carries the [Cinema and UHF guides](guides/README.md) from the same checkout. Each update replaces the whole UI. Bundled code shares the host's JS realm. Never sign unreviewed user plugins into this feed.
 
 Reserve a unique, increasing build per channel. The tool checks the embedded build and cannot know the highest build previously published to your server. Test the exact signed bytes before distribution. Serve the immutable package at its manifest URL and publish `latest.json` and `latest.json.sig` as a matching pair. The host trusts the configured manifest key and certified app-specific package root. Use separate test keys and channels from production.
 
