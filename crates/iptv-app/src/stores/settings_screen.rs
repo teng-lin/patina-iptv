@@ -1850,7 +1850,9 @@ impl SettingsStore {
             (Pane::Rows, None) if self.focused_playlist().is_some() => {
                 tr("▲▼ move   ◀▶ playlist controls   OK select   Back pages")
             }
-            (Pane::Rows | Pane::Updates | Pane::Guides, None) => tr("▲▼ move   OK change   ◀ Back pages"),
+            (Pane::Rows | Pane::Updates | Pane::Guides, None) => {
+                tr("▲▼ move   OK change   ◀ Back pages")
+            }
         }
     }
 

@@ -865,7 +865,10 @@ fn switch_bundled_guides(app: &mut Headless, mut tap: impl FnMut(&mut Headless, 
     step(app.wait_for_within("id:gallery-uhf >> text:Active", WAIT));
     step(app.back());
     step(app.wait_for_gone("id:guide-gallery", WAIT));
-    assert!(shows(app, "id:settings-content"), "Back closes only the list");
+    assert!(
+        shows(app, "id:settings-content"),
+        "Back closes only the list"
+    );
     step(app.wait_for_within(FOCUSED, WAIT));
 
     // Reopened, the list still knows the choice. Built-in is first.

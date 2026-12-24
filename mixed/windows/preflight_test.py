@@ -371,6 +371,7 @@ class WindowsPreflightTests(unittest.TestCase):
             self.assertEqual(self._inspect_screens(fx, tsx_source_dir=REPO_ROOT / "mixed"), [])
             source_copy = root / "sources"
             source_copy.mkdir()
+            shutil.copytree(REPO_ROOT / "mixed/guides", source_copy / "guides")
             for source in (REPO_ROOT / "mixed").glob("*.ts*"):
                 if source.is_file():
                     shutil.copy2(source, source_copy / source.name)

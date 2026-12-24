@@ -69,8 +69,8 @@ pub(crate) fn mixed_settings_layer_with_policy(
     effect(move || {
         let shown = matches!(route.get(), SettingsRoute::Js { .. })
             && crate::mixed::shows_ui_updates(surface);
-        let guides = matches!(route.get(), SettingsRoute::Js { .. })
-            && crate::mixed::shows_guides(surface);
+        let guides =
+            matches!(route.get(), SettingsRoute::Js { .. }) && crate::mixed::shows_guides(surface);
         untracked(|| {
             store.show_updates(shown);
             store.show_guides(guides);
