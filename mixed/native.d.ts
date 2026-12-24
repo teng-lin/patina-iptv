@@ -2507,6 +2507,8 @@ export declare const SearchPilot: SearchPilotModule;
 
 export interface SettingsBridgeModule {
   frame(surface: number): Promise<Accessor<Frame>>;
+  /** Whether this device offers a choice of layouts: `null` until its form is known, and `false` on a TV, which has the built-in layout only. */
+  layoutsOffered(): Promise<Accessor<boolean | null>>;
   send(command: Command): void;
   submit(command: Command): void;
 }
