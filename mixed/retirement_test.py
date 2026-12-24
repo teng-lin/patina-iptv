@@ -53,7 +53,8 @@ class SettingsRetirementGateTests(unittest.TestCase):
             REPO_ROOT, INVENTORY_PATH
         )
         self.assertFalse(can_delete, "Rust Settings renderer must not be deletable yet")
-        self.assertEqual(len(blockers), 13)
+        self.assertEqual(len(blockers), 14)
+        self.assertTrue(any("guide-services-headless" in reason for reason in blockers))
 
     def test_direct_settings_caller_cannot_disappear_with_a_retired_host(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -224,7 +225,7 @@ class SettingsRetirementGateTests(unittest.TestCase):
         payload = json.loads(buf.getvalue())
         self.assertTrue(payload["ok"])
         self.assertFalse(payload["can_delete"])
-        self.assertEqual(payload["remaining_blockers"], 13)
+        self.assertEqual(payload["remaining_blockers"], 14)
 
     def test_negative_control_untracked_ci_package_script_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
