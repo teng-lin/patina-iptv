@@ -1394,9 +1394,20 @@ pub(crate) fn install(
                 };
                 let known = untracked(|| !store.snapshot().options.is_empty());
                 let keep = slow && !last && known;
-                if slow && !last && !known {
-                    // No options yet: stay on "reading" until the re-read
-                    // answers, rather than saying "Not on your channels".
+                // On a cold open, show verified live channels from the first
+                // partial scan while the retry fills in the rest. An empty or
+                // speculative answer must not look like a completed search.
+                let partial_live = slow
+                    && !last
+                    && !known
+                    && result.as_ref().is_ok_and(|snapshot| {
+                        !snapshot.guide_read_failed()
+                            && snapshot.options.iter().any(|choice| {
+                                let option = &choice.option;
+                                option.confirms_live(&option.event, now)
+                            })
+                    });
+                if slow && !last && !known && !partial_live {
                     return true;
                 }
                 let cache_this = match &result {
@@ -1458,7 +1469,7 @@ pub(crate) fn install(
                         }
                         store.querying(
                             requests.clone(),
-                            !requests.pending.is_empty() && store.exploring(),
+                            partial_live || (!requests.pending.is_empty() && store.exploring()),
                         );
                         if is_active {
                             refresh_search();
@@ -1481,7 +1492,7 @@ pub(crate) fn install(
             if token.is_canceled() || !ui.is_live() {
                 return;
             }
-            let refresh_windows: Vec<_> = windows
+            let mut refresh_windows: Vec<_> = windows
                 .into_iter()
                 .filter(|w| runtime.sports_fixture_needs_refresh(w, now))
                 .collect();
@@ -1504,6 +1515,21 @@ pub(crate) fn install(
             }
             if token.is_canceled() || !ui.is_live() {
                 return;
+            }
+            // Only two leagues refresh concurrently. Give the first slots
+            // to games already live in the local guide or restored fixtures.
+            // Preserve the viewer's existing order within each tier.
+            if refresh_windows.len() > 1 {
+                let snapshot = untracked(|| store.snapshot());
+                let live: BTreeSet<_> = snapshot
+                    .events
+                    .iter()
+                    .filter(|event| {
+                        iptv_presentation::sports::live_now(event.status, event.interval, now)
+                    })
+                    .map(|event| &event.league)
+                    .collect();
+                refresh_windows.sort_by_key(|window| !live.contains(window.league()));
             }
             let mut refreshes = stream::iter(refresh_windows)
                 .map(|fixture_window| {

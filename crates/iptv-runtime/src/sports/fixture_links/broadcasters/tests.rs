@@ -579,3 +579,19 @@ fn league_mapping_supplies_roster_and_respects_station_exclusions() {
         None
     );
 }
+
+#[test]
+fn live_affiliate_precedes_other_feeds_even_in_the_same_league() {
+    let mut later = fixture("later", 2_000);
+    later.broadcasts[0].affiliate = Some("KLTR-TV".into());
+    for status in [EventStatus::Live, EventStatus::Scheduled] {
+        let mut live = fixture("now", 950);
+        live.event.status = status;
+        let schedule = observed(vec![later.clone(), live]);
+        let mut priority = scan_priority(&games(&schedule, 1_000));
+        let group = Some("UK | Premier League");
+        let other = priority(group, Some("KLTR-TV"), None);
+        assert!(priority(group, Some("KQZX-TV"), None) < other);
+        assert!(priority(None, Some("KQZX-TV"), None) < priority(None, Some("KLTR-TV"), None));
+    }
+}

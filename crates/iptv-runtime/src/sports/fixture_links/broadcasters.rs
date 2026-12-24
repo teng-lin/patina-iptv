@@ -30,6 +30,7 @@ pub(in crate::sports) struct Game {
     teams: Option<Pair>,
     team_names: Option<[String; 2]>,
     upcoming_or_live: bool,
+    live: bool,
     offers: Vec<BroadcastOffer>,
 }
 
@@ -61,6 +62,8 @@ impl Game {
             teams,
             team_names,
             upcoming_or_live: record.event.status != EventStatus::Final && interval.end() > now,
+            live: record.event.status == EventStatus::Live
+                || (record.event.status == EventStatus::Scheduled && interval.contains(now)),
             offers: record.broadcasts.clone(),
         })
     }
@@ -350,52 +353,66 @@ pub(in crate::sports) fn active_targets(games: &[Game]) -> std::collections::Has
     targets
 }
 
+// These ranks only order automatic evidence reads. Preferences and explicit
+// mappings still take precedence. Never use a broadcaster hint as proof.
+const LIVE_STATION: u8 = 0;
+const LIVE_LEAGUE: u8 = 1;
+const UPCOMING_LEAGUE: u8 = 2;
+const UPCOMING_HINT: u8 = 3;
+const SPORTS_GROUP: u8 = 4;
+const UNRELATED: u8 = 5;
+
 pub(in crate::sports) fn scan_priority(
     games: &[Game],
 ) -> impl FnMut(Option<&str>, Option<&str>, Option<&str>) -> u8 + use<> {
-    let mut leagues = BTreeSet::new();
-    let mut stations = BTreeSet::new();
-    for game in games.iter().filter(|game| game.upcoming_or_live) {
-        leagues.insert(game.identity.league.clone());
-        for offer in &game.offers {
-            stations.extend(Offer::new(offer).keys);
+    let mut leagues = BTreeMap::new();
+    let mut stations = BTreeMap::new();
+    // Insert live hints last so a shared station keeps its best rank.
+    for live in [false, true] {
+        for game in games
+            .iter()
+            .filter(|g| g.upcoming_or_live && g.live == live)
+        {
+            leagues.insert(
+                game.identity.league.clone(),
+                if live { LIVE_LEAGUE } else { UPCOMING_LEAGUE },
+            );
+            for offer in &game.offers {
+                for key in Offer::new(offer).keys {
+                    stations.insert(key, if live { LIVE_STATION } else { UPCOMING_HINT });
+                }
+            }
         }
     }
     let mut groups = BTreeMap::<String, u8>::new();
     move |group, station, epg_id| {
-        if epg_id
-            .and_then(|id| id.rsplit_once('.'))
-            .is_some_and(|(_, league)| leagues.contains(&league.to_ascii_lowercase()))
-        {
-            return 0;
-        }
         let group = group.unwrap_or_default();
         let rank = groups.get(group).copied().unwrap_or_else(|| {
             let rank = match group_league(group) {
-                Some(key) if leagues.contains(key) => 0,
-                Some(_) => 2,
-                None => {
-                    let words = iptv_search::tokens(group);
-                    if words.iter().any(|word| leagues.contains(word)) {
-                        1
-                    } else if words
-                        .iter()
-                        .any(|word| matches!(word.as_str(), "sports" | "sport"))
-                    {
-                        2
-                    } else {
-                        3
-                    }
-                }
+                Some(key) => leagues.get(key).copied().unwrap_or(SPORTS_GROUP),
+                None => iptv_search::tokens(group)
+                    .iter()
+                    .map(|word| match leagues.get(word) {
+                        Some(&LIVE_LEAGUE) => LIVE_LEAGUE,
+                        Some(_) => UPCOMING_HINT,
+                        None if matches!(word.as_str(), "sports" | "sport") => SPORTS_GROUP,
+                        None => UNRELATED,
+                    })
+                    .min()
+                    .unwrap_or(UNRELATED),
             };
             groups.insert(group.to_owned(), rank);
             rank
         });
-        if rank != 0
-            && !stations.is_empty()
-            && station.is_some_and(|name| stations.contains(&Label::new(name).station.name))
+        let league = epg_id
+            .and_then(|id| id.rsplit_once('.'))
+            .and_then(|(_, key)| leagues.get(&key.to_ascii_lowercase()));
+        let rank = rank.min(league.copied().unwrap_or(UNRELATED));
+        if !stations.is_empty()
+            && let Some(name) = station
+            && let Some(&hint) = stations.get(&Label::new(name).station.name)
         {
-            return 1;
+            return rank.min(hint);
         }
         rank
     }
@@ -706,7 +723,7 @@ pub(in crate::sports) fn collect_with_feeds<'a>(
                     row.group_name.as_deref(),
                     row.station_name.as_deref(),
                     row.epg_id.as_deref(),
-                ) < 3
+                ) < UNRELATED
                 || listed.contains(&identity)
             {
                 feeds.push(TeamFeed {
