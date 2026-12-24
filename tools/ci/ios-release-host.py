@@ -594,9 +594,9 @@ def build_candidate(app_dir, evidence, nsh, mpvkit, mode):
 def notice_commands(notices_dir, env=None):
     env = os.environ if env is None else env
     deny_checks = (
-        ["check", "--config", "deny.toml", "bans", "licenses", "sources"]
+        ["check", "bans", "licenses", "sources"]
         if env.get("IPTV_DENY_ADVISORIES", "true") == "false"
-        else ["check", "--config", "deny.toml"]
+        else ["check"]
     )
     cargo = env.get("IPTV_REAL_CARGO", "cargo")
     return {
@@ -604,7 +604,7 @@ def notice_commands(notices_dir, env=None):
             cargo, "deny", "--locked", "--exclude-dev",
             "--manifest-path", "crates/iptv-app/Cargo.toml",
             "--features", IOS_FEATURES,
-            "--target", TARGET,
+            "--target", TARGET, "--config", "deny.toml",
             *deny_checks,
         ],
         "about": [

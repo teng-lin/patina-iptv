@@ -114,11 +114,13 @@
       "runtime_status": "tsx-unverified",
       "retirement_ready": false,
       "evidence_paths": [
-        "tools/ci/test-macos-release-host.py"
+        "tools/ci/test-macos-release-host.py",
+        "mixed/macos/rollback_check.py"
       ],
       "blocking_evidence": [
         "Ad hoc staging does not qualify a Developer ID signed and notarized app.",
-        "Installed startup, update and rollback verification remain outstanding."
+        "Ad hoc local packages passed a same-profile Settings edit, rollback, restart and recovery with a preset disposable key. Keychain access across signed identities is unverified.",
+        "Finder installation, Sparkle update, input devices, VoiceOver, playback, VPN and rollback between published releases remain outstanding."
       ]
     },
     {
