@@ -123,6 +123,7 @@ HELPER_TEST_PATHS = (
     "mixed/rollout_test.py",
     "mixed/build_desktop_test.py",
     "mixed/macos/package_test.py",
+    "mixed/macos/rollback_check_test.py",
     "mixed/linux/package_check_test.py",
     "mixed/linux/interaction_check_test.py",
     "mixed/linux/rollback_check_test.py",

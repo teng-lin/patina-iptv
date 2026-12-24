@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "rules": [
+    {"kind": "news", "scope": "North", "group": "Bulletins", "channel": "Desk B", "target": "North Desk"},
+    {"kind": "news", "scope": "North", "group": "Bulletins", "channel": "Desk C", "target": "North Desk"},
+    {"kind": "news", "scope": "South", "group": "Bulletins", "channel": "Desk S", "target": "North Desk"},
+    {"kind": "movie", "scope": "en", "group": "Screenings", "channel": "Screen C", "target": "A Lantern for Orbit", "expires": 2000},
+    {"kind": "movie", "scope": "en", "group": "Screenings", "channel": "Screen D", "target": "The Paper Harbor"}
+  ]
+}

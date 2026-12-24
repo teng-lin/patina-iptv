@@ -101,3 +101,23 @@ Mobile restores also write the original sibling `bundle.nshc`. Never compile the
 3. Record package identities, payload hashes, executable hashes, input steps and results. Keep run logs separate from source code. A launch smoke test alone cannot establish persistence.
 4. Supply a JSON object with `platform`, `renderer` set to `previous-tsx`, `js_sha256` and, on mobile, `nshc_sha256`. Include repository-relative run files in `evidence_paths`. Set `tested`, `same_profile_restart_verified` and `isolated_package_fallback_verified` to true only after the corresponding checks pass.
 5. Run the platform eligibility gate above. Check `python3 mixed/retirement.py --require-ready` separately before deleting native Settings code. Plain developer builds and direct test fixtures still exercise it.
+
+### Check local macOS packages
+
+Build each renderer with `tools/package-macos.sh` and `tools/ci/package-macos.sh`
+from the same revision. Keep each DMG and its `target/package/release-host`
+directory. Then run the check in a logged-in session. The screen may be locked.
+
+```sh
+python3 mixed/macos/rollback_check.py \
+  --current-dmg "$CURRENT/Patina.dmg" --current-evidence "$CURRENT/release-host" \
+  --previous-dmg "$PREVIOUS/Patina.dmg" --previous-evidence "$PREVIOUS/release-host" \
+  --output target/macos-rollback
+```
+
+It verifies both embedded bundles, imports a synthetic playlist, edits and
+restarts the current UI, installs the previous UI over the same profile, edits
+and restarts it, then recovers to the current UI. The home, preferences and
+keychain are disposable. Both ad hoc packages may read the preset synthetic key,
+so the run cannot show keychain access across signed updates. Its report always
+fails the rollout gate.
