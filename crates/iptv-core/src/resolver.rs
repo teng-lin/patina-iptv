@@ -1,11 +1,16 @@
 //! A profile's reviewed, declarative channel resolver. No I/O, stream identifiers,
 //! playback rights or learning from the resolver's own suggestions.
-use crate::sports::{TeamKey, leagues};
+use crate::sports::{
+    TeamKey, leagues,
+    mappings::{Item, Subject},
+};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
 /// Maximum installed document size. Bound reads before calling `parse`.
 pub const MAX_BYTES: usize = 64 * 1024;
+/// Most rows one search returns.
+pub const MAX_CANDIDATES: usize = 8;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -51,6 +56,31 @@ pub enum Intent<'a> {
     News { region: &'a str, network: &'a str },
     /// A movie by title.
     Movie { language: &'a str, title: &'a str },
+}
+
+/// One original provider row from the eligible lineup. The host removes hidden
+/// and parentally blocked rows first. It carries no stream address.
+#[derive(Clone, Copy)]
+pub struct Candidate<'a> {
+    pub source: i64,
+    pub incarnation: &'a str,
+    pub channel: &'a str,
+    /// Every group the channel belongs to, by the id a viewer exclusion names.
+    pub groups: &'a [&'a str],
+    /// Original provider labels, which rules match exactly.
+    pub group_name: Option<&'a str>,
+    pub station_name: Option<&'a str>,
+}
+
+impl Candidate<'_> {
+    fn excluded_by(&self, subject: &Subject) -> bool {
+        subject.source == self.source
+            && subject.incarnation == self.incarnation
+            && match &subject.item {
+                Item::Channel(id) => id == self.channel,
+                Item::Group(id) => self.groups.contains(&id.as_str()),
+            }
+    }
 }
 
 impl Rule {
@@ -168,14 +198,48 @@ impl Resolver {
         Some(self.groups.get(group?)?.get(channel?)?)
     }
 
-    /// Check one already eligible, original provider row. Valid through the
-    /// last second of use, including any period of cached display.
-    pub fn suggests(&self, intent: Intent<'_>, group: &str, channel: &str, through: i64) -> bool {
-        self.rules(Some(group), Some(channel)).is_some_and(|rules| {
-            rules
-                .iter()
-                .any(|rule| rule.expires.is_none_or(|end| through < end) && rule.matches(intent))
-        })
+    /// Positions in `rows` that reviewed rules suggest for `intent`, in the
+    /// caller's order and at most [`MAX_CANDIDATES`]. A position is a hint:
+    /// it proves nothing about what is on air and grants no playback.
+    ///
+    /// Pass the whole eligible lineup, or duplicate labels can go unnoticed.
+    /// Rows the viewer excluded are never returned. Two remaining rows with
+    /// the same provider labels are ambiguous, so neither is returned. A rule
+    /// must last through `through`, the last second of use, including any
+    /// period of cached display. An empty result is an abstention.
+    pub fn candidates(
+        &self,
+        intent: Intent<'_>,
+        rows: &[Candidate<'_>],
+        excluded: &[Subject],
+        through: i64,
+    ) -> Vec<usize> {
+        let mut labels = BTreeMap::<(&str, &str), Option<usize>>::new();
+        for (index, row) in rows.iter().enumerate() {
+            if excluded.iter().any(|subject| row.excluded_by(subject)) {
+                continue;
+            }
+            if let (Some(group), Some(station)) = (row.group_name, row.station_name) {
+                labels
+                    .entry((group, station))
+                    .and_modify(|only| *only = None)
+                    .or_insert(Some(index));
+            }
+        }
+        let mut found: Vec<_> = labels
+            .into_iter()
+            .filter(|((group, station), _)| {
+                self.rules(Some(group), Some(station)).is_some_and(|rules| {
+                    rules.iter().any(|rule| {
+                        rule.expires.is_none_or(|end| through < end) && rule.matches(intent)
+                    })
+                })
+            })
+            .filter_map(|(_, only)| only)
+            .collect();
+        found.sort_unstable();
+        found.truncate(MAX_CANDIDATES);
+        found
     }
 
     /// Pre-index potential team matches without walking the lineup per event.
@@ -194,8 +258,30 @@ impl Resolver {
 }
 
 #[cfg(test)]
+mod corpus_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A search over a lineup of one row.
+    fn suggests(
+        resolver: &Resolver,
+        intent: Intent<'_>,
+        group: &str,
+        channel: &str,
+        through: i64,
+    ) -> bool {
+        let row = Candidate {
+            source: 1,
+            incarnation: "first",
+            channel: "row",
+            groups: &[],
+            group_name: Some(group),
+            station_name: Some(channel),
+        };
+        resolver.candidates(intent, &[row], &[], through) == [0]
+    }
     const SPORT: &str = r#"{"version":1,"rules":[{"kind":"sport","scope":"nba","group":"Team feeds","channel":"Local A","target":"nba:atl","expires":200}]}"#;
     #[test]
     fn hints_are_scoped_and_expire_exclusively() {
@@ -205,10 +291,11 @@ mod tests {
             league: "nba",
             teams: &teams,
         };
-        assert!(resolver.suggests(game, "Team feeds", "Local A", 199));
-        assert!(!resolver.suggests(game, "Team feeds", "Local A", 200));
-        assert!(!resolver.suggests(game, "Other", "Local A", 199));
-        assert!(!resolver.suggests(
+        assert!(suggests(&resolver, game, "Team feeds", "Local A", 199));
+        assert!(!suggests(&resolver, game, "Team feeds", "Local A", 200));
+        assert!(!suggests(&resolver, game, "Other", "Local A", 199));
+        assert!(!suggests(
+            &resolver,
             Intent::Game {
                 league: "nba",
                 teams: &[]
@@ -274,8 +361,8 @@ mod tests {
                 .replace("nba:atl", "Feature")
                 .replace("nba", "north");
             let resolver = Resolver::parse(bytes.as_bytes()).unwrap();
-            assert!(resolver.suggests(intent, "Team feeds", "Local A", 100));
-            assert!(!resolver.suggests(other, "Team feeds", "Local A", 100));
+            assert!(suggests(&resolver, intent, "Team feeds", "Local A", 100));
+            assert!(!suggests(&resolver, other, "Team feeds", "Local A", 100));
             assert_eq!(
                 resolver.teams(Some("Team feeds"), Some("Local A")).count(),
                 0
