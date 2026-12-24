@@ -3545,6 +3545,140 @@ fn mixed_matchday_switch_hint_expires_without_blocking_player_details() {
     step(app.wait_for("id:sports-game-sheet >> text:/Red Valley/"));
 }
 
+/// A game picked over ordinary Live TV did not start in the hub, whatever
+/// guide is loaded. Its notice is brief all the same, and the game stays
+/// unverified.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_matchday_notice_expires_for_a_game_started_over_live_tv() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
+        || std::env::var_os("PATINA_LAB_SLOTS").is_none()
+    {
+        return;
+    }
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_SPORTS_GEOMETRY", "grid"),
+        ],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch_configured(&server, home, false, |config| {
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop
+    });
+    let app = &mut fixture.app;
+    watch_first_channel(app);
+    open_live_games(app);
+    let opens = iptv_app::player_opens(0);
+    step(app.press("id:recent-strip >> label:/Red Valley versus Summit, Live, Local C/"));
+    wait_open(app, opens);
+    let hint = "id:game-switch-hint";
+    step(app.wait_for(hint));
+    assert!(!app.screen().matches("id:game-check").unwrap());
+    step(app.run_for(std::time::Duration::from_secs(7)));
+    step(app.wait_for_gone(hint, WAIT));
+    assert!(!app.screen().matches("id:game-check").unwrap());
+    // Silence answers nothing. The game keeps its tag and its channel.
+    wait_text(app, "game-unverified-tag", "Not verified");
+    assert_eq!(iptv_app::player_opens(0), opens + 1);
+}
+
+/// Watches the first channel of the guide, built in or a package, full screen.
+#[cfg(feature = "mixed-pilot")]
+fn watch_first_channel(app: &mut Headless) {
+    let opens = iptv_app::player_opens(0);
+    if let Some(prefix) = crate::personalization::experience_home() {
+        step(app.press(&format!("id:{prefix}-guide-0")));
+        step(app.run_for(DELAY));
+        wait_open(app, opens);
+    } else {
+        select(app);
+        wait_open(app, opens);
+        step(app.press("id:guide-preview"));
+    }
+    step(app.wait_until("full-screen video", WAIT, |screen| {
+        screen
+            .view_style("id:guide-ui")
+            .ok()
+            .flatten()
+            .is_some_and(|style| style.effective_opacity == 0.0)
+    }));
+}
+
+/// The hub's preview is a window on the one video. A guide that fills the
+/// page with the video must not keep it full size behind the hub.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_sports_preview_holds_the_video_and_gives_it_back() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
+        || std::env::var_os("PATINA_LAB_SLOTS").is_none()
+    {
+        return;
+    }
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_default_sports_layout(
+        std::any::type_name_of_val(&here),
+        &[("PATINA_SPORTS_HUB", "1")],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch_configured(&server, home, true, |config| {
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop
+    });
+    let app = &mut fixture.app;
+    use crate::headless::AppHeadlessExt;
+    let video = |app: &Headless| app.screen().id("id:video-player").unwrap();
+    open_mixed_sports(app);
+    step(app.wait_for("id:sports-event-0-0"));
+    let opens = iptv_app::player_opens(0);
+    step(app.press("id:sports-event-0-0"));
+    step(app.run_for(DELAY));
+    wait_open(app, opens);
+    let playing = iptv_app::player_opens(0);
+    let player = video(app);
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    let full = layout_bounds(app, "video-player");
+    step(app.back_until("the hub returns", 3, |screen| {
+        screen.matches("id:sports-preview") == Ok(true)
+    }));
+    for (w, h) in [(1280., 720.), (1920., 1080.), (960., 540.)] {
+        step(app.set_viewport(nsh_core::Size::new(
+            nsh_core::prelude::px(w),
+            nsh_core::prelude::px(h),
+        )));
+        app.settle();
+        let hole = layout_bounds(app, "sports-preview");
+        let picture = layout_bounds(app, "video-player");
+        for (name, got, want) in [
+            ("left", picture.origin.x, hole.origin.x),
+            ("top", picture.origin.y, hole.origin.y),
+            ("width", picture.size.width, hole.size.width),
+            ("height", picture.size.height, hole.size.height),
+        ] {
+            assert!(
+                (got.0 - want.0).abs() < 1.5,
+                "{w}x{h}: the video's {name} is {got:?} and the preview's {want:?}"
+            );
+        }
+        assert!((picture.size.width.0 / picture.size.height.0 - 16. / 9.).abs() < 0.02);
+    }
+    step(app.press("id:sports-preview"));
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    let restored = layout_bounds(app, "video-player");
+    assert_eq!(
+        (restored.size.width.0, restored.size.height.0),
+        (960., 540.)
+    );
+    assert_eq!(full.origin, restored.origin);
+    assert_eq!(video(app), player, "one player surface");
+    assert_eq!(iptv_app::player_opens(0), playing, "layout only");
+}
+
 #[cfg(feature = "mixed-pilot")]
 #[test]
 fn mixed_matchday_tries_both_candidates_then_opens_the_same_games_guide() {

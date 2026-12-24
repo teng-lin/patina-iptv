@@ -545,9 +545,12 @@ fn commit(ui: Owner, watch: Watch, id: TuneId, selection: Selection) {
         fullscreen,
         replay,
     } = selection;
+    // Where the hub plays a game with one press, not knowing its channel is
+    // worth a brief notice, wherever the game was chosen. Only Classic stops
+    // to ask. The notice answers nothing: the game stays unverified.
+    let hint = crate::kit::layout::sports_drawer();
     // A game started in the hub, or over the video of one that was, keeps
     // the video the hub's; one started elsewhere hands it back.
-    let hint = crate::kit::layout::sports_drawer() && game.from_hub && !replay;
     watch.hub_owned.set(game.from_hub);
     let channel = game.option.channel.clone();
     let replay_banner = replay && game.fixture_replay.is_some();
