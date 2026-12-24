@@ -1404,6 +1404,7 @@ export interface RecordingsFrame {
   title: string;
   close: number;
   closeLabel: string;
+  closeFocused: boolean;
   total: number;
   active: number;
   statusSummary: string;

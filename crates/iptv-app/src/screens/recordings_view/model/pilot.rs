@@ -188,6 +188,8 @@ pub struct RecordingsFrame {
     pub title: String,
     pub close: u32,
     pub close_label: String,
+    /// The remote rests on Back: there is no recording to focus.
+    pub close_focused: bool,
     pub total: u32,
     pub active: u32,
     pub status_summary: String,
@@ -227,6 +229,7 @@ impl Model {
         if frame.now_playing.is_some() || frame.retired_notice.is_some() {
             frame.section_style = self.section_style.get();
         }
+        frame.close_focused = self.close_focused();
         for (index, action) in frame.actions.iter_mut().enumerate() {
             action.selected = action_selected(selected_action, index);
         }

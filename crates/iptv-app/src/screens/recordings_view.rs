@@ -179,12 +179,19 @@ fn library_content(store: RecordingsStore, kit: Kit, touch: TouchHook, size: Sca
                 .px(move || size.px(20.0))
                 .min_h(move || size.px(80.0))
                 .child(when(
-                    move || kit.back_controls() && store.read_screen(|s| !s.actions),
                     move || {
-                        ui_kit::corner_page_back(size, move || {
-                            touch.notify();
-                            store.close();
-                        })
+                        let resting = store.read_screen(|s| s.rests_on_close());
+                        resting || kit.back_controls() && store.read_screen(|s| !s.actions)
+                    },
+                    move || {
+                        ui_kit::corner_page_back_focused(
+                            size,
+                            move || kit.keys_shown() && store.read_screen(|s| s.rests_on_close()),
+                            move || {
+                                touch.notify();
+                                store.close();
+                            },
+                        )
                     },
                 ))
                 .child(view().flex_1())
@@ -376,6 +383,7 @@ pub(crate) fn mixed_layer(
                     computed(move || !full_screen.get() && render.get().is_some() && custom_list());
                 let frame = bind(
                     model::Model::mount(store, computed(covered), section_style)
+                        .with_keys(computed(move || kit.keys_shown()))
                         .with_full_screen(full_screen)
                         .with_custom_list(list_requested),
                 );

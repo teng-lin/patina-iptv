@@ -51,6 +51,11 @@ export const PATINA_THEME = {
   vpnConnectedFocused: "#224A27",
 } as const;
 
+/** The Back arrow with a remote's focus on it. */
+export const BACK_ICON_FOCUSED = BACK_ICON.replace(
+  encodeURIComponent("#FFFFFF"), encodeURIComponent(PATINA_THEME.focusedText),
+);
+
 export function valueColor(value: string, focused: boolean, disabled: boolean, accentLight: string): string {
   if (value.startsWith("✓")) {
     return focused ? PATINA_THEME.vpnConnectedFocused : PATINA_THEME.vpnConnected;

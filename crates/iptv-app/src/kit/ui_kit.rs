@@ -65,15 +65,40 @@ pub fn round_back(
 /// The ‹ at the top left of a library page. It closes the page, so that
 /// stays its accessibility label.
 pub(crate) fn corner_page_back(size: Scale, on_press: impl Fn() + 'static) -> View {
+    corner_page_back_focused(size, || false, on_press)
+}
+
+/// [`corner_page_back`] on a page where the remote can rest on it.
+pub(crate) fn corner_page_back_focused(
+    size: Scale,
+    focused: impl Fn() -> bool + Copy + 'static,
+    on_press: impl Fn() + 'static,
+) -> View {
     round_icon(
         move || size.of(TOUCH),
         || 0.0,
-        || tint(WHITE, RESTING_ALPHA),
-        || rgb(WHITE),
+        move || {
+            if focused() {
+                rgb(crate::theme::FOCUSED_CELL)
+            } else {
+                tint(WHITE, RESTING_ALPHA)
+            }
+        },
+        move || {
+            rgb(if focused() {
+                crate::theme::FOCUSED_TEXT
+            } else {
+                WHITE
+            })
+        },
         back_chevron(),
         || tr("Close").to_owned(),
         on_press,
     )
+    .accessibility_state(move || AccessibilityState {
+        selected: focused(),
+        ..Default::default()
+    })
 }
 
 /// A round ⋯ for pointer and touch: the menu that a remote's Menu key, a
@@ -623,21 +648,37 @@ pub(crate) fn header_kit(
     content: impl IntoReactive<SharedString>,
     on_close: impl Fn() + Copy + 'static,
 ) -> View {
+    header_resting_kit(kit, touch, size, content, || false, on_close)
+}
+
+/// [`header_kit`] for a page that may have nothing else to focus. While
+/// `resting`, its arrow shows to a remote too, with the focus on it.
+pub(crate) fn header_resting_kit(
+    kit: crate::kit::facts::Kit,
+    touch: crate::kit::facts::TouchHook,
+    size: Scale,
+    content: impl IntoReactive<SharedString>,
+    resting: impl Fn() -> bool + Copy + 'static,
+    on_close: impl Fn() + Copy + 'static,
+) -> View {
+    let shown = move || kit.back_controls() || resting();
+    let offset = move |by| size.px(if shown() { by } else { 0.0 });
     view()
         .flex_row()
         .items_center()
         .gap(move || size.px(12.0))
-        .ml(move || corner_offset(kit, size, 20.0 - MARGIN_X))
-        .mt(move || corner_offset(kit, size, 16.0 - MARGIN_Y))
-        .child(when(
-            move || kit.back_controls(),
-            move || {
-                corner_page_back(size, move || {
+        .ml(move || offset(20.0 - MARGIN_X))
+        .mt(move || offset(16.0 - MARGIN_Y))
+        .child(when(shown, move || {
+            corner_page_back_focused(
+                size,
+                move || kit.keys_shown() && resting(),
+                move || {
                     touch.notify();
                     on_close();
-                })
-            },
-        ))
+                },
+            )
+        }))
         .child(title(size, content).flex_1())
 }
 

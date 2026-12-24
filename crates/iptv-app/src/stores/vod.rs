@@ -113,6 +113,8 @@ pub(crate) struct VodChrome {
     pub(crate) notice: Option<VodMessage>,
     pub(crate) status: VodStatusFact,
     pub(crate) show_empty: bool,
+    /// The remote rests on the page's Back arrow ([`Screen::rests_on_close`]).
+    pub(crate) close_focused: bool,
     pub(crate) empty_state: Option<VodState>,
     pub(crate) empty_action: Option<EmptyAction>,
     /// The playlists Retry or Refresh now imports ([`Screen::import_targets`]).
@@ -474,6 +476,7 @@ impl VodStore {
                 notice,
                 status,
                 show_empty: s.cards.is_empty() && !s.busy && s.error.is_none(),
+                close_focused: s.rests_on_close(),
                 empty_state: s.empty_state(),
                 empty_action: s.empty_action(),
                 import_targets: s.import_targets(),
@@ -1956,6 +1959,8 @@ impl VodStore {
             Control::Catalog => {
                 if let Some(key) = self.screen.with_untracked(|s| s.focused.clone()) {
                     self.select(key);
+                } else if self.screen.with_untracked(Screen::rests_on_close) {
+                    self.back();
                 } else {
                     self.run_empty_action();
                 }
@@ -3877,6 +3882,22 @@ mod tests {
         });
         queue.pump();
         (owner, store, sources, queue, state)
+    }
+
+    #[test]
+    fn ok_on_an_empty_shelf_goes_back() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        for cards in [Vec::new(), vec![card("a")]] {
+            let empty = cards.is_empty();
+            let (owner, store, _sources, queue, _state) = open_over(Vec::new(), cards);
+            store.open_shelf(Shelf::ContinueWatching);
+            queue.pump();
+            assert_eq!(store.chrome().close_focused, empty);
+            store.key(Action::Select);
+            assert_eq!(store.is_open(), !empty);
+            owner.dispose();
+        }
     }
 
     #[test]

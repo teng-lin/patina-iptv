@@ -392,8 +392,8 @@ impl Screen {
     /// action's place again (Retry after a failed read) is sent off once
     /// more when the read shows the new action. In a wider window a remote
     /// on the action's place when the empty screen offers none (an import
-    /// started, or titles only elsewhere) goes to the categories, where OK
-    /// and the arrows still do something.
+    /// started, titles only elsewhere, or the last title of a category gone)
+    /// goes to the categories, where OK and the arrows still do something.
     fn settle_panes(&mut self) {
         let on_categories = matches!(
             self.control,
@@ -418,7 +418,7 @@ impl Screen {
                 self.focus_rail();
                 self.left_action = false;
             }
-        } else if on_action && empty && (!action || self.left_action) {
+        } else if on_action && (self.empty_without_action() || (empty && self.left_action)) {
             self.control = Control::Category;
             self.categories_open = true;
             // Sent off the action's place: an action shown later (perhaps
@@ -464,12 +464,18 @@ impl Screen {
             self.browse_horizontal(1);
         }
     }
-    /// Whether the empty screen shows without an action (an import running,
-    /// or titles only elsewhere): there is nothing to focus where the titles
-    /// would be, so the remote's ways go to the toolbar (Search, Sort) and
-    /// the categories or the rail instead.
+    /// Whether the catalog shows no title and no action (an import running,
+    /// titles only elsewhere, or a search or category that finds nothing):
+    /// there is nothing to focus where the titles would be, so the remote's
+    /// ways go to the toolbar (Search, Sort) and the categories or the rail
+    /// instead.
     fn empty_without_action(&self) -> bool {
-        self.empty_state().is_some() && self.empty_action().is_none()
+        !self.is_shelf()
+            && self.details.is_none()
+            && self.cards.is_empty()
+            && !self.busy
+            && self.error.is_none()
+            && self.empty_action().is_none()
     }
     /// Whether the one pane offers no action: the remote's way from the
     /// rail is then the toolbar (Search, Sort).
@@ -643,6 +649,15 @@ impl Screen {
     /// Whether a discovery shelf, rather than a catalog, is shown.
     pub fn is_shelf(&self) -> bool {
         self.shelf.is_some()
+    }
+    /// Whether a shelf shows no title: its Back arrow is then the one thing
+    /// the remote can act on.
+    pub fn rests_on_close(&self) -> bool {
+        self.is_shelf()
+            && self.details.is_none()
+            && self.cards.is_empty()
+            && !self.busy
+            && self.error.is_none()
     }
     pub fn reload(&mut self) -> u64 {
         if self.search_open {

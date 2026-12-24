@@ -1093,6 +1093,8 @@ impl RecordingsStore {
                 Action::Select => {
                     if let Some(id) = self.screen.with_untracked(|s| s.focus) {
                         self.activate_job(id);
+                    } else if self.screen.with_untracked(Screen::rests_on_close) {
+                        self.close();
                     }
                 }
                 _ => {}

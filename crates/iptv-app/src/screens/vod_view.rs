@@ -650,7 +650,7 @@ fn library_screen(
     covered: impl Fn() -> bool + Copy + 'static,
     detail_content: impl Fn(Scale) -> AnyElement + Copy + 'static,
 ) -> View {
-    let header = ui_kit::header_kit(
+    let header = ui_kit::header_resting_kit(
         kit,
         touch,
         size,
@@ -660,6 +660,7 @@ fn library_screen(
             None if store.chrome().kind == Kind::Series => tr("Shows"),
             None => tr("Movies"),
         },
+        move || store.chrome().close_focused,
         move || store.close(),
     );
     let hint = ui_kit::caption(size, move || match store.chrome().shelf {

@@ -1467,14 +1467,14 @@ fn wide_arrows_never_land_on_an_empty_pane_without_an_action() {
         s.enter_catalog();
         assert_eq!(s.control, Control::Catalog, "{state:?}");
     }
-    // A search or filter that finds nothing keeps its routes.
+    // A search or filter that finds nothing has the same routes.
     let mut s = Screen::default();
     s.set_library(VodState::Importing);
     let generation = s.begin(Kind::Movie);
     s.query.text = "generated".into();
     s.publish(generation, Vec::new(), false, false);
     s.browse_horizontal(1);
-    assert_eq!(s.control, Control::Catalog);
+    assert_eq!(s.control, Control::Search);
     // Titles: Right enters them, Left from Search stays.
     let mut s = Screen::default();
     s.set_library(VodState::Importing);
@@ -2165,4 +2165,70 @@ fn gaps_name_only_playlists_that_could_have_titles() {
         ..source(3)
     };
     assert_eq!(Gap::of(&[m3u, off, stocked, source(4)]), [failed_gap(4)]);
+}
+
+#[test]
+fn a_list_that_finds_nothing_keeps_the_remote_on_something_shown() {
+    let narrow: [fn(&mut Screen); 3] = [
+        |s| s.query.continue_watching = true,
+        |s| s.query.category = Some((1, "generated".into())),
+        |s| s.query.text = "generated".into(),
+    ];
+    for narrow in narrow {
+        let mut s = Screen::default();
+        let generation = s.begin(Kind::Movie);
+        s.publish(generation, vec![card("a")], false, false);
+        s.open_categories();
+        narrow(&mut s);
+        let generation = s.reload();
+        s.publish(generation, Vec::new(), false, false);
+        assert_eq!(s.empty_action(), None);
+        assert_eq!(s.control, Control::Category);
+        s.enter_catalog();
+        assert_eq!(s.control, Control::Category);
+        s.browse_horizontal(1);
+        assert_eq!(s.control, Control::Search);
+        assert!(s.shows_categories());
+        s.browse_vertical(1);
+        assert_eq!(s.control, Control::Search);
+        s.open_search();
+        s.close_search();
+        assert_eq!(s.control, Control::Search);
+        s.browse_horizontal(-1);
+        assert_eq!(s.control, Control::Category);
+        // Titles again: Right enters them.
+        let generation = s.reload();
+        s.publish(generation, vec![card("a")], false, false);
+        s.browse_horizontal(1);
+        assert_eq!(s.control, Control::Catalog);
+    }
+}
+#[test]
+fn losing_the_last_title_of_a_list_returns_the_remote_to_the_categories() {
+    let mut s = Screen::default();
+    let generation = s.begin(Kind::Movie);
+    s.query.continue_watching = true;
+    s.publish(generation, vec![card("a")], false, false);
+    s.open_categories();
+    s.browse_horizontal(1);
+    assert_eq!(s.control, Control::Catalog);
+    assert!(!s.shows_categories());
+    let generation = s.reload();
+    s.publish(generation, Vec::new(), false, false);
+    assert_eq!(s.control, Control::Category);
+    assert!(s.shows_categories());
+}
+#[test]
+fn only_an_empty_shelf_rests_on_its_back_arrow() {
+    let mut s = Screen::default();
+    let generation = s.begin_shelf(Shelf::ContinueWatching);
+    assert!(!s.rests_on_close(), "still reading");
+    s.publish(generation, Vec::new(), false, false);
+    assert!(s.rests_on_close());
+    let generation = s.reload();
+    s.publish(generation, vec![card("a")], false, false);
+    assert!(!s.rests_on_close());
+    let generation = s.begin(Kind::Movie);
+    s.publish(generation, Vec::new(), false, false);
+    assert!(!s.rests_on_close(), "a catalog has its own controls");
 }

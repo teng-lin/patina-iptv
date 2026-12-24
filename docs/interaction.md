@@ -93,6 +93,8 @@ under Settings.
   (`channels.show_favorites`), or its usual list. The app chooses the list when
   playback starts, after any PIN. Later favorite edits and viewer choices are
   left alone.
+- **Now:** Live TV chosen from the Movies or Shows screen's own navigation puts
+  the focus on Live TV's groups.
 - **Now:** Movies and Shows appear before the first playlist and whenever an
   enabled playlist is Xtream Codes or Stalker (even with movie and series import
   off). Once every enabled playlist is M3U, which never carries them, they leave
@@ -1742,7 +1744,8 @@ Where the remote goes:
 - The action sits where the titles would be: Right from the categories, then OK.
   If it moves to another playlist while the remote is on it, the remote returns to
   the categories, so OK never acts on a playlist the screen did not show.
-- Medium or Expanded with no action (import running, or titles only elsewhere):
+- Medium or Expanded with no action (import running, titles only elsewhere, or a
+  category, Continue watching or search that finds nothing):
   the remote never rests on the empty place. An action going away (Refresh now
   started) sends it to the categories; Right from them reaches Search and Sort,
   Down from those stays, Left from Search returns to the categories, OK on a
@@ -1767,7 +1770,9 @@ Where the remote goes:
 The action stays inside a 400×600 window at Medium and Extra large text, also
 with the test pseudolocale (`tests/app/vod_empty_compact.rs`). A search or filter
 that finds nothing says "No titles found." with no action. Continue watching and
-Recently added keep their own empty text. The "Movies and series" switch keeps no
+Recently added keep their own empty text. With no title there, and with no
+recording in Recordings, a remote rests on the page's Back arrow, shown for it
+there, and OK goes back. The "Movies and series" switch keeps no
 own value when it matches the global setting, and a deleted playlist's value goes
 with it. Imports are never switched on automatically, and M3U channels never
 appear as movies or series.

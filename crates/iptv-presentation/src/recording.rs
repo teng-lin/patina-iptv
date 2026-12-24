@@ -68,6 +68,8 @@ pub struct Screen {
     /// The recording awaiting a request to open its source.
     pub pending_play: Option<JobId>,
     read_generation: u64,
+    /// Whether a read of the library has finished, with or without rows.
+    loaded: bool,
     /// The content selected when an action menu opened; catalog row indices
     /// may change while that menu remains visible.
     pub context: Option<(Origin, AiringTarget)>,
@@ -175,6 +177,7 @@ impl Screen {
             return;
         }
         self.retired = retired;
+        self.loaded = true;
         match jobs {
             Ok(jobs) => {
                 self.progress = progress;
@@ -412,6 +415,11 @@ impl Screen {
     pub fn focused(&self) -> Option<&Job> {
         self.visible().find(|j| Some(j.id) == self.focus)
     }
+    /// Whether the page's Back arrow is the one thing the remote can act on:
+    /// the library was read and has no recording to focus.
+    pub fn rests_on_close(&self) -> bool {
+        self.loaded && self.jobs.is_empty() && !self.actions && self.confirmation.is_none()
+    }
     pub fn reload(&mut self, jobs: Vec<Job>) {
         self.jobs = jobs;
         if self.focused().is_none() {
@@ -461,6 +469,18 @@ mod tests {
             bytes: 0,
             message: String::new(),
         }
+    }
+    #[test]
+    fn only_a_library_read_as_empty_rests_on_its_back_arrow() {
+        let mut s = Screen::default();
+        s.open();
+        let generation = s.begin_reload();
+        assert!(!s.rests_on_close(), "still reading");
+        s.finish_reload(generation, Ok(vec![job(5)]), Vec::new(), Vec::new());
+        assert!(!s.rests_on_close());
+        let generation = s.begin_reload();
+        s.finish_reload(generation, Ok(Vec::new()), Vec::new(), Vec::new());
+        assert!(s.rests_on_close());
     }
     #[test]
     fn menus_follow_playback_and_media_while_row_shortcuts_stay_stable() {

@@ -39,6 +39,7 @@ export function Recordings(panel: RecordingsFrame) {
   const nowPlaying = panel.nowPlaying;
   return presentation().DefaultRecordings({
     closeLabel: panel.closeLabel,
+    closeFocused: panel.closeFocused,
     onClose: bind(panel.close),
     statusSummary: panel.statusSummary,
     renderSlot: () => recordingSlot(panel),

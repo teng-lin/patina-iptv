@@ -85,6 +85,22 @@ mod tests {
         super::Sessions::<super::Model>::frame(surface as u32).get()
     }
     #[test]
+    fn an_empty_library_puts_the_remote_on_back_and_ok_closes_it() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let harness = RecordingsHarness::open(vec![sample_job(1, "Match", Status::Completed)]);
+        let (touch, _) = RecordingsHarness::touch_hook();
+        harness.owner.run(|| bind(0, harness.model, touch));
+        assert!(!current_frame(0).close_focused);
+
+        harness.replace_jobs(vec![]);
+        assert!(current_frame(0).close_focused);
+        harness.store().key(iptv_nav::Action::Select);
+        assert!(!harness.is_open());
+        harness.dispose();
+    }
+
+    #[test]
     fn background_status_update_invalidates_stale_row_actions_and_preserves_delete_confirmation() {
         let rt = Runtime::default();
         let _entered = rt.enter();

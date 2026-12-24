@@ -1,5 +1,7 @@
 import { Image, Text, View } from "nsh";
-import { BACK_BUTTON_STYLE, BACK_ICON, BACK_ICON_STYLE, PATINA_THEME } from "./DefaultTheme";
+import {
+  BACK_BUTTON_STYLE, BACK_ICON, BACK_ICON_FOCUSED, BACK_ICON_STYLE, PATINA_THEME,
+} from "./DefaultTheme";
 
 export interface DefaultRecordingsAction {
   id: string;
@@ -43,6 +45,7 @@ export type DefaultRecordingsProps =
     }
   | {
       closeLabel: string;
+      closeFocused?: boolean;
       onClose: () => void;
       statusSummary: string;
       renderSlot?: () => ReturnType<typeof View> | null;
@@ -197,10 +200,18 @@ export function DefaultRecordings(panel: DefaultRecordingsProps) {
             accessible
             role="button"
             accessibilityLabel={panel.closeLabel}
+            accessibilityState={{ selected: Boolean(panel.closeFocused) }}
             onPress={panel.onClose}
-            style={BACK_BUTTON_STYLE}
+            style={
+              panel.closeFocused
+                ? { ...BACK_BUTTON_STYLE, backgroundColor: PATINA_THEME.focusedCell }
+                : BACK_BUTTON_STYLE
+            }
           >
-            <Image src={BACK_ICON} style={BACK_ICON_STYLE} />
+            <Image
+              src={panel.closeFocused ? BACK_ICON_FOCUSED : BACK_ICON}
+              style={BACK_ICON_STYLE}
+            />
           </View>
           <Text
             testID="recordings-status-summary"

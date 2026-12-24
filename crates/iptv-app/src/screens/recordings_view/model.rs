@@ -40,6 +40,7 @@ pub(crate) struct Model {
     pub(super) store: RecordingsStore,
     covered: Memo<bool>,
     pub(super) section_style: Memo<pilot::RecordingsSectionStyle>,
+    keys: Option<Memo<bool>>,
     full_screen: Option<Memo<bool>>,
     custom_list: Option<Memo<bool>>,
 }
@@ -54,9 +55,20 @@ impl Model {
             store,
             covered,
             section_style,
+            keys: None,
             full_screen: None,
             custom_list: None,
         }
+    }
+
+    /// Whether a remote or keyboard is in use, so the page shows its focus.
+    pub(crate) fn with_keys(mut self, keys: Memo<bool>) -> Self {
+        self.keys = Some(keys);
+        self
+    }
+
+    pub(super) fn close_focused(self) -> bool {
+        self.keys.is_some_and(|keys| keys.get()) && self.store.read_screen(|s| s.rests_on_close())
     }
 
     pub(crate) fn with_full_screen(mut self, full_screen: Memo<bool>) -> Self {
@@ -214,6 +226,7 @@ mod test_support {
                         computed(move || covered.get()),
                         computed(Default::default),
                     )
+                    .with_keys(computed(|| true))
                     .with_full_screen(computed(move || full_screen.get()))
                     .with_custom_list(computed(|| true)),
                     covered,
