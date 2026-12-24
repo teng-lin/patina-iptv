@@ -1284,12 +1284,13 @@ pub(crate) fn install(
                 follow_revision,
             )
         });
-        if initial_stale.is_empty()
-            && !warm_saved_fixtures
+        // A league may still need its schedule even when the channel matches
+        // are current. Keep those matches while fetching the missing fixtures.
+        let reuse_matches = !warm_saved_fixtures
             && index.get_untracked().is_some()
             && cached_key.is_some()
-            && last_good_query.with(|saved| *saved == cached_key)
-        {
+            && last_good_query.with(|saved| *saved == cached_key);
+        if reuse_matches && initial_stale.is_empty() {
             #[cfg(feature = "test-support")]
             pl_fixture_probe::record_fixture_fetch_plan(browse_fixtures, fixture_enabled, &[]);
             untracked(|| {
@@ -1335,7 +1336,7 @@ pub(crate) fn install(
         };
         untracked(|| {
             store.set_time(now, today, window);
-            store.querying(requests.clone(), true);
+            store.querying(requests.clone(), !reuse_matches || store.exploring());
         });
         let runtime = Rc::clone(&runtime);
         crate::wiring::tasks::spawn_in_app(async move {
@@ -1508,9 +1509,16 @@ pub(crate) fn install(
                 let result = runtime.query_sports(window, now, control()).await;
                 publish(result, requests, last, dispatched_key)
             };
-            let mut slow = run_read(&requests, false).await;
-            if slow && !token.is_canceled() {
-                // Re-read in the background; the options stay meanwhile.
+            // Restoring saved fixtures can change the matching inputs. Check
+            // again after the await before skipping the local guide scan.
+            if reuse_matches && current_query_key() == cached_key {
+                ui.run(|| {
+                    store.querying(
+                        requests.clone(),
+                        !requests.pending.is_empty() && store.exploring(),
+                    );
+                });
+            } else if run_read(&requests, false).await && !token.is_canceled() {
                 run_read(&requests, true).await;
             }
             if token.is_canceled() || !ui.is_live() {
@@ -1562,8 +1570,7 @@ pub(crate) fn install(
                     });
                     continue;
                 }
-                slow = run_read(&requests, false).await;
-                if slow && !token.is_canceled() {
+                if run_read(&requests, false).await && !token.is_canceled() {
                     run_read(&requests, true).await;
                 }
             }

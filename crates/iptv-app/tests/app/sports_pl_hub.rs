@@ -231,6 +231,22 @@ fn loading_club_keeps_visible_focus_when_fixtures_arrive() {
     // The guide has no league fixtures it could project on its own.
     wait_selected(app, "role:button[Loading matches…]");
     assert!(!app.shows("Sports guide coverage is unavailable"));
+    step(
+        app.wait_outside("first browse reaches the provider", WAIT, || {
+            premier_league_fixture_requests() >= 2
+        }),
+    );
+    crate::sports_ui::leave_the_hub(app);
+    let published = iptv_app::sports_hub_publishes();
+    let requests = premier_league_fixture_requests();
+    open_rail_item(app, "Sports hub");
+    // The provider starts after local discovery. Withhold its answer so we
+    // can distinguish a redundant guide scan from matching new fixtures.
+    step(app.wait_outside("resume the missing schedule", WAIT, || {
+        premier_league_fixture_requests() > requests
+    }));
+    assert_eq!(iptv_app::sports_hub_publishes(), published);
+    wait_selected(app, "role:button[Loading matches…]");
     release_premier_league_fixtures(true);
     wait_selected(app, "role:button[/Next match.*Calderby Rovers/]");
 }
