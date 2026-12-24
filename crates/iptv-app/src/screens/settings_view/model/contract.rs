@@ -451,10 +451,14 @@ impl Model {
                 });
             }
             f.message = store.footer_text();
-            (f.updates_focused, f.updates_request) = store.updates_control();
-            if let Some((focused, open, keys)) = store.guides_control() {
+            let controls = store.controls();
+            f.updates_focused = controls.updates_focused;
+            f.updates_request = controls.updates_request;
+            if let Some(guides) = controls.guides {
                 f.guides = register(Action::Guides);
-                (f.guides_focused, f.guides_open, f.guides_keys) = (focused, open, keys);
+                f.guides_focused = guides.focused;
+                f.guides_open = guides.open;
+                f.guides_keys = guides.keys;
             }
             let focused_row = store.focused_row();
             for (i, row) in self.rows.get().into_iter().enumerate() {
