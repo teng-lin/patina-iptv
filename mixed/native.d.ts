@@ -404,17 +404,10 @@ export interface Frame {
   updatesFocused: boolean;
   /** Changes when OK presses that control. */
   updatesRequest: number;
-  /** Opens or closes the guide list. 0 while there is no Guides control. */
-  guides: number;
-  /** The keys are on the Guides control above the pages and rows. */
-  guidesFocused: boolean;
-  /** The guide list covers the pages and rows. */
-  guidesOpen: boolean;
-  /**
-   * The keys pressed since the list opened, oldest first: `u`, `d`, `l`,
-   * `r` and `o` for OK.
-   */
-  guidesKeys: string;
+  /** Counts picks in General → Layout. The bundle applies `layoutChoice` once for each new count. 0 before the first pick. */
+  layoutRequest: number;
+  /** The layout picked last: `builtin`, `cinema` or `uhf`. */
+  layoutChoice: string;
 }
 
 export interface GameCheckCommand {
@@ -2146,8 +2139,10 @@ export interface MixedRootProps extends ComponentHostProps {
   renderSettings?: (value: SettingsSurface) => JSX.Element;
   /** The primary Settings shows a UI update control that follows `updatesFocused` and `updatesRequest`. Older bundles have none. */
   supportsUiUpdates?: boolean | null;
-  /** The primary Settings shows a Guides control that follows `guidesFocused` and `guidesOpen`. Older bundles have none. */
-  supportsGuides?: boolean | null;
+  /** The layout in use, when this bundle offers a choice in General → Layout and follows `layoutRequest`: `builtin`, `cinema` or `uhf`. */
+  layout?: string | null;
+  /** What last happened to a choice: empty, or `busy`, `unavailable`, `failed`, `paused` or `unsaved`, then `:` and the layout. */
+  layoutNotice?: string | null;
   /** Mobile entries bind Settings and surface-indexed slots only on the primary surface. */
   primarySettingsOnly?: boolean | null;
   renderBackup?: (value: BackupFrame) => JSX.Element;

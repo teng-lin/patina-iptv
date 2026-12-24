@@ -121,7 +121,7 @@ export function vodBrowseText(value: VodBrowseFrame) {
   return null;
 }
 
-/** Close above the panel's items, with its icon over theirs. */
+/** The ‹ that closes the page, above the panel's items and over their icons. */
 function closeButton(value: VodBrowseFrame, send: (action: number) => void) {
   const size = 48;
   return (
@@ -135,14 +135,17 @@ function closeButton(value: VodBrowseFrame, send: (action: number) => void) {
         width: size,
         height: size,
         marginHorizontal: 4,
-        marginVertical: value.rail.margin,
+        marginTop: 8,
+        marginBottom: value.rail.margin,
         alignItems: "center",
         justifyContent: "center",
+        borderRadius: size / 2,
+        backgroundColor: "rgba(255, 255, 255, 0.086)",
       }}
     >
       <Image
         src={value.closeIcon}
-        style={{ width: 22, height: 22, tintColor: value.color }}
+        style={{ width: 26, height: 26, tintColor: "#FFFFFF" }}
       />
     </View>
   );

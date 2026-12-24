@@ -1,5 +1,5 @@
-import { Text, View } from "nsh";
-import { PATINA_THEME } from "./DefaultTheme";
+import { Image, Text, View } from "nsh";
+import { BACK_BUTTON_STYLE, BACK_ICON, BACK_ICON_STYLE, PATINA_THEME } from "./DefaultTheme";
 
 export interface DefaultSearchTextProps {
   text: string;
@@ -11,6 +11,10 @@ export interface DefaultSearchButton {
   onPress: () => void;
 }
 
+export interface DefaultSearchTitleProps extends DefaultSearchTextProps {
+  close?: DefaultSearchButton;
+}
+
 export interface DefaultSearchChoice extends DefaultSearchButton {
   selected: boolean;
   focused: boolean;
@@ -20,7 +24,6 @@ export interface DefaultSearchControlsProps {
   scale: number;
   buttonTextSize: number;
   clear: DefaultSearchButton;
-  close?: DefaultSearchButton;
 }
 
 export interface DefaultSearchResultsProps {
@@ -37,10 +40,22 @@ export interface DefaultSearchResultsProps {
 const FONT = "Roboto, sans-serif";
 const SECONDARY = "#FFFFFFC4";
 
-export function DefaultSearchTitle(frame: DefaultSearchTextProps) {
-  return <Text style={{
-    color: PATINA_THEME.listText, fontFamily: FONT, fontSize: frame.fontSize, numberOfLines: 1,
+/** The page's title, after the top-left arrow when the page offers one. */
+export function DefaultSearchTitle(frame: DefaultSearchTitleProps) {
+  const { close } = frame;
+  const title = <Text style={{
+    color: PATINA_THEME.listText, fontFamily: FONT, fontSize: frame.fontSize, numberOfLines: 1, flexShrink: 1,
   }}>{frame.text}</Text>;
+  if (!close) return title;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+      <View testID="tsx-search-close" accessible role="button" accessibilityLabel={close.label}
+        onPress={close.onPress} style={BACK_BUTTON_STYLE}>
+        <Image src={BACK_ICON} style={BACK_ICON_STYLE} />
+      </View>
+      {title}
+    </View>
+  );
 }
 
 export function DefaultSearchHint(frame: DefaultSearchTextProps) {
@@ -74,7 +89,6 @@ export function DefaultSearchControls(frame: DefaultSearchControlsProps) {
   return (
     <View style={{ flexDirection: "row", gap: 8 * scale }}>
       {button("tsx-search-clear", frame.clear)}
-      {frame.close ? button("tsx-search-close", frame.close) : null}
     </View>
   );
 }

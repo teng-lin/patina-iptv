@@ -31,15 +31,13 @@ fn rail_labels(store: VodStore) -> bool {
     store.chrome().control == Control::Navigation && !store.chrome().one_pane
 }
 
-/// A finger has no Back key here, so the panel starts with Close. Elsewhere it
-/// is the panel beside Live TV, whose Live TV item leaves this page.
-pub(super) fn shows_close(kit: Kit) -> bool {
-    kit.back_controls() && ui_kit::touch_surface()
-}
+/// The top of the ‹ that closes the page, as on every full page. The panel is
+/// too narrow for its usual left, so it stands over the icons.
+pub(super) const ARROW_TOP: f32 = 16.0;
 
 pub(super) fn rail_item_height(store: VodStore, kit: Kit) -> f32 {
-    let above = if shows_close(kit) {
-        ui_kit::TOUCH + 2.0 * rail::ITEM_MARGIN
+    let above = if kit.back_controls() {
+        ARROW_TOP - rail::PADDING_Y + ui_kit::TOUCH + rail::ITEM_MARGIN
     } else {
         0.0
     };
@@ -92,25 +90,21 @@ fn native_navigation(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -
         .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
         .py(px(rail::PADDING_Y))
         .child(when(
-            move || shows_close(kit),
+            move || kit.back_controls(),
             move || {
-                view()
-                    .size(px(ui_kit::TOUCH))
-                    .mx(px((rail::RAIL_W - ui_kit::TOUCH) / 2.0))
-                    .my(px(rail::ITEM_MARGIN))
-                    .items_center()
-                    .justify_center()
-                    .role(AccessibilityRole::Button)
-                    .label(tr("Close"))
-                    .on_press(move || {
+                ui_kit::round_back(
+                    ui_kit::TOUCH,
+                    0.0,
+                    || crate::tint(0xFFFFFF, ui_kit::RESTING_ALPHA),
+                    || tr("Close"),
+                    move || {
                         touch.notify();
                         store.close();
-                    })
-                    .child(
-                        svg(ui_kit::icons::src(ui_kit::icons::Icon::Close))
-                            .size(px(rail::ICON))
-                            .text_color(rgb(crate::theme::LIST_TEXT)),
-                    )
+                    },
+                )
+                .mx(px((rail::RAIL_W - ui_kit::TOUCH) / 2.0))
+                .mt(px(ARROW_TOP - rail::PADDING_Y))
+                .mb(px(rail::ITEM_MARGIN))
             },
         ))
         .child(part(false))

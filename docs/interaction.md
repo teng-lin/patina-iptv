@@ -84,8 +84,9 @@ The navigation rail holds a stable set of destinations
 (`iptv_presentation::browse::rail_items`): Search, Live TV, Movies, Shows,
 Continue watching, Recently added, Recordings and Settings. Playlists are managed
 under Settings. Movies and Shows open the same panel, with the same items and
-sizes (`iptv_app::kit::navigation_rail`). On a touch screen it starts with Close
-there. Back past it, or Live TV in it, leaves for Live TV.
+sizes (`iptv_app::kit::navigation_rail`). There it starts with the
+arrow that closes a full page. Back past the panel, or Live TV in it, leaves for
+Live TV.
 
 - **Now:** Live TV is the start screen. With **Play the last channel on start**
   (`general.resume_last_channel`, on by default) the last channel starts full

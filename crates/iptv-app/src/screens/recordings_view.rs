@@ -176,12 +176,15 @@ fn library_content(store: RecordingsStore, kit: Kit, touch: TouchHook, size: Sca
             view()
                 .flex_row()
                 .items_center()
-                .px(move || size.px(24.0))
-                .min_h(move || size.px(72.0))
+                .px(move || size.px(20.0))
+                .min_h(move || size.px(80.0))
                 .child(when(
                     move || kit.back_controls() && store.read_screen(|s| !s.actions),
                     move || {
-                        style::action(touch, size, tr("Close"), || false, move || store.close())
+                        ui_kit::corner_page_back(size, move || {
+                            touch.notify();
+                            store.close();
+                        })
                     },
                 ))
                 .child(view().flex_1())

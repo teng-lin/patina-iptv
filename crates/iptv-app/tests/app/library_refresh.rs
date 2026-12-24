@@ -288,6 +288,6 @@ fn startup_and_periodic_refresh_skip_disabled_sources_and_failures_keep_the_cach
                 == Some(b)
         },
     );
-    step(app.press("text:Close"));
+    step(app.press("id:settings-content >> role:button[Close]"));
     step(app.wait_for("text:B 0"));
 }

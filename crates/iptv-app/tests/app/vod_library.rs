@@ -426,7 +426,8 @@ fn the_left_panel_of_movies_is_the_one_beside_live_tv() {
         screen.count("id:vod-screen >> role:tab[Settings]").unwrap(),
         1
     );
-    assert_eq!(screen.count("id:vod-screen >> label:Close").unwrap(), 0);
+    // Only the arrow that closes every full page is above it.
+    assert_eq!(screen.count("id:vod-screen >> label:Close").unwrap(), 1);
 
     // And Back from the panel leaves for Live TV, where it stays.
     for _ in 0..4 {
@@ -535,7 +536,7 @@ fn live_tv_in_a_section_opened_from_the_hub(
     step(app.wait_for("id:sports-screen"));
     step(app.press(&format!("id:sports-navigation-rail >> role:tab[{section}]")));
     step(app.wait_for("id:vod-screen"));
-    step(app.press("id:vod-screen >> role:tab[Live TV]"));
+    step(app.press("id:vod-screen >> label:Close"));
     step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
     step(app.wait_for_gone("id:sports-screen", Duration::from_secs(5)));
     // The guide is the page: its rail shows (the vod screen and the hub are
@@ -651,7 +652,7 @@ fn continue_watching_refreshes_without_reopening_after_a_queued_save() {
     step(app.wait_for("text:Play from beginning"));
     step(app.press("id:vod-screen >> label:Close"));
     step(app.wait_for("id:vod-continue"));
-    step(app.press("id:vod-screen >> role:tab[Live TV]"));
+    step(app.press("id:vod-screen >> label:Close"));
     step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
     crate::browse_fixture::open_rail_item(&mut app, "Continue watching");
     step(app.wait_for("text:/^Generated Aurora · Film · Generated beta/"));
@@ -1891,7 +1892,7 @@ fn exercise_admission(
         |screen| screen.count("id:vod-title") == Ok(1),
     ));
     step(app.wait_for("text:/^Generated Aurora/"));
-    step(app.press("id:vod-screen >> role:tab[Live TV]"));
+    step(app.press("id:vod-screen >> label:Close"));
     crate::browse_fixture::open_rail_item(&mut app, "Shows");
     step(app.wait_for("id:vod-screen"));
     step(app.wait_for("label:/^Generated Voyage ·/"));
@@ -2857,8 +2858,12 @@ fn the_empty_state_covers_every_playlist_the_catalog_reads() {
     // Settings closes on the combined guide, which lists the M3U channel
     // too; if the playlist was already active, close Settings before using the
     // navigation rail.
-    if app.screen().matches("text:Close").unwrap() {
-        step(app.press("text:Close"));
+    if app
+        .screen()
+        .matches("id:settings-content >> role:button[Close]")
+        .unwrap()
+    {
+        step(app.press("id:settings-content >> role:button[Close]"));
     }
     step(app.wait_for_gone("text:/^Generated live/", Duration::from_secs(20)));
     step(app.wait_for("text:Generated local live"));
@@ -3369,9 +3374,7 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
     let close = format!("{replacement} >> id:vod-screen >> label:Close");
     step(app.press(&close));
     step(app.wait_for(&format!("{replacement} >> id:vod-title")));
-    step(app.press(&format!(
-        "{replacement} >> id:vod-screen >> role:tab[Live TV]"
-    )));
+    step(app.press(&format!("{replacement} >> id:vod-screen >> label:Close")));
     step(app.wait_for_gone(
         &format!("{replacement} >> id:vod-screen"),
         Duration::from_secs(5),

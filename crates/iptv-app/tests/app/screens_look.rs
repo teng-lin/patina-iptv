@@ -77,7 +77,7 @@ fn secondary_screens_use_the_shared_type() {
             "search field {field} at {w}x{h}"
         );
     }
-    step(app.press("text:Close"));
+    step(app.press("id:search-screen >> role:button[Close]"));
     step(app.wait_for_gone("text:No recent searches yet", Duration::from_secs(2)));
 
     // Settings: the title, a row's label and its value.
@@ -94,7 +94,7 @@ fn secondary_screens_use_the_shared_type() {
 
     // Only the link has a dedicated Paste button. Its label follows the
     // button's own focus, independently of the adjacent field.
-    step(app.press("text:Close"));
+    step(app.press("id:settings-content >> role:button[Close]"));
     step(app.wait_for_gone("id:settings-screen", Duration::from_secs(2)));
     crate::browse_fixture::open_add_playlist(&mut app);
     step(app.wait_for("id:wizard-paste"));

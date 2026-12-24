@@ -1,5 +1,5 @@
 import { Image, Text, View } from "nsh";
-import { PATINA_THEME } from "./DefaultTheme";
+import { BACK_BUTTON_STYLE, BACK_ICON, BACK_ICON_STYLE, PATINA_THEME } from "./DefaultTheme";
 
 export interface DefaultRecordingsAction {
   id: string;
@@ -184,14 +184,24 @@ export function DefaultRecordings(panel: DefaultRecordingsProps) {
         testID="recordings-pilot-header"
         style={{
           gap: 10,
-          padding: 16,
+          paddingHorizontal: 20,
+          paddingVertical: 16,
           backgroundColor: "#141D26",
           borderBottomWidth: 1,
           borderColor: "#243240",
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-          {button("recordings-close", panel.closeLabel, panel.onClose)}
+          <View
+            testID="recordings-close"
+            accessible
+            role="button"
+            accessibilityLabel={panel.closeLabel}
+            onPress={panel.onClose}
+            style={BACK_BUTTON_STYLE}
+          >
+            <Image src={BACK_ICON} style={BACK_ICON_STYLE} />
+          </View>
           <Text
             testID="recordings-status-summary"
             style={{ fontSize: 17, color: /* token:listText */ "#E8EDF0" }}

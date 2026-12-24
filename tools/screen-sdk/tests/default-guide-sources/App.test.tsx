@@ -4,6 +4,10 @@ test("header, shift controls, destructive rows and backdrop", async () => {
   const app = await open("./App.tsx", {width: 1000, height: 720, clock: {time: 0}});
   expect(app.texts()).toContain("Fixture guide");
   expect(app.count("id:guide-sources-notice")).toBe(1);
+  expect(app.texts()).not.toContain("Close");
+  const arrow = app.layout("id:guide-sources-close")!;
+  expect(arrow).toMatchObject({ width: 48, height: 48 });
+  expect(app.layout("text:Fixture guide")!.x).toBe(arrow.x + 60);
   await app.press("id:guide-sources-close");
   expect(app.count("id:guide-source-actions-scroll")).toBe(1);
   expect(app.texts()).toContain("Origin");

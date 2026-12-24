@@ -114,7 +114,7 @@ fn menus_favorites_and_settings() {
     step(app.press_key("up"));
     step(app.press_key("enter"));
     step(app.wait_for("text:No recent searches yet"));
-    step(app.press("text:Close"));
+    step(app.press("id:search-screen >> role:button[Close]"));
     step(app.wait_for_gone("text:No recent searches yet", GONE));
 }
 

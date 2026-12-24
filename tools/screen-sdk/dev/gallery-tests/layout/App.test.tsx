@@ -6,9 +6,9 @@ const gallery="id:guide-gallery", builtin="id:gallery-builtin";
 const toggle="id:guide-plugins", close="id:close";
 const key="patina.guide-gallery.v1";
 
-async function enter(width:number,height:number,factor:number,installed:boolean|"tv"=false){
+async function enter(width:number,height:number,factor:number,installed=false){
   const app=await open("./App.tsx",{width,height,platform:"linux",clock:{time:0}});
-  await app.press(installed==="tv" ? "id:tv" : installed ? "id:installed" : "id:empty");
+  await app.press(installed ? "id:installed" : "id:empty");
   await app.waitFor("text:ready");
   if(factor>1) await app.press("id:scale");
   await app.hover(toggle);
@@ -193,36 +193,17 @@ test("News in the rail is an independent opt-in setting with keyboard and pointe
   expect(app.count(first+" >> text:Download & apply")).toBe(1);
 });
 
-for (const id of ["cinema","uhf"]) {
-  test("remote returns to "+id+" after Built-in recovery",async()=>{
-    const app=await enter(1280,720,1,"tv");
-    if(id==="uhf") await app.keyboard.press("down");
-    await app.keyboard.press("enter");
-    expect(app.storage()[key]).toBe(id);
-    expect(app.count("text:full-guide-bundled")).toBe(1);
-    await app.clock!.runFor(1000);
-    await app.waitFor("text:/Previous guide restored/");
-    expect(app.count("text:host-bundled")).toBe(1);
-    expect(app.enabled(builtin)).toBe(false);
-    await app.keyboard.press("enter");
-    expect(app.storage()[key]).toBe(id);
-    expect(app.count("text:full-guide-bundled")).toBe(1);
-    await app.keyboard.press("enter");
-    expect(app.storage()[key]).toBe("builtin");
-    expect(app.count("text:host-bundled")).toBe(1);
-    await app.keyboard.press("enter");
-    expect(app.storage()[key]).toBe(id);
-  });
-}
-
-test("late Built-in recovery preserves a move to UHF",async()=>{
-  const app=await enter(1280,720,1,"tv");
-  await app.keyboard.press("enter");
-  expect(app.storage()[key]).toBe("cinema");
-  await app.keyboard.press("down");
-  await app.clock!.runFor(1000);
-  await app.waitFor("text:/Previous guide restored/");
-  expect(app.storage()[key]).toBe("builtin");
-  await app.keyboard.press("enter");
-  expect(app.storage()[key]).toBe("uhf");
+test("bundled layouts leave no button or list in Settings",async()=>{
+  const app=await open("./App.tsx",{width:1280,height:720,platform:"linux",clock:{time:0}});
+  await app.press("id:tv");
+  await app.waitFor("text:ready");
+  expect(app.count(toggle)).toBe(0);
+  expect(app.count(gallery)).toBe(0);
+  const arrow=app.layout(close)!;
+  expect(arrow).toMatchObject({width:48,height:48});
+  expect(app.layout("text:Settings")!.x).toBeGreaterThan(arrow.x+arrow.width);
+  expect(app.accessibility(close)?.name).toBe("Close");
+  expect(app.texts()).not.toContain("Close");
+  await app.press(close);
+  await app.waitFor("text:closed");
 });

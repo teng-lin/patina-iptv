@@ -162,7 +162,7 @@ impl Default for VodBrowseFrame {
             source_focused: false,
             show_close: false,
             close_label: String::new(),
-            close_icon: ui_kit::icons::src(ui_kit::icons::Icon::Close),
+            close_icon: ui_kit::back_chevron(),
             close_action: 0,
             nav_width: navigation_rail::RAIL_W,
             rail: RailFrame::default(),
@@ -556,7 +556,7 @@ impl BrowseModel {
         }
         let expanded = chrome.control == Control::Navigation && !chrome.one_pane;
         frame.nav_width = navigation_rail::width(expanded);
-        frame.show_close = super::browser::shows_close(self.kit);
+        frame.show_close = self.kit.back_controls();
         frame.rail = RailFrame::of(
             self.kit,
             self.size,

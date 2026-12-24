@@ -273,7 +273,7 @@ fn multiview_past_the_account(app: &mut Headless, now: i64) {
     step(app.run_until("playlists task finished", IMPORT, |s| {
         !s.matches("id:playlists-task").unwrap()
     }));
-    step(app.press("id:settings-content >> text:Close"));
+    step(app.press("id:settings-content >> role:button[Close]"));
     step(app.wait_for_within("text:Xtream Channel 1", IMPORT));
     // Refresh the account in single-source mode so its session limit is
     // known before opening multiview (a cached mode switch has no account fetch).
@@ -285,7 +285,7 @@ fn multiview_past_the_account(app: &mut Headless, now: i64) {
     step(app.wait_for_import("text:Refresh now"));
     step(app.back());
     step(app.wait_for_gone("id:playlists-task", IMPORT));
-    step(app.press("id:settings-content >> text:Close"));
+    step(app.press("id:settings-content >> role:button[Close]"));
     // Channel 1 full screen; Multiview opens the picker, and choosing
     // channel 2 from the same one-stream account shows the warning (#1278).
     step(app.press("text:Xtream Channel 1"));
@@ -347,8 +347,8 @@ fn search_by_touch(app: &mut Headless, data: &std::path::Path) {
     step(app.run_for(Duration::from_millis(200)));
     step(app.wait_for("text:Nothing found for “Zebra”"));
     step(app.submit(FIELD));
-    step(app.wait_for("text:Close"));
-    step(app.press("text:Close"));
+    step(app.wait_for("id:search-screen >> role:button[Close]"));
+    step(app.press("id:search-screen >> role:button[Close]"));
     gone(app, FIELD);
     // The new query went on top of the saved ones, which an older build's
     // file had held: they are in the store now, and the file is gone.
@@ -374,7 +374,7 @@ fn search_by_touch(app: &mut Headless, data: &std::path::Path) {
     step(app.wait_until("details", WAIT, |s| s.count(GALA) == Ok(2)));
     step(app.back());
     step(app.wait_until("details closed", WAIT, |s| s.count(GALA) == Ok(1)));
-    step(app.press("text:Close"));
+    step(app.press("id:search-screen >> role:button[Close]"));
     gone(app, FIELD);
 
     // A program on now: it plays full screen; the screen waits under it
@@ -409,7 +409,7 @@ fn search_by_touch(app: &mut Headless, data: &std::path::Path) {
     step(app.run_for(Duration::from_millis(200)));
     step(app.wait_for("text:1   ★ Test Channel One"));
     step(app.wait_for("text:Playing · News"));
-    step(app.press("text:Close"));
+    step(app.press("id:search-screen >> role:button[Close]"));
     gone(app, FIELD);
 }
 

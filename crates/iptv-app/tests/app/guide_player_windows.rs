@@ -523,7 +523,7 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
             node_for(state, "popupSurface", 1) != Some(auxiliary_node)
         });
         assert!(app.screen().matches("id:vod-screen").unwrap());
-        step(app.press("id:vod-screen >> role:tab[Live TV]"));
+        step(app.press("id:vod-screen >> label:Close"));
         step(app.wait_for_gone("id:vod-screen", Duration::from_secs(3)));
     }
     step(app.hover("id:auxiliary-player-1 >> label:Video"));

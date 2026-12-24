@@ -122,7 +122,7 @@ fn preview(store: GuideStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
         .items_center()
         .justify_center()
         // Keep the empty-state copy below the overlaid Groups/Menu control.
-        // On short previews the chevron has no caption, so use its side.
+        // On short previews there is no room below it, so use its side.
         .pt(move || {
             let touch = crate::kit::ui_kit::TOUCH;
             px(
@@ -715,10 +715,10 @@ use crate::kit::ui_kit::corner_back_left;
 /// A pointer or touch route to the left columns, over the preview where
 /// the full-screen player keeps its ‹: one step of the chain a remote's
 /// Back and Left walk, the guide to its groups, the groups to the rail
-/// with its names (Search, Settings). Only the ‹ is drawn, the same on every
-/// step. Its name is for screen readers.
+/// with its names (Search, Settings). It shows only the arrow; where it
+/// leads is its accessibility label.
 fn corner_back(store: GuideStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
-    use crate::kit::ui_kit::{TOUCH, back_chevron};
+    use crate::kit::ui_kit::{TOUCH, round_back};
     let groups = move || store.focus().layout_pane() == Pane::Guide;
     let label = move || {
         if store.facts().game_guide.is_some() {
@@ -736,35 +736,20 @@ fn corner_back(store: GuideStore, kit: Kit, touch: TouchHook) -> impl IntoElemen
         .absolute()
         .left(move || px(left()))
         .top(px(16.0))
-        .child(
-            view()
-                .role(AccessibilityRole::Button)
-                .label(move || label().to_owned())
-                .h(px(TOUCH))
-                .flex_row()
-                .items_center()
-                .rounded(px(TOUCH / 2.0))
-                .bg(move || tint(kit.with_theme(|t| t.background.panel), 0xE0))
-                .on_press(move || {
-                    touch.notify();
-                    if groups() || store.facts().game_guide.is_some() {
-                        (store.hooks().open_groups)();
-                    } else {
-                        (store.hooks().open_rail)();
-                    }
-                })
-                .child(
-                    view()
-                        .size(px(TOUCH))
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            svg(back_chevron())
-                                .size(px((TOUCH * 0.55).round()))
-                                .text_color(rgb(WHITE)),
-                        ),
-                ),
-        )
+        .child(round_back(
+            TOUCH,
+            0.0,
+            move || tint(kit.with_theme(|t| t.background.panel), 0xE0),
+            label,
+            move || {
+                touch.notify();
+                if groups() || store.facts().game_guide.is_some() {
+                    (store.hooks().open_groups)();
+                } else {
+                    (store.hooks().open_rail)();
+                }
+            },
+        ))
 }
 
 #[cfg(test)]
