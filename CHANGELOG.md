@@ -5,6 +5,29 @@ All notable changes to Patina IPTV are recorded here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version
 is below 1.0, a minor release may change behavior.
 
+## [0.3.0-beta.2] - 2026-12-24
+
+### Added
+
+- A tool for guide authors compares two layouts built from a viewer's answers
+  and packages the chosen one as a working plugin. <!-- #1442 -->
+
+### Changed
+
+- The Default interface now ships as a built-in experience made from the same
+  UI components available to plugin authors. <!-- #1445 -->
+- With Groups open, the TV Guide keeps the next half hour in view when its
+  time span allows. <!-- #1442 -->
+- Sports recognizes more team feeds and regional broadcasts, respects your
+  channel preferences and makes suggested mappings easier to
+  correct. <!-- #1446 -->
+
+### Fixed
+
+- The guide picker restores remote focus after a failed switch, and Favorites
+  keeps channels with matching names separate when the guide supplies distinct
+  keys. <!-- #1441 -->
+
 ## [0.3.0-beta.1] - 2026-12-24
 
 ### Added
@@ -2112,6 +2135,7 @@ First public release, for Android TV and tablets, Linux and macOS.
 - Packages: a signed Android APK, Linux `.deb`, `.rpm`, pacman package and
   AppImage, and an ad hoc signed macOS disk image.
 
+[0.3.0-beta.2]: https://github.com/teng-lin/patina-iptv/compare/v0.3.0-beta.1...v0.3.0-beta.2
 [0.3.0-beta.1]: https://github.com/teng-lin/patina-iptv/compare/v0.3.0-alpha.2...v0.3.0-beta.1
 [0.2.5-beta.6]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.5...v0.2.5-beta.6
 [0.2.5-beta.5]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.4...v0.2.5-beta.5
