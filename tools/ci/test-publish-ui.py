@@ -62,7 +62,9 @@ class PublishUI(unittest.TestCase):
                      "--apps", ui_contract.app_id("android", ROOT), "--out", "release.cert")
 
     def command(self, *args, success=True):
-        result = subprocess.run(args, cwd=self.work, env=self.env, capture_output=True, text=True)
+        result = subprocess.run(
+            args, cwd=self.work, env=self.env, capture_output=True, text=True, timeout=180,
+        )
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return result.stderr
 
