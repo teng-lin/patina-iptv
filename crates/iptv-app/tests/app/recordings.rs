@@ -1684,7 +1684,11 @@ fn record_button_shows_the_playing_channel_and_actual_stop_before_start() {
     let expected = format!("Record → {clock}");
     // The button stays an icon; only its description names the stop time.
     step(app.wait_for("id:play-bar-record"));
-    assert!(!app.screen().matches("id:play-bar-record >> text:/./").unwrap());
+    assert!(
+        !app.screen()
+            .matches("id:play-bar-record >> text:/./")
+            .unwrap()
+    );
     assert_eq!(
         app.screen()
             .accessibility_description("id:play-bar-record")
