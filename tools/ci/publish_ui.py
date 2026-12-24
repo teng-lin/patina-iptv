@@ -15,26 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ENTRIES = {"desktop": "Lab.tsx", "android": "android/Screens.tsx"}
 
 
-def stage_guides(stage, packages):
-    # Reuse the validation host's exact API 5 archive and code pins. Never
-    # copy a caller's manifest, app entry or extra modules into the shell.
-    import sys
-    sys.path.insert(0, str(ROOT / "mixed/android"))
-    try:
-        from build_guides import verified_plugin
-    finally:
-        sys.path.pop(0)
-    catalog = json.loads((ROOT / "tools/screen-sdk/dev/gallery.json").read_bytes())
-    guides = stage / "android"
-    guides.mkdir(exist_ok=True)
-    for name in ("cinema", "uhf"):
-        code = verified_plugin(packages, catalog, name)
-        (guides / (name + ".js")).write_bytes(code)
-        (guides / (name + ".d.ts")).write_text("export const api: 5;\n")
-    shutil.copyfile(ROOT / "mixed/android/BundledGuides.ts.in", guides / "Guides.ts")
-
-
-def stage_sources(stage, platform, guides=None):
+def stage_sources(stage, platform):
     # Exclude host manifests, Rust bridges, fixture trees and cached .nsh files.
     mixed = ROOT / "mixed"
     entry = stage / ENTRIES[platform]
@@ -44,11 +25,7 @@ def stage_sources(stage, platform, guides=None):
             shutil.copyfile(source, stage / source.name)
     if platform == "android":
         shutil.copyfile(mixed / ENTRIES[platform], entry)
-    if guides is not None:
-        stage_guides(stage, guides)
-        path = "./android/Guides" if platform == "desktop" else "./Guides"
-        with entry.open("a", encoding="utf-8") as output:
-            output.write(f'\nimport "{path}";\n')
+    shutil.copytree(mixed / "guides", stage / "guides", ignore=shutil.ignore_patterns("*.md", "*.json"))
     # Omitting capabilities leaves access unrestricted. Match restrict_plugin
     # on desktop and request no grants on Android.
     grants = {"windows": {}, "application": True} if platform == "desktop" else {}
@@ -97,7 +74,7 @@ def publish(args):
 
         if pin["commit"] != revision or run("--version", capture=True).stdout.strip() != expected:
             raise ValueError(f"Expected pinned {expected} matching nsh.rev")
-        entry = stage_sources(work / "mixed", args.platform, args.guides)
+        entry = stage_sources(work / "mixed", args.platform)
         package = work / "ui.nshpkg"
         run("check", entry, "--tsc", tsc)
         run("publish", entry, "--id", app, "--build", str(args.build),
@@ -109,7 +86,6 @@ def publish(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--guides", type=Path, help="Bundle pinned Cinema and UHF from this ZIP directory")
     parser.add_argument("--platform", choices=ENTRIES, required=True)
     parser.add_argument("--build", required=True, type=int)
     parser.add_argument("--version", required=True)

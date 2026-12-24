@@ -1138,3 +1138,66 @@ fn the_update_control_is_below_both_panes() {
     screen.set_updates(false);
     assert_eq!(screen.pane(), Pane::Pages);
 }
+
+#[test]
+fn the_guides_control_is_above_both_panes_and_owns_the_keys_while_open() {
+    let s = Settings::new();
+    let mut screen = Screen::opened(PAGES, "epg", &ctx(&s));
+    let place = |screen: &Screen| (screen.page().key, screen.pane(), screen.focus());
+
+    // Without a control the first page still stops the focus.
+    press(&mut screen, &s, &[Key::PageUp, Key::Up]);
+    let first = place(&screen);
+    assert_eq!(first.1, Pane::Pages);
+    screen.press_guides();
+    assert!(!screen.guides_open());
+
+    screen.set_guides(true);
+    press(&mut screen, &s, &[Key::Up]);
+    assert_eq!(screen.pane(), Pane::Guides);
+    assert!(!screen.guides_open(), "focus alone does not open the list");
+    press(&mut screen, &s, &[Key::Up, Key::Right, Key::Menu]);
+    assert_eq!(screen.pane(), Pane::Guides);
+    press(&mut screen, &s, &[Key::Down]);
+    assert_eq!(place(&screen), first);
+
+    // The open list has the keys, and Back closes only the list.
+    press(&mut screen, &s, &[Key::Up, Key::Ok]);
+    assert!(screen.guides_open());
+    for key in [Key::Down, Key::Up, Key::Left, Key::Right, Key::Ok] {
+        assert_eq!(press(&mut screen, &s, &[key]), Effect::None);
+        assert!(screen.guides_open() && screen.pane() == Pane::Guides);
+    }
+    assert_eq!(screen.guides_keys(), "dulro");
+    assert_eq!(press(&mut screen, &s, &[Key::Back]), Effect::None);
+    assert!(!screen.guides_open());
+    assert_eq!(screen.pane(), Pane::Guides);
+    press(&mut screen, &s, &[Key::Ok]);
+    assert_eq!(screen.guides_keys(), "", "a new list starts afresh");
+    press(&mut screen, &s, &[Key::Back]);
+
+    // From the first row, Down returns to that row.
+    screen.tap_page(2);
+    press(&mut screen, &s, &[Key::Right, Key::PageUp]);
+    let row = place(&screen);
+    assert_eq!(row.1, Pane::Rows);
+    press(&mut screen, &s, &[Key::Up]);
+    assert_eq!(screen.pane(), Pane::Guides);
+    press(&mut screen, &s, &[Key::Down]);
+    assert_eq!(place(&screen), row);
+
+    // A tap opens and closes it, and choosing a page closes it.
+    screen.press_guides();
+    assert!(screen.guides_open());
+    screen.press_guides();
+    assert!(!screen.guides_open());
+    screen.press_guides();
+    screen.tap_page(1);
+    assert!(!screen.guides_open());
+
+    // A control that goes takes the focus with it.
+    screen.press_guides();
+    screen.set_guides(false);
+    assert_eq!(screen.pane(), Pane::Pages);
+    assert!(!screen.guides_open());
+}

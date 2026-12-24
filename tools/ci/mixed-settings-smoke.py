@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -64,6 +65,8 @@ POSITIVE_TSX_SETTINGS_TESTS = (
 CURRENT_UI_TESTS = (
     "keyboard_remote_settings::tv_remote_reaches_and_runs_the_ui_update_check",
     "keyboard_remote_settings::desktop_keys_reach_and_run_the_ui_update_check",
+    "keyboard_remote_settings::tv_remote_switches_the_bundled_guides",
+    "keyboard_remote_settings::desktop_keys_switch_the_bundled_guides",
 )
 STRICT_CONTROL = "desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet"
 NATIVE_REJECT_CONTROL = (
@@ -209,6 +212,9 @@ def _build_stripped_fallback_bundle(
                 target.write_text(lab_tsx.replace(RENDER_SETTINGS_PROP, ""), encoding="utf-8")
             else:
                 target.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+    guides = root / "mixed/guides"
+    if guides.is_dir():
+        shutil.copytree(guides, fallback_dir / "guides", dirs_exist_ok=True)
     out_dir = bundle_dir / "fallback-out"
     out_dir.mkdir(parents=True, exist_ok=True)
     argv = [str(nsh), "build", str(fallback_dir / entry_name), "-o", str(out_dir)]

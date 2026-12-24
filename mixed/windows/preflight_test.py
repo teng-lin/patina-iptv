@@ -248,6 +248,7 @@ class WindowsPreflightTests(unittest.TestCase):
         newer_ts = bundle.stat().st_mtime + 60
         for name in preflight.SCREENS_TSX_SOURCES:
             p = src_dir / name
+            p.parent.mkdir(exist_ok=True)
             p.write_text("// synthetic tsx\n", encoding="utf-8")
             ts = newer_ts if name == stale_name else older_ts
             os.utime(p, (ts, ts))
@@ -370,6 +371,7 @@ class WindowsPreflightTests(unittest.TestCase):
             self.assertEqual(self._inspect_screens(fx, tsx_source_dir=REPO_ROOT / "mixed"), [])
             source_copy = root / "sources"
             source_copy.mkdir()
+            shutil.copytree(REPO_ROOT / "mixed/guides", source_copy / "guides")
             for source in (REPO_ROOT / "mixed").glob("*.ts*"):
                 if source.is_file():
                     shutil.copy2(source, source_copy / source.name)
@@ -453,7 +455,9 @@ class WindowsPreflightTests(unittest.TestCase):
             if not path.is_file():
                 continue
             seen.add(cur)
-            for mod in re.findall(r'from\s+"\.\/([^"]+)"', path.read_text(encoding="utf-8")):
+            source = path.read_text(encoding="utf-8")
+            seen.update(re.findall(r'import\("\./([^"]+\.js)"\)', source))
+            for mod in re.findall(r'from\s+"\.\/([^"]+)"', source):
                 for ext in (".tsx", ".ts", ".d.ts"):
                     cand = mod + ext
                     if (mixed_dir / cand).is_file():

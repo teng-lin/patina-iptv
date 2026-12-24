@@ -32,10 +32,6 @@ iptv-app/src/host/native/plugin_reload.rs	Gallery-cached-{guide}.js
 iptv-app/src/host/native/plugin_reload.rs	Gallery-{name}.js
 iptv-app/src/host/native/plugin_reload.rs	export const api = 0; export const paused = true;
 iptv-app/src/host/native/plugin_reload.rs	export {};
-# Chunk names the desktop host gives its bundled guides.
-iptv-app/src/main.rs	Guides.js
-iptv-app/src/main.rs	Guide-cinema.js
-iptv-app/src/main.rs	Guide-uhf.js
 # Name of the debug-only NSH module registered on the desktop host.
 iptv-app/src/main.rs	Plugin.js
 iptv-app/src/main.rs	export const api = 0; export const gallery = true;

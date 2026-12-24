@@ -166,11 +166,16 @@ export function SettingsPagesLayout(props: {
   probeSlot?: JSX.Element;
 }) {
   const { read, sender, probeSlot } = props;
-  const gallery = signal(false);
-  const narrow = () => read().surface === 0 && available() && windowSize().width < 540;
+  // The host owns the keys, so it also owns whether the guide list is open.
+  const gallery = computed(() => read().guidesOpen);
+  // A new frame must not remount the button either.
+  const guides = computed(() => available() && read().guides !== 0);
+  const narrow = () => read().surface === 0 && guides() && windowSize().width < 540;
   const shortGallery = () => gallery() && windowSize().height < 500;
   // A new frame must not remount the panel. It would drop the press the frame carries.
   const updates = computed(() => read().surface === 0 && !gallery() && uiUpdatesAvailable());
+  // While the list is open the keys are in it.
+  const lit = () => read().guidesFocused && !gallery();
   const closeLabel = () => read().closeLabel || "Close";
   let live = true;
   cleanup(() => { live = false; });
@@ -204,13 +209,14 @@ export function SettingsPagesLayout(props: {
             {narrow() ? "" : read().hint || ""}
           </Text>
           {probeSlot ?? null}
-          {() => read().surface === 0 && available() ?
+          {() => read().surface === 0 && guides() ?
             <View testID="guide-plugins" accessible role="button"
               accessibilityLabel={gallery() ? "Back to Settings" : bundled() ? "Guides" : "Plugins"}
-              onPress={() => gallery.set(!gallery())}
+              onPress={() => { const panel = read(); if (live && panel.guides) sender(panel)(panel.guides, "guides"); }}
               style={{paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6,
-                backgroundColor: PATINA_THEME.focusedCell}}>
-              <Text style={{fontSize: 15, color: PATINA_THEME.focusedText}}>
+                backgroundColor: lit() ? PATINA_THEME.focusedCell : PATINA_THEME.restingBg}}>
+              <Text testID={lit() ? "focused-guides" : "plain-guides"}
+                style={{fontSize: 15, color: lit() ? PATINA_THEME.focusedText : PATINA_THEME.listText}}>
                 {gallery() ? (narrow() ? "Back" : "Back to Settings") : bundled() ? "Guides" : "Plugins"}
               </Text>
             </View> : null}
@@ -231,7 +237,7 @@ export function SettingsPagesLayout(props: {
           </View>
         </View>
 
-        {() => gallery() ? <Gallery /> :
+        {() => gallery() ? <Gallery keys={() => read().guidesKeys} /> :
         <View style={{ flex: 1, flexDirection: "row", gap: SETTINGS_LAYOUT.columnsGap }}>
           <Scroll
             ref={restoreScroll(() => scrollStateFor(read()).pagesY)}
