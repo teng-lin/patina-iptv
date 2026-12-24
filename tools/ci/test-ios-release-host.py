@@ -465,6 +465,12 @@ class IosReleaseHostTests(unittest.TestCase):
         self.assertIn("--features", cmds["deny"])
         self.assertIn(HOST.IOS_FEATURES, cmds["deny"])
         self.assertIn("bans", cmds["deny"])
+        # cargo-deny accepts --config as a global option, not after `check`.
+        for advisories in ("true", "false"):
+            deny = HOST.notice_commands(notices, {"IPTV_DENY_ADVISORIES": advisories})["deny"]
+            config, check = deny.index("--config"), deny.index("check")
+            self.assertEqual(deny[config + 1], "deny.toml")
+            self.assertLess(config, check)
         self.assertIn(HOST.IOS_WORKSPACE_FEATURES, cmds["about"])
         self.assertIn(HOST.IOS_WORKSPACE_FEATURES, cmds["metadata"])
 

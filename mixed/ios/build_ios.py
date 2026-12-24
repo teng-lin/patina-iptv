@@ -25,6 +25,7 @@ from mixed.mobile_library import (
     ANDROID_EXIT_MARKER, ANDROID_UPDATES_MARKERS, primary_settings_only_source_problems,
     PLAYBACK_TSX,
 )
+from tools.ci.verified_ui import restore, verified_files
 
 
 TARGET = "aarch64-apple-ios-sim"
@@ -82,6 +83,8 @@ MOBILE_SCREENS_TSX = (
     "SpotlightArt.tsx", "Recordings.tsx", "VodBrowse.tsx",
     *LIBRARY_TSX, *EDITOR_TSX, *PLAYBACK_TSX, *NAVIGATION_TSX, *RECOVERY_TSX,
 )
+RENDERERS = ("mixed-screens", "previous-tsx")
+MARKER_REL = Path("nsh/patina-renderer.json")
 CARGO_PROFILE = {"opt_level": "0", "debug_assertions": True, "test": False}
 
 
@@ -146,6 +149,39 @@ def check_bundle(bundle):
         raise ValueError("Unexpected iOS TSX bundle. " + ", ".join(problems))
     if not (bundle / "bundle.nshc").stat().st_size:
         raise ValueError("Missing iOS TSX bytecode")
+
+
+def selected_renderer(env=None):
+    """Read the same rollback switch as the device package."""
+    renderer = (os.environ if env is None else env).get("PATINA_IOS_RENDERER", RENDERERS[0])
+    if renderer not in RENDERERS:
+        raise ValueError(f"PATINA_IOS_RENDERER must be one of {RENDERERS}, got {renderer!r}")
+    return renderer
+
+
+def select_bundle(renderer, cli, staging, config):
+    if renderer == RENDERERS[0]:
+        return bundle_ui(cli, staging, config)
+    # Never compile the archived JavaScript again. Restore the pinned pair.
+    bundle = staging / "bundle"
+    restore("ios", bundle / "bundle.js")
+    # The archive holds only the pair. Give the runner the identity file that
+    # `nsh build` writes beside a compiled bundle.
+    (bundle / "app.json").write_text(json.dumps({key: config[key] for key in ("id", "schemes")}))
+    check_bundle(bundle)
+    return bundle
+
+
+def bundle_digests(bundle):
+    return {
+        "bundle_sha256": hashlib.sha256((bundle / "bundle.nshc").read_bytes()).hexdigest(),
+        "js_sha256": hashlib.sha256((bundle / "bundle.js").read_bytes()).hexdigest(),
+    }
+
+
+def write_renderer_marker(app, bundle, renderer):
+    marker = {"renderer": renderer, "binary": RUNNER, "target": TARGET, **bundle_digests(bundle)}
+    (app / MARKER_REL).write_text(json.dumps(marker, indent=2) + "\n")
 
 
 def check_fixture_isolation(packages):
@@ -241,7 +277,7 @@ def app_plist(config, name):
     }
 
 
-def check_payload(app, bundle, app_id):
+def check_payload(app, bundle, app_id, renderer):
     with (app / "Info.plist").open("rb") as file:
         info = plistlib.load(file)
     bundle_id = json.loads((app / "nsh/app.json").read_text()).get("id")
@@ -254,10 +290,21 @@ def check_payload(app, bundle, app_id):
         raise ValueError("Expected the arm64 simulator runner in Info.plist")
     bytecode = (app / "nsh/bundle.nshc").read_bytes()
     if not bytecode or bytecode != (bundle / "bundle.nshc").read_bytes():
-        raise ValueError("Packaged bytecode differs from the compiled TSX bundle")
+        raise ValueError("Packaged bytecode differs from the selected TSX bundle")
+    digests = bundle_digests(bundle)
+    marker = json.loads((app / MARKER_REL).read_text())
+    if marker != {"renderer": renderer, "binary": RUNNER, "target": TARGET, **digests}:
+        raise ValueError("The renderer marker does not describe the selected TSX bundle")
+    if renderer == "previous-tsx":
+        pinned = verified_files("ios")
+        if (
+            digests["js_sha256"] != hashlib.sha256(pinned["js"]).hexdigest()
+            or digests["bundle_sha256"] != hashlib.sha256(pinned["nshc"]).hexdigest()
+        ):
+            raise ValueError("The previous-tsx bundle differs from the verified pin")
 
 
-def assemble(staging, binary, bundle, config):
+def assemble(staging, binary, bundle, config, renderer):
     name = "Patina Screens Pilot"
     app = staging / (name + ".app")
     app.mkdir()
@@ -266,7 +313,8 @@ def assemble(staging, binary, bundle, config):
     shutil.copytree(bundle, app / "nsh", ignore=shutil.ignore_patterns("bundle.js", "bundle.js.map"))
     with (app / "Info.plist").open("wb") as file:
         plistlib.dump(app_plist(config, name), file)
-    check_payload(app, bundle, config["id"])
+    write_renderer_marker(app, bundle, renderer)
+    check_payload(app, bundle, config["id"], renderer)
     if output(["xcrun", "lipo", "-archs", executable]) != "arm64":
         raise ValueError("Expected a thin arm64 executable")
     platform = output(["xcrun", "vtool", "-show-build", executable])
@@ -276,7 +324,7 @@ def assemble(staging, binary, bundle, config):
     run(["codesign", "--force", "--sign", "-", app])
     run(["codesign", "--verify", "--strict", app])
     run(["bash", ROOT / "tools/check-ios-simulator-entitlements.sh", app])
-    print("TSX bytecode SHA-256", hashlib.sha256((bundle / "bundle.nshc").read_bytes()).hexdigest())
+    print((app / MARKER_REL).read_text(), end="")
     return app
 
 
@@ -287,14 +335,15 @@ def main():
     parser.add_argument("--bundle-only", action="store_true", help="Verify TSX without building native code.")
     args = parser.parse_args()
     try:
+        renderer = selected_renderer()
         cli = args.nsh.resolve()
         check_cli(cli, pinned_revision())
         BUILD.mkdir(parents=True, exist_ok=True)
         config = json.loads(SHIPPING.read_text())
         if args.bundle_only:
             with tempfile.TemporaryDirectory(prefix="bundle-", dir=BUILD) as scratch:
-                bundle_ui(cli, Path(scratch), config)
-            print("Verified the iOS MobileScreens bundle.")
+                select_bundle(renderer, cli, Path(scratch), config)
+            print(f"Verified the iOS {renderer} bundle.")
             return
         output(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"])
         mpvkit = args.mpvkit.resolve()
@@ -313,9 +362,9 @@ def main():
                 raise ValueError("An iOS pilot build is already running in this worktree") from error
             with tempfile.TemporaryDirectory(prefix="build-", dir=BUILD) as scratch:
                 staging = Path(scratch)
-                bundle = bundle_ui(cli, staging, config)
+                bundle = select_bundle(renderer, cli, staging, config)
                 binary = build_runner(mpvkit)
-                app = assemble(staging, binary, bundle, config)
+                app = assemble(staging, binary, bundle, config, renderer)
                 product = Path(tempfile.mkdtemp(prefix="verified-", dir=BUILD))
                 app.rename(product / app.name)
                 print(product / app.name)
