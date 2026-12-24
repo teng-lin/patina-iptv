@@ -6809,7 +6809,11 @@ fn back_journey(name: &str, shape: Option<(Idiom, f32, f32)>) {
                 back(app, &place);
                 step(app.wait_for(&home_page));
             }
-            step(app.press(&entry));
+            if shape.is_none() {
+                click(app, &entry);
+            } else {
+                step(app.press(&entry));
+            }
             let screen = format!("id:app-ui >> {screen}");
             step(app.wait_for(&screen));
             for _ in 0..3 {
