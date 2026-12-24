@@ -1,5 +1,5 @@
 import { computed, nativeModule, View } from "nsh";
-import { DefaultRailItem } from "./DefaultUI";
+import { presentation } from "./Presentation";
 import { destinationRows, openDestination } from "./Destinations";
 import type { CatalogSources } from "./GuideServices";
 import type { GuideHeaderFrame, RailFrame, RailRow } from "./native";
@@ -38,7 +38,7 @@ export function Rail(
     height,
     sideMargin,
   }: RailRow) =>
-    DefaultRailItem({
+    presentation().DefaultRailItem({
       label,
       icon,
       selected,

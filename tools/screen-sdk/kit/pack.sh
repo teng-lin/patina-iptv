@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Trusted offline single-file API 5 authoring lab.
+# Trusted offline single-file API 5 and 7 authoring lab.
 set -euo pipefail
 if [[ $# != 4 || ! -f $1 || ! -d $2 || ! -f $2/nsh.json || -L $2 ]]; then
     echo 'Usage: bash pack.sh ENTRY MODULE_DIR ID NEW_OUTPUT_DIR' >&2
@@ -37,7 +37,7 @@ cp -R -P -- "$2" "$stage/patina-sdk"
     "$cli" add --path ./patina-sdk
     "$python" "$digest_tool" write .
     "$cli" build --split App.tsx -o out
-    "$cli" check App.tsx
+    "$cli" check App.tsx --tsc "$NSH_TSC"
     "$python" "$digest_tool" check . --map out/Plugin.js.map
 ) >&2
 "$python" - "$launcher" "$stage" "$3" "$4" <<'PY'
@@ -48,14 +48,13 @@ stage, name, output = Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4])
 plugin = stage / "out/Plugin.js"
 record = output.with_name(output.name + ".nsh.sources.json")
 try:
-    launcher["check_exports"](plugin.read_text(), 5)
     # The launcher accepts only Plugin.js and manifest.json in the package.
     data = (stage / "nsh.sources.json").read_bytes()
     f = record.open("xb")
     try:
         with f:
             f.write(data)
-        api, digest = launcher["pack"](plugin, name, output)
+        api, digest = launcher["pack"](plugin, name, output, allowed_apis=(5, 7))
     except BaseException:
         record.unlink()
         raise

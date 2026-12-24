@@ -29,3 +29,27 @@ export type { Destination, DestinationFrame } from "./DestinationSDK";
 export type * from "./ServiceSDK";
 export * from "./home";
 export * from "./DefaultUI";
+export type DefaultPresentation = Pick<typeof import("./DefaultUI"),
+  | "DefaultGuideHeader"
+  | "DefaultGuideRuler"
+  | "DefaultGuideEmpty"
+  | "DefaultMediaDetail"
+  | "DefaultMediaBrowse"
+  | "DefaultMenu"
+  | "DefaultDescription"
+  | "DefaultPlayBar"
+  | "DefaultPlayBarHeader"
+  | "DefaultRailItem"
+  | "DefaultRecordings"
+  | "DefaultSearchTitle"
+  | "DefaultSearchHint"
+  | "DefaultSearchHistoryHeading"
+  | "DefaultSearchControls"
+  | "DefaultSearchResultsChrome"
+  | "renderDefaultSettingsRow"
+  | "renderDefaultSettingsRows"
+  | "DefaultSportsBody"
+  | "DefaultSportsPreview"
+  | "DefaultSportsRail"
+  | "DefaultSports"
+>;

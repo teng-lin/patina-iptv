@@ -1,14 +1,11 @@
 import { nativeModule, View } from "nsh";
 
+import { liveSender } from "./slotCommands";
 import { stadium } from "./SpotlightArt";
 import { sportsSlot } from "./SportsSlot";
 import { ConfirmationBody } from "./Confirmation";
-import {
-  DefaultSports,
-  DefaultSportsBody,
-  DefaultSportsPreview,
-  DefaultSportsRail,
-} from "./DefaultUI";
+import { presentation } from "./Presentation";
+import { type DefaultSportsItem, type DefaultSportsRailItem } from "./DefaultUI";
 import type { SportsFrame } from "./native";
 
 const { SportsPilot } =
@@ -21,6 +18,14 @@ function sendSports(panel: SportsFrame, action: number) {
     version: panel.version,
     action,
   });
+}
+
+// Capture the native stamp once. A renderer may retain a callback after cleanup.
+function sportsSender({ surface, mount, version, visible }: SportsFrame) {
+  return liveSender(
+    (action) => SportsPilot.send({ surface, mount, version, action }),
+    () => visible,
+  );
 }
 
 export function sportsChrome(panel: SportsFrame) {
@@ -52,9 +57,19 @@ export function sportsChrome(panel: SportsFrame) {
     );
   }
   if (panel.bodyStyle) {
-    const next = panel.nextSchedule;
-    return DefaultSportsBody(panel, () => {
-      if (next) sendSports(panel, next.action);
+    const { visible, emptyMessage, nextSchedule: next } = panel;
+    const { scale, titleSize, controlSize, controlHeight, fontFamily,
+      controlBackground, controlColor } = panel.bodyStyle;
+    const action = next?.action;
+    const send = sportsSender(panel);
+    return presentation().DefaultSportsBody({
+      visible,
+      emptyMessage,
+      nextSchedule: next && { label: next.label, selected: next.selected },
+      bodyStyle: { scale, titleSize, controlSize, controlHeight, fontFamily,
+        controlBackground, controlColor },
+    }, () => {
+      if (action) send(action);
     });
   }
 
@@ -83,23 +98,81 @@ export function sportsChrome(panel: SportsFrame) {
 
 export function sportsPreviewChrome(panel: SportsFrame) {
   if (!panel.visible || panel.agenda) return null;
-  const p = panel.preview;
-  return DefaultSportsPreview(
-    panel,
-    p.canOpen && p.openAction ? () => sendSports(panel, p.openAction) : undefined,
-    p.backShown && p.backAction ? () => sendSports(panel, p.backAction) : undefined,
+  const { visible, agenda } = panel;
+  const {
+    width, height, playing, canOpen, openLabel, openAction, idleLabel, idleBackground,
+    caption, captionFontFamily, captionFontSize, captionPadX, captionPadY,
+    backShown, backLabel, backAction, backBackground, backIcon, backLeft, backTop, backSize,
+  } = panel.preview;
+  const send = sportsSender(panel);
+  return presentation().DefaultSportsPreview(
+    {
+      visible, agenda,
+      preview: {
+        width, height, playing, canOpen, openLabel, idleLabel, idleBackground,
+        caption, captionFontFamily, captionFontSize, captionPadX, captionPadY,
+        backShown, backLabel, backBackground, backIcon, backLeft, backTop, backSize,
+      },
+    },
+    canOpen && openAction ? () => send(openAction) : undefined,
+    backShown && backAction ? () => send(backAction) : undefined,
     panel.spotlight?.matchday ? stadium : undefined,
   );
 }
 
+// Only the exact public row offered by this render can select its bound action.
+function bindRows<T extends object>(send: (action: number) => void) {
+  const actions = new Map<T, number>();
+  return {
+    bind(item: T, action: number) {
+      if (action) actions.set(item, action);
+    },
+    press(item: T) {
+      const action = actions.get(item);
+      if (action) send(action);
+    },
+  };
+}
+
 export function sportsRailChrome(panel: SportsFrame) {
-  return DefaultSportsRail(panel, (item) => sendSports(panel, item.action));
+  const { visible, agenda, rail } = panel;
+  const { expanded, width, background, gap, margin, padding, radius,
+    iconSize, textSize, fontFamily } = rail;
+  const select = bindRows<DefaultSportsRailItem>(sportsSender(panel));
+  const rows = rail.rows.map(({ action, label, icon, bottom, selected,
+    color, background, height, sideMargin }) => {
+    const item = { label, icon, bottom, selected, color, background, height, sideMargin };
+    if (!agenda && rail.visible) select.bind(item, action);
+    return item;
+  });
+  return presentation().DefaultSportsRail({
+    visible, agenda,
+    rail: { visible: rail.visible, expanded, width, background, gap, margin,
+      padding, radius, iconSize, textSize, fontFamily, rows },
+  }, select.press);
 }
 
 export function Sports(panel: SportsFrame) {
-  return DefaultSports(
-    panel,
-    (item) => sendSports(panel, item.action),
-    (item) => sendSports(panel, item.detailsAction),
+  const { visible, agenda, title, league, focusedTitle, eventTime,
+    watchState, okHint, fixtureStatus } = panel;
+  const send = sportsSender(panel);
+  const select = bindRows<DefaultSportsItem>(send);
+  const details = bindRows<DefaultSportsItem>(send);
+  function project(rows: SportsFrame["groups"], group: boolean) {
+    return rows.map(({ id, title, active, isSwitch, checked, action, detailsAction }) => {
+      const item = { id, title, active, isSwitch, checked };
+      select.bind(item, action);
+      if (group) details.bind(item, detailsAction);
+      return item;
+    });
+  }
+  return presentation().DefaultSports(
+    {
+      visible, agenda, title, league, focusedTitle, eventTime, watchState, okHint, fixtureStatus,
+      groups: project(panel.groups, true),
+      controls: project(panel.controls, false),
+    },
+    select.press,
+    details.press,
   );
 }

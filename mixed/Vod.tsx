@@ -2,7 +2,7 @@ import { detailView } from "./FullViews";
 import { nativeModule, View } from "nsh";
 
 import type { VodFrame } from "./native";
-import { DefaultMediaDetail } from "./DefaultUI";
+import { presentation } from "./Presentation";
 
 const { VodPilot } = nativeModule<typeof import("./native")>("patina/desktop");
 
@@ -16,7 +16,7 @@ export function VodDetailInfo(panel: VodFrame) {
       action,
     });
 
-  return DefaultMediaDetail({
+  return presentation().DefaultMediaDetail({
     visible: panel.visible,
     title: panel.title,
     metadata: panel.metadata,

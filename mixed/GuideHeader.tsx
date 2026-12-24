@@ -11,7 +11,7 @@ import type {
   RailFrame,
   RailCommand,
 } from "./native";
-import { DefaultGuideEmpty, DefaultGuideHeader, DefaultGuideRuler } from "./DefaultUI";
+import { presentation } from "./Presentation";
 
 type SendCommand = (command: GuideHeaderCommand) => void;
 
@@ -73,7 +73,7 @@ function GuideHeaderDetails(
   send: SendCommand,
 ) {
   const programTarget = computed(() => read().programTarget);
-  return DefaultGuideHeader({
+  return presentation().DefaultGuideHeader({
     accentColor: () => read().accentColor,
     gameTitle: () => read().gameTitle,
     gameNotice: () => read().gameNotice,
@@ -94,7 +94,7 @@ function GuideHeaderDetails(
 
 export function GuideRulerLabel(panel: GuideHeaderFrame, send: SendCommand) {
   if (!panel.visible) return null;
-  return DefaultGuideRuler({
+  return presentation().DefaultGuideRuler({
     dateTime: panel.rulerDateTime,
     dateColor: panel.rulerDateColor,
     nowLabel: panel.rulerNowLabel,
@@ -104,7 +104,7 @@ export function GuideRulerLabel(panel: GuideHeaderFrame, send: SendCommand) {
 
 export function GuideEmptyState(panel: GuideHeaderFrame, send: SendCommand) {
   if (!panel.visible || !panel.empty) return null;
-  return DefaultGuideEmpty({
+  return presentation().DefaultGuideEmpty({
     message: panel.emptyMessage,
     actionId: panel.emptyActionId,
     actionLabel: panel.emptyActionLabel,

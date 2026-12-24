@@ -75,7 +75,7 @@ class DesignTests(unittest.TestCase):
         public = (sdk / "index.ts").read_text()
         controls = set()
         for source in sdk.glob("*.tsx"):
-            for name in re.findall(r"export function ([A-Z]\w*)\(", source.read_text()):
+            for name in re.findall(r"export function ([A-Z]\w*)(?:<[^>]+>)?\(", source.read_text()):
                 if re.search(rf"\b{name}\b", public):
                     controls.add(name)
         self.assertIn("ChannelTile", controls)

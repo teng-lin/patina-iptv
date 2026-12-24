@@ -4,7 +4,7 @@ import { recordingSlot } from "./SurfaceSlot";
 import { nativeModule, View } from "nsh";
 
 import type { RecordingsFrame } from "./native";
-import { DefaultRecordings } from "./DefaultUI";
+import { presentation } from "./Presentation";
 
 const { RecordingsPilot } =
   nativeModule<typeof import("./native")>("patina/desktop");
@@ -22,7 +22,7 @@ export function Recordings(panel: RecordingsFrame) {
 
   const confirm = panel.confirm;
   if (confirm) {
-    return DefaultRecordings({
+    return presentation().DefaultRecordings({
       confirm: {
         title: confirm.title,
         recordingTitle: confirm.recordingTitle,
@@ -37,7 +37,7 @@ export function Recordings(panel: RecordingsFrame) {
   }
 
   const nowPlaying = panel.nowPlaying;
-  return DefaultRecordings({
+  return presentation().DefaultRecordings({
     closeLabel: panel.closeLabel,
     onClose: bind(panel.close),
     statusSummary: panel.statusSummary,

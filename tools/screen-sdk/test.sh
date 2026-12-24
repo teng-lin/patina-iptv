@@ -50,3 +50,6 @@ PATINA_TEST_COLLECTION=beacon PATINA_TEST_SURFACE=beacon \
     "$media" "$recordings" "$guide"
 python3 "$sdk/launch_view.py" --headless --builtin -- "$test_app" --test-threads=1 --exact \
     "$stock_media" "$stock_recordings" "$guide"
+
+# A stock fallback can pass all ordinary workflow assertions. Require plugin-side draws too.
+python3 -B "$sdk/check_default.py" "$test_app" "$bundle"

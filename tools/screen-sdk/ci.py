@@ -14,7 +14,8 @@ SUMMARY = re.compile(r"^test result: ok\. (\d+) passed; 0 failed; 0 ignored; ", 
 
 
 def launcher_tests():
-    suite = unittest.defaultTestLoader.discover(str(SDK), pattern="test_launch_view.py")
+    suite = unittest.TestSuite(unittest.defaultTestLoader.discover(str(SDK), pattern=name)
+                               for name in ("test_launch_view.py", "test_default_install.py"))
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     if not result.wasSuccessful() or not result.testsRun or result.skipped:
         raise RuntimeError("launcher suite failed, skipped or empty")

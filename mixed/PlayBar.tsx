@@ -1,6 +1,7 @@
 import { nativeModule } from "nsh";
 import type { PlayBarHeaderFrame, PlayBarFrame, PlayBarGroup } from "./native";
-import { DefaultPlayBar, DefaultPlayBarHeader, type DefaultPlayBarItem } from "./DefaultUI";
+import { presentation } from "./Presentation";
+import { type DefaultPlayBarItem } from "./DefaultUI";
 
 const { PlayBarPilot, NativePlayBarVolume } =
   nativeModule<typeof import("./native")>("patina/desktop");
@@ -23,7 +24,7 @@ export function PlayBar(panel: PlayBarFrame) {
     };
   });
   const [adjust, browse, transport, program, view] = panel.groups;
-  return DefaultPlayBar({
+  return presentation().DefaultPlayBar({
     buttonSize: panel.buttonSize, buttonGap: panel.buttonGap, groupGap: panel.groupGap,
     textSize: panel.textSize, leadingWidth: panel.leadingWidth, trailingWidth: panel.trailingWidth,
     groups: [bind(adjust), bind(browse), bind(transport), bind(program), bind(view)],
@@ -31,5 +32,5 @@ export function PlayBar(panel: PlayBarFrame) {
 }
 
 export function playBarHeader(header: PlayBarHeaderFrame) {
-  return DefaultPlayBarHeader(header);
+  return presentation().DefaultPlayBarHeader(header);
 }

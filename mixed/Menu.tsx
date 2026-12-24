@@ -5,7 +5,7 @@ import type {
   MenuCommand,
   MenuFrame,
 } from "./native";
-import { DefaultDescription, DefaultMenu } from "./DefaultUI";
+import { presentation } from "./Presentation";
 
 const { MenuPilot } = nativeModule<typeof import("./native")>("patina/desktop");
 
@@ -17,7 +17,7 @@ export function MenuBody(frame: MenuFrame, send: SendMenu) {
   const bind = (action: number, context = false) => () =>
     send({ surface: frame.surface, mount: frame.mount, version: frame.version, action, context });
 
-  return DefaultMenu({
+  return presentation().DefaultMenu({
     game: frame.game,
     league: frame.league,
     gameState: frame.gameState,
@@ -53,7 +53,7 @@ export function MenuBody(frame: MenuFrame, send: SendMenu) {
 
 export function DescriptionBody(frame: DescriptionFrame, record: RecordDescription) {
   if (!frame.open || frame.mount === 0) return null;
-  return DefaultDescription({
+  return presentation().DefaultDescription({
     title: frame.title,
     subtitle: frame.subtitle,
     body: frame.body,

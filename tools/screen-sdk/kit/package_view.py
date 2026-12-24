@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import stat
 
-SURFACES = {3: "render", 4: "screens", 5: "views", 6: "destinations"}
+SURFACES = {3: "render", 4: "screens", 5: "views", 6: "destinations", 7: "presentation"}
 SUPPORTED = ", ".join(map(str, list(SURFACES)[:-1])) + f" or {list(SURFACES)[-1]}"
 MAX_PLUGIN = 5 * 1024 * 1024  # Same limit as the app.
 MAX_MANIFEST = 64 * 1024
@@ -59,10 +59,18 @@ def check_exports(source, api):
     if not {"api", surface} <= exported.keys():
         raise Refused(f"an api {api} Plugin.js must export api and {surface}")
     assigned = r"(?<![\w$.])" + re.escape(exported["api"]) + r"\s*=\s*(\d+)(?![\w.])"
+    if api == 7:
+        assigned += r"(?=\s*[,;]|\s*$|\s*\n\s*export\b)"
     # Minifiers reuse short names in inner scopes, so other numbers may also appear.
     if str(api) not in re.findall(assigned, source):
         raise Refused(f"Plugin.js must export a literal api = {api}")
-    if api in (4, 5, 6):
+    if api == 7:
+        if exported.keys() & set(SURFACES.values()) != {surface}:
+            raise Refused("Plugin.js must export presentation as its only surface")
+        opening = r"(?<![\w$.])" + re.escape(exported[surface]) + r"\s*=\s*\{"
+        if not re.search(opening, source):
+            raise Refused("Plugin.js must export presentation as an object literal")
+    elif api in (4, 5, 6):
         opening = r"(?<![\w$.])" + re.escape(exported[surface]) + r"\s*=\s*(?:Object\.freeze\(\s*)?\{"
         if not re.search(opening, source):
             raise Refused(f"Plugin.js must export {surface} as an object literal, such as {{ movies: (f) => ... }}")
@@ -116,7 +124,7 @@ def load(package, approved):
     return name, plugin
 
 
-def pack(source_file, name, out):
+def pack(source_file, name, out, *, allowed_apis=SURFACES):
     """Create a new package folder from one compiled Plugin.js. Return its api and digest."""
     check_id(name)
     if Path(source_file).name != "Plugin.js":
@@ -130,9 +138,12 @@ def pack(source_file, name, out):
                       " build it as one file that imports only nsh")
     surfaces = exports(source).keys() & set(SURFACES.values())
     if len(surfaces) != 1:
-        raise Refused("Plugin.js must export api with one of render (api 3), screens (api 4), views (api 5) or destinations (api 6),"
+        raise Refused("Plugin.js must export api with one of render (api 3), screens (api 4), views (api 5),"
+                      " destinations (api 6) or presentation (api 7),"
                       " not multiple; the unbuilt placeholder has none")
     api = next(key for key, surface in SURFACES.items() if surface in surfaces)
+    if api not in allowed_apis:
+        raise Refused(f"expected one of APIs {', '.join(map(str, allowed_apis))}")
     check_exports(source, api)
     digest = hashlib.sha256(plugin).hexdigest()
     manifest = json.dumps({"api": api, "id": name, "sha256": digest}) + "\n"

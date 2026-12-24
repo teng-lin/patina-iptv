@@ -1,6 +1,7 @@
 # Verify and package an API 5 guide
 
 See [native CSS and Default components](STYLING.md) for styling and reuse.
+See [standalone Default](../examples/default/README.md) for the experimental API 7 desktop plugin.
 
 Read the [viewer walkthrough for coding agents](starter/AGENTS.md) before designing a guide. The scaffold copies it into each new project.
 

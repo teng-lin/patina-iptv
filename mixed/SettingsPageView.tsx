@@ -3,7 +3,7 @@ import { windowSize, cleanup, effect, signal, Scroll, Text, View, type JSX, type
 
 import type { Frame, Item } from "./native";
 import { PATINA_THEME, SETTINGS_LAYOUT } from "./settingsTheme";
-import { renderDefaultSettingsRow, renderDefaultSettingsRows } from "./DefaultUI";
+import { presentation } from "./Presentation";
 
 export type SendAction = (action: number, id?: string) => void;
 
@@ -114,7 +114,32 @@ function pageTab(read: () => Frame, item: () => Item, sender: Sender) {
 
 function rowItem(panel: Frame, item: Item, send: SendAction) {
   const focused = item.focused || item.focusedMore || item.focusedDelete;
-  return renderDefaultSettingsRow(panel, item, {
+  // Keep native frame state and action IDs behind the bound callbacks.
+  const palette = {
+    textFactor: panel.textFactor,
+    accentMain: panel.accentMain,
+    accentLight: panel.accentLight,
+    altBg: panel.altBg,
+  };
+  const row = {
+    id: item.id,
+    title: item.title,
+    label: item.label,
+    value: item.value,
+    note: item.note,
+    swatch: item.swatch,
+    moreLabel: item.moreLabel,
+    deleteLabel: item.deleteLabel,
+    heading: item.heading,
+    playlist: item.playlist,
+    toggle: item.toggle,
+    active: item.active,
+    disabled: item.disabled,
+    focused: item.focused,
+    focusedMore: item.focusedMore,
+    focusedDelete: item.focusedDelete,
+  };
+  return presentation().renderDefaultSettingsRow(palette, row, {
     press: () => send(item.action, item.id),
     hold: item.hold ? () => send(item.hold, item.id) : undefined,
     more: item.playlist ? () => send(item.more, "more-" + item.id) : undefined,
@@ -126,7 +151,7 @@ function rowsFor(panel: Frame, sender: Sender) {
   const send = sender(panel);
   const mapping = panel.rows.some((r) => r.id.startsWith("mapping-"));
   const scrollState = scrollStateFor(panel);
-  return renderDefaultSettingsRows(
+  return presentation().renderDefaultSettingsRows(
     mapping ? "mapping-list" : "row-list",
     restoreScroll(() => scrollState.rowsY),
     (e) => { scrollState.rowsY = e.offset.y; },

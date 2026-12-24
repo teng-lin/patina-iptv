@@ -159,3 +159,83 @@ Move by an offered row or page.
 Supply window from createGuideWindow, move, label and testID. Use rowUp,
 rowDown, pageUp or pageDown. Provide visible children. Check both ends,
 including where keyboard focus goes when a command becomes unavailable.
+
+## DefaultGuideHeader
+
+Keep the preview and channel information visible while browsing. Use the host's current action for Now.
+
+## DefaultGuideRuler
+
+Use the same time window as the grid. Draw the live marker independently of the focused programme.
+
+## DefaultGuideEmpty
+
+Explain the empty state and preserve the offered recovery action.
+
+## DefaultMediaBrowse
+
+Keep the host's list order and restore the focused item after closing details.
+
+## DefaultMediaDetail
+
+Render the current title and available actions. Opening details must leave playback unchanged.
+
+## DefaultMenu
+
+Preserve long press, context actions and keyboard activation. Bind each row to its original action.
+
+## DefaultDescription
+
+Keep Close reachable when the description scrolls. Back returns to the previous selection.
+
+## DefaultPlayBar
+
+Use the transport actions supplied for the playing stream. Preserve disabled controls and accessible labels.
+
+## DefaultPlayBarHeader
+
+Show the playing title and next programme independently of Guide focus.
+
+## DefaultRailItem
+
+Distinguish the current destination from keyboard focus and preserve the destination label.
+
+## DefaultRecordings
+
+Keep delete confirmation separate from row activation. Preserve pending and failed states.
+
+## DefaultSearchTitle
+
+Display the current search context and retain the host's close action.
+
+## DefaultSearchHint
+
+Keep the host's input guidance visible when the query is empty.
+
+## DefaultSearchHistoryHeading
+
+Use the localized history heading above recent queries.
+
+## DefaultSearchControls
+
+Keep Clear distinct from Close. Changing tabs must retire actions for earlier results.
+
+## DefaultSearchResultsChrome
+
+Keep result headings and status synchronized with the active query.
+
+## DefaultSportsBody
+
+Preserve the host's loading, empty and failed states as fixtures change.
+
+## DefaultSportsPreview
+
+Present the supplied preview while keeping the active stream independent of focus.
+
+## DefaultSportsRail
+
+Retain the supplied item identity when activating a league or tab.
+
+## DefaultSports
+
+Pass the original projected item to the offered callback. Only the host can authorize playback.

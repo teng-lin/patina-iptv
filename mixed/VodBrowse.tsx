@@ -1,7 +1,7 @@
 import { browseView } from "./FullViews";
 import { action, palette, screen, slotSender } from "./ScreenSlot";
 import { catalogSlot } from "./SurfaceSlot";
-import { DefaultMediaBrowse } from "./DefaultUI";
+import { presentation } from "./Presentation";
 import { nativeModule } from "nsh";
 
 import type { VodBrowseFrame } from "./native";
@@ -65,10 +65,10 @@ export function vodBrowseText(value: VodBrowseFrame) {
 
   const { part, fontFamily, fontSize, color, touchSize, radius } = value;
   if (part === "empty") {
-    return DefaultMediaBrowse({ part, fontFamily, fontSize, color, text: value.text });
+    return presentation().DefaultMediaBrowse({ part, fontFamily, fontSize, color, text: value.text });
   }
   if (part === "heading") {
-    return DefaultMediaBrowse({
+    return presentation().DefaultMediaBrowse({
       part, fontFamily, fontSize, color, touchSize, radius,
       text: value.text,
       onPress: () => send(value.action),
@@ -81,7 +81,7 @@ export function vodBrowseText(value: VodBrowseFrame) {
     focusedBg: value.focusedBg,
   };
   if (part === "source") {
-    return DefaultMediaBrowse({
+    return presentation().DefaultMediaBrowse({
       ...controls,
       part,
       sourceLabel: value.sourceLabel,
@@ -90,7 +90,7 @@ export function vodBrowseText(value: VodBrowseFrame) {
     });
   }
   if (part === "tools") {
-    return DefaultMediaBrowse({
+    return presentation().DefaultMediaBrowse({
       ...controls,
       part,
       renderCatalog: () => catalogSlot(value, send),
@@ -100,7 +100,7 @@ export function vodBrowseText(value: VodBrowseFrame) {
     });
   }
   if (part === "navigation") {
-    return DefaultMediaBrowse({
+    return presentation().DefaultMediaBrowse({
       ...controls,
       part,
       navWidth: value.navWidth,
