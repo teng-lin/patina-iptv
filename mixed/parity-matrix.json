@@ -353,7 +353,7 @@
     }
   ],
   "actions": {
-    "model": ["Page", "Row", "Hold", "Close", "Editor"],
+    "model": ["Page", "Row", "Hold", "Close", "Guides", "Editor"],
     "edit": [
       "Cancel",
       "Commit",
