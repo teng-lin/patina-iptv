@@ -5,12 +5,17 @@ import json
 import os
 from pathlib import Path
 import re
+import ssl
 import stat
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 import zipfile
 
+# Enable in source only after the public prerelease assets have been verified.
+RELEASE_ENABLED = False
+RELEASE = "https://github.com/teng-lin/patina-plugins/releases/download/guides-v0.1.0-alpha.1/"
 URL = "https://nightly.link/teng-lin/patina-plugins/actions/runs/51484231867/guide-packages.zip"
 ARTIFACT = "2402468aeb2836e742485f423abc2e22d6349a60917a4edf72877bc9ace4f317"
 MAX_BYTES = 2 * 1024 * 1024
@@ -22,11 +27,46 @@ def checked(raw, digest):
     return raw
 
 
-def download(item):
+def release_package(item):
+    name = item["file"]
+    size = item["bytes"]
+    if not re.fullmatch(r"[a-z0-9-]+\.zip", name) or not 0 < size <= MAX_BYTES:
+        raise ValueError("invalid gallery asset")
+    # Leave time for the pinned mirror within the host's 30-second deadline.
+    try:
+        response = urllib.request.urlopen(RELEASE + name, timeout=6)
+    except urllib.error.HTTPError as error:
+        error.close()
+        if error.code in (404, 408, 410, 429) or 500 <= error.code < 600:
+            return None
+        raise
+    except urllib.error.URLError as error:
+        if isinstance(error.reason, ssl.SSLError):
+            raise
+        return None
+    except (TimeoutError, ConnectionError):
+        return None
+
+    # Once a response opens, any read or integrity failure is terminal.
+    with response:
+        package = response.read(size + 1)
+    if len(package) != size:
+        raise ValueError("unexpected gallery asset size")
+    return package
+
+
+def merged_package(item):
     with urllib.request.urlopen(URL, timeout=20) as response:
         data = checked(response.read(MAX_BYTES + 1), ARTIFACT)
     with zipfile.ZipFile(io.BytesIO(data)) as outer:
-        package = checked(outer.read(item["file"]), item["archiveSha256"])
+        return outer.read(item["file"])
+
+
+def download(item):
+    package = release_package(item) if RELEASE_ENABLED else None
+    if package is None:
+        package = merged_package(item)
+    checked(package, item["archiveSha256"])
     with zipfile.ZipFile(io.BytesIO(package)) as archive:
         if json.loads(archive.read("manifest.json")) != {k: item[k] for k in ("id", "sha256", "api")}:
             raise ValueError("invalid manifest")

@@ -1,5 +1,5 @@
 import { available, Gallery } from "./GuideGallery";
-import { cleanup, effect, signal, Scroll, Text, View, type JSX, type ScrollRef, type ViewRef } from "nsh";
+import { windowSize, cleanup, effect, signal, Scroll, Text, View, type JSX, type ScrollRef, type ViewRef } from "nsh";
 
 import type { Frame, Item } from "./native";
 import { PATINA_THEME, SETTINGS_LAYOUT, valueColor } from "./settingsTheme";
@@ -310,6 +310,8 @@ export function SettingsPagesLayout(props: {
 }) {
   const { read, sender, probeSlot } = props;
   const gallery = signal(false);
+  const narrow = () => read().surface === 0 && available() && windowSize().width < 540;
+  const shortGallery = () => gallery() && windowSize().height < 500;
   const closeLabel = () => read().closeLabel || "Close";
   let live = true;
   cleanup(() => { live = false; });
@@ -335,12 +337,12 @@ export function SettingsPagesLayout(props: {
           backgroundColor: read().panelBg,
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
-          <Text style={{ fontSize: 22 * read().textFactor, color: PATINA_THEME.brightText }}>
-            {read().title || "Settings"}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: narrow() ? 6 : 16 }}>
+          <Text style={{ flexShrink: 1, fontSize: 22 * read().textFactor, color: PATINA_THEME.brightText }}>
+            {narrow() && gallery() ? "" : read().title || "Settings"}
           </Text>
           <Text style={{ flex: 1, fontSize: 13 * read().textFactor, color: PATINA_THEME.secondaryText }}>
-            {read().hint || ""}
+            {narrow() ? "" : read().hint || ""}
           </Text>
           {probeSlot ?? null}
           {() => read().surface === 0 && available() ?
@@ -350,7 +352,7 @@ export function SettingsPagesLayout(props: {
               style={{paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6,
                 backgroundColor: PATINA_THEME.focusedCell}}>
               <Text style={{fontSize: 15, color: PATINA_THEME.focusedText}}>
-                {gallery() ? "Back to Settings" : "Plugins"}
+                {gallery() ? (narrow() ? "Back" : "Back to Settings") : "Plugins"}
               </Text>
             </View> : null}
           <View
@@ -387,7 +389,7 @@ export function SettingsPagesLayout(props: {
           {rowsFor(read(), sender)}
         </View>}
 
-        <View
+        {() => shortGallery() ? null : <View
           style={{
             height: SETTINGS_LAYOUT.footerHeight * Math.max(1, read().textFactor),
             paddingHorizontal: 4,
@@ -397,7 +399,7 @@ export function SettingsPagesLayout(props: {
           <Text testID="settings-help" style={{ fontSize: 15 * read().textFactor, color: PATINA_THEME.secondaryText }}>
             {gallery() ? "Use Built-in to restore Patina at any time." : read().message}
           </Text>
-        </View>
+        </View>}
       </View>
     </View>
   );

@@ -6,11 +6,13 @@ import json
 import os
 from pathlib import Path
 import runpy
+import ssl
 import stat
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
+import urllib.error
 import zipfile
 
 SCRIPT = Path(__file__).with_name("gallery.py")
@@ -46,10 +48,13 @@ class GalleryTests(unittest.TestCase):
         self.enterContext(patch.object(gallery, "URL", "https://gallery.invalid/example.zip"))
         self.enterContext(patch.object(gallery, "ARTIFACT", None))
         self.fetch = self.enterContext(patch("urllib.request.urlopen"))
+        self.enterContext(patch.object(gallery, "RELEASE_ENABLED", False))
         self.package(zipped(self.members))
 
     def package(self, package):
         # Re-pin both envelopes so member tests reach the intended check.
+        self.zip_bytes = package
+        self.item["bytes"] = len(package)
         self.item["archiveSha256"] = digest(package)
         self.artifact(zipped({self.item["file"]: package}))
 
@@ -108,6 +113,76 @@ class GalleryTests(unittest.TestCase):
         self.target.write_bytes(b"bad")
         rows[0]["installed"] = False
         self.assertEqual(self.index(), rows)
+        self.fetch.assert_not_called()
+
+    def test_release_first_then_cache(self):
+        gallery.RELEASE_ENABLED = True
+        self.fetch.return_value = io.BytesIO(self.zip_bytes)
+        self.assertEqual(self.serve(), CODE)
+        self.assertEqual(self.serve(), CODE)
+        self.fetch.assert_called_once_with(
+            "https://github.com/teng-lin/patina-plugins/releases/download/"
+            "guides-v0.1.0-alpha.1/guide.zip", timeout=6)
+        self.assertTrue(self.fetch.return_value.closed)
+
+    def test_release_unavailable_uses_pinned_artifact(self):
+        gallery.RELEASE_ENABLED = True
+        for failure in (TimeoutError(), urllib.error.URLError("unreachable"),
+                        urllib.error.HTTPError(gallery.RELEASE, 404, "missing", {}, None),
+                        urllib.error.HTTPError(gallery.RELEASE, 503, "offline", {}, None)):
+            with self.subTest(failure=failure):
+                self.package(self.zip_bytes)
+                self.fetch.reset_mock()
+                self.fetch.side_effect = [failure, self.fetch.return_value]
+                self.assertEqual(gallery.download(self.item), CODE)
+                self.assertEqual(self.fetch.call_args_list, [
+                    call(gallery.RELEASE + "guide.zip", timeout=6), call(gallery.URL, timeout=20)])
+
+    def test_release_unavailable_still_checks_artifact(self):
+        gallery.RELEASE_ENABLED = True
+        self.fetch.side_effect = [TimeoutError(), io.BytesIO(b"wrong artifact")]
+        self.rejected(ValueError)
+        self.assertEqual(self.fetch.call_count, 2)
+
+    def test_release_bad_body_never_falls_back(self):
+        gallery.RELEASE_ENABLED = True
+        for body in (b"", self.zip_bytes[:-1], b"!" + self.zip_bytes[1:], self.zip_bytes + b"extra"):
+            with self.subTest(length=len(body)):
+                self.fetch.reset_mock()
+                response = io.BytesIO(body)
+                self.fetch.side_effect = [response, self.fetch.return_value]
+                with patch.object(response, "read", wraps=response.read) as read:
+                    self.rejected(ValueError)
+                    read.assert_called_once_with(len(self.zip_bytes) + 1)
+                self.fetch.assert_called_once()
+
+    def test_release_interrupted_body_never_falls_back(self):
+        gallery.RELEASE_ENABLED = True
+        response = io.BytesIO()
+        self.fetch.side_effect = [response, self.fetch.return_value]
+        with patch.object(response, "read", side_effect=TimeoutError):
+            self.rejected(TimeoutError)
+        self.assertTrue(response.closed)
+        self.fetch.assert_called_once()
+
+    def test_release_bad_member_never_falls_back(self):
+        gallery.RELEASE_ENABLED = True
+        self.package(zipped({**self.members, "Plugin.js": CODE + b"changed"}))
+        self.fetch.return_value = io.BytesIO(self.zip_bytes)
+        self.rejected(ValueError)
+        self.fetch.assert_called_once()
+
+    def test_release_certificate_failure_is_terminal(self):
+        gallery.RELEASE_ENABLED = True
+        self.fetch.side_effect = urllib.error.URLError(ssl.SSLCertVerificationError())
+        self.rejected(urllib.error.URLError)
+        self.fetch.assert_called_once()
+
+    def test_release_invalid_pin_never_fetches(self):
+        gallery.RELEASE_ENABLED = True
+        for change in ({"file": "../test.zip"}, {"bytes": gallery.MAX_BYTES + 1}):
+            with patch.dict(self.item, change):
+                self.rejected(ValueError)
         self.fetch.assert_not_called()
 
     def test_outer_digest(self):
