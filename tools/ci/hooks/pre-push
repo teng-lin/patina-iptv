@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Opt-in guide check for branch updates, invoked by Git at the worktree root."""
+
+import re
+import subprocess
+import sys
+
+DEVELOP = "refs/remotes/origin/develop/0.3.0"
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], stdin=subprocess.DEVNULL, timeout=30).strip()
+
+
+def main():
+    for line in sys.stdin:
+        fields = line.rstrip("\n").split(" ")
+        if len(fields) != 4 or not all(fields):
+            sys.exit("pre-push: malformed ref update")
+        _, head, destination, base = fields
+        if not destination.startswith("refs/heads/"):
+            continue
+        if len(head) not in (40, 64) or len(base) != len(head) or not re.fullmatch("[0-9a-f]+", head + base):
+            sys.exit("pre-push: invalid object ID")
+        if head == "0" * len(head):
+            continue
+        if head != git("rev-parse", "--verify", "HEAD").decode():
+            sys.exit(f"pre-push: check out the commit being pushed to {destination}")
+        if git("status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"):
+            sys.exit("pre-push: commit or stash local changes before running the guide gate")
+        if base == "0" * len(base):
+            base = git("merge-base", DEVELOP, head).decode()
+        else:
+            git("cat-file", "-e", base + "^{commit}")
+        result = subprocess.run(
+            ["python3", "tools/ci/guide_gate.py", "--base", base, "--head", head],
+            stdin=subprocess.DEVNULL, timeout=3000,
+        )
+        if result.returncode:
+            return result.returncode
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except subprocess.CalledProcessError:
+        sys.exit("pre-push: cannot verify the push range or worktree. Check local history and refs.")

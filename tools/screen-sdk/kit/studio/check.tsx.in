@@ -1,0 +1,14 @@
+
+test("the approved layout follows focus and retires under cover", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 800 });
+  const detail = "id:live >> id:focus-detail";
+  await app.waitFor("id:live >> id:station-0");
+  expect(app.count(detail)).toBe(__DETAIL_COUNT__);
+  await app.press("id:advance");
+  expect(app.count("id:live >> id:listing-0 >> text:Hill")).toBe(1);
+  expect(app.count(detail + " >> text:Hill")).toBe(__DETAIL_COUNT__);
+  expect(app.texts()).toContain("No selection");
+  await app.press("id:advance");
+  expect(app.count(detail)).toBe(0);
+  expect(app.count("id:live >> id:playing-status")).toBe(0);
+});

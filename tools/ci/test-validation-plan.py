@@ -1001,6 +1001,12 @@ class Selection(unittest.TestCase):
         self.assertFalse(v.select(["docs/development.md"])["host"])
         self.assertFalse(v.select(["docs/release.md"])["helpers_full"])
 
+    def test_guide_gate_changes_get_an_app_harness(self):
+        for path in ("tools/ci/guide_impact.py", "tools/ci/guide_clock.c", "tools/ci/guide_gate.py",
+                     "tools/ci/hooks/pre-push", "contracts/stability/guide-regressions.tsv",
+                     "tools/ci/test-guide-gate.py"):
+            self.assertTrue(v.select([path])["host"], path)
+
     def test_changed_lint_wrappers_execute_as_well_as_receive_syntax_checks(self):
         for path in ("tools/ci/lint.sh", "tools/ci/check-line-length.sh"):
             self.assertTrue(v.select([path])["host"], path)

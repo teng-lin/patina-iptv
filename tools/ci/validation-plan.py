@@ -104,7 +104,8 @@ STRESS_CRATES = ("iptv-store-sqlite", "iptv-sqlcipher-init", "iptv-import", "ipt
                  "iptv-providers", "iptv-guide", "iptv-core", "iptv-library", "iptv-settings")
 STRESS = (*BUILD, *(f"crates/{crate}/**" for crate in STRESS_CRATES), "tools/ci/import-stress.sh")
 HOST_INPUTS = ("docs/platform-support.md", "tools/ci/lint.sh", "tools/ci/check-line-length.sh",
-               "tools/ci/update-manifest-keys.txt")
+               "tools/ci/update-manifest-keys.txt", "tools/ci/guide_*", "tools/ci/test-guide-*",
+               "tools/ci/hooks/pre-push", "contracts/stability/guide-regressions.tsv")
 OTHER_HOSTS = ("hosts/android/**", "hosts/ios/**", "hosts/linux/**", "hosts/windows/**",
                "tools/bootstrap.ps1")
 HELPER_INPUTS = ("docs/development.md", "README.md")

@@ -1,0 +1,93 @@
+import { Scroll, signal, Text, View } from "nsh";
+import { Button, ChannelTile, createGuide, createGuideInput, createTheme, revealRow, type Guide } from "patina-sdk";
+
+export const api = 5;
+export const views = {
+  guide(frame: Guide) { return mountedGuide(() => frame); },
+};
+
+// The host owns playback, navigation and every action offered to a row.
+const design = __DESIGN__ as const;
+
+export function mountedGuide(read: () => Guide) {
+  const guide = createGuide(read);
+  const input = createGuideInput(read);
+  const theme = createTheme(() => read().theme, () => ({ mode: "extend", tokens: design.tokens }));
+  const narrow = signal(true);
+  const panel = signal(false);
+  const text = { numberOfLines: 1, textOverflow: "ellipsis", fontSize: design.size } as const;
+  const current = () => read().rows[guide.focusIndex()];
+  const playing = () => read().rows.find(row => row.playing)?.channel;
+  const anchors = Array.from({ length: 9 }, (_, i) =>
+    revealRow(() => !guide.covered() && guide.row(i).focused()));
+  const rows = anchors.map((anchor, i) => {
+    const slot = guide.row(i);
+    const title = () => slot.title() || "Schedule unavailable";
+    const next = () => slot.nextTitle() ? "Next · " + slot.nextTitle() : "Next unavailable";
+    const label = () => [slot.playing() ? "Playing" : "", slot.channel(), title(),
+      slot.nextTitle() && next()].filter(Boolean).join(" · ");
+    return () => slot.visible() ? (
+      <View ref={anchor.ref} onLayout={anchor.onLayout} testID={"listing-" + i}
+        style={{ height: narrow() ? design.size * 4 + 24 : design.height,
+          flexDirection: "row", flexShrink: 0, gap: 6, marginBottom: 6 }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <ChannelTile theme={theme} command={slot.select} label={label}
+            focused={slot.keyFocused} playing={slot.playing} testID={"station-" + i}>
+            <View style={{ flex: 1, flexDirection: narrow() ? "column" : "row",
+              justifyContent: "center", alignItems: narrow() ? "stretch" : "center",
+              gap: narrow() ? 0 : 12, paddingHorizontal: 10 }}>
+              <Text style={{ ...text, width: narrow() ? undefined : "24%",
+                fontWeight: "700", color: slot.keyFocused() ? theme().accent : theme().text }}>
+                {slot.channel}
+              </Text>
+              <Text style={{ ...text, flex: narrow() ? undefined : 1, color: theme().text }}>{title}</Text>
+              <Text style={{ ...text, flex: narrow() ? undefined : 1, color: theme().muted }}>{next}</Text>
+            </View>
+          </ChannelTile>
+        </View>
+        {() => slot.menu() ? (
+          <View style={{ width: theme().target }}>
+            <Button theme={theme} command={slot.menu} testID={"options-" + i}
+              label={() => "Options for " + slot.channel()}>
+              <View style={{ flex: 1, justifyContent: "center" }}>
+                <Text style={{ color: theme().text, textAlign: "center" }}>•••</Text>
+              </View>
+            </Button>
+          </View>
+        ) : null}
+      </View>
+    ) : null;
+  });
+  return (
+    <View testID="custom-guide" style={{ flex: 1, backgroundColor: theme().background, padding: 8 }}
+      onLayout={({ bounds }) => {
+        narrow.set(bounds.size.width < 640);
+        panel.set(design.details && bounds.size.height >= 260);
+      }}>
+      {() => guide.covered() ? null : !guide.count() ? (
+        <Text style={{ color: theme().text }}>{() => read().emptyMessage || "No channels"}</Text>
+      ) : (
+        <View style={{ flex: 1 }}>
+          <Text testID="playing-status" style={{ ...text, color: theme().accent, marginBottom: 6 }}>
+            {() => playing() ? "▶ Playing · " + playing() : "Guide · " + guide.time()}
+          </Text>
+          {() => panel() && current() ? (
+            <View testID="focus-detail" style={{ padding: 8, marginBottom: 6,
+              backgroundColor: theme().surface, borderRadius: theme().radius }}>
+              <Text style={{ ...text, fontWeight: "700", fontSize: design.size + 5, color: theme().text }}>
+                {() => current()?.title || current()?.channel || "Schedule unavailable"}
+              </Text>
+              <Text style={{ ...text, color: theme().muted }}>
+                {() => [current()?.channel, current()?.next.timeSpan, current()?.next.title].filter(Boolean).join(" · ")}
+              </Text>
+            </View>
+          ) : null}
+          <Scroll style={{ flex: 1 }} scrollable={input.scrollable()}
+            onLayout={() => anchors[guide.focusIndex()]?.onLayout()}>
+            <View onWheel={input.wheel()}>{rows}</View>
+          </Scroll>
+        </View>
+      )}
+    </View>
+  );
+}
