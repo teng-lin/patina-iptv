@@ -4,6 +4,11 @@ use super::*;
 const RULES: &str = include_str!("news-movies-rules.json");
 const CORPUS: &str = include_str!("news-movies-corpus.tsv");
 
+thread_local! {
+    /// Exclusions compared with a row on this test's thread.
+    pub(super) static EXCLUSION_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Score {
     cases: usize,
@@ -69,7 +74,10 @@ fn score(apply_exclusions: bool) -> (Score, Vec<String>) {
             _ => panic!("bad kind {kind}"),
         };
         let lineup: Vec<Vec<_>> = lineup.split(',').map(|r| r.split(':').collect()).collect();
-        let groups: Vec<[&str; 1]> = lineup.iter().map(|row| [row[2]]).collect();
+        let groups: Vec<Vec<_>> = lineup
+            .iter()
+            .map(|row| row[2].split('+').filter(|id| !id.is_empty()).collect())
+            .collect();
         let rows: Vec<_> = lineup
             .iter()
             .zip(&groups)
@@ -107,12 +115,12 @@ fn labeled_lineups_have_known_wrong_missed_and_abstain_counts() {
     assert_eq!(
         score,
         Score {
-            cases: 20,
+            cases: 24,
             // reused-slot
             wrong: 1,
-            // duplicate-label, renamed-station, expired-still-showing, title-with-year
-            missed: 4,
-            abstained: 12,
+            // duplicate-label, duplicate-beside-unique (2), renamed-station, expired-still-showing, title-with-year
+            missed: 6,
+            abstained: 14,
         }
     );
 }
@@ -126,9 +134,11 @@ fn dropping_viewer_exclusions_is_detected() {
             "duplicate-one-excluded",
             "channel-excluded",
             "group-excluded",
+            "second-group-excluded",
+            "unknown-groups",
         ]
     );
-    assert_eq!((score.wrong, score.missed), (4, 5));
+    assert_eq!((score.wrong, score.missed), (6, 7));
 }
 
 #[test]
@@ -162,6 +172,50 @@ fn results_are_bounded_in_lineup_order() {
     let found = many.candidates(intent, &rows, &[], 0);
     assert_eq!(found, (0..MAX_CANDIDATES).collect::<Vec<_>>());
     assert!(resolver.candidates(intent, &rows, &[], 0).is_empty());
+}
+
+#[test]
+fn only_rows_with_a_live_rule_are_compared_with_exclusions() {
+    let resolver = Resolver::parse(RULES.as_bytes()).unwrap();
+    let row = |group_name, station_name| Candidate {
+        source: 1,
+        incarnation: "now",
+        channel: "row",
+        groups: &["g1"],
+        group_name: Some(group_name),
+        station_name: Some(station_name),
+    };
+    // No rule, another region, another kind, then the one live rule.
+    let rows = [
+        row("Bulletins", "Desk X"),
+        row("Bulletins", "Desk S"),
+        row("Screenings", "Screen D"),
+        row("Bulletins", "Desk B"),
+    ];
+    let excluded = [exclusion("channel:1:now:x"), exclusion("channel:1:now:y")];
+    let intent = Intent::News {
+        region: "North",
+        network: "North Desk",
+    };
+    EXCLUSION_CHECKS.set(0);
+    assert_eq!(resolver.candidates(intent, &rows, &excluded, 0), [3]);
+    assert_eq!(EXCLUSION_CHECKS.get(), excluded.len());
+
+    // An expired rule leaves nothing to compare.
+    let expired = Intent::Movie {
+        language: "en",
+        title: "A Lantern for Orbit",
+    };
+    let rows = [row("Screenings", "Screen C")];
+    EXCLUSION_CHECKS.set(0);
+    assert!(
+        resolver
+            .candidates(expired, &rows, &excluded, 2000)
+            .is_empty()
+    );
+    assert_eq!(EXCLUSION_CHECKS.get(), 0);
+    assert_eq!(resolver.candidates(expired, &rows, &excluded, 1999), [0]);
+    assert_eq!(EXCLUSION_CHECKS.get(), excluded.len());
 }
 
 #[test]

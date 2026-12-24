@@ -44,14 +44,11 @@ fn deadline<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Er
     i64::deserialize(d).map(Some)
 }
 
-/// Exact intent. News uses a region, films use a language, sports use a league.
+/// An exact search. News uses a region and films use a language. Games have no
+/// intent: they need fixture, guide and event-slot checks, so Sports reads
+/// [`Resolver::teams`] and applies those itself.
 #[derive(Clone, Copy)]
 pub enum Intent<'a> {
-    /// A scheduled game with known participants.
-    Game {
-        league: &'a str,
-        teams: &'a [TeamKey],
-    },
     /// A particular news network.
     News { region: &'a str, network: &'a str },
     /// A movie by title.
@@ -66,6 +63,8 @@ pub struct Candidate<'a> {
     pub incarnation: &'a str,
     pub channel: &'a str,
     /// Every group the channel belongs to, by the id a viewer exclusion names.
+    /// Leave it empty only when the groups are unknown. Any group exclusion in
+    /// the same playlist then applies to the row.
     pub groups: &'a [&'a str],
     /// Original provider labels, which rules match exactly.
     pub group_name: Option<&'a str>,
@@ -74,11 +73,13 @@ pub struct Candidate<'a> {
 
 impl Candidate<'_> {
     fn excluded_by(&self, subject: &Subject) -> bool {
+        #[cfg(test)]
+        corpus_tests::EXCLUSION_CHECKS.set(corpus_tests::EXCLUSION_CHECKS.get() + 1);
         subject.source == self.source
             && subject.incarnation == self.incarnation
             && match &subject.item {
                 Item::Channel(id) => id == self.channel,
-                Item::Group(id) => self.groups.contains(&id.as_str()),
+                Item::Group(id) => self.groups.is_empty() || self.groups.contains(&id.as_str()),
             }
     }
 }
@@ -130,11 +131,6 @@ impl Rule {
 
     fn matches(&self, intent: Intent<'_>) -> bool {
         match intent {
-            Intent::Game { league, teams } => {
-                self.kind == Kind::Sport
-                    && self.scope == league
-                    && teams.iter().any(|key| key.0 == self.target)
-            }
             Intent::News { region, network } => {
                 self.kind == Kind::News && self.scope == region && self.target == network
             }
@@ -203,10 +199,12 @@ impl Resolver {
     /// it proves nothing about what is on air and grants no playback.
     ///
     /// Pass the whole eligible lineup, or duplicate labels can go unnoticed.
-    /// Rows the viewer excluded are never returned. Two remaining rows with
-    /// the same provider labels are ambiguous, so neither is returned. A rule
-    /// must last through `through`, the last second of use, including any
-    /// period of cached display. An empty result is an abstention.
+    /// Rows the viewer excluded are never returned. A channel choice that
+    /// overrides its group is the caller's to resolve before it fills
+    /// `excluded`. Two remaining rows with the same provider labels are
+    /// ambiguous, so neither is returned. A rule must last through `through`,
+    /// the last second of use, including any period of cached display. An
+    /// empty result is an abstention.
     pub fn candidates(
         &self,
         intent: Intent<'_>,
@@ -216,27 +214,25 @@ impl Resolver {
     ) -> Vec<usize> {
         let mut labels = BTreeMap::<(&str, &str), Option<usize>>::new();
         for (index, row) in rows.iter().enumerate() {
-            if excluded.iter().any(|subject| row.excluded_by(subject)) {
+            let (Some(group), Some(station)) = (row.group_name, row.station_name) else {
+                continue;
+            };
+            // Few rows have a rule. Look it up before the work that grows with
+            // the lineup. Rows that share labels share the answer.
+            let live = self.rules(Some(group), Some(station)).is_some_and(|rules| {
+                rules.iter().any(|rule| {
+                    rule.expires.is_none_or(|end| through < end) && rule.matches(intent)
+                })
+            });
+            if !live || excluded.iter().any(|subject| row.excluded_by(subject)) {
                 continue;
             }
-            if let (Some(group), Some(station)) = (row.group_name, row.station_name) {
-                labels
-                    .entry((group, station))
-                    .and_modify(|only| *only = None)
-                    .or_insert(Some(index));
-            }
+            labels
+                .entry((group, station))
+                .and_modify(|only| *only = None)
+                .or_insert(Some(index));
         }
-        let mut found: Vec<_> = labels
-            .into_iter()
-            .filter(|((group, station), _)| {
-                self.rules(Some(group), Some(station)).is_some_and(|rules| {
-                    rules.iter().any(|rule| {
-                        rule.expires.is_none_or(|end| through < end) && rule.matches(intent)
-                    })
-                })
-            })
-            .filter_map(|(_, only)| only)
-            .collect();
+        let mut found: Vec<_> = labels.into_values().flatten().collect();
         found.sort_unstable();
         found.truncate(MAX_CANDIDATES);
         found
@@ -265,45 +261,40 @@ mod tests {
     use super::*;
 
     /// A search over a lineup of one row.
-    fn suggests(
-        resolver: &Resolver,
-        intent: Intent<'_>,
-        group: &str,
-        channel: &str,
-        through: i64,
-    ) -> bool {
+    fn suggests(resolver: &Resolver, intent: Intent<'_>, group: &str, channel: &str) -> bool {
         let row = Candidate {
             source: 1,
             incarnation: "first",
             channel: "row",
-            groups: &[],
+            groups: &["g1"],
             group_name: Some(group),
             station_name: Some(channel),
         };
-        resolver.candidates(intent, &[row], &[], through) == [0]
+        resolver.candidates(intent, &[row], &[], 100) == [0]
     }
     const SPORT: &str = r#"{"version":1,"rules":[{"kind":"sport","scope":"nba","group":"Team feeds","channel":"Local A","target":"nba:atl","expires":200}]}"#;
     #[test]
-    fn hints_are_scoped_and_expire_exclusively() {
+    fn sport_rules_reach_only_the_team_index() {
         let resolver = Resolver::parse(SPORT.as_bytes()).unwrap();
-        let teams = [TeamKey("nba:atl".into())];
-        let game = Intent::Game {
-            league: "nba",
-            teams: &teams,
+        let teams = |group| {
+            resolver
+                .teams(Some(group), Some("Local A"))
+                .collect::<Vec<_>>()
         };
-        assert!(suggests(&resolver, game, "Team feeds", "Local A", 199));
-        assert!(!suggests(&resolver, game, "Team feeds", "Local A", 200));
-        assert!(!suggests(&resolver, game, "Other", "Local A", 199));
-        assert!(!suggests(
-            &resolver,
-            Intent::Game {
-                league: "nba",
-                teams: &[]
+        assert_eq!(teams("Team feeds"), [("nba:atl", Some(200))]);
+        assert_eq!(teams("Other"), []);
+        for intent in [
+            Intent::News {
+                region: "nba",
+                network: "nba:atl",
             },
-            "Team feeds",
-            "Local A",
-            199
-        ));
+            Intent::Movie {
+                language: "nba",
+                title: "nba:atl",
+            },
+        ] {
+            assert!(!suggests(&resolver, intent, "Team feeds", "Local A"));
+        }
     }
 
     #[test]
@@ -361,8 +352,8 @@ mod tests {
                 .replace("nba:atl", "Feature")
                 .replace("nba", "north");
             let resolver = Resolver::parse(bytes.as_bytes()).unwrap();
-            assert!(suggests(&resolver, intent, "Team feeds", "Local A", 100));
-            assert!(!suggests(&resolver, other, "Team feeds", "Local A", 100));
+            assert!(suggests(&resolver, intent, "Team feeds", "Local A"));
+            assert!(!suggests(&resolver, other, "Team feeds", "Local A"));
             assert_eq!(
                 resolver.teams(Some("Team feeds"), Some("Local A")).count(),
                 0

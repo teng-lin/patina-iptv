@@ -1,6 +1,7 @@
 # Synthetic labels. Every network, title, group and channel here is invented.
 # label|kind|scope|target|through|excluded|lineup|carries|suggested
 # lineup rows are source:channel-id:group-id:group-name:station-name, comma separated.
+# A row in several groups joins their ids with +. No id means the host does not know its groups.
 # excluded entries are channel:source:incarnation:id or group:source:incarnation:id. The current incarnation is "now".
 # carries lists positions that truly have the content and that the viewer allows. suggested is the required output.
 exact-network|news|North|North Desk|100||1:a:g1:Bulletins:Desk B,1:x:g1:Bulletins:Desk X|0|0
@@ -10,9 +11,13 @@ unknown-network|news|North|East Desk|100||1:a:g1:Bulletins:Desk B||
 same-label-other-group|news|North|North Desk|100||1:a:g2:Archive:Desk B||
 missing-group|news|North|North Desk|100||1:a:g1::Desk B||
 duplicate-label|news|North|North Desk|100||1:a:g1:Bulletins:Desk B,2:b:g7:Bulletins:Desk B|0|
+duplicate-beside-unique|news|North|North Desk|100||1:a:g1:Bulletins:Desk B,2:b:g7:Bulletins:Desk B,1:c:g1:Bulletins:Desk C|0,1,2|2
 duplicate-one-excluded|news|North|North Desk|100|channel:2:now:b|1:a:g1:Bulletins:Desk B,2:b:g7:Bulletins:Desk B|0|0
 channel-excluded|news|North|North Desk|100|channel:1:now:a|1:a:g1:Bulletins:Desk B||
 group-excluded|news|North|North Desk|100|group:1:now:g1|1:a:g1:Bulletins:Desk B,1:b:g1:Bulletins:Desk C||
+second-group-excluded|news|North|North Desk|100|group:1:now:g9|1:a:g1+g9:Bulletins:Desk B||
+unknown-groups|news|North|North Desk|100|group:1:now:g1|1:a::Bulletins:Desk B||
+channel-id-names-a-group|news|North|North Desk|100|channel:1:now:g1|1:a:g1:Bulletins:Desk B|0|0
 old-playlist-exclusion|news|North|North Desk|100|channel:1:old:a|1:a:g1:Bulletins:Desk B|0|0
 other-playlist-exclusion|news|North|North Desk|100|group:2:now:g1|1:a:g1:Bulletins:Desk B|0|0
 renamed-station|news|North|North Desk|100||1:a:g1:Bulletins:Desk B HD|0|

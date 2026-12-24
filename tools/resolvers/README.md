@@ -59,10 +59,11 @@ omits private resolver hints. Only Sports consumes rules in the app today.
 
 News and Movie searches follow the same contract in the portable core, through
 `Resolver::candidates`. It returns positions in an eligible lineup, never a
-stream. It skips channels and groups the viewer excluded, returns nothing for
-duplicate provider labels and drops expired rules. It can't tell that a
-provider reused a channel, so give temporary rules an expiry. No app screen
-runs these searches yet.
+stream. It skips channels and groups the viewer excluded, channels that share
+the same provider labels, and expired rules. Other matching channels are still
+returned. It can't tell that a provider reused a channel, so give temporary
+rules an expiry. It doesn't search for games, and no app screen runs these
+searches yet.
 
 ## Optional model assistance
 
