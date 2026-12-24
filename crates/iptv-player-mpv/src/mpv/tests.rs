@@ -2335,7 +2335,9 @@ mod handoff_tests;
 
 /// A DASH presentation encrypted with ClearKey plays its picture with the
 /// source's keys. The clip's key is the second of two, so the right one is
-/// picked by its id; the spare of a live stream gets the keys as well.
+/// picked by its id; the spare of a live stream gets the keys as well. A
+/// source that differs only in its keys opens again, and one without any
+/// leaves none behind.
 #[test]
 fn a_clearkey_dash_stream_is_decrypted() {
     const ID: &str = "00112233445566778899aabbccddeeff";
@@ -2383,22 +2385,32 @@ fn a_clearkey_dash_stream_is_decrypted() {
             .map(|(path, body)| (path, Answer::Body(body)))
             .collect(),
     );
-    let mut p = Player::new();
-    p.set("paused", json!(true));
-    p.set(
-        "source",
+    let source = |keys: Value| {
         json!({
             "url": server.url("/clip.mpd"),
-            "clearKeys": { "00000000000000000000000000000001": ID, (ID): KEY },
+            "clearKeys": keys,
             "token": 7,
             "live": true,
-        }),
-    );
+        })
+    };
+    let mut p = Player::new();
+    p.set("paused", json!(true));
     assert!(p.inner.create_render());
+    // The wrong key never shows red, whatever becomes of this load.
+    p.set("source", source(json!({ (ID): ID })));
+    p.set(
+        "source",
+        source(json!({ "00000000000000000000000000000001": ID, (ID): KEY })),
+    );
     p.wait_state(Some(&gpu), "ready");
     p.wait_picture(&gpu, "red", red);
     p.wait(Some(&gpu), "the spare's options", |p| {
         p.prop(c"demuxer-lavf-o")
             .is_some_and(|o| o.contains("live_start_index=-2") && o.contains(KEY))
+    });
+    p.set("source", source(json!({})));
+    p.wait(Some(&gpu), "options without the keys", |p| {
+        p.prop(c"demuxer-lavf-o")
+            .is_some_and(|o| !o.is_empty() && !o.contains("cenc_decryption_keys"))
     });
 }

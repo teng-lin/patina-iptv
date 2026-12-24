@@ -41,7 +41,10 @@ pub fn clear_keys(properties: &[(String, String)]) -> ClearKeys {
         };
     }
     match (property("license_type"), property("license_key")) {
-        (Some(system), Some(license)) if is_clear_key(system) => from_license(license),
+        (Some(system), Some(license)) if is_clear_key(system) => {
+            // Request fields for a license server may follow.
+            from_license(license.split('|').next().unwrap_or_default())
+        }
         _ => ClearKeys::default(),
     }
 }
@@ -187,6 +190,7 @@ mod tests {
         );
         let license = |value: &str| keys(&[("license_type", "clearkey"), ("license_key", value)]);
         assert_eq!(license(&list), two);
+        assert_eq!(license(&format!("{list}|User-Agent=A|R{{SSM}}|")), two);
         assert_eq!(license(&format!(r#"{{"{ID}":"{KEY}"}}"#)), one());
         // base64url of ID and KEY.
         let jwk = r#"{"keys":[{"kty":"oct","kid":"ABEiM0RVZneImaq7zN3u_w","k":"Dx4tPEtaaXiHlqW0w9Lh8A"}],"type":"temporary"}"#;

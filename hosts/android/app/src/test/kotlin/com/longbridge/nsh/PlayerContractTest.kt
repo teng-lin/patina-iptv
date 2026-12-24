@@ -10,6 +10,7 @@ import com.hantekllc.iptvrs.host.PlayerProps
 import com.hantekllc.iptvrs.host.PlayerSeek
 import com.hantekllc.iptvrs.host.PlayerSource
 import com.hantekllc.iptvrs.host.PlayerState
+import com.hantekllc.iptvrs.host.opensAgain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -108,6 +109,31 @@ class PlayerContractTest {
      * what the host falls back to, so a field read under another name than
      * the fixture's cannot pass by its default.
      */
+    @Test fun aSourceOpensAgainForAnyChangeToTheStreamButNotForItsHeaders() {
+        val source = PlayerSource.from(props()["source"])!!
+
+        fun opens(next: PlayerSource?) =
+            with(source) { opensAgain(next, url, token, publicOnly, allowHttpsDowngrade, clearKeys) }
+        assertFalse(opens(source))
+        assertFalse(opens(source.copy(headers = emptyMap(), live = false, reconnect = false)))
+        assertTrue(opens(source.copy(clearKeys = emptyMap())))
+        assertTrue(opens(source.copy(clearKeys = source.clearKeys.mapValues { "1".repeat(32) })))
+        assertTrue(opens(source.copy(url = "http://127.0.0.1:18080/synthetic/other.mpd")))
+        assertTrue(opens(source.copy(token = source.token + 1)))
+        assertTrue(opens(source.copy(publicOnly = !source.publicOnly)))
+        assertTrue(opens(source.copy(allowHttpsDowngrade = !source.allowHttpsDowngrade)))
+        assertTrue(opens(null))
+        assertFalse(opensAgain(null, null, 0L, true, false, emptyMap()))
+    }
+
+    @Test fun aSourceNeverPrintsItsSecrets() {
+        val source = PlayerSource.from(props()["source"])!!
+        val shown = source.toString()
+        assertTrue(shown, "clearKeys=1" in shown)
+        val secrets = source.clearKeys.keys + source.clearKeys.values + source.headers.values + source.url!!
+        assertEquals(emptyList<String>(), secrets.filter { it in shown })
+    }
+
     @Test fun nestedFixtureFieldsAreTheOnesTheHostReads() {
         val props = props()
         assertEquals(

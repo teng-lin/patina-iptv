@@ -747,12 +747,9 @@ impl Inner {
                     .collect()
             })
             .unwrap_or_default();
-        let mut clear_keys = ClearKeys::default();
-        if let Some(named) = source.and_then(|s| s[SourceProps::CLEAR_KEYS].as_object()) {
-            for (id, key) in named {
-                clear_keys.insert(id, key.as_str().unwrap_or_default());
-            }
-        }
+        let clear_keys = source
+            .and_then(|s| serde::Deserialize::deserialize(&s[SourceProps::CLEAR_KEYS]).ok())
+            .unwrap_or_default();
         let (changed, keep, previous_token) = {
             let mut st = self.state.borrow_mut();
             let changed = url != st.url

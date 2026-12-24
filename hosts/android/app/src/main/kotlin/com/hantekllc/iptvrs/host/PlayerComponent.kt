@@ -806,24 +806,16 @@ class PlayerComponent(
         live = source?.live == true
         // The same stream again (a retry): keep its last frame.
         val keepFrame = next != null && (next == url || source?.reconnect == true)
-        val nextPublicOnly = source?.publicOnly != false
-        val nextAllowHttpsDowngrade = source?.allowHttpsDowngrade == true
-        val nextClearKeys = source?.clearKeys ?: emptyMap()
-        val changed =
-            next != url ||
-                nextToken != token ||
-                nextPublicOnly != publicOnly ||
-                nextAllowHttpsDowngrade != allowHttpsDowngrade ||
-                nextClearKeys != clearKeys
+        val changed = opensAgain(source, url, token, publicOnly, allowHttpsDowngrade, clearKeys)
         if (changed) {
             measurements = null
             transport.close()
         }
         sourceHeaders = source?.headers ?: emptyMap()
         url = next
-        publicOnly = nextPublicOnly
-        allowHttpsDowngrade = nextAllowHttpsDowngrade
-        clearKeys = nextClearKeys
+        publicOnly = source?.publicOnly != false
+        allowHttpsDowngrade = source?.allowHttpsDowngrade == true
+        clearKeys = source?.clearKeys.orEmpty()
         token = nextToken
         applyHeaders()
         reportAudible()

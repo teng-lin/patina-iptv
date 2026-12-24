@@ -46,6 +46,25 @@ impl ClearKeys {
     }
 }
 
+/// On the wire: an object of keys by key id.
+impl serde::Serialize for ClearKeys {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.iter())
+    }
+}
+
+/// Leaves out what is no key, as [`ClearKeys::insert`] does.
+impl<'de> serde::Deserialize<'de> for ClearKeys {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let named = std::collections::BTreeMap::<String, String>::deserialize(deserializer)?;
+        let mut keys = Self::default();
+        for (id, key) in &named {
+            keys.insert(id, key);
+        }
+        Ok(keys)
+    }
+}
+
 fn hex16(value: &str) -> Option<String> {
     let value = value.trim();
     (value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -66,6 +85,17 @@ mod tests {
         assert_eq!(keys.iter().collect::<Vec<_>>(), [(ID, KEY)]);
         assert!(keys.insert(ID, ID));
         assert_eq!(keys.iter().collect::<Vec<_>>(), [(ID, ID)]);
+    }
+
+    #[test]
+    fn keys_cross_the_wire_as_an_object_and_bad_ones_are_left_out() {
+        let mut keys = ClearKeys::default();
+        assert!(keys.insert(ID, KEY));
+        let wire = serde_json::json!({ (ID): KEY });
+        assert_eq!(serde_json::to_value(&keys).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<ClearKeys>(wire).unwrap(), keys);
+        let mixed = serde_json::json!({ (ID): KEY, (KEY): "x,other=1" });
+        assert_eq!(serde_json::from_value::<ClearKeys>(mixed).unwrap(), keys);
     }
 
     #[test]

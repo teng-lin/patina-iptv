@@ -51,23 +51,33 @@ pub(super) const MAX_CLOCKS: usize = 8;
 pub(super) struct RewrittenDash {
     pub(super) body: Vec<u8>,
     pub(super) clocks: Vec<Url>,
-    /// Where a live manifest without a clock takes one: the end of `MPD`.
-    clock_goes_at: Option<usize>,
+    pub(super) clock: Clock,
 }
 
-impl RewrittenDash {
-    /// Gives a live manifest that names no clock the device's own, as a
-    /// player without a clock of its own reads it.
-    pub(super) fn with_clock(mut self, now: std::time::SystemTime) -> Self {
-        if let Some(at) = self.clock_goes_at.take() {
+/// Whether a manifest needs a clock from the relay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Clock {
+    /// It names one, or is not live.
+    Settled,
+    /// It is live without one, which can go here: the end of `MPD`.
+    Missing(usize),
+    /// It is live without one and has no content to hold one.
+    Unplaceable,
+}
+
+impl Clock {
+    /// `body` for a player that would otherwise find a clock of its own:
+    /// `now` stands in for a missing one.
+    pub(super) fn fill(self, mut body: Vec<u8>, now: std::time::SystemTime) -> Vec<u8> {
+        if let Self::Missing(at) = self {
             let now = chrono::DateTime::<chrono::Utc>::from(now)
                 .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             let clock = format!(
                 r#"<UTCTiming schemeIdUri="urn:mpeg:dash:utc:direct:2014" value="{now}"/>"#
             );
-            self.body.splice(at..at, clock.into_bytes());
+            body.splice(at..at, clock.into_bytes());
         }
-        self
+        body
     }
 }
 
@@ -564,7 +574,11 @@ pub(super) fn rewrite_dash(
     Ok(RewrittenDash {
         body: writer.into_inner(),
         clocks,
-        clock_goes_at: root_end.filter(|_| dynamic && !has_clock),
+        clock: match root_end {
+            _ if !dynamic || has_clock => Clock::Settled,
+            Some(at) => Clock::Missing(at),
+            None => Clock::Unplaceable,
+        },
     })
 }
 
@@ -688,6 +702,41 @@ media=\"part-$Number$.m4s\" index=\"https://cdn.example.test/index\"/>\
         }
         refused(br#"<MPD type="dynamic"><Period start="PT99999999999999S"/></MPD>"#);
         refused(br#"<MPD type="dynamic"><Period start="PTinfS"/></MPD>"#);
+    }
+
+    #[test]
+    fn only_a_live_manifest_without_a_clock_is_given_one() {
+        const CLOCK: &str = r#"<UTCTiming schemeIdUri="urn:mpeg:dash:utc:direct:2014" value="2026-12-03T15:10:00.250Z"/>"#;
+        let base = Url::parse("https://origin.example.test/main.mpd").unwrap();
+        let now = std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_796_310_600_250);
+        let filled = |xml: &str| {
+            let dash = super::rewrite_dash(xml.as_bytes(), &base, "http://local/").unwrap();
+            let plain = String::from_utf8(dash.body.clone()).unwrap();
+            let filled = String::from_utf8(dash.clock.fill(dash.body, now)).unwrap();
+            (plain, filled)
+        };
+        // Inside the root, whatever follows it.
+        for (xml, end) in [
+            (r#"<MPD type="dynamic"><Period/></MPD>"#, "</MPD>"),
+            (
+                "<MPD type=\"dynamic\"><Period/></MPD>\n<!-- end -->\n",
+                "</MPD>\n<!-- end -->\n",
+            ),
+        ] {
+            let (plain, filled) = filled(xml);
+            assert_eq!(filled, plain.replace(end, &format!("{CLOCK}{end}")));
+            assert_ne!(filled, plain);
+        }
+        let own = CLOCK.replace("2026", "2025");
+        for settled in [
+            r#"<MPD type="static"><Period/></MPD>"#.to_owned(),
+            format!(r#"<MPD type="dynamic"><Period/>{own}</MPD>"#),
+        ] {
+            let (plain, filled) = filled(&settled);
+            assert_eq!(filled, plain);
+        }
+        let empty = super::rewrite_dash(br#"<MPD type="dynamic"/>"#, &base, "http://local/");
+        assert_eq!(empty.unwrap().clock, Clock::Unplaceable);
     }
 
     #[test]

@@ -339,6 +339,9 @@ async fn media3_always_gets_a_clock_for_live_dash() {
             "/prefixed.mpd" => r#"<m:UTCTiming xmlns:m="urn:mpeg:dash:schema:mpd:2011" schemeIdUri="urn:mpeg:dash:utc:direct:2014" value="2026-12-03T15:10:00Z"/>"#,
             _ => "",
         };
+        if request.path == "/empty.mpd" {
+            return Resp::ok(r#"<MPD type="dynamic"/>"#);
+        }
         Resp::ok(format!(r#"<MPD type="dynamic"><Period/>{clock}</MPD>"#))
     })
     .await;
@@ -346,36 +349,25 @@ async fn media3_always_gets_a_clock_for_live_dash() {
         public_only: false,
         ..PlaybackPolicy::default()
     };
-    let now_ms = || {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-        i64::try_from(now.unwrap().as_millis()).unwrap()
-    };
-    const CLOCK: &str = r#"<UTCTiming schemeIdUri="urn:mpeg:dash:utc:direct:2014" value=""#;
+    const OWN: &str =
+        r#"<UTCTiming schemeIdUri="urn:mpeg:dash:utc:direct:2014" value="2026-12-03T15:10:00Z"/>"#;
     // Media3 reads only an unprefixed clock, so a prefixed one is none to it.
-    for (path, status, added) in [
-        ("/unclocked.mpd", 200, true),
-        ("/prefixed.mpd", 200, true),
+    // Which time it is given is the rewriter's own test.
+    for (path, status, own) in [
+        ("/unclocked.mpd", 200, false),
+        ("/prefixed.mpd", 200, false),
+        ("/empty.mpd", 502, false),
         ("/foreign-clock.mpd", 502, false),
-        ("/clocked.mpd", 200, false),
+        ("/clocked.mpd", 200, true),
     ] {
         let relay = PlaybackRelay::start_media3(&server.url(path), &[], policy()).unwrap();
-        let before = now_ms();
         let response = reqwest::get(relay.url()).await.unwrap();
         assert_eq!(response.status(), status, "{path}");
         let body = response.text().await.unwrap();
-        let after = now_ms();
-        if status != 200 {
-            continue;
+        if status == 200 {
+            assert_eq!(body.matches("<UTCTiming ").count(), 1, "{path}: {body}");
+            assert_eq!(body.contains(OWN), own, "{path}: {body}");
         }
-        let (_, clock) = body.split_once(CLOCK).expect("a clock Media3 reads");
-        let (value, rest) = clock.split_once('"').unwrap();
-        assert_eq!(rest, "/></MPD>", "{path}: one clock, last in the manifest");
-        let value = chrono::DateTime::parse_from_rfc3339(value).unwrap();
-        assert_eq!(
-            (before..=after).contains(&value.timestamp_millis()),
-            added,
-            "{path}: the device's time, or the manifest's own"
-        );
     }
     // Other players keep the manifest as it came.
     let relay = PlaybackRelay::start_with_policy(&server.url("/unclocked.mpd"), &[], policy());

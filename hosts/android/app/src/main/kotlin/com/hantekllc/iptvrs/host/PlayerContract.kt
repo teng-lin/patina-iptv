@@ -14,6 +14,24 @@ import androidx.media3.common.Player
  * compares every fixture event with a [PlayerEvent].
  */
 
+/**
+ * Whether [source] is another stream than the open one, or the same one to
+ * open again. New headers alone are not: the transport takes them as it runs.
+ */
+internal fun opensAgain(
+    source: PlayerSource?,
+    url: String?,
+    token: Long,
+    publicOnly: Boolean,
+    allowHttpsDowngrade: Boolean,
+    clearKeys: Map<String, String>,
+): Boolean =
+    source?.url != url ||
+        (source?.token ?: 0L) != token ||
+        (source?.publicOnly != false) != publicOnly ||
+        (source?.allowHttpsDowngrade == true) != allowHttpsDowngrade ||
+        source?.clearKeys.orEmpty() != clearKeys
+
 /** The `source` prop: the stream to play. */
 internal data class PlayerSource(
     /**
@@ -36,6 +54,9 @@ internal data class PlayerSource(
     /** The app reopens the stream that played: its last frame stays. */
     val reconnect: Boolean,
 ) {
+    /** Its address, headers and keys are secrets: how many keys, never which. */
+    override fun toString() = "PlayerSource(token=$token, live=$live, reconnect=$reconnect, clearKeys=${clearKeys.size})"
+
     companion object {
         /** The prop's value; null for no source (JSON null, or no object). */
         fun from(value: Any?): PlayerSource? {

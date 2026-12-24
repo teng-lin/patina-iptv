@@ -43,7 +43,7 @@ internal class ClearKeys(
      * What opens a ClearKey session: the common `pssh` box naming these key
      * ids. Manifests made for other systems carry only those systems' boxes,
      * so the stream's own cannot be relied on. `schemeType` stays the
-     * stream's (`cenc` or `cbcs`).
+     * stream's.
      */
     fun initData(schemeType: String?) =
         DrmInitData(schemeType, DrmInitData.SchemeData(C.CLEARKEY_UUID, MimeTypes.VIDEO_MP4, pssh()))
@@ -85,7 +85,7 @@ internal class ClearKeyProvider(
 
 /** [sessions] for formats of any DRM system, opened with [keys]' own init data. */
 @OptIn(UnstableApi::class)
-private class ClearKeySessions(
+internal class ClearKeySessions(
     private val keys: ClearKeys,
     private val sessions: DrmSessionManager,
 ) : DrmSessionManager {

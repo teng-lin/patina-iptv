@@ -2,6 +2,7 @@
 //! of either host toolkit.
 use std::collections::BTreeMap;
 
+use iptv_core::playback::ClearKeys;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -16,7 +17,7 @@ wire_struct! {
         ALLOW_HTTPS_DOWNGRADE => allow_https_downgrade: bool = "allowHttpsDowngrade",
         HEADERS => headers: BTreeMap<String, String> = "headers",
         /// ClearKey content keys by key id, both in hex.
-        CLEAR_KEYS => clear_keys: BTreeMap<String, String> = "clearKeys",
+        CLEAR_KEYS => clear_keys: ClearKeys = "clearKeys",
         TOKEN => token: u64 = "token",
         LIVE => live: bool = "live",
         RECONNECT => reconnect: bool = "reconnect",
@@ -145,6 +146,17 @@ mod tests {
             "fixture"
         );
         assert_eq!(serde_json::to_value(props).unwrap(), fixture);
+    }
+
+    #[test]
+    fn debug_output_never_holds_a_content_key() {
+        let fixture = fixture();
+        let named = fixture["source"]["clearKeys"].as_object().unwrap();
+        let (id, key) = named.iter().next().unwrap();
+        let props: PlayerProps = serde_json::from_value(fixture.clone()).unwrap();
+        let shown = format!("{props:?}");
+        assert!(shown.contains("ClearKeys { count: 1 }"), "{shown}");
+        assert!(!shown.contains(id) && !shown.contains(key.as_str().unwrap()));
     }
 
     /// The names the hosts match on are the snapshot's keys, nested ones
