@@ -74,6 +74,8 @@ likely or likely fails the test. No app screen uses the ranking yet.
 ```sh
 cargo test --locked -p iptv-runtime --lib finder:: -- --nocapture
 ```
+To score a synthetic lineup, or an exported playlist and guide without printing
+names, use the [matching evaluation](../tools/resolvers/evaluation.md).
 
 ## Matchup profiles
 

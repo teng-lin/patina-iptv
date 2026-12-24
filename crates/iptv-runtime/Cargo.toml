@@ -84,3 +84,9 @@ workspace = true
 name = "it"
 path = "tests/it/main.rs"
 required-features = ["native"]
+
+# Imports a playlist and guide into a disposable profile and prints counts.
+[[example]]
+name = "sports_eval"
+path = "examples/sports_eval/main.rs"
+required-features = ["test-support"]
