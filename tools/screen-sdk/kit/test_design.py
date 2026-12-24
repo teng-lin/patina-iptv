@@ -73,10 +73,14 @@ class DesignTests(unittest.TestCase):
         documented = set(design.sections("DESIGN.md")) - {"Themes", "Patterns", "Tokens"}
         sdk = KIT / "patina-sdk"
         public = (sdk / "index.ts").read_text()
+        reexport = r'^export \* from "\./([\w-]+)";$'
+        public_modules = set(re.findall(reexport, public, re.M))
+        if "DefaultUI" in public_modules:
+            public_modules.update(re.findall(reexport, (sdk / "DefaultUI.ts").read_text(), re.M))
         controls = set()
         for source in sdk.glob("*.tsx"):
             for name in re.findall(r"export function ([A-Z]\w*)(?:<[^>]+>)?\(", source.read_text()):
-                if re.search(rf"\b{name}\b", public):
+                if source.stem in public_modules or re.search(rf"\b{name}\b", public):
                     controls.add(name)
         self.assertIn("ChannelTile", controls)
         self.assertEqual(documented, controls)
