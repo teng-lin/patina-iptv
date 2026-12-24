@@ -441,17 +441,9 @@ impl VideoCoord {
         }
         let live = stream.live.get_untracked();
         let reconnect = stream.reconnect.get_untracked();
-        stream.source.with(|s| {
-            s.as_ref().map(|s| SourceProps {
-                url: s.url.clone(),
-                public_only: s.public_only,
-                allow_https_downgrade: s.allow_https_downgrade,
-                headers: s.headers.iter().cloned().collect(),
-                token,
-                live,
-                reconnect,
-            })
-        })
+        stream
+            .source
+            .with(|s| s.as_ref().map(|s| native_source(s, token, live, reconnect)))
     }
 
     fn on_native_event(self, surface: usize, e: &NativeEvent) {
@@ -629,6 +621,25 @@ impl VideoCoord {
     }
 }
 
+/// What the native player is given of `source`.
+fn native_source(
+    source: &iptv_core::playback::PlaySource,
+    token: u64,
+    live: bool,
+    reconnect: bool,
+) -> SourceProps {
+    SourceProps {
+        url: source.url.clone(),
+        public_only: source.public_only,
+        allow_https_downgrade: source.allow_https_downgrade,
+        headers: source.headers.iter().cloned().collect(),
+        clear_keys: source.clear_keys.clone(),
+        token,
+        live,
+        reconnect,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -637,6 +648,26 @@ mod tests {
     use nsh_core::element::{Runtime, create_root};
 
     use super::*;
+
+    #[test]
+    fn the_native_player_gets_every_part_of_a_source() {
+        use iptv_core::playback::PlaySource;
+        let bare = native_source(&PlaySource::new("http://a.example.test/"), 1, false, false);
+        assert!(bare.clear_keys.is_empty() && bare.headers.is_empty());
+
+        let mut source = PlaySource::new("http://a.example.test/")
+            .with_headers(&[("X-Synthetic".into(), "fixture".into())]);
+        source.public_only = !bare.public_only;
+        source.allow_https_downgrade = !bare.allow_https_downgrade;
+        assert!(source.clear_keys.insert(&"0".repeat(32), &"1".repeat(32)));
+        let sent = native_source(&source, 7, true, true);
+        assert_eq!(sent.url, source.url);
+        assert_eq!(sent.clear_keys, source.clear_keys);
+        assert_eq!(sent.headers["X-Synthetic"], "fixture");
+        assert_ne!(sent.public_only, bare.public_only);
+        assert_ne!(sent.allow_https_downgrade, bare.allow_https_downgrade);
+        assert_eq!((sent.token, sent.live, sent.reconnect), (7, true, true));
+    }
 
     #[test]
     fn live_channel_facts_short_circuit_when_missing_or_catchup() {

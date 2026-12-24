@@ -14,7 +14,7 @@
 
 use std::cell::RefCell;
 
-use iptv_core::playback::PlaySource;
+use iptv_core::playback::{ClearKeys, PlaySource};
 use iptv_providers::CatchupError;
 use iptv_providers::content_url::LoopbackOrigin;
 use iptv_providers::m3u::{
@@ -382,6 +382,7 @@ impl StalkerLink {
             public_only: session.stream_must_be_public(&url),
             allow_https_downgrade: false,
             headers: session.playback_headers(&url),
+            clear_keys: ClearKeys::default(),
             url,
         }
         .with_headers(channel_headers)
@@ -421,6 +422,13 @@ fn channel_headers(channel: &Channel) -> &[(String, String)] {
     }
 }
 
+fn channel_clear_keys(channel: &Channel) -> ClearKeys {
+    match &channel.stream {
+        StreamLocator::Url { properties, .. } => iptv_providers::m3u::clear_keys(properties),
+        _ => ClearKeys::default(),
+    }
+}
+
 fn source(context: Option<&PlaybackContext>, url: String, channel: &Channel) -> PlaySource {
     let headers = context.map_or_else(Vec::new, |c| c.headers(&url));
     let public_only = match (&channel.stream, context.map(|c| &c.inner)) {
@@ -448,6 +456,7 @@ fn source(context: Option<&PlaybackContext>, url: String, channel: &Channel) -> 
         timeline_offset_ms: 0,
         url,
         headers,
+        clear_keys: channel_clear_keys(channel),
         public_only,
         allow_https_downgrade: false,
     }

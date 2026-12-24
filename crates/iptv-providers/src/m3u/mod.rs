@@ -16,6 +16,7 @@
 //! before or after `#EXTINF`; either way they belong to the next URL.
 
 mod catchup;
+mod drm;
 mod extinf;
 
 use iptv_core::import_limits::{ImportLimits, LimitExceeded, LimitKind};
@@ -25,6 +26,7 @@ pub use catchup::{
     CatchupError, CatchupRequest, DEFAULT_CATCHUP_WINDOW_DAYS, build_catchup_url,
     exact_archive_supported, expand_live_url,
 };
+pub use drm::clear_keys;
 
 use crate::id::{ContentId, GroupId, IdDeduper};
 use crate::model::{
@@ -245,7 +247,7 @@ impl M3uParser {
                     };
                     let opts = self.opts_mut();
                     match header {
-                        Some(h) => set_header(&mut opts.headers, h, v),
+                        Some(h) => set_header(&mut opts.headers, h, unquoted(&v).to_owned()),
                         None => opts.properties.push((k, v)),
                     }
                 }
@@ -454,6 +456,13 @@ impl M3uParser {
 fn non_empty(s: &str) -> Option<String> {
     let t = s.trim();
     (!t.is_empty()).then(|| t.to_owned())
+}
+
+/// `"value"` → `value`: some playlists quote the option as a shell would.
+fn unquoted(s: &str) -> &str {
+    s.strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .map_or(s, str::trim)
 }
 
 fn set_header(headers: &mut Vec<(String, String)>, name: &str, value: String) {

@@ -9,6 +9,10 @@ use iptv_providers::model::StreamLocator;
 use iptv_runtime::{Ports, Runtime};
 use iptv_settings::Value;
 use std::rc::Rc;
+
+const CLEAR_KEY_ID: &str = "00112233445566778899aabbccddeeff";
+const CLEAR_KEY: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+
 #[test]
 fn movie_playback_progress_survives_restart_and_locked_direct_ids_are_rejected() {
     let dir = tempfile::tempdir().unwrap();
@@ -23,7 +27,10 @@ fn movie_playback_progress_survives_restart_and_locked_direct_ids_are_rejected()
     catalog.vod[0].stream = StreamLocator::Url {
         url: "https://example.test/generated-movie.mp4".into(),
         headers: vec![("X-Generated".into(), "fixture".into())],
-        properties: vec![],
+        properties: vec![(
+            "inputstream.adaptive.drm_legacy".into(),
+            format!("org.w3.clearkey|{CLEAR_KEY_ID}:{CLEAR_KEY}"),
+        )],
     };
     common::replace(&mut store, source, &catalog);
     drop(store);
@@ -47,6 +54,10 @@ fn movie_playback_progress_survives_restart_and_locked_direct_ids_are_rejected()
     assert_eq!(playing.key, key);
     assert_eq!(stream.url, "https://example.test/generated-movie.mp4");
     assert_eq!(stream.header("X-Generated"), Some("fixture"));
+    assert_eq!(
+        stream.clear_keys.iter().collect::<Vec<_>>(),
+        [(CLEAR_KEY_ID, CLEAR_KEY)]
+    );
     let incarnation = details.incarnation.clone();
     let point = Progress::observed(37_000, Some(120_000), false);
     support::block_on(owner.vod_save_progress(key.clone(), None, point, incarnation)).unwrap();

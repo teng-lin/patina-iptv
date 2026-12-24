@@ -551,3 +551,35 @@ fn xtream_public_accounts_keep_dns_checks_and_lan_trust_is_origin_scoped() {
         }
     }
 }
+
+#[test]
+fn a_channels_clearkey_property_reaches_its_live_and_archive_sources() {
+    let (id, key) = (
+        "00112233445566778899aabbccddeeff",
+        "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+    );
+    let text = format!(
+        "#EXTM3U\n#EXTINF:-1 catchup=\"shift\" catchup-days=\"3\",Locked\n#KODIPROP:inputstream.adaptive.drm_legacy=org.w3.clearkey|{id}:{key}\n\
+         http://live.example.com/locked.mpd\n#EXTINF:-1,Clear\nhttp://live.example.com/clear.mpd\n"
+    );
+    let channels = iptv_providers::m3u::parse_m3u(&text).channels.items;
+    let now = 1_800_000_000;
+    let clock = Clock {
+        now,
+        local_offset_secs: 0,
+        template_offset_at: None,
+    };
+    let archive = Archive {
+        start: now - 7_200,
+        end: now - 3_600,
+    };
+    for archive in [None, Some(archive)] {
+        let source = play(resolve(None, &channels[0], archive, clock));
+        assert_eq!(source.clear_keys.iter().collect::<Vec<_>>(), [(id, key)]);
+    }
+    assert!(
+        play(resolve(None, &channels[1], None, clock))
+            .clear_keys
+            .is_empty()
+    );
+}

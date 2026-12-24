@@ -14,6 +14,24 @@ import androidx.media3.common.Player
  * compares every fixture event with a [PlayerEvent].
  */
 
+/**
+ * Whether [source] is another stream than the open one, or the same one to
+ * open again. New headers alone are not: the transport takes them as it runs.
+ */
+internal fun opensAgain(
+    source: PlayerSource?,
+    url: String?,
+    token: Long,
+    publicOnly: Boolean,
+    allowHttpsDowngrade: Boolean,
+    clearKeys: Map<String, String>,
+): Boolean =
+    source?.url != url ||
+        (source?.token ?: 0L) != token ||
+        (source?.publicOnly != false) != publicOnly ||
+        (source?.allowHttpsDowngrade == true) != allowHttpsDowngrade ||
+        source?.clearKeys.orEmpty() != clearKeys
+
 /** The `source` prop: the stream to play. */
 internal data class PlayerSource(
     /**
@@ -27,6 +45,8 @@ internal data class PlayerSource(
     /** Allow media stream requests to follow HTTPS-to-HTTP redirects (false when unset). */
     val allowHttpsDowngrade: Boolean = false,
     val headers: Map<String, String>,
+    /** ClearKey content keys by key id, in hex; empty for a stream without them. */
+    val clearKeys: Map<String, String> = emptyMap(),
     /** A new token reopens the same url. */
     val token: Long,
     /** A live channel, not catch-up. */
@@ -34,26 +54,31 @@ internal data class PlayerSource(
     /** The app reopens the stream that played: its last frame stays. */
     val reconnect: Boolean,
 ) {
+    /** Its address, headers and keys are secrets: how many keys, never which. */
+    override fun toString() = "PlayerSource(token=$token, live=$live, reconnect=$reconnect, clearKeys=${clearKeys.size})"
+
     companion object {
         /** The prop's value; null for no source (JSON null, or no object). */
         fun from(value: Any?): PlayerSource? {
             val map = value as? Map<*, *> ?: return null
-            val headers =
-                (map["headers"] as? Map<*, *>)
-                    ?.entries
-                    ?.mapNotNull { (k, v) -> (k as? String)?.let { key -> (v as? String)?.let { key to it } } }
-                    ?.toMap()
-                    ?: emptyMap()
             return PlayerSource(
                 url = map["url"] as? String,
                 publicOnly = map["publicOnly"] != false,
                 allowHttpsDowngrade = map["allowHttpsDowngrade"] == true,
-                headers = headers,
+                headers = strings(map["headers"]),
+                clearKeys = strings(map["clearKeys"]),
                 token = (map["token"] as? Number)?.toLong() ?: 0L,
                 live = map["live"] == true,
                 reconnect = map["reconnect"] == true,
             )
         }
+
+        private fun strings(value: Any?): Map<String, String> =
+            (value as? Map<*, *>)
+                ?.entries
+                ?.mapNotNull { (k, v) -> (k as? String)?.let { key -> (v as? String)?.let { key to it } } }
+                ?.toMap()
+                ?: emptyMap()
     }
 }
 

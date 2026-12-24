@@ -274,6 +274,34 @@ async fn live_capture_uses_one_incoming_and_keeps_it_after_playback_stops() {
     assert!(owner.drain_services());
 }
 
+/// The relay hides the provider's headers but not the keys: it passes the
+/// encrypted media on, and the player decrypts it.
+#[tokio::test]
+async fn a_relayed_source_keeps_its_content_keys() {
+    let fixture = Fixture::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let owner = owner(dir.path());
+    let request = seed(&owner, &fixture.url).await;
+    let mut keyed = source(&owner, &request).await;
+    assert!(keyed.clear_keys.insert(
+        "00112233445566778899aabbccddeeff",
+        "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+    ));
+    let keys = keyed.clear_keys.clone();
+    refresh_accounts(&owner.services(), owner.recordings.shared())
+        .await
+        .unwrap();
+    assert!(owner.reserve_live_viewing(0, SourceId(request.source), &request.channel));
+    let local = owner
+        .prepare_current_live_source(0, SourceId(request.source), request.channel, keyed)
+        .await
+        .unwrap();
+    assert_ne!(local.url, fixture.url, "the relay's own address");
+    assert_eq!(local.clear_keys, keys);
+    owner.release_viewing(0);
+    assert!(owner.drain_services());
+}
+
 #[tokio::test]
 async fn stopping_capture_preserves_local_playback_source_and_input() {
     let fixture = Fixture::start().await;

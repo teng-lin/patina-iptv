@@ -24,7 +24,7 @@ use std::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use reqwest::{
@@ -301,19 +301,21 @@ struct DashRoot {
 
 struct DashRetry {
     until: Instant,
+    /// As it came: the retry gets the time it is served at.
     body: Vec<u8>,
+    clock: Clock,
     clocks: Vec<Url>,
     armed: bool,
 }
 
 impl DashRoot {
-    fn observe(&mut self, request: u64, manifest: Option<(&[u8], Vec<Url>)>) {
+    fn observe(&mut self, request: u64, manifest: Option<(&[u8], Clock, Vec<Url>)>) {
         if request <= self.observed_request {
             return;
         }
         self.observed_request = request;
         self.observed = manifest.is_some();
-        let Some((body, clocks)) = manifest else {
+        let Some((body, clock, clocks)) = manifest else {
             self.clocks.clear();
             self.saved = None;
             return;
@@ -326,20 +328,21 @@ impl DashRoot {
             self.saved = Some(DashRetry {
                 until: Instant::now() + Duration::from_secs(3),
                 body: body.to_vec(),
+                clock,
                 clocks: self.clocks.clone(),
                 armed,
             });
         }
     }
 
-    fn take_retry(&mut self) -> Option<Vec<u8>> {
+    fn take_retry(&mut self, now: SystemTime) -> Option<Vec<u8>> {
         let retry = self.saved.as_ref()?;
         if Instant::now() > retry.until {
             self.saved = None;
         } else if retry.armed {
             let retry = self.saved.take()?;
             self.clocks = retry.clocks;
-            return Some(retry.body);
+            return Some(retry.clock.fill(retry.body, now));
         }
         None
     }
@@ -1613,7 +1616,7 @@ async fn serve(
             .dash_root
             .lock()
             .ok()
-            .and_then(|mut root| root.take_retry());
+            .and_then(|mut root| root.take_retry(SystemTime::now()));
         if let Some(body) = retried {
             return send_manifest(session, &mut socket, false, "application/dash+xml", &body).await;
         }
@@ -1890,18 +1893,23 @@ async fn serve(
             rewrite_dash(&body, &final_url, &session.prefix).and_then(|dash| {
                 // Without UTCTiming Media3 starts its own SNTP client, outside
                 // the authorized HTTP transport.
-                if session.media3 && dash.dynamic_without_clock {
-                    return Err(invalid("Live DASH requires a supported UTC clock"));
+                let clock = if session.media3 {
+                    dash.clock
+                } else {
+                    Clock::Settled
+                };
+                if clock == Clock::Unplaceable {
+                    return Err(invalid("Live DASH requires a clock"));
                 }
                 if !head_only {
                     let mut root = session.dash_root.lock().map_err(|_| io_error("lock"))?;
                     if let Some(request) = source_observation {
-                        root.observe(request, Some((&dash.body, dash.clocks)));
+                        root.observe(request, Some((&dash.body, clock, dash.clocks)));
                     } else {
                         root.clocks = dash.clocks;
                     }
                 }
-                Ok(dash.body)
+                Ok(clock.fill(dash.body, SystemTime::now()))
             })
         };
         let Ok(body) = rewritten else {
@@ -2536,7 +2544,7 @@ use hls::rewrite_hls;
 
 mod dash;
 mod dash_cast;
-use dash::rewrite_dash;
+use dash::{Clock, rewrite_dash};
 
 /// The manifest rewriters as `fuzz/fuzz_targets/manifests.rs` calls them.
 /// Compiled only with the `fuzzing` feature, which the fuzz crate alone
@@ -2693,8 +2701,18 @@ mod tests {
         };
         let latest_clock = Url::parse("https://origin.test/latest-clock").unwrap();
         let earlier_clock = Url::parse("https://origin.test/earlier-clock").unwrap();
-        root.observe(2, Some((b"latest manifest", vec![latest_clock.clone()])));
-        root.observe(1, Some((b"earlier manifest", vec![earlier_clock])));
+        root.observe(
+            2,
+            Some((
+                b"latest manifest",
+                Clock::Missing(6),
+                vec![latest_clock.clone()],
+            )),
+        );
+        root.observe(
+            1,
+            Some((b"earlier manifest", Clock::Settled, vec![earlier_clock])),
+        );
         assert_eq!(root.saved.as_ref().unwrap().body, b"latest manifest");
         assert_eq!(root.clocks.as_slice(), std::slice::from_ref(&latest_clock));
 
@@ -2702,15 +2720,19 @@ mod tests {
         root.clocks = vec![Url::parse("https://origin.test/reload-clock").unwrap()];
         root.saved.as_mut().unwrap().armed = true;
         assert_eq!(
-            root.take_retry().as_deref(),
-            Some(b"latest manifest".as_slice())
+            root.take_retry(std::time::UNIX_EPOCH),
+            Some(Clock::Missing(6).fill(b"latest manifest".to_vec(), std::time::UNIX_EPOCH)),
+            "with the time of the retry, not of the first answer"
         );
         assert_eq!(root.clocks.as_slice(), std::slice::from_ref(&latest_clock));
 
         root.save_for_retry = true;
-        root.observe(3, Some((b"latest manifest", vec![latest_clock])));
+        root.observe(
+            3,
+            Some((b"latest manifest", Clock::Settled, vec![latest_clock])),
+        );
         let oversized = vec![0; MAX_MANIFEST + 1];
-        root.observe(4, Some((&oversized, vec![])));
+        root.observe(4, Some((&oversized, Clock::Settled, vec![])));
         assert!(root.observed);
         assert!(root.saved.is_none());
     }

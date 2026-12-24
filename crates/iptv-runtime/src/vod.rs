@@ -1255,8 +1255,17 @@ url,
             .spawn(async move {
                 let mut remote = None;
                 let mut source = match (&entry.config, &entry.locator) {
-                    (_, StreamLocator::Url { url, headers, .. }) => {
-                        PlaySource::new(url).with_headers(headers)
+                    (
+                        _,
+                        StreamLocator::Url {
+                            url,
+                            headers,
+                            properties,
+                        },
+                    ) => {
+                        let mut source = PlaySource::new(url).with_headers(headers);
+                        source.clear_keys = iptv_providers::m3u::clear_keys(properties);
+                        source
                     }
                     (
                         SourceConfig::Xtream(c),

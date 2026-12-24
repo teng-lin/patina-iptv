@@ -51,7 +51,34 @@ pub(super) const MAX_CLOCKS: usize = 8;
 pub(super) struct RewrittenDash {
     pub(super) body: Vec<u8>,
     pub(super) clocks: Vec<Url>,
-    pub(super) dynamic_without_clock: bool,
+    pub(super) clock: Clock,
+}
+
+/// Whether a manifest needs a clock from the relay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Clock {
+    /// It names one, or is not live.
+    Settled,
+    /// It is live without one, which can go here: the end of `MPD`.
+    Missing(usize),
+    /// It is live without one and has no content to hold one.
+    Unplaceable,
+}
+
+impl Clock {
+    /// `body` for a player that would otherwise find a clock of its own:
+    /// `now` stands in for a missing one.
+    pub(super) fn fill(self, mut body: Vec<u8>, now: std::time::SystemTime) -> Vec<u8> {
+        if let Self::Missing(at) = self {
+            let now = chrono::DateTime::<chrono::Utc>::from(now)
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            let clock = format!(
+                r#"<UTCTiming schemeIdUri="urn:mpeg:dash:utc:direct:2014" value="{now}"/>"#
+            );
+            body.splice(at..at, clock.into_bytes());
+        }
+        body
+    }
 }
 
 fn clock_value(
@@ -132,7 +159,19 @@ impl BaseScope {
     }
 }
 
+/// The longest length a manifest may declare: a year.
+const MAX_DURATION_SECS: f64 = 31_536_000.0;
+
+/// The latest start of a period. It counts from the presentation's start,
+/// which a live channel keeps for as long as it is on air and may put at
+/// the Unix epoch: over a century, far from any player's overflow.
+const MAX_START_SECS: f64 = 4_000_000_000.0;
+
 pub(super) fn parse_duration(value: &str) -> Option<Duration> {
+    parse_bounded(value, MAX_DURATION_SECS)
+}
+
+fn parse_bounded(value: &str, max_secs: f64) -> Option<Duration> {
     let value = value.strip_prefix('P')?;
     let (days, clock) = value.split_once('T').unwrap_or((value, ""));
     if days.is_empty() && clock.is_empty() {
@@ -157,7 +196,7 @@ pub(super) fn parse_duration(value: &str) -> Option<Duration> {
             rest = remaining;
         }
     }
-    if !rest.is_empty() || seconds > 31_536_000.0 {
+    if !rest.is_empty() || seconds > max_secs {
         return None;
     }
     Duration::try_from_secs_f64(seconds).ok()
@@ -261,6 +300,7 @@ pub(super) fn rewrite_dash(
     let mut root_seen = false;
     let mut dynamic = false;
     let mut has_clock = false;
+    let mut root_end = None;
     let mut expanded_timeline = 0_u32;
     loop {
         let event = reader
@@ -393,8 +433,12 @@ pub(super) fn rewrite_dash(
                                 | "mediapresentationduration"
                         ))
                         || (local.as_ref().eq_ignore_ascii_case("Period")
-                            && matches!(normalized_name.as_str(), "duration" | "start"));
-                    if duration_field && parse_duration(&value).is_none() {
+                            && normalized_name == "duration");
+                    let period_start =
+                        local.as_ref().eq_ignore_ascii_case("Period") && normalized_name == "start";
+                    if duration_field && parse_duration(&value).is_none()
+                        || period_start && parse_bounded(&value, MAX_START_SECS).is_none()
+                    {
                         return Err(invalid("DASH duration exceeds limit"));
                     }
                     if timeline_entry {
@@ -495,6 +539,9 @@ pub(super) fn rewrite_dash(
                     return Err(invalid("Invalid DASH nesting"));
                 }
                 bases.pop();
+                if names.is_empty() {
+                    root_end = Some(writer.get_ref().len());
+                }
                 writer
                     .write_event(event)
                     .map_err(|_| invalid("Invalid DASH output"))?;
@@ -527,7 +574,11 @@ pub(super) fn rewrite_dash(
     Ok(RewrittenDash {
         body: writer.into_inner(),
         clocks,
-        dynamic_without_clock: dynamic && !has_clock,
+        clock: match root_end {
+            _ if !dynamic || has_clock => Clock::Settled,
+            Some(at) => Clock::Missing(at),
+            None => Clock::Unplaceable,
+        },
     })
 }
 
@@ -635,6 +686,57 @@ media=\"part-$Number$.m4s\" index=\"https://cdn.example.test/index\"/>\
         );
         refused(br#"<MPD minBufferTime="PT99999999999999S"><Period/></MPD>"#);
         refused(br#"<MPD type="dynamic"><Period duration="PTinfS"/></MPD>"#);
+    }
+
+    /// A live channel's current period starts as long after the
+    /// presentation as the channel has been on air: more than a year, or
+    /// 57 when it counts from the epoch.
+    #[test]
+    fn a_live_period_may_start_years_into_the_presentation() {
+        let base = Url::parse("https://origin.example.test/main.mpd").unwrap();
+        for start in ["PT12586H28M45.7433670S", "PT1800000000S"] {
+            let xml = format!(r#"<MPD type="dynamic"><Period start="{start}"/></MPD>"#);
+            assert!(rewrite_dash(xml.as_bytes(), &base, "http://local/").is_ok());
+            // The same value as a length is still refused.
+            refused(xml.replace(" start=", " duration=").as_bytes());
+        }
+        refused(br#"<MPD type="dynamic"><Period start="PT99999999999999S"/></MPD>"#);
+        refused(br#"<MPD type="dynamic"><Period start="PTinfS"/></MPD>"#);
+    }
+
+    #[test]
+    fn only_a_live_manifest_without_a_clock_is_given_one() {
+        const CLOCK: &str = r#"<UTCTiming schemeIdUri="urn:mpeg:dash:utc:direct:2014" value="2026-12-03T15:10:00.250Z"/>"#;
+        let base = Url::parse("https://origin.example.test/main.mpd").unwrap();
+        let now = std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_796_310_600_250);
+        let filled = |xml: &str| {
+            let dash = super::rewrite_dash(xml.as_bytes(), &base, "http://local/").unwrap();
+            let plain = String::from_utf8(dash.body.clone()).unwrap();
+            let filled = String::from_utf8(dash.clock.fill(dash.body, now)).unwrap();
+            (plain, filled)
+        };
+        // Inside the root, whatever follows it.
+        for (xml, end) in [
+            (r#"<MPD type="dynamic"><Period/></MPD>"#, "</MPD>"),
+            (
+                "<MPD type=\"dynamic\"><Period/></MPD>\n<!-- end -->\n",
+                "</MPD>\n<!-- end -->\n",
+            ),
+        ] {
+            let (plain, filled) = filled(xml);
+            assert_eq!(filled, plain.replace(end, &format!("{CLOCK}{end}")));
+            assert_ne!(filled, plain);
+        }
+        let own = CLOCK.replace("2026", "2025");
+        for settled in [
+            r#"<MPD type="static"><Period/></MPD>"#.to_owned(),
+            format!(r#"<MPD type="dynamic"><Period/>{own}</MPD>"#),
+        ] {
+            let (plain, filled) = filled(&settled);
+            assert_eq!(filled, plain);
+        }
+        let empty = super::rewrite_dash(br#"<MPD type="dynamic"/>"#, &base, "http://local/");
+        assert_eq!(empty.unwrap().clock, Clock::Unplaceable);
     }
 
     #[test]

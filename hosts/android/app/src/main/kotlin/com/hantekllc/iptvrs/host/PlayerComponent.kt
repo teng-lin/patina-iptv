@@ -49,8 +49,9 @@ import com.longbridge.nsh.NshComponentContext
  *
  * Props (their names and types are [PlayerProps]'s, the one place this
  * host matches them; `PlayerContract.kt` holds the contract):
- * - `source`: `{url, headers: {name: value}, token, live, reconnect}` or
- *   null (stops). A new url or token reopens the stream (the token forces a
+ * - `source`: `{url, headers: {name: value}, clearKeys: {id: key}, token,
+ *   live, reconnect}` or null (stops). `clearKeys` decrypt a ClearKey
+ *   stream ([ClearKeys]). A new url or token reopens the stream (the token forces a
  *   retry of the same url). The bounded transport confines identity headers
  *   to the exact original scheme/host/port, including redirects and segments.
  *   `live` (a live channel, not catch-up): a progressive live stream plays
@@ -232,6 +233,7 @@ class PlayerComponent(
     private val transport = PlaybackTransport()
     private var publicOnly = true
     private var allowHttpsDowngrade = false
+    private var clearKeys: Map<String, String> = emptyMap()
     private var headers: Map<String, String> = emptyMap()
 
     /** Set after the one format fallback (HLS or progressive) for the current stream. */
@@ -348,7 +350,8 @@ class PlayerComponent(
             .setMediaSourceFactory(
                 // HLS without content steering ([SteeringFreePlaylistParserFactory]).
                 PlayerMediaSources(context, http, captions)
-                    .setLoadErrorHandlingPolicy(LiveLoadPolicy()),
+                    .setLoadErrorHandlingPolicy(LiveLoadPolicy())
+                    .setDrmSessionManagerProvider(ClearKeyProvider { ClearKeys(clearKeys) }),
             ).build()
             .also { p ->
                 p.setVideoSurfaceView(surface)
@@ -803,21 +806,16 @@ class PlayerComponent(
         live = source?.live == true
         // The same stream again (a retry): keep its last frame.
         val keepFrame = next != null && (next == url || source?.reconnect == true)
-        val nextPublicOnly = source?.publicOnly != false
-        val nextAllowHttpsDowngrade = source?.allowHttpsDowngrade == true
-        val changed =
-            next != url ||
-                nextToken != token ||
-                nextPublicOnly != publicOnly ||
-                nextAllowHttpsDowngrade != allowHttpsDowngrade
+        val changed = opensAgain(source, url, token, publicOnly, allowHttpsDowngrade, clearKeys)
         if (changed) {
             measurements = null
             transport.close()
         }
         sourceHeaders = source?.headers ?: emptyMap()
         url = next
-        publicOnly = nextPublicOnly
-        allowHttpsDowngrade = nextAllowHttpsDowngrade
+        publicOnly = source?.publicOnly != false
+        allowHttpsDowngrade = source?.allowHttpsDowngrade == true
+        clearKeys = source?.clearKeys.orEmpty()
         token = nextToken
         applyHeaders()
         reportAudible()

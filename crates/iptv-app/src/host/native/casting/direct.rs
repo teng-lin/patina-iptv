@@ -460,6 +460,7 @@ mod tests {
             allow_https_downgrade: false,
             url: url.into(),
             headers: Vec::new(),
+            clear_keys: Default::default(),
         }
     }
 

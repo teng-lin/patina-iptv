@@ -90,7 +90,8 @@ custom groups and history.
 ## Features
 
 - **Sources:** M3U playlists (by URL or file, including `.m3u.xz`, with HLS,
-  MPEG-TS and clear MPEG-DASH `.mpd` channels), Xtream Codes, Stalker portals
+  MPEG-TS and MPEG-DASH `.mpd` channels, the latter clear or with ClearKey
+  keys in the playlist), Xtream Codes, Stalker portals
   (including optional box serial number) and Emby servers, with several
   playlists browsable together, plus [import from TiviMate](#import-from-tivimate)
   `.tmb` backups.

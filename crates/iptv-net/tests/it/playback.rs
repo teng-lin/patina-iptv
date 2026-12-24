@@ -232,6 +232,7 @@ async fn extensionless_root_is_observed_only_after_a_validated_mpd() {
 
 #[tokio::test]
 async fn media3_consumes_the_classified_root_on_one_dash_retry() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let server = TestServer::http(|_| Resp::ok("<MPD><Period/></MPD>")).await;
     let relay = PlaybackRelay::start_media3(
         &server.url("/watch"),
@@ -271,6 +272,7 @@ async fn media3_consumes_the_classified_root_on_one_dash_retry() {
 
 #[tokio::test]
 async fn a_later_hls_root_clears_the_dash_hint_and_retry_body() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     use std::sync::atomic::{AtomicBool, Ordering};
 
     let first = AtomicBool::new(true);
@@ -325,7 +327,8 @@ async fn a_later_hls_root_clears_the_dash_hint_and_retry_body() {
 }
 
 #[tokio::test]
-async fn media3_requires_a_clock_for_live_dash() {
+async fn media3_always_gets_a_clock_for_live_dash() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let server = TestServer::http(|request| {
         let clock = match request.path.as_str() {
             "/clocked.mpd" => r#"<UTCTiming schemeIdUri="urn:mpeg:dash:utc:direct:2014" value="2026-12-03T15:10:00Z"/>"#,
@@ -336,26 +339,46 @@ async fn media3_requires_a_clock_for_live_dash() {
             "/prefixed.mpd" => r#"<m:UTCTiming xmlns:m="urn:mpeg:dash:schema:mpd:2011" schemeIdUri="urn:mpeg:dash:utc:direct:2014" value="2026-12-03T15:10:00Z"/>"#,
             _ => "",
         };
+        if request.path == "/empty.mpd" {
+            return Resp::ok(r#"<MPD type="dynamic"/>"#);
+        }
         Resp::ok(format!(r#"<MPD type="dynamic"><Period/>{clock}</MPD>"#))
     })
     .await;
-    for (path, status) in [
-        ("/unclocked.mpd", 502),
-        ("/prefixed.mpd", 502),
-        ("/foreign-clock.mpd", 502),
-        ("/clocked.mpd", 200),
+    let policy = || PlaybackPolicy {
+        public_only: false,
+        ..PlaybackPolicy::default()
+    };
+    const OWN: &str =
+        r#"<UTCTiming schemeIdUri="urn:mpeg:dash:utc:direct:2014" value="2026-12-03T15:10:00Z"/>"#;
+    // Media3 reads only an unprefixed clock, so a prefixed one is none to it.
+    // Which time it is given is the rewriter's own test.
+    for (path, status, own) in [
+        ("/unclocked.mpd", 200, false),
+        ("/prefixed.mpd", 200, false),
+        ("/empty.mpd", 502, false),
+        ("/foreign-clock.mpd", 502, false),
+        ("/clocked.mpd", 200, true),
     ] {
-        let relay = PlaybackRelay::start_media3(
-            &server.url(path),
-            &[],
-            PlaybackPolicy {
-                public_only: false,
-                ..PlaybackPolicy::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(reqwest::get(relay.url()).await.unwrap().status(), status);
+        let relay = PlaybackRelay::start_media3(&server.url(path), &[], policy()).unwrap();
+        let response = reqwest::get(relay.url()).await.unwrap();
+        assert_eq!(response.status(), status, "{path}");
+        let body = response.text().await.unwrap();
+        if status == 200 {
+            assert_eq!(body.matches("<UTCTiming ").count(), 1, "{path}: {body}");
+            assert_eq!(body.contains(OWN), own, "{path}: {body}");
+        }
     }
+    // Other players keep the manifest as it came.
+    let relay =
+        PlaybackRelay::start_with_policy(&server.url("/unclocked.mpd"), &[], policy()).unwrap();
+    let response = reqwest::get(relay.url()).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let body = response.text().await.unwrap();
+    assert!(
+        body.ends_with("<Period/></MPD>") && !body.contains("UTCTiming"),
+        "{body}"
+    );
 }
 
 #[tokio::test]
@@ -454,6 +477,7 @@ async fn dash_resources_on_another_origin_get_no_scoped_headers() {
 
 #[tokio::test]
 async fn a_server_behind_an_extra_root_certificate_plays_as_well_as_it_imports() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let (acceptor, der) = super::support::self_signed();
     let origin = TestServer::https(|_| Resp::ok(vec![0x47, 0, 1, 2]), acceptor).await;
     let policy = |extra_roots_der| PlaybackPolicy {

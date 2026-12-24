@@ -312,3 +312,45 @@ fn explicit_url_looking_title_is_preserved() {
     .items;
     assert_eq!(channels[0].name, "http://label.example.com/named.ts");
 }
+
+#[test]
+fn a_quoted_vlc_header_loses_its_quotes_only_when_they_surround_it() {
+    let text = "#EXTINF:-1,Q\n#EXTVLCOPT:http-user-agent=\"Agent/1.0 (\"X\"; Y)\"\n#EXTVLCOPT:http-referrer=http://r.example.com/\"\nhttp://live.example.com/q.mpd\n";
+    let pl = parse_m3u(text);
+    let StreamLocator::Url { headers, .. } = &pl.channels.items[0].stream else {
+        panic!()
+    };
+    assert_eq!(
+        headers,
+        &vec![
+            ("User-Agent".into(), "Agent/1.0 (\"X\"; Y)".into()),
+            ("Referer".into(), "http://r.example.com/\"".into()),
+        ]
+    );
+}
+
+/// Kodi's JSON form holds `=`-free text with commas and colons: the whole
+/// value must survive the line parser for its keys to be read.
+#[test]
+fn a_clearkey_entry_keeps_its_property_whole() {
+    let (id, key) = (
+        "00112233445566778899aabbccddeeff",
+        "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+    );
+    let text = format!(
+        "#EXTINF:-1,D\n#KODIPROP:inputstream.adaptive.drm={{\"org.w3.clearkey\":{{\"license\":{{\"keyids\":{{\"{id}\":\"{key}\"}}}}}}}}\nhttp://live.example.com/d.mpd\n"
+    );
+    let pl = parse_m3u(&text);
+    let StreamLocator::Url { properties, .. } = &pl.channels.items[0].stream else {
+        panic!()
+    };
+    assert_eq!(
+        clear_keys(properties).iter().collect::<Vec<_>>(),
+        [(id, key)]
+    );
+    let shown = format!("{:?}", pl.channels.items[0]);
+    assert!(shown.contains("inputstream.adaptive.drm"), "{shown}");
+    for secret in [id, key, "live.example.com"] {
+        assert!(!shown.contains(secret), "{shown}");
+    }
+}
