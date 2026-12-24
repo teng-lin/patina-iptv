@@ -64,6 +64,43 @@ fn sort_label(sort: Sort) -> String {
     )
 }
 
+/// A page of [`VodBrowseFrame::rail`] as earlier screens read it.
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct VodBrowseTab {
+    pub id: String,
+    pub label: String,
+    pub icon: ImageSrc,
+    pub selected: bool,
+    pub focused: bool,
+    pub action: u32,
+}
+
+#[cfg(feature = "mixed-screens")]
+fn earlier_tabs(rail: &RailFrame) -> Vec<VodBrowseTab> {
+    rail.rows
+        .iter()
+        .filter_map(|row| {
+            let index = row.action.checked_sub(ACTION_RAIL)?;
+            let id = match navigation_rail::ITEMS.get(index as usize)? {
+                RailItem::Tv => "vod-nav-live",
+                RailItem::Sports => "vod-nav-sports",
+                RailItem::Movies => "vod-nav-movies",
+                RailItem::Shows => "vod-nav-shows",
+                RailItem::Recordings => "vod-nav-recordings",
+                _ => return None,
+            };
+            Some(VodBrowseTab {
+                id: id.to_owned(),
+                label: row.label.clone(),
+                icon: row.icon.clone(),
+                selected: row.selected,
+                focused: row.focused,
+                action: row.action,
+            })
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq, JsObject)]
 pub struct VodBrowseTool {
     pub id: String,
@@ -108,7 +145,11 @@ pub struct VodBrowseFrame {
     pub close_label: String,
     pub close_icon: ImageSrc,
     pub close_action: u32,
+    /// `rail.expanded`. It stays for the rollback bundle, which reads it.
+    pub nav_expanded: bool,
     pub nav_width: f32,
+    /// The pages of `rail`. They stay for the rollback bundle, which reads them.
+    pub tabs: Vec<VodBrowseTab>,
     pub rail: RailFrame,
     pub tools: Vec<VodBrowseTool>,
     pub catalog: Vec<VodBrowseCard>,
@@ -164,7 +205,9 @@ impl Default for VodBrowseFrame {
             close_label: String::new(),
             close_icon: ui_kit::back_chevron(),
             close_action: 0,
+            nav_expanded: false,
             nav_width: navigation_rail::RAIL_W,
+            tabs: Vec::new(),
             rail: RailFrame::default(),
             tools: Vec::new(),
             catalog: Vec::new(),
@@ -555,6 +598,7 @@ impl BrowseModel {
             frame.hero_title = hero.card.map(|card| card.name).unwrap_or_default();
         }
         let expanded = chrome.control == Control::Navigation && !chrome.one_pane;
+        frame.nav_expanded = expanded;
         frame.nav_width = navigation_rail::width(expanded);
         frame.show_close = self.kit.back_controls();
         frame.rail = RailFrame::of(
@@ -569,6 +613,7 @@ impl BrowseModel {
         for row in &mut frame.rail.rows {
             row.action += ACTION_RAIL;
         }
+        frame.tabs = earlier_tabs(&frame.rail);
         frame.panel_bg = format!("#{:06X}", self.kit.with_theme(|t| t.background.panel));
         frame.source_focused = chrome.control == Control::Source;
         // Appending off-page results need not retire unrelated commands.

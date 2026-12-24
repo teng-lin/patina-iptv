@@ -523,7 +523,9 @@ fn a_press_plays_a_guess_and_the_menu_gestures_still_open_its_menu() {
     press_on_a_guess(home, true);
 }
 
-/// The same where a custom Sports screen is on (Matchday, the default).
+/// The same where a custom Sports screen is on (Matchday, the default). Only
+/// a build with the TSX screens has one; any other shows Classic, which asks.
+#[cfg(feature = "mixed-pilot")]
 #[test]
 fn a_press_plays_a_guess_on_a_custom_sports_screen_too() {
     fn here() {}

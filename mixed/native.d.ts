@@ -1919,7 +1919,11 @@ export interface VodBrowseFrame {
   closeLabel: string;
   closeIcon: string | ImageAsset;
   closeAction: number;
+  /** `rail.expanded`. It stays for the rollback bundle, which reads it. */
+  navExpanded: boolean;
   navWidth: number;
+  /** The pages of `rail`. They stay for the rollback bundle, which reads them. */
+  tabs: (VodBrowseTab)[];
   rail: RailFrame;
   tools: (VodBrowseTool)[];
   catalog: (VodBrowseCard)[];
@@ -1948,6 +1952,16 @@ export interface VodBrowseFrame {
   retryAction: number;
   emptyAction: number;
   loadMoreAction: number;
+}
+
+/** A page of `VodBrowseFrame::rail` as earlier screens read it. */
+export interface VodBrowseTab {
+  id: string;
+  label: string;
+  icon: string | ImageAsset;
+  selected: boolean;
+  focused: boolean;
+  action: number;
 }
 
 export interface VodBrowseTool {
