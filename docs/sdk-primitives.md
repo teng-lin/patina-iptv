@@ -245,7 +245,8 @@ The launcher keeps catalog sharing and live reload in separate sessions.
   lists of 10,000 rows each created 16 cells. A jump to row 9,000 created
   no more.
 - `VirtualGuide` reads rows on demand, but it needs a source. The guide frame
-  has nine rows and the catalog 24 a page. `createGuideWindow` walks the guide
+  has nine rows, or enough for the window with `guideRows: "fill"`, and the
+  catalog 24 a page. `createGuideWindow` walks the guide
   one explicit move at a time.
 - Compare `app.workCounts()` in a headless test, or run
   [`nsh test --trace`][trace]. Operation and mount counts are repeatable.

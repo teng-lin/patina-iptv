@@ -580,11 +580,12 @@ fn regular_window_stores(
             stop_playback: std::rc::Rc::new(move || {
                 crate::playback::player_keys::stopped(ui);
             }),
-            sports_offered: std::rc::Rc::new(move || crate::root::sports::offered(ui)),
-            open_sports: std::rc::Rc::new(move || crate::root::sports::open(ui)),
-            open_live: std::rc::Rc::new(move || crate::root::sports::live_tv_chosen(ui)),
-            open_recordings: std::rc::Rc::new(move || {
-                crate::root::recordings::open(ui);
+            rail_items: std::rc::Rc::new(move || lists::rail(ui)),
+            // Live TV chosen here leaves the Sports hub too, when this page was
+            // opened over it (#1231).
+            open_destination: std::rc::Rc::new(move |item| match item {
+                iptv_presentation::browse::RailItem::Tv => crate::root::sports::live_tv_chosen(ui),
+                item => lists::open(ui, item),
             }),
             open_add_playlist: std::rc::Rc::new(move || {
                 crate::root::wizard::open_add(ui);
@@ -596,13 +597,6 @@ fn regular_window_stores(
             }),
             source_vods: std::rc::Rc::new(move |kind| {
                 crate::root::vod::source_vods(ui, shared, kind)
-            }),
-            navigation_offered: std::rc::Rc::new(move || {
-                crate::root::shared::library_version(ui);
-                (
-                    !lists::live_only(),
-                    crate::wiring::capabilities::recordings_library(ui),
-                )
             }),
             #[cfg(feature = "mixed-screens")]
             full_page: std::rc::Rc::new(crate::shell::screen_host::full_library),

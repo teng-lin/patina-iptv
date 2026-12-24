@@ -8,7 +8,7 @@ import type { GuideHeaderFrame } from "../../native";
 function frame(version: number, covered = false): GuideHeaderFrame {
   return {
     surface: 0, mount: 1, version, channelName: version === 1 ? "Garden" : "Meadow",
-    lineup: [{ channel: "Garden", title: "Seeds", next: {}, select: 7 }],
+    lineup: [{ channel: "Garden", title: "Seeds", next: {}, airings: [], select: 7 }],
     lineupNext: {}, full: { active: true, covered, state: "ready" },
   } as unknown as GuideHeaderFrame;
 }

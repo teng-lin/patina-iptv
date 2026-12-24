@@ -17,7 +17,7 @@ use iptv_core::guide::{GroupName, Schedule};
 use iptv_core::lists::group_of;
 use iptv_core::vod::{Kind as VodKind, Shelf};
 use iptv_presentation::browse::{
-    Columns, Outcome, RailItem, VodAvailability, rail_items_with_sports,
+    Columns, Outcome, RailItem, SectionMenu, VodAvailability, rail_items_with_sports,
 };
 use iptv_presentation::channel_list::ChannelList as PlayerList;
 use iptv_presentation::guide::{Focus, Move, Pane};
@@ -862,6 +862,7 @@ fn step_on(owner: Owner, rail: &[RailItem], step: FocusStep) -> Outcome {
         rail,
         // Always: `guide.back_returns_to_now` is retired (#281).
         back_to_now: true,
+        menu: crate::wiring::navigation::section_menu(),
     };
     crate::root::guide::step_focus(owner, &cols, &view, step)
 }
@@ -913,6 +914,8 @@ pub fn navigate(ui: nsh_core::prelude::Owner, m: Move) {
             nsh_core::platform::Idiom::Tv | nsh_core::platform::Idiom::Desktop
         )
         && crate::root::chrome::mode_untracked(ui) == crate::ViewMode::Guide
+        // The preview is above Patina's rail or a side one, not a top menu.
+        && untracked(crate::wiring::navigation::section_menu) != SectionMenu::Top
     {
         let moved = crate::root::guide::focus_preview(
             ui,
@@ -1243,6 +1246,7 @@ mod identity_tests {
                 entries,
                 rail: &[],
                 back_to_now: true,
+                menu: iptv_presentation::browse::SectionMenu::Patina,
             };
             for (entry, expected) in [(FIRST_GROUP, Outcome::Preview), (ALL, Outcome::Moved)] {
                 let store = GuideStore::new(list.clone(), GuideHooks::default());
