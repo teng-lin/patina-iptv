@@ -681,6 +681,7 @@ root/guide.rs	root::shared::library_shown
 root/guide.rs	root::shared::library_version
 root/guide.rs	root::shared::now_ms
 root/guide.rs	root::shared::settings_version
+root/guide.rs	root::sports::visible
 root/guide.rs	root::sports_watch::score_privacy
 root/guide.rs	stores::guide::FocusStep
 root/guide.rs	stores::guide::GuideCommand
