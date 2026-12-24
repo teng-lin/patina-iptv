@@ -3,7 +3,7 @@
 //! The Screens UI bundle owns the layouts, the saved choice and the way back
 //! when one fails (`mixed/GuideGallery.tsx`). This is the row and its choice
 //! list. A pick reaches the bundle as a counted request in the Settings frame.
-use crate::kit::i18n::{tr, trf};
+use crate::kit::i18n::{key, tr, trf};
 use iptv_settings::{
     Section,
     catalog::Command,
@@ -19,7 +19,7 @@ pub(crate) const COMMAND: Command = Command {
     confirm: false,
     requires_restart: false,
     resets: &[],
-    summary: "Choose how Patina looks. Your channels and settings stay the same.",
+    summary: key("Choose how Patina looks. Your channels and settings stay the same."),
 };
 
 const CHOICES: Choices = Choices {
