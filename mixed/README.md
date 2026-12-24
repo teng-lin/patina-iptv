@@ -86,7 +86,7 @@ module and checks its components against the public SDK. Keep the separate
 `Plugin.tsx` split point for trusted local packages. Gallery guides can
 replace individual surfaces and return to the same Default instance.
 
-Every desktop and Android Screens bundle, including releases, contains the
+Every Screens bundle, on desktop, Android and iOS, including releases, contains the
 reviewed [Cinema and UHF guides](guides/README.md). **Settings → Guides**
 switches between them and Built-in, by touch, keyboard or remote. The
 startup presentation stays Default. A guide's code runs only once it is

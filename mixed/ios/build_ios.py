@@ -34,7 +34,8 @@ MINIMUM_OS = "15.0"
 BUILD = ROOT / "target/mixed-ios"
 SHIPPING = ROOT / "crates/iptv-app/nsh.json"
 MOBILE_SCREENS_TSX = (
-    "BundledDefault.ts",
+    "BundledDefault.ts", "BundledGuides.ts",
+    "guides/cinema.js", "guides/cinema.d.ts", "guides/uhf.js", "guides/uhf.d.ts",
     "DefaultActionToast.tsx",
     "DefaultChannelPreview.tsx", "DefaultChooser.tsx", "DefaultConfirmation.tsx",
     "DefaultCustomGroups.tsx", "DefaultFavorites.tsx", "DefaultGameCheck.tsx",
@@ -122,9 +123,9 @@ def check_entry_source(source_path, *, wrapper_path):
 def bundle_ui(cli, staging, config):
     source = staging / "source/ios"
     source.mkdir(parents=True)
+    (source.parent / "guides").mkdir()
     for name in MOBILE_SCREENS_TSX:
         shutil.copyfile(ROOT / "mixed" / name, source.parent / name)
-    shutil.copyfile(ROOT / "mixed/ios/BundledGuides.ts", source.parent / "BundledGuides.ts")
     entry = "Screens.tsx"
     shutil.copyfile(Path(__file__).with_name(entry), source / entry)
     check_entry_source(source.parent / "MobileScreens.tsx", wrapper_path=source / entry)
