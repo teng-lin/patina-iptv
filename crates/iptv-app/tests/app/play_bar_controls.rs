@@ -132,7 +132,8 @@ fn with_bar_prepared(
     {
         crate::device_settings::report(app, "tablet", false, false);
     }
-    let home_row = personalization::experience_home().map(|design| format!("id:{design}-guide-0"));
+    let home_row = personalization::experience_home()
+        .map(|design| personalization::first_row_button(app, &design));
     if home_row.is_none() {
         step(app.open_guide_groups());
     }

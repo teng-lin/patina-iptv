@@ -28,13 +28,19 @@ recordings=desktop_workflows::mixed_collection_recording_opens_and_returns_to_th
 stock_media=vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot
 stock_recordings=desktop_workflows::mixed_recording_return_banner_preserves_native_list_and_player
 full_guide=desktop_workflows::mixed_full_guide_routes_pointer_and_keeps_the_player
-check_workflows "$test_app" "$full_guide" "$guide" "$media" "$recordings" "$stock_media" "$stock_recordings"
+sports_preview=sports_watch::mixed_sports_preview_holds_the_video_and_gives_it_back
+check_workflows "$test_app" "$full_guide" "$guide" "$media" "$recordings" "$stock_media" "$stock_recordings" "$sports_preview"
 export PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$bundle"
 unset PATINA_TEST_VIEW PATINA_TEST_COLLECTION PATINA_TEST_SURFACE
 atlas=$("$sdk/build.sh" "$sdk/Atlas.tsx" local.atlas "$stage/atlas")
 PATINA_TEST_VIEW=atlas python3 "$sdk/launch_view.py" --headless --package "$stage/atlas" \
     --expect-sha256 "$atlas" --trust-local -- "$test_app" --test-threads=1 --exact \
     "$media" "$recordings" "$full_guide"
+# A guide with the video behind it must still leave Sports its preview.
+backdrop=$("$sdk/build.sh" "$sdk/Backdrop.tsx" local.backdrop "$stage/backdrop")
+PATINA_TEST_VIEW=backdrop PATINA_TEST_HOME=backdrop PATINA_TEST_SHELF=1 \
+    python3 "$sdk/launch_view.py" --headless --package "$stage/backdrop" \
+    --expect-sha256 "$backdrop" --trust-local -- "$test_app" --test-threads=1 --exact "$sports_preview"
 cat > "$stage/Withdraw.tsx" <<'EOF'
 export const api = 5;
 function fail(): never { throw new Error("intentional withdrawal"); }
