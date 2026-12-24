@@ -2,7 +2,8 @@
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 # How Patina draws a focused item: theme.rs FOCUSED_CELL, and the filled card or tab of the Sports hub.
-STYLES = {"pale": (0xC8, 0xDD, 0xEB), "blue": (0x28, 0x55, 0x75)}
+# "dimmed" is the pale fill on a program that has ended: the guide fades the whole cell.
+STYLES = {"pale": (0xC8, 0xDD, 0xEB), "blue": (0x28, 0x55, 0x75), "dimmed": (0x5C, 0x69, 0x72)}
 FITS = 0.6  # how well a filled area and an item's bounds must agree
 GRID = 12
 LINE = 6  # the widest line that can cross an item

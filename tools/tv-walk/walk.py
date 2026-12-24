@@ -103,7 +103,10 @@ class Viewer:
         if typing:
             front += " with keyboard"
         focus = dict(screen=front, keyboard=typing, selected=[n["label"] for n in nodes if n["selected"]][:6])
-        if not same:
+        whole = [0, 0, *image.size]
+        if not same and any(n["id"].endswith("video-player") and sight.holds(n["b"], whole) for n in nodes):
+            focus.update(key=f"{front}|full-screen video", name="full-screen video", video=True)
+        elif not same:
             focus.update(lost=True, key=f"{front}|no visible focus", name="no visible focus")
         else:
             _, item, box = same[0]
@@ -138,7 +141,7 @@ class Viewer:
         after["image"].resize((1280, 720)).save(shot, quality=85)
         move = dict(n=n, key=key, why=why, heard=heard or left, settled=after["wait"]["settled"], ms=after["wait"]["ms"], late=after["wait"]["late"], left_app=left,
                     to=after["focus"], from_name=before["focus"]["name"], from_screen=before["focus"]["screen"], from_box=before["focus"].get("box"), shot=shot.name,
-                    size=after["image"].size, nothing=sight.same(before["image"], after["image"], after["wait"]["video"]))
+                    size=after["image"].size, nothing=before["focus"]["key"] == after["focus"]["key"] and sight.same(before["image"], after["image"], after["wait"]["video"]))
         move["from"] = before["focus"]["key"]
         self.steps.append(move)
         if move["from"] != move["to"]["key"] and not left:
@@ -173,7 +176,7 @@ def walk(viewer, name, minutes):
         """Takes in the items of the screen in front, and the focused one as a place to try keys from."""
         view = viewer.last
         focus = view["focus"]
-        if focus["screen"] != screen or focus.get("lost") or view["package"] != PKG:
+        if focus["screen"] != screen or focus.get("lost") or focus.get("video") or view["package"] != PKG:
             return
         for item in view["items"]:
             label = item["label"]

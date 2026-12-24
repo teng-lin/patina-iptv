@@ -39,6 +39,9 @@ class Moves(unittest.TestCase):
     def test_a_sound_press_has_no_problem(self):
         self.assertEqual(graph.of_move(move(1, "a", "Down", "b")), [])
 
+    def test_a_full_screen_video_has_nothing_to_focus(self):
+        self.assertEqual(graph.of_move(move(1, "a", "OK", dict(key="S|full-screen video", name="full-screen video", screen="S", video=True))), [])
+
     def test_each_fault_of_one_press(self):
         for expected, to, more in (
             ("focus not visible", dict(key="S|", name="no visible focus", screen="S", lost=True, selected=["a"]), {}),
