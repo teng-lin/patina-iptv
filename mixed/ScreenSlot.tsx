@@ -1,6 +1,6 @@
 import { liveSender } from "./slotCommands";
 import type { Destination } from "./DestinationSDK";
-import type { GuideOptions, Views } from "./ViewSDK";
+import type { GuideOptions, SectionRail, Views } from "./ViewSDK";
 import { batch, cleanup, computed, effect, ErrorBoundary, signal, untracked, View, type JSX } from "nsh";
 import type { Screens, Palette } from "./ScreenSDK";
 import { PATINA_THEME } from "./settingsTheme";
@@ -28,6 +28,7 @@ type Installed = {
   backdrop?: boolean;
   corner?: boolean;
   shelf?: boolean;
+  rail?: NonNullable<GuideOptions["sectionRail"]>;
   directReturn?: boolean;
   theme?: Destination["theme"];
 };
@@ -226,6 +227,33 @@ export function guideCorner() {
   return guideBackdrop() && installed.corner;
 }
 
+/** Whether that guide draws the section rail itself, here and in Sports. */
+export function guideRail() {
+  extensionRedraw();
+  return guideBackdrop() && !!installed.mountedGuide && !!installed.rail;
+}
+
+/** The guide's own rail, or null for Patina's. A rail that cannot draw is
+ * withdrawn everywhere, so Live TV gets the panel back too. */
+export function sectionRail(rail: SectionRail): JSX.Element | null {
+  const draw = guideRail() ? installed.rail : undefined;
+  if (!draw) return null;
+  let content: JSX.Element | null = null;
+  try {
+    content = draw(rail);
+  } catch {
+    // Do not log private frame values.
+  }
+  if (content || installed.rail !== draw) return installed.rail === draw ? content : null;
+  installed.rail = undefined;
+  // Avoid mutating the render tree while its children are being evaluated.
+  queueMicrotask(() => {
+    publish?.();
+    extensionRedraw.set(++revision);
+  });
+  return null;
+}
+
 function enabled() {
   const { screens, views, extensions } = installed;
   const channelCatalog = (views.guide && installed.catalogs?.includes("channels"))
@@ -236,6 +264,7 @@ function enabled() {
     .concat(guideBackdrop() ? ["guide-backdrop"] : [])
     .concat(guideCorner() ? ["guide-preview"] : [])
     .concat(guideBackdrop() && installed.shelf ? ["guide-shelf"] : [])
+    .concat(guideRail() ? ["guide-rail"] : [])
     .concat(installed.directReturn && views.guide ? ["guide-return-direct"] : [])
     .concat(channelCatalog ? ["channel-catalog"] : [])
     .concat(views.guide && installed.catalogs?.includes("media") ? ["media-catalog"] : [])
@@ -310,6 +339,7 @@ function readPackage(module: unknown): Installed {
     guidePreview?: string;
     guideNavigation?: string;
     guideReturn?: string;
+    sectionRail?: GuideOptions["sectionRail"];
     extensionTheme?: Destination["theme"];
     destinations?: Record<string, Destination>;
     channelDestinations?: Record<string, Destination>;
@@ -337,6 +367,7 @@ function readPackage(module: unknown): Installed {
     next.directReturn = item.guideReturn === "direct";
     next.theme = item.extensionTheme;
     next.backdrop = item.guideLayout === "backdrop";
+    if (next.mountedGuide && typeof item.sectionRail === "function") next.rail = item.sectionRail;
     next.corner = next.backdrop && item.guidePreview === "corner";
   }
   if (item?.api === 6) {

@@ -110,6 +110,8 @@ export type Guide = Omit<Lineup, "rows"> &
       label: string;
       icon: string | ImageAsset;
       selected: boolean;
+      /** Stands at the bottom of Patina's own panel. */
+      bottom?: boolean;
       run: Command;
     }>[];
     timeline?: boolean;
@@ -119,6 +121,7 @@ export type Guide = Omit<Lineup, "rows"> &
     pageRoute?: Command;
     home?: Command;
     addPlaylist?: Control;
+    /** One more than the index in `navigation` that has the focus. */
     destinationFocus?: number;
     listFocus?: boolean;
     channel: string;
@@ -168,6 +171,21 @@ export type Views = Readonly<{
   guide?: (frame: Guide) => JSX.Element | null;
 }>;
 
+/** The sections of Patina's navigation panel, for a rail drawn by the package.
+ * Label every item for screen readers. Call `run` only from the drawn frame. */
+export type SectionRail = Readonly<{
+  width: number;
+  items: readonly Readonly<{
+    label: string;
+    icon: string | ImageAsset;
+    selected: boolean;
+    focused: boolean;
+    /** Stands at the bottom of Patina's own panel. */
+    bottom: boolean;
+    run: Command;
+  }>[];
+}>;
+
 /** Optional module exports. The host ignores these without a full Guide.
  * "backdrop" gives the guide the entire video plane, with explicit tuning.
  * "corner" keeps the picture of a backdrop guide in the preview rectangle, as
@@ -185,5 +203,10 @@ export type GuideOptions = Readonly<{
   guideLayout?: "backdrop";
   guidePreview?: "corner";
   guideNavigation?: "shelf";
+  /** For a backdrop guide with a mounted view. Patina then never lays its own
+   * panel over Live TV: the page draws `guide.navigation` and marks
+   * `guide.destinationFocus` in every layout. The Sports hub shows this rail in
+   * place of the panel. A null return or an error restores Patina's panel. */
+  sectionRail?: (rail: SectionRail) => JSX.Element | null;
   guideReturn?: "direct";
 }>;

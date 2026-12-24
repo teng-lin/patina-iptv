@@ -1748,6 +1748,7 @@ export interface SportsRailItem {
   icon: string | ImageAsset;
   bottom: boolean;
   selected: boolean;
+  focused: boolean;
   color: string;
   background: string;
   height: number;

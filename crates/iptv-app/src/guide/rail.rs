@@ -42,6 +42,8 @@ pub(crate) fn width(store: GuideStore) -> f32 {
         #[cfg(feature = "mixed-screens")]
         Pane::Groups if crate::wiring::navigation::guide_backdrop() => 0.0,
         Pane::Groups => RAIL_W,
+        #[cfg(feature = "mixed-screens")]
+        Pane::Rail if crate::wiring::navigation::guide_rail() => 0.0,
         Pane::Rail => RAIL_W + (RAIL_OPEN_W - RAIL_W) * crate::kit::scale::now(),
     }
 }

@@ -1,4 +1,5 @@
 import { sportsBoards } from "./SportsBoards";
+import { guideRail } from "./ScreenSlot";
 import { Image, Scroll, Text, View, type ScrollRef } from "nsh";
 import type { SportsFrame, SportsItem, SportsSide } from "./native";
 import {
@@ -190,10 +191,12 @@ export function Spotlight(
     </View>
   );
   const cardGap = u(15);
+  // A guide with its own slim rail keeps it beside the games at all times.
+  const railWidth = matchday && w >= 740 && panel.rail.visible && guideRail() ? panel.rail.width : 0;
   const columns = grid ? t.columns : tall ? 3 : 5;
   const cardWidth = Math.max(
     174,
-    Math.floor((w - 2 * pad - cardGap * (columns - 1)) / columns),
+    Math.floor((w - railWidth - 2 * pad - cardGap * (columns - 1)) / columns),
   );
   const cardHeight = Math.max(112, u(grid ? 151 : 150));
   const jump = (offset: number) => {
@@ -928,9 +931,12 @@ export function Spotlight(
           </View>
         ) : null}
         {browsing ? null : (
+          <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
+          {railWidth ? <View style={{ width: railWidth, flexShrink: 0 }}>{navigation()}</View> : null}
           <View
             style={{
               flex: 1,
+              minWidth: 0,
               minHeight: 0,
               backgroundColor: ink,
               paddingHorizontal: pad,
@@ -1057,7 +1063,7 @@ export function Spotlight(
                   {t.timeline ? (
                     <View
                       testID="sports-timeline"
-                      style={{ width: w - 2 * pad, gap: cardGap }}
+                      style={{ width: w - railWidth - 2 * pad, gap: cardGap }}
                     >
                       {lanes.map((lane) => (
                         <View style={{ flexDirection: "row", gap: cardGap }}>
@@ -1087,7 +1093,7 @@ export function Spotlight(
                       style={{
                         flexDirection: "row",
                         flexWrap: "wrap",
-                        width: w - 2 * pad,
+                        width: w - railWidth - 2 * pad,
                         gap: cardGap,
                       }}
                     >
@@ -1126,6 +1132,7 @@ export function Spotlight(
               )}
             </View>
           </View>
+          </View>
         )}
       </View>
     );
@@ -1148,7 +1155,7 @@ export function Spotlight(
     );
   const topHeight = narrow ? 52 : headerHeight;
   const navHeight = topHeight + (narrow ? Math.max(46, u(55)) : 0);
-  const heroWidth = tall ? w - 2 * pad : Math.round(w * 0.46);
+  const heroWidth = tall ? w - railWidth - 2 * pad : Math.round(w * 0.46);
   const artSpace = tall
     ? Math.max(0, Math.min(heroTop - navHeight, Math.floor(h * 0.22)))
     : 0;
@@ -1160,7 +1167,7 @@ export function Spotlight(
     1,
     Math.min(
       columns,
-      Math.floor((w - 2 * pad + cardGap) / (cardWidth + cardGap)),
+      Math.floor((w - railWidth - 2 * pad + cardGap) / (cardWidth + cardGap)),
     ),
   );
   const heroSize = Math.max(
@@ -1548,7 +1555,7 @@ export function Spotlight(
                 flexDirection: "row",
                 flexWrap: "wrap",
                 gap: cardGap,
-                width: w - 2 * pad,
+                width: w - railWidth - 2 * pad,
               }}
             >
               {raw.map(spotlightCard)}

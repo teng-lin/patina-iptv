@@ -6534,7 +6534,8 @@ fn mixed_guide_shortcuts_return_to_the_focused_channel() {
 }
 
 /// A backdrop guide that asks for the preview corner keeps the one video view
-/// inside it, on its Home and on its timeline. Full screen restores the plane.
+/// inside it on its timeline. Its Home shows no picture and covers the same
+/// view, which neither moves nor reopens. Full screen restores the plane.
 /// The timeline moves by wheel and by keys, and neither tunes.
 #[cfg(feature = "mixed-pilot")]
 #[test]
@@ -6586,6 +6587,10 @@ fn mixed_corner_preview_fits_the_picture_and_scrolls_without_tuning() {
         assert!(video.origin.x.0 < 24.0 && video.origin.y.0 < 24.0);
         let ratio = video.size.width.0 / video.size.height.0;
         assert!((ratio - 16.0 / 9.0).abs() < 0.03, "aspect {ratio}");
+    };
+    let framed = |app: &Headless| {
+        small(app);
+        let video = bounds(app, "id:video-player");
         let slot = bounds(app, &format!("id:{prefix}-picture"));
         assert!((slot.origin.x.0 - video.origin.x.0).abs() < 1.0);
         assert!((slot.origin.y.0 - video.origin.y.0).abs() < 1.0);
@@ -6596,9 +6601,11 @@ fn mixed_corner_preview_fits_the_picture_and_scrolls_without_tuning() {
     let timeline = format!("id:{prefix}-home-guide");
     step(app.wait_for(&timeline));
     small(app);
+    let picture = format!("id:{prefix}-picture");
+    assert_eq!(app.screen().count(&picture).unwrap(), 0, "a picture on Home");
     click(app, &timeline);
     step(app.wait_for(&format!("id:{prefix}-ruler")));
-    small(app);
+    framed(app);
 
     // Wheel and keys move the same focus. Neither may start another channel.
     let rows = format!("id:{prefix}-guide-0");
@@ -6607,7 +6614,7 @@ fn mixed_corner_preview_fits_the_picture_and_scrolls_without_tuning() {
     step(app.press_key("down"));
     step(app.wait_for(&format!("id:{prefix}-guide-2 >> id:{prefix}-guide-focus")));
     step(app.run_for(SWITCH_DELAY));
-    small(app);
+    framed(app);
     assert_eq!(iptv_app::tune_requests(0), tunes);
     assert_eq!(iptv_app::player_opens(0), opens);
 
@@ -6620,7 +6627,7 @@ fn mixed_corner_preview_fits_the_picture_and_scrolls_without_tuning() {
     step(app.wait_for(&timeline));
 
     // Leaving for the player restores the whole plane on the same surface.
-    step(app.press(&format!("id:{prefix}-picture-open")));
+    step(app.press(&format!("id:{prefix}-guide-preview")));
     app.settle();
     assert!(video_full_screen(app));
     assert_eq!(bounds(app, "id:video-player"), window);
@@ -6685,6 +6692,79 @@ fn mixed_shelf_back_never_opens_the_native_rail() {
         }
     }
     panic!("Back never reached the exit question");
+}
+
+/// A design that draws the section rail itself never has Patina's panel laid
+/// over it. The remote walks its rail on Live TV and in the Sports hub, and
+/// Back leaves the rail for the page.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_section_rail_takes_the_place_of_the_native_panel() {
+    if std::env::var_os("PATINA_TEST_SECTION_RAIL").is_none() {
+        return;
+    }
+    let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let tunes = iptv_app::tune_requests(0);
+    let focus = format!("id:{prefix}-rail-focus");
+    let home_button = format!("id:{prefix}-home-open");
+    step(app.wait_for(&format!("id:{prefix}-guide-0")));
+    click(app, &format!("id:{prefix}-home-guide"));
+    step(app.wait_for(&home_button));
+    assert_eq!(app.screen().count(&focus).unwrap(), 0);
+
+    // Left opens the groups as before. The next Left is the rail in the page.
+    let to_rail = |app: &mut Headless| {
+        step(app.press_key("left"));
+        step(app.wait_for("role:button[Close]"));
+        step(app.press_key("left"));
+        step(app.wait_for(&focus));
+        app.settle();
+        assert!(bounds_width(app, "id:navigation-rail") < 1.0);
+        assert!(bounds_width(app, "id:guide-groups") < 1.0);
+    };
+    to_rail(app);
+    let place = |app: &Headless| app.screen().layout(&focus).unwrap().unwrap().bounds.origin.y.0;
+    let first = place(app);
+    step(app.press_key("down"));
+    app.settle();
+    assert!(place(app) > first, "Down moves along the rail");
+    step(app.press_key("escape"));
+    step(app.wait_for_gone(&focus, Duration::from_secs(3)));
+    step(app.wait_for(&home_button));
+
+    // The remote opens a section from it, and Back returns to the page.
+    to_rail(app);
+    step(app.press_key("enter"));
+    step(app.wait_for("id:app-ui >> id:search-field"));
+    step(app.back_until("Search closes", 2, |screen| {
+        screen.matches("id:app-ui >> id:search-screen") == Ok(false)
+    }));
+    step(app.wait_for(&home_button));
+
+    // Sports keeps the same rail beside its page, at rest and with the focus.
+    let sports = "id:sports-section-rail";
+    step(app.press(&format!("id:{prefix}-guide >> role:tab[Sports hub]")));
+    step(app.wait_for(sports));
+    let native = "id:sports-navigation-rail";
+    assert_eq!(app.screen().count(native).unwrap(), 0);
+    let width = bounds_width(app, sports);
+    assert_eq!(app.screen().count(&focus).unwrap(), 0);
+    step(app.press_key("left"));
+    step(app.wait_for("id:matchday-groups"));
+    step(app.press_key("left"));
+    step(app.wait_for(&focus));
+    app.settle();
+    assert_eq!(app.screen().count(native).unwrap(), 0);
+    assert_eq!(bounds_width(app, sports), width, "the rail stays slim");
+    step(app.press_key("escape"));
+    step(app.wait_for_gone(&focus, Duration::from_secs(3)));
+    step(app.wait_for(sports));
+    step(app.press(&format!("{sports} >> role:tab[Live TV]")));
+    step(app.wait_for(&format!("id:{prefix}-home-guide")));
+    assert_eq!(iptv_app::tune_requests(0), tunes);
 }
 
 #[cfg(feature = "mixed-pilot")]

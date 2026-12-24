@@ -64,9 +64,15 @@ struct Request {
 struct Dialog(Signal<Option<Request>>);
 
 fn eligible(stamp: Stamp) -> bool {
-    Sessions::<Actions>::frame(stamp.surface).get() == Some(stamp)
-        && Sessions::<Actions>::inspect(stamp.surface as usize, ActionState::can_press)
-            == Some(true)
+    if Sessions::<Actions>::frame(stamp.surface).get() != Some(stamp) {
+        return false;
+    }
+    // A guide that draws the rail itself offers pages with no native rail open.
+    if crate::wiring::navigation::guide_rail() {
+        return Sessions::<Actions>::inspect(stamp.surface as usize, ActionState::can_navigate)
+            == Some(true);
+    }
+    Sessions::<Actions>::inspect(stamp.surface as usize, ActionState::can_press) == Some(true)
         && Sessions::<Model>::frame(stamp.surface).with(|frame| frame.expanded)
 }
 

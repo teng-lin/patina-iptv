@@ -62,6 +62,11 @@ impl ActionState {
         self.can_press
     }
 
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn can_navigate(&self) -> bool {
+        self.can_navigate
+    }
+
     pub(crate) fn destination(&self, action: u32, shortcut: bool) -> Option<RailItem> {
         let allowed = if shortcut {
             self.can_navigate

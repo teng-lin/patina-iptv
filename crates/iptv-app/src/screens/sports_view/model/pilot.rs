@@ -79,6 +79,7 @@ pub struct SportsRailItem {
     pub icon: ImageSrc,
     pub bottom: bool,
     pub selected: bool,
+    pub focused: bool,
     pub color: String,
     pub background: String,
     pub height: f32,
@@ -711,6 +712,7 @@ impl Model {
                                     icon: nav_rail::icon(item),
                                     bottom: item.at_bottom(),
                                     selected,
+                                    focused: false,
                                     color: css(nav_rail::item_color(chrome.kit, false, selected)),
                                     background: css(rgba(0)),
                                     height: nav_rail::button_height(base_height, touch_sports),
@@ -805,6 +807,7 @@ impl Model {
         let focused_label = nav_rail::label(focused_item);
         for row in &mut frame.rail.rows {
             if row.label == focused_label {
+                row.focused = true;
                 row.color = css(nav_rail::item_color(kit, true, row.selected));
                 row.background = css(rgb(FOCUSED_CELL));
             }

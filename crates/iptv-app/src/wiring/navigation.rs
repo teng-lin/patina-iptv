@@ -118,3 +118,10 @@ pub(crate) fn guide_backdrop() -> bool {
 pub(crate) fn guide_corner() -> bool {
     guide_backdrop() && crate::mixed::custom_surface("guide-preview")
 }
+
+/// Whether that guide draws the section rail in its own page. The native rail
+/// keeps the focus and the commands but takes no space.
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn guide_rail() -> bool {
+    guide_backdrop() && crate::mixed::custom_surface("guide-rail")
+}

@@ -5,6 +5,7 @@ import { stadium } from "./SpotlightArt";
 import { sportsSlot } from "./SportsSlot";
 import { ConfirmationBody } from "./Confirmation";
 import { presentation } from "./Presentation";
+import { guideRail, sectionRail } from "./ScreenSlot";
 import { type DefaultSportsItem, type DefaultSportsRailItem } from "./DefaultUI";
 import type { SportsFrame } from "./native";
 
@@ -28,7 +29,8 @@ function sportsSender({ surface, mount, version, visible }: SportsFrame) {
   );
 }
 
-export function sportsChrome(panel: SportsFrame) {
+export function sportsChrome(frame: SportsFrame) {
+  const panel = withSectionRail(frame);
   if (panel.spotlight) {
     // Bind both slots here so a retained layout cannot renew their commands.
     const send = sportsSender(panel);
@@ -124,8 +126,29 @@ function bindRows<T extends object>(send: (action: number) => void) {
   };
 }
 
+const SECTION_RAIL = 76;
+
+// A guide's rail stays slim. `expanded` then only means that it has the focus.
+function withSectionRail(panel: SportsFrame): SportsFrame {
+  return guideRail() ? { ...panel, rail: { ...panel.rail, width: SECTION_RAIL } } : panel;
+}
+
+/** The installed guide's rail, or null for Patina's own. */
+function drawnRail(panel: SportsFrame) {
+  const { visible, agenda, rail } = panel;
+  if (!visible || agenda || !rail.visible) return null;
+  const send = sportsSender(panel);
+  return sectionRail(Object.freeze({
+    width: SECTION_RAIL,
+    items: Object.freeze(rail.rows.map(({ label, icon, selected, focused, bottom, action }) =>
+      Object.freeze({ label, icon, selected, focused, bottom, run: () => send(action) }))),
+  }));
+}
+
 export function sportsRailChrome(panel: SportsFrame) {
   const { visible, agenda, rail } = panel;
+  const drawn = drawnRail(panel);
+  if (drawn) return <View testID="sports-section-rail" style={{ width: SECTION_RAIL, flex: 1, flexShrink: 0, flexDirection: "row" }}>{drawn}</View>;
   const { expanded, width, background, gap, margin, padding, radius,
     iconSize, textSize, fontFamily } = rail;
   const select = bindRows<DefaultSportsRailItem>(sportsSender(panel));
