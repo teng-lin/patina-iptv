@@ -91,6 +91,7 @@ is below 1.0, a minor release may change behavior.
 #1487 CI: installers are no longer built for ordinary pull requests
 #1490 release notes
 #1494 build fix: the Movies menu in release builds
+#1496 test fixture: the Default example's digest
 -->
 
 ## [0.3.0-beta.1] - 2026-12-24
