@@ -1,4 +1,4 @@
-import { nativeModule, View } from "nsh";
+import { nativeModule, View, type ScrollRef } from "nsh";
 
 import { liveSender } from "./slotCommands";
 import { stadium } from "./SpotlightArt";
@@ -126,6 +126,9 @@ function bindRows<T extends object>(send: (action: number) => void) {
   };
 }
 
+// A new frame draws the rail again: keep where each window's list was.
+const railOffsets = new Map<number, number>();
+
 const SECTION_RAIL = 76;
 
 // A guide's rail stays slim. `expanded` then only means that it has the focus.
@@ -152,8 +155,8 @@ function sectionRailChrome(panel: SportsFrame) {
 
 // Also the Classic layout's own slot, whose width is native: always Patina's rail.
 export function sportsRailChrome(panel: SportsFrame) {
-  const { visible, agenda, rail } = panel;
-  const { expanded, width, background, gap, margin, padding, radius,
+  const { surface, visible, agenda, rail } = panel;
+  const { expanded, scrolls, width, background, gap, margin, padding, radius,
     iconSize, textSize, fontFamily } = rail;
   const select = bindRows<DefaultSportsRailItem>(sportsSender(panel));
   const rows = rail.rows.map(({ action, label, icon, bottom, selected,
@@ -164,9 +167,15 @@ export function sportsRailChrome(panel: SportsFrame) {
   });
   return presentation().DefaultSportsRail({
     visible, agenda,
-    rail: { visible: rail.visible, expanded, width, background, gap, margin,
+    rail: { visible: rail.visible, expanded, scrolls, width, background, gap, margin,
       padding, radius, iconSize, textSize, fontFamily, rows },
-  }, select.press);
+  }, select.press, {
+    ref: (node: ScrollRef | null) => {
+      const y = railOffsets.get(surface) ?? 0;
+      if (node && y > 0) node.scrollTo({ y, animated: false });
+    },
+    onScroll: (y) => { railOffsets.set(surface, y); },
+  });
 }
 
 export function Sports(panel: SportsFrame) {

@@ -524,6 +524,66 @@ fn sports_stays_on_both_catalog_rails_and_right_reopens_it_from_live_tv() {
     assert_eq!(player(&app), surface);
 }
 
+/// Top and bottom of the first view `selector` matches.
+#[track_caller]
+fn span(app: &Headless, selector: &str) -> (f32, f32) {
+    let screen = app.screen();
+    let id = screen.id(selector).unwrap();
+    let node = screen.layout_nodes().into_iter().find(|n| n.id == id);
+    let b = node.expect("a view laid out").bounds;
+    (b.origin.y.0, b.origin.y.0 + b.size.height.0)
+}
+
+/// A phone is short on its side: eight destinations do not fit under the
+/// guide's header, and Settings, the last, must not be the one cut off.
+#[test]
+fn a_phones_rail_keeps_settings_on_screen_and_reaches_every_item() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "1"),
+        ],
+    ) else {
+        return;
+    };
+    let (_server, _) = seed_discovery(&home);
+    let mut config = engine(nsh_core::platform::Idiom::Phone);
+    config.environment.os = nsh_core::platform::Os::Android;
+    let mut app = Headless::start_controlled(crate::headless::settings_config(config)).unwrap();
+    step(app.wait_for("id:guide-row >> text:Generated live"));
+    const RAIL: &str = "id:navigation-rail";
+    let tab = |label: &str| format!("{RAIL} >> role:tab[{label}]");
+    step(app.open_guide_groups());
+    step(app.wait_for(&tab("Settings")));
+    for size in [(792.0, 360.0), (915.0, 412.0), (360.0, 792.0)] {
+        for text in [1.0, 1.15, 1.3, 2.0] {
+            crate::ipad_windows::present(&mut app, size, text);
+            let what = format!("{size:?} at text {text}");
+            let (settings, bottom) = span(&app, &tab("Settings"));
+            assert!(
+                settings >= 0.0 && bottom <= size.1 + 0.5,
+                "Settings at {settings}..{bottom}: {what}"
+            );
+            let scrolls = app.scroll(&tab("Search"), px(1000.0)).is_ok();
+            let (last, end) = span(&app, &tab("Recently added"));
+            assert!(
+                end <= settings + 0.5 && end - last >= 35.5,
+                "the last item at {last}..{end}, Settings at {settings}: {what}"
+            );
+            if scrolls {
+                step(app.scroll(&tab("Search"), px(-1000.0)));
+            }
+            let (first, _) = span(&app, &tab("Search"));
+            assert!(first >= span(&app, RAIL).0, "Search at {first}: {what}");
+        }
+    }
+    crate::ipad_windows::present(&mut app, (792.0, 360.0), 1.15);
+    step(app.press(&tab("Settings")));
+    step(app.wait_for_settings_renderer());
+}
+
 /// Live TV chosen in any left panel shows the guide and releases the hub: a
 /// section opened over the hub from its panel has its own rail, and Live TV
 /// there closes both, not just the section (#1231).

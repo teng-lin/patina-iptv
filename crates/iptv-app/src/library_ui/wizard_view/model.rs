@@ -122,7 +122,7 @@ impl Model {
         let mut frame = WizardFrame {
             open: true,
             kicker: tr("Library setup").to_owned(),
-            text_factor: 1.0,
+            text_factor: crate::kit::scale::panel_type(),
             percent: -1,
             ..WizardFrame::default()
         };
