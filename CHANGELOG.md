@@ -60,6 +60,11 @@ is below 1.0, a minor release may change behavior.
   preview. <!-- #1461 -->
 - Swiping sideways in the Built-in, Cinema or UHF guide no longer starts a
   channel or opens its menu. <!-- #1469 #1472 #1473 -->
+- In the Built-in guide, the highlight no longer disappears on channels with
+  many short programs and stays bright on programs that have ended. Returning
+  to the live program takes you back to the current time. <!-- #1488 -->
+- On Android phones, Settings always fits in the side menu, and its text is no
+  longer oversized. <!-- #1489 -->
 
 <!-- skipped:
 #1447 CI: iOS packaging
@@ -84,6 +89,7 @@ is below 1.0, a minor release may change behavior.
 #1476 catalog lint for internal strings
 #1479 docs: getting started with the guide design tool
 #1481 CI: iOS release typecheck and bundled guide versions
+#1487 CI: installers are no longer built for ordinary pull requests
 -->
 
 ## [0.3.0-beta.1] - 2026-12-24
