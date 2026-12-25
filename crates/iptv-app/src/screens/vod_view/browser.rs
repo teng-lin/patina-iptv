@@ -26,7 +26,6 @@ fn all_label(kind: Kind) -> &'static str {
     }
 }
 
-#[cfg(any(test, not(patina_embedded_ui)))]
 fn rail_labels(store: VodStore) -> bool {
     store.chrome().control == Control::Navigation && !store.chrome().one_pane
 }
