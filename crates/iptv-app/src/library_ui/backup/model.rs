@@ -138,7 +138,7 @@ impl Model {
                     action: cancel_id,
                 },
             ],
-            text_factor: 1.0,
+            text_factor: crate::kit::scale::panel_type(),
             ..BackupFrame::default()
         };
 

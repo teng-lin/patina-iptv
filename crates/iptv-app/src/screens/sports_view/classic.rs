@@ -8,7 +8,7 @@ mod timeline;
 use super::*;
 use crate::kit::layout::{COLUMN_GAP, PREVIEW_MARGIN};
 use crate::kit::list_rows;
-use crate::kit::ui_kit::{self, round_back};
+use crate::kit::ui_kit::{self, FocusScroll, round_back};
 use iptv_presentation::browse::RailItem;
 
 const GROUP_WIDTH: f32 = 234.0;
@@ -306,9 +306,9 @@ fn navigation(
             - inset.top.0
             - inset.bottom.0
             - 16.0;
-        rail::item_height_for(available, items.with(Vec::len))
+        items.with(|items| rail::item_height(available, items, expanded()))
     };
-    let part = move |bottom| {
+    let part = move |bottom, list: Option<FocusScroll>| {
         view().child(dynamic(move || {
             view().children(
                 items
@@ -316,7 +316,7 @@ fn navigation(
                     .into_iter()
                     .filter(move |item| item.at_bottom() == bottom)
                     .map(move |item| {
-                        rail::item_button(
+                        let row = rail::item_button(
                             kit,
                             touch,
                             size,
@@ -329,7 +329,13 @@ fn navigation(
                                 height,
                             },
                             move || store.choose_destination(item),
-                        )
+                        );
+                        match list {
+                            Some(list) => {
+                                list.control(row, move || store.pane() == Pane::Rail(item))
+                            }
+                            None => row,
+                        }
                     }),
             )
         }))
@@ -347,9 +353,15 @@ fn navigation(
         .overflow_hidden()
         .py(px(8.0))
         .bg(move || rgb(kit.with_theme(|theme| theme.background.panel)))
-        .child(part(false))
-        .child(view().flex_1())
-        .child(part(true))
+        .child(when(|| !rail::scrolls(), move || part(false, None)))
+        .child(
+            when(rail::scrolls, move || {
+                let list = FocusScroll::new();
+                list.view().flex_1().child(part(false, Some(list)))
+            })
+            .otherwise(|| view().flex_1()),
+        )
+        .child(part(true, None))
 }
 
 fn header(

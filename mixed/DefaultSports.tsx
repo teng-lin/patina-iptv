@@ -1,4 +1,4 @@
-import { Image, Scroll, Text, View, type ImageAsset } from "nsh";
+import { Image, Scroll, Text, View, type ImageAsset, type ScrollRef } from "nsh";
 
 export interface DefaultSportsBodyPanel {
   visible: boolean;
@@ -60,6 +60,8 @@ export interface DefaultSportsRailPanel<
   rail: {
     visible: boolean;
     expanded: boolean;
+    /** The rows above Settings scroll (a phone). */
+    scrolls?: boolean;
     width: number;
     background: string;
     gap: number;
@@ -261,6 +263,7 @@ export function DefaultSportsPreview(
 export function DefaultSportsRail<T extends DefaultSportsRailItem>(
   panel: DefaultSportsRailPanel<T>,
   onSelect: (item: T) => void,
+  scroll?: { ref: (node: ScrollRef | null) => void; onScroll: (y: number) => void },
 ) {
   if (!panel.visible || panel.agenda || !panel.rail.visible) return null;
   const r = panel.rail;
@@ -322,8 +325,20 @@ export function DefaultSportsRail<T extends DefaultSportsRailItem>(
       }}
     >
       <View testID="sports-navigation-rail" style={{ flex: 1 }}>
-        <View>{r.rows.filter((item) => !item.bottom).map(row)}</View>
-        <View style={{ flex: 1 }} />
+        {r.scrolls ? (
+          <Scroll
+            ref={scroll?.ref}
+            onScroll={(e) => scroll?.onScroll(e.offset.y)}
+            style={{ flex: 1 }}
+          >
+            {r.rows.filter((item) => !item.bottom).map(row)}
+          </Scroll>
+        ) : (
+          <>
+            <View>{r.rows.filter((item) => !item.bottom).map(row)}</View>
+            <View style={{ flex: 1 }} />
+          </>
+        )}
         <View>{r.rows.filter((item) => item.bottom).map(row)}</View>
       </View>
     </View>

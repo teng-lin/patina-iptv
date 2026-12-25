@@ -1,4 +1,4 @@
-import { computed, type JSX, nativeModule, View } from "nsh";
+import { computed, type JSX, nativeModule, Scroll, View, type ScrollRef, type ViewRef } from "nsh";
 import { presentation } from "./Presentation";
 import { destinationRows, openDestination } from "./Destinations";
 import type { CatalogSources } from "./GuideServices";
@@ -9,6 +9,9 @@ const { RailPilot } = nativeModule<typeof import("./native")>("patina/desktop");
 export function railFrame(surface: number) {
   return RailPilot.frame(surface);
 }
+
+// A new frame draws the rows again: keep where each window's list was.
+const offsets = new Map<number, number>();
 
 /** The items of Patina's panel, for every page that shows it. */
 export function railItems(
@@ -54,11 +57,37 @@ export function railItems(
       fontFamily,
       onPress: () => press(action),
     });
+  const top = frame.rows.filter((item) => !item.bottom);
+  const bottom = <View>{frame.rows.filter((item) => item.bottom).map(row)}</View>;
+  if (!frame.scrolls) {
+    return [<View>{top.map(row)}</View>, middle, <View style={{ flex: 1 }} />, bottom];
+  }
+  // On a phone the list scrolls and Settings keeps its place under it.
+  const focusable = (item: RailRow) => {
+    if (item.background === "transparent") return row(item);
+    let node: ViewRef | null = null;
+    return (
+      <View
+        ref={(current) => { node = current; }}
+        onLayout={() => node?.reveal({ vertical: "nearest", animated: false })}
+      >
+        {row(item)}
+      </View>
+    );
+  };
   return [
-    <View>{frame.rows.filter((item) => !item.bottom).map(row)}</View>,
-    middle,
-    <View style={{ flex: 1 }} />,
-    <View>{frame.rows.filter((item) => item.bottom).map(row)}</View>,
+    <Scroll
+      ref={(node: ScrollRef | null) => {
+        const y = offsets.get(frame.surface) ?? 0;
+        if (node && y > 0) node.scrollTo({ y, animated: false });
+      }}
+      onScroll={(e) => { offsets.set(frame.surface, e.offset.y); }}
+      style={{ flex: 1 }}
+    >
+      {top.map(focusable)}
+      {middle}
+    </Scroll>,
+    bottom,
   ];
 }
 

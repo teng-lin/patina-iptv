@@ -949,11 +949,12 @@ mod tests {
                     ChooserKind::History,
                     ChooserKind::Leave,
                     ChooserKind::RemoveMissing,
+                    ChooserKind::ClearRecent,
                 ]
                 .map(crate::stores::chooser::title),
             )
             .collect::<BTreeSet<_>>();
-        assert_eq!(titles.len(), kinds.len() + 3);
+        assert_eq!(titles.len(), kinds.len() + 4);
         assert_eq!(Kind::Track(Track::Text).title(), "Subtitles");
         let sizes: BTreeSet<_> = PictureSize::ALL.iter().map(|p| picture_label(*p)).collect();
         assert_eq!(sizes.len(), PictureSize::ALL.len());

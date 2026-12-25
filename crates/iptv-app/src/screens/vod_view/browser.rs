@@ -41,7 +41,8 @@ pub(super) fn rail_item_height(store: VodStore, kit: Kit) -> f32 {
     } else {
         0.0
     };
-    rail::item_height_below(above, store.chrome().destinations.len())
+    let chrome = store.chrome();
+    rail::item_height_below(above, &chrome.destinations, rail_labels(store))
 }
 
 pub(super) fn rail_focused(store: VodStore, kit: Kit, item: RailItem) -> bool {
@@ -107,8 +108,17 @@ fn native_navigation(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -
                 .mb(px(rail::ITEM_MARGIN))
             },
         ))
-        .child(part(false))
-        .child(view().flex_1())
+        // On a phone the list scrolls and Settings keeps its place under it.
+        .child(when(|| !rail::scrolls(), move || part(false)))
+        .child(
+            when(rail::scrolls, move || {
+                ui_kit::FocusScroll::new()
+                    .view()
+                    .flex_1()
+                    .child(part(false))
+            })
+            .otherwise(|| view().flex_1()),
+        )
         .child(part(true))
 }
 

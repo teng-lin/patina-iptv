@@ -242,7 +242,7 @@ export function SettingsPagesLayout(props: {
           ? <UiUpdates focused={() => read().updatesFocused} request={() => read().updatesRequest} /> : null}
         {() => shortGallery() ? null : <View
           style={{
-            height: SETTINGS_LAYOUT.footerHeight * Math.max(1, read().textFactor),
+            height: read().footerHeight,
             paddingHorizontal: 4,
             justifyContent: "center",
           }}

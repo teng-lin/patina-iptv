@@ -293,7 +293,8 @@ jobs:
       - name: Require every native pin to be published
         if: >-
           (github.event_name != 'pull_request' && github.event_name != 'merge_group') ||
-          fromJSON(needs.plan.outputs.plan).version_only == true
+          fromJSON(needs.plan.outputs.plan).version_only == true ||
+          fromJSON(needs.plan.outputs.plan).release_pr == true
         timeout-minutes: 5
         env:
           EVENT: ${{ github.event_name }}

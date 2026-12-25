@@ -29,7 +29,7 @@ and the Atlas, withdrawal, Beacon and built-in cases. See the
 | Reader/writer/analysis independence gates | Exact isolated gates on Linux | Exact gates on every host | Exact gates on every host |
 | Android compile | Both ARM ABIs for production Rust/dependency/Android changes | Both ARM ABIs | Shipping package jobs compile both |
 | Tablet/TV playback, lifecycle and remote-input smoke | UI/Android/runtime/player/input/network changes | Both forms | Both forms for candidate code |
-| Installers and APK/AAB | Desktop installers for packaging scripts, resources and bundled runtime changes; one x86_64 debug APK for selected emulator smoke | Desktop preview formats; ARM compilation and emulator smoke | Unsigned release ARM APK/AAB and desktop installers, built once and retained |
+| Installers and APK/AAB | Desktop installers for packaging scripts, resources and bundled runtime changes, and all of them for a [release pull request](#desktop-installers-on-pull-requests); one x86_64 debug APK for selected emulator smoke | Desktop preview formats; ARM compilation and emulator smoke | Unsigned release ARM APK/AAB and desktop installers, built once and retained |
 | Coverage and floors | Manual **Coverage** workflow available | Full workspace | Full report for this candidate SHA |
 | Fuzz | Affected targets, 30 seconds each; common dependency changes select all | All targets, 300 seconds each | All targets, 30 seconds each from the restored corpus (only nightly saves it) |
 | Allocation and large EPG/catalog budgets | Storage/import/EPG and their parser, schedule and model dependencies; small functional regressions stay in Linux tests | Full release-mode fixture, including ignored million-program EPG case | Full release-mode fixture |
@@ -100,6 +100,25 @@ Cargo manifest and workspace lockfile changes still run native compilation on
 all desktop hosts and Android. The desktop installer jobs run when the PR also
 changes a packaging recipe or a shipped resource. Updating the generated
 package lockfile still runs the lock-graph consistency checks.
+
+### Desktop installers on pull requests
+
+A pull request builds the Windows, Linux and macOS installers when it changes
+how they are packaged: platform packaging scripts, `hosts/`, the package
+workflows, installer notices and shipped resources, or a CI input that affects
+every lane. Changing the shipped TSX (`mixed/**`) alone builds none. Instead the
+Linux `app` host job compiles the release profile with that UI embedded
+(`cargo check --release`), so `build.rs` rejects what a release build would,
+such as a bundled guide offered under the wrong version. It does not link,
+package or start anything.
+
+A pull request whose head branch is `release/v*` builds every installer, also
+when only versions and the changelog changed.
+
+The nightly schedule runs on the default branch, `master`, only. **Nothing
+scheduled packages a release development branch** such as `develop/0.3.0`: its
+installers are built by the release pull request, by a pull request that changes
+packaging, or by dispatching Validation by hand on that branch.
 
 Performance journeys retain their approved three repetitions and exact
 store-read/player-open ceilings. Their wall-clock values remain informational.

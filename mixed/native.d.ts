@@ -377,6 +377,7 @@ export interface Frame {
   accentLight: string;
   accentMain: string;
   textFactor: number;
+  footerHeight: number;
   surface: number;
   version: number;
   close: number;
@@ -1348,6 +1349,7 @@ export interface RailFrame {
   destination: number;
   canNavigate: boolean;
   expanded: boolean;
+  scrolls: boolean;
   gap: number;
   margin: number;
   padding: number;
@@ -1740,6 +1742,7 @@ export interface SportsPreview {
 export interface SportsRail {
   visible: boolean;
   expanded: boolean;
+  scrolls: boolean;
   width: number;
   background: string;
   gap: number;

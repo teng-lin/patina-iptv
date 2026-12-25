@@ -90,6 +90,7 @@ pub struct SportsRailItem {
 pub struct SportsRail {
     pub visible: bool,
     pub expanded: bool,
+    pub scrolls: bool,
     pub width: f32,
     pub background: String,
     pub gap: f32,
@@ -698,7 +699,7 @@ impl Model {
                         - inset.top.0
                         - inset.bottom.0
                         - 16.0;
-                    let base_height = nav_rail::item_height_for(available, items.len());
+                    let base_height = nav_rail::item_height(available, &items, rail_expanded);
                     let rows = if rail_visible {
                         items
                             .into_iter()
@@ -726,6 +727,7 @@ impl Model {
                     let rail = SportsRail {
                         visible: rail_visible,
                         expanded: rail_expanded,
+                        scrolls: nav_rail::scrolls(),
                         width: if rail_expanded {
                             nav_rail::RAIL_W
                                 + (nav_rail::RAIL_OPEN_W - nav_rail::RAIL_W) * chrome.size.get()

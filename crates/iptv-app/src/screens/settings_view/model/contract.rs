@@ -8,6 +8,7 @@ use crate::kit::{
 use crate::stores::settings_screen::{
     EditorAction, RowId, SettingsRowKind, VpnAction, VpnEditorView,
 };
+use crate::theme::SETTINGS_FOOTER_HEIGHT;
 
 use nsh_core::prelude::*;
 
@@ -132,6 +133,7 @@ pub struct Frame {
     pub accent_light: String,
     pub accent_main: String,
     pub text_factor: f32,
+    pub footer_height: f32,
     pub surface: u32,
     pub version: u32,
     pub close: u32,
@@ -249,7 +251,20 @@ impl Model {
                 f.accent_main = format!("#{:06X}", theme.accent.main);
                 f.accent_light = format!("#{:06X}", theme.accent.light);
             });
-            f.text_factor = store.text_factor();
+            let text = store.text_factor();
+            let (type_factor, footer) = if crate::kit::scale::phone() {
+                // The platform applies the system's text size to the panel's
+                // text: here it would count twice.
+                let own = text / font_scale().max(f32::EPSILON);
+                (
+                    own * crate::kit::scale::panel_type(),
+                    crate::kit::scale::PHONE,
+                )
+            } else {
+                (text, 1.0)
+            };
+            f.text_factor = type_factor;
+            f.footer_height = SETTINGS_FOOTER_HEIGHT * footer * text.max(1.0);
         }
         if !store.is_open() {
             let Some(focus) = blocked else {

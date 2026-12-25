@@ -17,6 +17,7 @@
 
 use std::time::Duration;
 
+use crate::AppHeadlessExt;
 use crate::ipad_windows::{BAR_CONTROLS, channel_selected, header_fits_as, player, present};
 use crate::personalization::step;
 use crate::tv_shared_controls::{persistent, preview_fixture_with};
@@ -123,6 +124,47 @@ fn phone_guide_stacks_upright_and_keeps_the_preview_beside_on_its_side() {
         }
         for size in SIDEWAYS {
             assert!(!policy(size, text).stacked(), "{size:?} at {text}");
+        }
+    }
+}
+
+/// The height of the first shown text that reads `label`.
+#[track_caller]
+fn text_height(app: &crate::headless::Headless, selector: &str) -> f32 {
+    let screen = app.screen();
+    let id = screen.id(selector).unwrap();
+    let node = screen.layout_nodes().into_iter().find(|n| n.id == id);
+    node.expect("a text laid out").bounds.size.height.0
+}
+
+/// Settings once applied the system's text size on top of the platform, and
+/// not the phone's scale: at 1.3 its text was twice the guide's.
+#[test]
+fn phone_settings_draw_as_large_as_the_guide_at_every_text_size() {
+    let Some(home) = isolated!() else { return };
+    let (mut fixture, _lifetime) = preview_fixture_with(home, |settings| {
+        settings.set("guide.autoplay", Value::Bool(false)).unwrap();
+    });
+    let app = &mut fixture.app;
+    step(app.set_environment("phone", phone));
+    present(app, SIDEWAYS[0], 1.0);
+    step(app.open_guide_groups());
+    step(app.press("id:navigation-rail >> role:tab[Settings]"));
+    step(app.wait_for_settings_renderer());
+    step(app.wait_for_within("id:settings-content >> role:tab[General]", WAIT));
+    for size in SIDEWAYS {
+        for text in [1.0, 1.15, 1.3, 2.0] {
+            present(app, size, text);
+            let what = format!("{size:?} at text {text}");
+            let page = text_height(
+                app,
+                "id:settings-content >> role:tab[General] >> text:General",
+            );
+            let guide = text_height(app, "id:guide-channel-name >> nth=0");
+            assert!(
+                (page - guide).abs() <= 1.5,
+                "Settings {page}, the guide {guide}: {what}"
+            );
         }
     }
 }

@@ -134,6 +134,23 @@ pub(crate) fn record_control_enabled(owner: Owner) -> bool {
                     .is_some_and(|ch| live.playing_channel() == Some(ch))))
 }
 
+/// Whether the Record control waits for its own last press: a recording
+/// starts or stops, and the control can act again once it has. It keeps its
+/// place, and a remote's focus, meanwhile.
+pub(crate) fn record_control_waits(owner: Owner) -> bool {
+    let Some(live) = crate::root::player::live_surface(owner) else {
+        return false;
+    };
+    let Some(s) = store(owner) else {
+        return false;
+    };
+    let control = s.recording_control(false);
+    control.busy
+        && (control.active
+            || (crate::wiring::capabilities::record_now().offered()
+                && live.playing_channel().is_some()))
+}
+
 pub(crate) fn invalidate_context(owner: Owner, shifted: impl Fn(usize) -> bool) {
     if let Some(s) = store(owner) {
         s.invalidate_context(shifted);
@@ -204,7 +221,7 @@ mod tests {
     use std::rc::Rc;
     use std::task::{Context, Poll, Waker};
 
-    use iptv_core::recording::{Job, JobId, Request, Status};
+    use iptv_core::recording::{CaptureSelection, Job, JobId, Request, Status};
     use iptv_presentation::panels::Control;
     use nsh_core::element::{Runtime, create_root};
 
@@ -252,11 +269,19 @@ mod tests {
         state: &Rc<FakeRecordingsState>,
         playing_live_channel: Rc<dyn Fn() -> Option<usize>>,
     ) -> RecordingsStore {
+        make_recordings_with(state, ReadyTasks, playing_live_channel)
+    }
+
+    fn make_recordings_with(
+        state: &Rc<FakeRecordingsState>,
+        tasks: impl TaskPort + 'static,
+        playing_live_channel: Rc<dyn Fn() -> Option<usize>>,
+    ) -> RecordingsStore {
         let store = RecordingsStore::new(
             FakeRecordingsPort {
                 state: Rc::clone(state),
             },
-            ReadyTasks,
+            tasks,
             IgnoreNotices,
             RecordingsHooks {
                 request_parental: Rc::new(|_, current, done| {
@@ -278,6 +303,50 @@ mod tests {
         store.open();
         store.close();
         store
+    }
+
+    /// Starts no task, so a requested recording stays on its way.
+    struct HeldTasks;
+    impl TaskPort for HeldTasks {
+        fn spawn(&self, _task: BoxFuture<()>) {}
+    }
+
+    #[test]
+    fn a_starting_recording_makes_the_control_wait_and_not_vanish() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let (owner, ()) = create_root(|| {
+            let ui = Owner::current();
+            let (player, _) = crate::root::player::build_player_store();
+            player.command(PlayerCommand::SetPlayback(Playback::Live));
+            player.command(PlayerCommand::SetPlaying(Some(0)));
+            let state = Rc::new(FakeRecordingsState::default());
+            *state.capture.borrow_mut() = Some(CaptureSelection::Channel {
+                original: active_job("ch-0").request,
+                incarnation: "one".to_owned(),
+            });
+            let live = Rc::new(Cell::new(Some(0)));
+            let playing_live = Rc::clone(&live);
+            let recordings =
+                make_recordings_with(&state, HeldTasks, Rc::new(move || playing_live.get()));
+            crate::stores::window::FixtureStores::default()
+                .with(player)
+                .with(recordings)
+                .provide();
+            assert!(!record_control_waits(ui), "idle");
+            recordings.toggle_current();
+            assert!(!record_control_enabled(ui), "one press, one recording");
+            assert!(record_control_waits(ui));
+            // A replay has no Record to keep.
+            live.set(None);
+            player.command(PlayerCommand::SetPlayback(Playback::CatchUp {
+                start: 60,
+                offset: 15,
+                window: None,
+            }));
+            assert!(!record_control_waits(ui));
+        });
+        owner.dispose();
     }
 
     #[test]

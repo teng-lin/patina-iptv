@@ -167,6 +167,60 @@ fn android_tv_offers_record_now_and_the_library_directly() {
     finish_host(app, server);
 }
 
+/// Record keeps the remote's focus while its recording starts: the next OK
+/// is Record's again, never Play/pause's.
+#[test]
+fn record_keeps_the_remotes_focus_while_its_recording_starts() {
+    fn here() {}
+    let Some(home) = home(std::any::type_name_of_val(&here), "android") else {
+        return;
+    };
+    iptv_app::use_remote_key_phases();
+    let (mut app, path, _, server) = start_capture_host(&home, Idiom::Tv, Some("tv"));
+    let app_ref = &mut app;
+    step(app_ref.press("text:A"));
+    step(app_ref.press("text:A"));
+    step(app_ref.wait_for_within("text:▶", WAIT));
+    step(app_ref.wait_for("label:Video"));
+    step(app_ref.remote_tap(RemoteKey::Ok));
+    step(app_ref.wait_for("id:play-bar-play-pause"));
+    let selected = |app: &Headless, id: &str| {
+        app.screen()
+            .accessibility_state(&format!("id:{id}"))
+            .is_ok_and(|state| state.selected)
+    };
+    let pressed = |app: &Headless, id: &str| {
+        app.screen()
+            .accessibility_state(&format!("id:{id}"))
+            .unwrap()
+            .pressed
+    };
+    // One Right at a time; the row is shorter than this.
+    for _ in 0..12 {
+        if selected(app_ref, "play-bar-record") {
+            break;
+        }
+        step(app_ref.remote_tap(RemoteKey::Right));
+    }
+    assert!(selected(app_ref, "play-bar-record"), "Record is in reach");
+    let playing = pressed(app_ref, "play-bar-play-pause");
+    step(app_ref.remote_tap(RemoteKey::Ok));
+    assert!(
+        selected(app_ref, "play-bar-record"),
+        "the press keeps the focus"
+    );
+    assert!(!selected(app_ref, "play-bar-play-pause"));
+    step(app_ref.remote_tap(RemoteKey::Ok));
+    assert_eq!(
+        pressed(app_ref, "play-bar-play-pause"),
+        playing,
+        "the second OK did not pause"
+    );
+    wait_for_jobs(app_ref, &path, "a capture starts", |jobs| jobs.len() == 1);
+    assert!(selected(app_ref, "play-bar-record"));
+    finish_host(app, server);
+}
+
 #[test]
 fn android_phones_and_tablets_move_record_now_under_more_first_and_show_the_library_once_it_holds_one()
  {

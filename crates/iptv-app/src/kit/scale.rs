@@ -197,6 +197,18 @@ pub fn text_factor() -> f32 {
     font_factor() * font_scale()
 }
 
+/// The scale of a Screens panel's own type (Settings, Library setup), whose
+/// rows are 16 sp. On a phone they draw as large as the native lists there
+/// (14 sp); the platform applies the system's text size on top.
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn panel_type() -> f32 {
+    if phone() {
+        crate::kit::fonts::LIST_ITEM * PHONE / 16.0
+    } else {
+        1.0
+    }
+}
+
 /// Text size for controls whose geometry does not follow the guide scale.
 pub(crate) fn font_px(size: f32) -> Points {
     px(size * font_factor())
