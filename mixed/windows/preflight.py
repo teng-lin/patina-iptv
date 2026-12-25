@@ -186,6 +186,7 @@ SCREENS_TSX_SOURCES = (
     "DeviceSync.tsx",
     "Confirmation.tsx",
     "EditorButton.tsx",
+    "GroupBrowser.tsx",
     "CastPairing.tsx",
     "ChannelPreview.tsx",
     "GameCheck.tsx",
