@@ -211,6 +211,7 @@ fn on_timeline(store: GuideStore) -> bool {
 /// The rows around the cursor, read once per place rather than per frame.
 /// Blank while keys repeat, like the description, unless they stand in for
 /// the native rows: then they follow each key as those do.
+#[allow(clippy::too_many_arguments)]
 fn lineup_of(
     store: GuideStore,
     program: Memo<Focused>,
