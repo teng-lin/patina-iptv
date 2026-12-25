@@ -185,7 +185,10 @@ fn shelf_action(ui: Owner, action: Action) -> bool {
     }
     let items = (hooks.rail_items)();
     let mut choices: Vec<_> = items.iter().copied().map(Shelf::Destination).collect();
-    if !items.is_empty()
+    // A menu across the top holds the sections alone, side by side.
+    let across = crate::wiring::navigation::section_menu() == SectionMenu::Top;
+    if !across
+        && !items.is_empty()
         && let Some(entry) = list_shortcut(store.list_entry(), (hooks.visible_entries)())
     {
         choices.insert(1, Shelf::List(entry));
@@ -194,7 +197,12 @@ fn shelf_action(ui: Owner, action: Action) -> bool {
     if hooks.add_playlist.is_some() && nsh_core::prelude::untracked(|| store.list_len()) == 0 {
         choices.push(Shelf::AddPlaylist);
     }
-    match shortcut_step(page, action, &choices) {
+    let step = if across {
+        menu_step(page, action, &choices)
+    } else {
+        shortcut_step(page, action, &choices)
+    };
+    match step {
         Shortcut::Pass => return false,
         Shortcut::Consume => {}
         Shortcut::Focus(next) => set(next),
@@ -262,6 +270,21 @@ fn shortcut_step(page: Shelf, action: Action, choices: &[Shelf]) -> Shortcut {
     }
 }
 
+/// The same choices in a row above the channels: Left and Right step through
+/// them, and Down returns to the channels.
+#[cfg(feature = "mixed-screens")]
+fn menu_step(page: Shelf, action: Action, choices: &[Shelf]) -> Shortcut {
+    let turned = match action {
+        Action::MoveLeft if choices.first() == Some(&page) => return Shortcut::Consume,
+        Action::MoveLeft => Action::MoveUp,
+        Action::MoveRight => Action::MoveDown,
+        Action::MoveUp => Action::MoveLeft,
+        Action::MoveDown => Action::MoveRight,
+        other => other,
+    };
+    shortcut_step(page, turned, choices)
+}
+
 #[cfg(all(test, feature = "mixed-screens"))]
 mod tests {
     use super::*;
@@ -308,6 +331,40 @@ mod tests {
                 Shortcut::Activate
             ));
         }
+    }
+
+    #[test]
+    fn a_menu_across_the_top_steps_sideways_and_down_leaves_it() {
+        let choices = [
+            Shelf::Destination(RailItem::Search),
+            Shelf::Destination(RailItem::Tv),
+        ];
+        let [first, last] = choices;
+        for (page, action, want) in [
+            (first, Action::MoveRight, last),
+            (last, Action::MoveRight, last),
+            (last, Action::MoveLeft, first),
+            (first, Action::MoveDown, Shelf::Home),
+            (last, Action::MoveDown, Shelf::Home),
+        ] {
+            assert!(
+                matches!(menu_step(page, action, &choices), Shortcut::Focus(next) if next == want)
+            );
+        }
+        for (page, action) in [
+            (first, Action::MoveLeft),
+            (first, Action::MoveUp),
+            (last, Action::MoveUp),
+        ] {
+            assert!(matches!(
+                menu_step(page, action, &choices),
+                Shortcut::Consume
+            ));
+        }
+        assert!(matches!(
+            menu_step(last, Action::Select, &choices),
+            Shortcut::Activate
+        ));
     }
 
     #[test]

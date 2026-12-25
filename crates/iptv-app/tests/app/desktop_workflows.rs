@@ -7266,6 +7266,112 @@ fn mixed_up_opens_the_menu_of_the_designs_home() {
     }
 }
 
+/// A Home with its sections across the top and its channels in a strip: Left
+/// and Right move along either one, Up goes to the sections, and Down or Back
+/// returns to the same channel. Nothing tunes.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_top_menu_and_strip_follow_left_and_right() {
+    if std::env::var_os("PATINA_TEST_TOP_MENU").is_none() {
+        return;
+    }
+    let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let tunes = iptv_app::tune_requests(0);
+    let chosen = |i| format!("id:{prefix}-home-focus >> text:{}", channel(i));
+    let home_button = format!("id:{prefix}-home-open");
+    let items = format!("id:{prefix}-top-navigation");
+    // The sections that show the keys' place, by their position.
+    let lit = |app: &Headless| -> Vec<usize> {
+        (0..12)
+            .filter(|i| {
+                let item = format!("id:{prefix}-nav-{i}");
+                app.screen()
+                    .view_style(&item)
+                    .is_ok_and(|v| v.and_then(|v| v.background_color) == Some(0x68EFCBFF))
+            })
+            .collect()
+    };
+    step(app.wait_for(&format!("id:{prefix}-guide-0")));
+    step(app.wait_for(&chosen(1)));
+    for (key, at) in [("right", 2), ("right", 3), ("right", 4), ("left", 3)] {
+        step(app.press_key(key));
+        step(app.wait_for(&chosen(at)));
+    }
+    assert!(lit(app).is_empty());
+    for leave in ["down", "escape"] {
+        step(app.press_key("up"));
+        app.settle();
+        let live = lit(app);
+        assert_eq!(live.len(), 1, "Up marks one section");
+        let live = live[0];
+        assert!(live > 0, "Search stands before Live TV");
+        step(app.press_key("right"));
+        app.settle();
+        assert_eq!(lit(app), [live + 1]);
+        for at in (0..=live).rev() {
+            step(app.press_key("left"));
+            app.settle();
+            assert_eq!(lit(app), [at]);
+        }
+        // The first section is the end of the row.
+        for key in ["left", "up"] {
+            step(app.press_key(key));
+            app.settle();
+            assert_eq!(lit(app), [0]);
+        }
+        step(app.press_key(leave));
+        app.settle();
+        assert!(lit(app).is_empty(), "{leave} leaves the sections");
+        step(app.wait_for(&chosen(3)));
+    }
+    // OK on Live TV opens TV Guide, on the same channel.
+    step(app.press_key("up"));
+    app.settle();
+    step(app.wait_for(&items));
+    step(app.press_key("enter"));
+    step(app.wait_for(&home_button));
+    // There Up and Down move along the channels, and Left and Right in time.
+    let guide = format!("id:{prefix}-guide");
+    // The half hours along the top, whatever the time is now.
+    let hours = |app: &Headless| -> Vec<String> {
+        let clock = |t: &&str| {
+            t.len() == 5
+                && t.as_bytes()[2] == b':'
+                && t.bytes().filter(u8::is_ascii_digit).count() == 4
+        };
+        let screen = app.screen();
+        screen
+            .texts()
+            .into_iter()
+            .filter(clock)
+            .map(str::to_owned)
+            .collect()
+    };
+    // The chosen channel is named above the rows as well as in its own.
+    let named = |app: &Headless, i| {
+        let name = format!("{guide} >> text:{}", channel(i));
+        app.screen().count(&name).unwrap()
+    };
+    step(app.wait_for(&guide));
+    step(app.press_key("down"));
+    app.settle();
+    let before = hours(app);
+    assert!(before.len() >= 2, "{before:?}");
+    assert_eq!((named(app, 3), named(app, 4)), (1, 2));
+    for _ in 0..4 {
+        step(app.press_key("right"));
+    }
+    app.settle();
+    assert_ne!(hours(app), before, "Right moves TV Guide in time");
+    assert_eq!((named(app, 3), named(app, 4)), (1, 2));
+    click(app, &home_button);
+    step(app.wait_for(&chosen(4)));
+    assert_eq!(iptv_app::tune_requests(0), tunes);
+}
+
 /// A design that draws the section rail itself never has Patina's panel laid
 /// over it. The remote walks its rail on Live TV and in the Sports hub, and
 /// Back leaves the rail for the page.
