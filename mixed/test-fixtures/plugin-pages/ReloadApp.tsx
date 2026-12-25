@@ -11,7 +11,7 @@ import type { GuideHeaderFrame } from "../../native";
 
 const source = signal({
   surface: 0, mount: 1, version: 1, channelName: "Garden",
-  lineup: [{ channel: "Garden", title: "Seeds", next: {}, select: 7 }],
+  lineup: [{ channel: "Garden", title: "Seeds", next: {}, airings: [], select: 7 }],
   lineupNext: {}, full: { active: true, covered: false, state: "ready" },
 } as unknown as GuideHeaderFrame);
 const log = signal("");

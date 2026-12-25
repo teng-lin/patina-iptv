@@ -3,6 +3,10 @@
 //! The Screens UI bundle owns the layouts, the saved choice and the way back
 //! when one fails (`mixed/GuideGallery.tsx`). This is the row and its choice
 //! list. A pick reaches the bundle as a counted request in the Settings frame.
+//!
+//! A TV has the built-in layout only. The bundle asks `layoutsOffered`
+//! (`shell/mixed/settings.rs`) before it reads the saved choice, so a TV
+//! neither loads nor overwrites it.
 use crate::kit::i18n::{key, tr, trf};
 use iptv_settings::{
     Section,

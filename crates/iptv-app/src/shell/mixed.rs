@@ -44,6 +44,7 @@ mod wizard;
 
 use crate::library_ui::{backup as backup_view, wizard_view};
 use settings::SettingsBridge;
+pub(crate) use settings::follow_device;
 
 use nsh_core::prelude::*;
 
@@ -913,9 +914,10 @@ pub(crate) fn shows_ui_updates(surface: usize) -> bool {
                 .is_some_and(|props| props.supports_ui_updates.get() == Some(true))
         })
 }
-/// The layouts this surface's Settings may offer.
+/// The layouts this surface's Settings may offer. None on a TV, whatever its
+/// bundle reports.
 pub(crate) fn layout_report(surface: usize) -> Option<crate::kit::layout::choice::LayoutReport> {
-    if surface != 0 {
+    if surface != 0 || crate::kit::scale::tv() {
         return None;
     }
     global::<Option<MixedRootProps>>().with(|props| {

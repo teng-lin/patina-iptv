@@ -67,6 +67,7 @@ impl Screen {
             entries: crate::lists::VisibleEntries::all(entry_count(&*self.catalog)),
             rail: &self.rail.clone(),
             back_to_now: true,
+            menu: SectionMenu::Patina,
         };
         let o = self.focus.navigate(m, &cols, &self.view);
         self.follow(o)
@@ -78,6 +79,7 @@ impl Screen {
             entries: crate::lists::VisibleEntries::all(entry_count(&*self.catalog)),
             rail: &rail,
             back_to_now: true,
+            menu: SectionMenu::Patina,
         };
         let o = self.focus.ok(&cols, &self.view);
         self.follow(o)
@@ -89,6 +91,7 @@ impl Screen {
             entries: crate::lists::VisibleEntries::all(entry_count(&*self.catalog)),
             rail: &rail,
             back_to_now: self.back_to_now,
+            menu: SectionMenu::Patina,
         };
         self.focus.back(&cols, &self.view)
     }
@@ -198,6 +201,7 @@ fn steps_whose_previews_wait_owe_only_the_group_the_focus_rests_on() {
         entries: crate::lists::VisibleEntries::all(entry_count(&*s.catalog)),
         rail: &s.rail.clone(),
         back_to_now: true,
+        menu: SectionMenu::Patina,
     };
     // Three steps whose previews the shell defers: only the last is owed.
     for _ in 0..3 {
@@ -301,6 +305,7 @@ fn the_player_list_selects_a_list_without_touching_the_columns() {
         entries: crate::lists::VisibleEntries::all(entry_count(&*s.catalog)),
         rail: &rail,
         back_to_now: true,
+        menu: SectionMenu::Patina,
     };
     assert!(s.focus.preview_list(FIRST_GROUP + 1, &cols));
     s.rebuild(false);
@@ -417,6 +422,7 @@ fn rail_items_keep_movies_and_shows_reachable_across_playlists() {
         entries: crate::lists::VisibleEntries::all(3),
         rail: &items,
         back_to_now: true,
+        menu: SectionMenu::Patina,
     };
     assert_eq!(
         f.tap_rail(4, &cols, &SyntheticList),
@@ -482,6 +488,7 @@ fn a_tap_on_a_group_selects_and_filters_it() {
         entries: crate::lists::VisibleEntries::all(cols_entries),
         rail: &rail,
         back_to_now: true,
+        menu: SectionMenu::Patina,
     };
     let o = s.focus.tap_entry(Entry::Group(2).index(), &cols);
     s.follow(o);
@@ -612,6 +619,7 @@ fn the_groups_back_button_opens_the_rail_as_back_does() {
         entries: crate::lists::VisibleEntries::all(entry_count(&*s.catalog)),
         rail: &rail,
         back_to_now: true,
+        menu: SectionMenu::Patina,
     };
     by_back.back(&cols, &s.view);
     s.focus.hint = true;
@@ -766,6 +774,7 @@ fn the_hint_is_never_up_while_the_rail_has_the_focus() {
                     entries: crate::lists::VisibleEntries::all(entry_count(&*s.catalog)),
                     rail: &rail,
                     back_to_now: true,
+                    menu: SectionMenu::Patina,
                 };
                 s.focus.open_rail(&cols);
             }
@@ -793,4 +802,43 @@ fn the_hint_is_never_up_while_the_rail_has_the_focus() {
     let mut hint_seen = false;
     walk(&mut Vec::new(), 5, &mut hint_seen);
     assert!(hint_seen, "the walk reached states with the hint up");
+}
+
+/// A guide with its sections across the top takes the keys there. Patina's rail
+/// is the same pane, so its width is all the shell decides (`SectionMenu`).
+#[test]
+fn a_top_menu_steps_sideways_and_returns_to_the_channels() {
+    let mut s = Screen::new();
+    let rail = s.rail.clone();
+    let cols = Columns {
+        entries: crate::lists::VisibleEntries::all(entry_count(&*s.catalog)),
+        rail: &rail,
+        back_to_now: true,
+        menu: SectionMenu::Top,
+    };
+    let home = rail.iter().position(|&item| item == RailItem::Tv).unwrap();
+    s.focus.open_groups();
+    s.focus.navigate(Move::Left, &cols, &s.view);
+    assert_eq!((s.focus.pane, s.focus.rail), (Pane::Rail, RailItem::Tv));
+    // Holding Left stops at the first section.
+    for _ in 0..rail.len() + 2 {
+        s.focus.navigate(Move::Left, &cols, &s.view);
+    }
+    assert_eq!((s.focus.pane, s.focus.rail), (Pane::Rail, rail[0]));
+    assert_eq!(s.focus.navigate(Move::Up, &cols, &s.view), Outcome::None);
+    // Every section is in reach, and OK opens it.
+    for &item in &rail {
+        assert_eq!(s.focus.rail, item);
+        if item != RailItem::Tv {
+            assert_eq!(s.focus.ok(&cols, &s.view), Outcome::Open(item));
+        }
+        s.focus.navigate(Move::Right, &cols, &s.view);
+    }
+    assert_eq!(s.focus.pane, Pane::Rail);
+    s.focus.navigate(Move::Down, &cols, &s.view);
+    assert_eq!(s.focus.pane, Pane::Guide);
+    // The current section leads back to the channels, not to the groups.
+    s.focus.open_rail_at(&cols, rail[home]);
+    s.focus.ok(&cols, &s.view);
+    assert_eq!(s.focus.pane, Pane::Guide);
 }

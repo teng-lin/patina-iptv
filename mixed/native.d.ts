@@ -634,6 +634,8 @@ export interface GuideLineupRow {
   startOffsetMinutes?: number | null;
   endOffsetMinutes?: number | null;
   next: GuideLineupNext;
+  /** Every known programme near the cursor, in order, with the row's own and `next`: from half an hour before it to three hours after. Empty outside a full-screen layout. */
+  airings: (GuideLineupNext)[];
   /** Plays the row or opens its details. On an `unavailable` row it asks for the PIN or says it is blocked. 0 outside a full-screen layout. */
   select: number;
   /** Focuses the row and opens its menu. */
@@ -1363,6 +1365,9 @@ export interface RailRow {
   label: string;
   icon: string | ImageAsset;
   bottom: boolean;
+  /** A page of the app, not Search, Settings or a shelf of titles. */
+  section: boolean;
+  focused: boolean;
   selected: boolean;
   color: string;
   background: string;
@@ -1682,6 +1687,7 @@ export interface SportsFrame {
   controls: (SportsItem)[];
   events: (SportsItem)[];
   dialog?: DialogFrame | null;
+  /** Always false: a press on a live game asks no question. It stays for screens written when one did. */
   dialogWatch: boolean;
 }
 
@@ -1755,6 +1761,7 @@ export interface SportsRailItem {
   icon: string | ImageAsset;
   bottom: boolean;
   selected: boolean;
+  focused: boolean;
   color: string;
   background: string;
   height: number;
@@ -1915,9 +1922,12 @@ export interface VodBrowseFrame {
   closeLabel: string;
   closeIcon: string | ImageAsset;
   closeAction: number;
+  /** `rail.expanded`. It stays for the rollback bundle, which reads it. */
   navExpanded: boolean;
   navWidth: number;
+  /** The pages of `rail`. They stay for the rollback bundle, which reads them. */
   tabs: (VodBrowseTab)[];
+  rail: RailFrame;
   tools: (VodBrowseTool)[];
   catalog: (VodBrowseCard)[];
   catalogOffset: number;
@@ -1947,6 +1957,7 @@ export interface VodBrowseFrame {
   loadMoreAction: number;
 }
 
+/** A page of `VodBrowseFrame::rail` as earlier screens read it. */
 export interface VodBrowseTab {
   id: string;
   label: string;
@@ -2499,6 +2510,8 @@ export declare const SearchPilot: SearchPilotModule;
 
 export interface SettingsBridgeModule {
   frame(surface: number): Promise<Accessor<Frame>>;
+  /** Whether this device offers a choice of layouts: `null` until its form is known, and `false` on a TV, which has the built-in layout only. */
+  layoutsOffered(): Promise<Accessor<boolean | null>>;
   send(command: Command): void;
   submit(command: Command): void;
 }

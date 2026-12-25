@@ -6,6 +6,7 @@
 //! pan-offset animations remain in Rust.
 
 use iptv_core::guide::Airing;
+use iptv_presentation::browse::SectionMenu;
 use iptv_presentation::guide::timeline::MARGIN;
 use iptv_presentation::guide::{PAST, Pane, STEP};
 use iptv_presentation::lists::{ALL, FAVORITES, RECENT};
@@ -418,7 +419,10 @@ impl Model {
                 }
             };
             let (row, len) = (store.focus_channel(), store.list_len());
-            let columns_open = (hooks.columns_shown)();
+            // A guide that draws the rail itself has only the groups drawer.
+            let pane = store.focus_pane();
+            let own_rail = crate::wiring::navigation::section_menu() != SectionMenu::Patina;
+            let columns_open = (hooks.columns_shown)() && (!own_rail || pane == Pane::Groups);
             let playing = (hooks.has_active_playback)();
             let page = super::lineup::PAGE as isize;
             // A game guide stays at its kickoff, and the time moves only while
@@ -437,13 +441,14 @@ impl Model {
             let shelf = facts.shelf.filter(|_| facts.game_guide.is_none());
             let timeline = shelf == Some(Shelf::Timeline)
                 || (shelf.is_none() && facts.timeline_page && facts.game_guide.is_none());
-            let destination_focus = match shelf {
-                Some(Shelf::Destination(item)) => (hooks.rail_items)()
-                    .iter()
-                    .position(|v| *v == item)
-                    .map_or(0, |i| i as u32 + 1),
-                _ => 0,
+            let focused_item = match shelf {
+                _ if own_rail && pane == Pane::Rail => Some(store.focus().rail),
+                Some(Shelf::Destination(item)) => Some(item),
+                _ => None,
             };
+            let destination_focus = focused_item
+                .and_then(|item| (hooks.rail_items)().iter().position(|v| *v == item))
+                .map_or(0, |i| i as u32 + 1);
             let favorites_label = list_label(FAVORITES);
             let all_label = list_label(ALL);
             let mut frame = GuideFullFrame {
@@ -488,7 +493,7 @@ impl Model {
                 preview_width,
                 preview_height,
                 playing,
-                preview_focused: false,
+                preview_focused: own_rail && pane == Pane::Preview,
                 columns_open,
                 columns_width: crate::guide::rail::width(store)
                     + crate::guide::panels::groups_width(store),

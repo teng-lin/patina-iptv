@@ -57,7 +57,7 @@ function draw(s: State) {
   const send = (code: number) => result.set(s.version + ":" + code);
   const base = { surface: s.surface, mount: s.mount, version: s.version, isSeries: s.shows };
   if (s.page === "browse")
-    return browseView({ ...base, status: "" + s.version, tabs: [], tools: [], catalog: [{ ...blank, title: "Reef", action: 7 }] } as unknown as VodBrowseFrame, send);
+    return browseView({ ...base, status: "" + s.version, rail: { rows: [] }, tools: [], catalog: [{ ...blank, title: "Reef", action: 7 }] } as unknown as VodBrowseFrame, send);
   if (s.page === "detail")
     return detailView({ ...base, status: "" + s.version, actions: [], seasons: [], episodes: [{ title: "Part", select: s.covered ? 0 : 8, play: s.covered ? 0 : 9 }] } as unknown as VodFrame, send);
   return libraryView({ ...base, statusSummary: "" + s.version, actions: [], items: [{ title: "Bay", action: 6 }] } as unknown as RecordingsFrame, send);

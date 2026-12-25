@@ -186,7 +186,8 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
                 }),
                 // A channel plays live, as from the recently watched
                 // list; TV Guide opens the guide over the video, as the
-                // Guide key; Clear empties the list it shows, no more.
+                // Guide key; Clear asks before it empties the list
+                // it shows, no more.
                 live_games: Rc::new(move || crate::root::sports_watch::live_games(owner)),
                 game: Rc::new(move || crate::root::sports_watch::on_screen(owner)),
                 replay_labels: Rc::new(move || crate::root::sports_watch::replay_labels(owner)),
@@ -214,7 +215,10 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
                     }
                     StripPick::Clear => {
                         log::info!("iptv recent strip: clear");
-                        crate::guide::favorites::clear_recent(owner);
+                        crate::root::chooser::open(
+                            owner,
+                            iptv_presentation::chooser::Kind::ClearRecent,
+                        );
                     }
                 }),
             },
@@ -299,7 +303,14 @@ impl PlayBarCoord {
     }
 
     fn offered(self, control: Control) -> bool {
-        self.enabled(control) || self.explains(control)
+        self.enabled(control) || self.explains(control) || self.waits(control)
+    }
+
+    /// Shown but not ready: a press waits for the last one's result. Gone
+    /// from the row, it would hand the remote's focus to Play/pause, which
+    /// the next OK then presses.
+    fn waits(self, control: Control) -> bool {
+        control == Control::Record && crate::root::recordings::record_control_waits(self.0)
     }
 
     fn shown_control(self, control: Control) -> bool {
@@ -321,7 +332,7 @@ impl PlayBarCoord {
                 crate::root::panels::enabled(ui, iptv_presentation::panels::Control::Record)
             }
             Control::Favorite | Control::Details => crate::root::player::playing(ui).is_some(),
-            // Only while a game plays: Sports is opt-in already.
+            // Only while a game plays.
             Control::LiveGames => crate::root::sports_watch::playing(ui),
             Control::Tracks => {
                 !crate::root::cast::is_remote(ui)

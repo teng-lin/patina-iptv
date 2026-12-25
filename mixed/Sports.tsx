@@ -5,6 +5,7 @@ import { stadium } from "./SpotlightArt";
 import { sportsSlot } from "./SportsSlot";
 import { ConfirmationBody } from "./Confirmation";
 import { presentation } from "./Presentation";
+import { guideRail, sectionRail } from "./ScreenSlot";
 import { type DefaultSportsItem, type DefaultSportsRailItem } from "./DefaultUI";
 import type { SportsFrame } from "./native";
 
@@ -28,7 +29,8 @@ function sportsSender({ surface, mount, version, visible }: SportsFrame) {
   );
 }
 
-export function sportsChrome(panel: SportsFrame) {
+export function sportsChrome(frame: SportsFrame) {
+  const panel = withSectionRail(frame);
   if (panel.spotlight) {
     // Bind both slots here so a retained layout cannot renew their commands.
     const send = sportsSender(panel);
@@ -36,13 +38,13 @@ export function sportsChrome(panel: SportsFrame) {
       panel,
       send,
       () => sportsPreviewChrome(panel),
-      () => sportsRailChrome(panel),
+      () => sectionRailChrome(panel),
     );
     const { expanded, visible, width } = panel.rail;
     return presentation().DefaultSpotlight({
       sports,
       expandedRail: !panel.spotlight.matchday && expanded && visible
-        ? { width, navigation: sportsRailChrome(panel) }
+        ? { width, navigation: sectionRailChrome(panel) }
         : undefined,
     });
   }
@@ -127,6 +129,31 @@ function bindRows<T extends object>(send: (action: number) => void) {
 // A new frame draws the rail again: keep where each window's list was.
 const railOffsets = new Map<number, number>();
 
+const SECTION_RAIL = 76;
+
+// A guide's rail stays slim. `expanded` then only means that it has the focus.
+function withSectionRail(panel: SportsFrame): SportsFrame {
+  return guideRail() ? { ...panel, rail: { ...panel.rail, width: SECTION_RAIL } } : panel;
+}
+
+/** The installed guide's rail, or null for Patina's own. */
+function drawnRail(panel: SportsFrame) {
+  const { visible, agenda, rail } = panel;
+  if (!visible || agenda || !rail.visible) return null;
+  const send = sportsSender(panel);
+  return sectionRail(Object.freeze({
+    width: SECTION_RAIL,
+    items: Object.freeze(rail.rows.map(({ label, icon, selected, focused, bottom, action }) =>
+      Object.freeze({ label, icon, selected, focused, bottom, run: () => send(action) }))),
+  }));
+}
+
+function sectionRailChrome(panel: SportsFrame) {
+  const drawn = drawnRail(panel);
+  return drawn ? <View testID="sports-section-rail" style={{ width: SECTION_RAIL, flex: 1, flexShrink: 0, flexDirection: "row" }}>{drawn}</View> : sportsRailChrome(panel);
+}
+
+// Also the Classic layout's own slot, whose width is native: always Patina's rail.
 export function sportsRailChrome(panel: SportsFrame) {
   const { surface, visible, agenda, rail } = panel;
   const { expanded, scrolls, width, background, gap, margin, padding, radius,

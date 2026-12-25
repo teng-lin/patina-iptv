@@ -1,4 +1,4 @@
-import { computed, nativeModule, Scroll, View, type ScrollRef, type ViewRef } from "nsh";
+import { computed, type JSX, nativeModule, Scroll, View, type ScrollRef, type ViewRef } from "nsh";
 import { presentation } from "./Presentation";
 import { destinationRows, openDestination } from "./Destinations";
 import type { CatalogSources } from "./GuideServices";
@@ -13,15 +13,13 @@ export function railFrame(surface: number) {
 // A new frame draws the rows again: keep where each window's list was.
 const offsets = new Map<number, number>();
 
-export function Rail(
+/** The items of Patina's panel, for every page that shows it. */
+export function railItems(
   frame: RailFrame,
-  open?: (id: string, rail: RailFrame) => void,
+  press: (action: number) => void,
+  middle: JSX.Element | null = null,
 ) {
-  if (!frame.mount) return null;
   const {
-    surface,
-    mount,
-    version,
     expanded,
     gap,
     margin,
@@ -57,10 +55,13 @@ export function Rail(
       iconSize,
       textSize,
       fontFamily,
-      onPress: () => RailPilot.press({ surface, mount, version, action }),
+      onPress: () => press(action),
     });
   const top = frame.rows.filter((item) => !item.bottom);
-  const more = open && expanded ? destinationRows(frame, open) : null;
+  const bottom = <View>{frame.rows.filter((item) => item.bottom).map(row)}</View>;
+  if (!frame.scrolls) {
+    return [<View>{top.map(row)}</View>, middle, <View style={{ flex: 1 }} />, bottom];
+  }
   // On a phone the list scrolls and Settings keeps its place under it.
   const focusable = (item: RailRow) => {
     if (item.background === "transparent") return row(item);
@@ -74,28 +75,35 @@ export function Rail(
       </View>
     );
   };
+  return [
+    <Scroll
+      ref={(node: ScrollRef | null) => {
+        const y = offsets.get(frame.surface) ?? 0;
+        if (node && y > 0) node.scrollTo({ y, animated: false });
+      }}
+      onScroll={(e) => { offsets.set(frame.surface, e.offset.y); }}
+      style={{ flex: 1 }}
+    >
+      {top.map(focusable)}
+      {middle}
+    </Scroll>,
+    bottom,
+  ];
+}
+
+export function Rail(
+  frame: RailFrame,
+  open?: (id: string, rail: RailFrame) => void,
+) {
+  if (!frame.mount) return null;
+  const { surface, mount, version } = frame;
   return (
     <View testID="tsx-navigation-rail" style={{ flex: 1 }}>
-      {frame.scrolls ? (
-        <Scroll
-          ref={(node: ScrollRef | null) => {
-            const y = offsets.get(surface) ?? 0;
-            if (node && y > 0) node.scrollTo({ y, animated: false });
-          }}
-          onScroll={(e) => { offsets.set(surface, e.offset.y); }}
-          style={{ flex: 1 }}
-        >
-          {top.map(focusable)}
-          {more}
-        </Scroll>
-      ) : (
-        <>
-          <View>{top.map(row)}</View>
-          {more}
-          <View style={{ flex: 1 }} />
-        </>
+      {railItems(
+        frame,
+        (action) => RailPilot.press({ surface, mount, version, action }),
+        open && frame.expanded ? destinationRows(frame, open) : null,
       )}
-      <View>{frame.rows.filter((item) => item.bottom).map(row)}</View>
     </View>
   );
 }

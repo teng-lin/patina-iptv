@@ -86,7 +86,7 @@ desktop=(
     personalization_appearance::appearance_controls_apply_live_persist_and_change_actual_guide_geometry
     personalization_appearance::the_current_time_line_can_be_kept_in_the_time_bar_or_hidden
     desktop_workflows::mixed_appearance_distinguishes_focused_and_saved_colors_across_windows
-    sports_ui::sports_master_setting_defaults_off_and_updates_the_live_rail
+    sports_ui::sports_master_setting_defaults_on_and_updates_the_live_rail
     desktop_workflows::mixed_draft_survives_peer_change_and_commits_to_disk
     desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows
     desktop_workflows::secondary_window_opens_settings_and_syncs_preferences_independently
@@ -176,6 +176,9 @@ lab=(
     desktop_workflows::mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions
     vod_library::desktop_retries_a_failed_import_and_refreshes_an_empty_one
     casting::pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes
+    casting::this_ipad_in_the_still_open_menu_restores_the_play_bar
+    casting::this_ipad_while_the_receiver_approves_restores_the_play_bar
+    casting::this_mac_while_the_receiver_approves_restores_the_play_bar
     parental::number_key_entry_protects_settings_and_changes_an_existing_pin
     parental::parental_setting_without_pin_requires_setup_under_default_policy
     sports_watch::mixed_game_check_routes_typed_answers_and_replaces_candidate_safely

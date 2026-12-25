@@ -140,15 +140,6 @@ impl StartWording {
         )
     }
 
-    pub(crate) fn watch_hint(self) -> &'static str {
-        tr(match self {
-            Self::Kickoff => "OK: watch live or from kickoff",
-            Self::MatchKickoff => "OK: watch live or from kick-off",
-            Self::TipOff => "OK: watch live or from tip-off",
-            Self::Generic | Self::Programme => "OK: watch live or from the start",
-        })
-    }
-
     pub(crate) fn for_replay(event: Option<&Event>, airing: Interval, now: i64) -> Self {
         event
             .filter(|event| leagues::ReplayProfile::for_league(&event.league.0).from_fixture_start)

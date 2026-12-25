@@ -1,6 +1,7 @@
 //! Shared routes into library screens and the runtime's parental gate.
 
 use iptv_core::parental::Target;
+use iptv_presentation::browse::SectionMenu;
 use iptv_runtime::model::SourceId;
 use nsh_core::prelude::Owner;
 
@@ -117,4 +118,33 @@ pub(crate) fn guide_backdrop() -> bool {
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn guide_corner() -> bool {
     guide_backdrop() && crate::mixed::custom_surface("guide-preview")
+}
+
+/// Whether the guide wants channels down to the bottom of any window, not a
+/// fixed number of them.
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn guide_fills() -> bool {
+    crate::mixed::custom_surface("guide-rows")
+}
+
+/// Who draws the menu of sections. Every other rule about Patina's rail over
+/// the guide follows from this one. The rail keeps the focus and the commands
+/// where the guide draws the menu, but takes no space.
+pub(crate) fn section_menu() -> SectionMenu {
+    #[cfg(feature = "mixed-screens")]
+    if guide_backdrop() {
+        if crate::mixed::custom_surface("guide-rail") {
+            return SectionMenu::Side;
+        }
+        if crate::mixed::custom_surface("guide-menu") {
+            return SectionMenu::Top;
+        }
+    }
+    SectionMenu::Patina
+}
+
+/// Whether the guide draws a rail that the Sports hub shows too.
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn guide_rail() -> bool {
+    section_menu() == SectionMenu::Side
 }

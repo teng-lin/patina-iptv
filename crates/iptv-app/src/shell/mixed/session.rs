@@ -37,13 +37,25 @@ pub(in crate::shell) trait NativeView: Panel {
     fn render_native(self, current: impl Fn() -> bool + 'static) -> AnyElement;
 }
 
-#[derive(Clone, Copy)]
-struct Binding<M> {
+struct Binding<M: Panel> {
     owner: Owner,
     model: M,
+    // Made under `owner`, so it goes with the model's own memos. Bringing one
+    // of them up to date inside `project()` can close the panel: that run then
+    // stops unseen, where a run of the session's own memo would panic on the
+    // next read.
+    projection: Memo<Option<M::Projection>>,
     touch: Option<TouchHook>,
     mount: u32,
 }
+
+// Not derived: that would also ask `M::Projection` to be `Copy`.
+impl<M: Panel> Clone for Binding<M> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<M: Panel> Copy for Binding<M> {}
 
 struct Window<M: Panel> {
     active: Signal<Option<Binding<M>>>,
@@ -57,10 +69,10 @@ impl<M: Panel> Window<M> {
             nsh_core::element::SignalEquals::Never,
         );
         let visible = computed(move || {
-            let b = active
-                .get()
-                .filter(|b| b.owner.is_live() && b.model.visible())?;
-            Some((b.mount, b.model.project()))
+            let b = active.get().filter(|b| b.owner.is_live())?;
+            let projection = b.projection.try_get().flatten()?;
+            // The read may have closed the panel and returned its last value.
+            b.owner.is_live().then_some((b.mount, projection))
         });
         let revision = Cell::new(0u32);
         let snapshot = computed(move || {
@@ -130,6 +142,7 @@ impl<M: Panel> Sessions<M> {
         active.set(Some(Binding {
             owner: Owner::current(),
             model,
+            projection: computed(move || model.visible().then(|| model.project())),
             touch,
             mount,
         }));
@@ -324,6 +337,83 @@ mod tests {
         owner.dispose();
         assert_eq!(frame.get_untracked(), FakeFrame::default());
         assert!(!send(latest));
+    }
+
+    /// A panel in a `when` whose condition follows `layout`, as the play bar's
+    /// does: catching `layout` up lets the panel and its memos go.
+    #[derive(Clone, Copy)]
+    struct ClosingPanel {
+        value: Signal<u32>,
+        layout: Memo<bool>,
+        geometry: Memo<u32>,
+    }
+
+    impl Panel for ClosingPanel {
+        type Projection = u32;
+        type Frame = FakeFrame;
+        fn visible(self) -> bool {
+            true
+        }
+        fn project(self) -> u32 {
+            let value = self.value.get();
+            self.layout.get();
+            value + self.geometry.get()
+        }
+        fn frame(projection: &u32, stamp: Stamp) -> FakeFrame {
+            FakePanel::frame(projection, stamp)
+        }
+    }
+
+    #[test]
+    fn a_panel_closed_by_its_own_projection_stops_without_a_panic() {
+        let (guard, recorder) = iptv_test_headless::PanicGuard::new();
+        recorder.register_current_thread();
+        run_in_runtime(|| {
+            let (value, native) = (signal(1), signal(false));
+            let branch = Rc::new(Cell::new(None::<Owner>));
+            let closes = branch.clone();
+            let layout = computed(move || {
+                let native = native.get();
+                if native && let Some(owner) = closes.take() {
+                    owner.dispose();
+                }
+                native
+            });
+            let open = || {
+                let (owner, ()) = nsh_core::element::create_root(|| {
+                    let panel = ClosingPanel {
+                        value,
+                        layout,
+                        geometry: computed(|| 10),
+                    };
+                    Sessions::bind(0, panel, None);
+                });
+                owner
+            };
+            branch.set(Some(open()));
+            let frame = Sessions::<ClosingPanel>::frame(0);
+            assert_eq!(frame.get_untracked().value, 11);
+            let send = |stamp| Sessions::<ClosingPanel>::send(stamp, |_| Some(|_| true));
+            let first = frame.get_untracked().stamp.expect("open frame");
+
+            nsh_core::element::batch(|| {
+                value.set(2);
+                native.set(true);
+                assert_eq!(frame.get_untracked(), FakeFrame::default());
+            });
+            assert_eq!(frame.get_untracked(), FakeFrame::default());
+            assert!(!send(first));
+
+            // The surface takes the next panel, and its values still follow.
+            native.set(false);
+            let next = open();
+            assert_eq!(frame.get_untracked().value, 12);
+            value.set(3);
+            assert_eq!(frame.get_untracked().value, 13);
+            next.dispose();
+            assert_eq!(frame.get_untracked(), FakeFrame::default());
+        });
+        assert_eq!(guard.into_panics(), Vec::<String>::new());
     }
 
     #[test]

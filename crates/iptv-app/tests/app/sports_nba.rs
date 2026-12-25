@@ -435,14 +435,10 @@ fn a_followed_live_game_opens_full_screen_before_tomorrows_game() {
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     step(app.wait_for("id:sports-screen >> text:/^Northport .* · On your channels$/"));
     // Channel availability can precede the live-or-replay action.
-    wait_text(app, "sports-ok-hint", "OK: watch live or from tip-off");
+    wait_text(app, "sports-ok-hint", "OK: full screen");
     let opens = iptv_app::player_opens(0);
     let surface = crate::vod_library::player(app);
     step(app.press_key("enter"));
-    let live = "id:sports-start-over >> role:button[Watch live]";
-    step(app.wait_for(live));
-    assert_eq!(iptv_app::player_opens(0), opens);
-    step(app.press(live));
     step(app.run_for(DELAY));
     wait_open(app, opens);
     step(app.wait_for_gone("id:sports-screen", WAIT));

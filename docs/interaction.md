@@ -81,10 +81,16 @@ The app tracks the last input used, not the device type.
 ## Destinations
 
 The navigation rail holds a stable set of destinations
-(`iptv_presentation::browse::rail_items`): Search, Live TV, Movies, Shows,
-Continue watching, Recently added, Recordings and Settings. Playlists are managed
-under Settings.
+(`iptv_presentation::browse::rail_items`): Search, Live TV, Sports hub, Movies,
+Shows, Continue watching, Recently added, Recordings and Settings. Playlists are
+managed under Settings. Movies and Shows open the same panel, with the same items
+and sizes (`iptv_app::kit::navigation_rail`). There it starts with the
+arrow that closes a full page. Back past the panel, or Live TV in it, leaves for
+Live TV.
 
+- **Now:** Sports hub is on by default where the device supports Sports.
+  **Settings → Sports → Sports Hub** takes it out of the rail; a choice made
+  there is kept over the default.
 - **Now:** Live TV is the start screen. With **Play the last channel on start**
   (`general.resume_last_channel`, on by default) the last channel starts full
   screen over it. Back returns to the named guide group the channel was tuned
@@ -96,7 +102,7 @@ under Settings.
 - **Now:** Movies and Shows appear before the first playlist and whenever an
   enabled playlist is Xtream Codes or Stalker (even with movie and series import
   off). Once every enabled playlist is M3U, which never carries them, they leave
-  the rail and the Movies and Shows screen's own navigation. Recordings follows
+  the rail. Recordings follows
   the host's [library rule](platform-support.md#record-now-and-the-recordings-library).
   Continue watching and Recently added appear when any enabled playlist has movies
   or series.
@@ -194,6 +200,8 @@ In the guide:
   tap, another list, a zap) ends that hold.
 - **Now:** a day of listings that a pan pages in keeps the channels where the
   finger scrolled them.
+- **Now:** a panned timeline stays where it is as minutes pass, until now itself
+  leaves the screen (`iptv_presentation::guide::Focus::tick`).
 
 ### Changing channel by touch (#285)
 
@@ -337,19 +345,23 @@ use the guide's context menu.
   Scores do not affect row order. The league tab keeps idle clubs only
   when they are saved.
 - **Matchday** shows the selected matchup beside the preview. Select a
-  live game with OK, a click or a tap to request full-screen playback.
-  Patina tries the preferred live feed, then an eligible possible match.
-  A possible match can require confirmation. With no candidate, the
-  game guide opens so you can find the channel. Selecting a game outside
-  its live window gives timing information. Use **Details** for options.
-- **Start over.** From ten minutes after kickoff, when scores are hidden
-  and the verified feed offers catch-up, the viewer can choose **Watch
-  live** or **Watch from kickoff** (**Watch from tip-off** for NBA).
-  Watch live has focus first. Back returns to the game while playback
-  continues.
-- **Classic** retains the preview-first interaction. OK can preview a
-  live channel and a second OK fills the screen. Games without a playable
-  choice can open their panel.
+  live game with OK, a click or a tap to play it full screen.
+  With no channel at all, the game guide opens so you can find one.
+  Selecting a game outside its live window gives timing information. Use
+  **Details** for options.
+- **A press plays (owner decision, 2026-12-24).** OK, Enter, a click or a
+  tap on a live game plays it full screen in every Sports layout, with no
+  menu or question first. It plays the verified feed that leads, else the
+  best-ranked channel that may be showing the game. Such a guess stays
+  **Not verified** and shows its notice over the video (below), as when it
+  is chosen in the panel. Playing it saves and confirms nothing, and gives no
+  access to recording, reminders, automatic playback or multiview. PIN
+  checks apply as for any channel. The panel offers **Watch from kickoff**
+  (**Watch from tip-off** for NBA) when a feed has catch-up.
+- **Classic** opens a game's panel when no channel may be showing it, or
+  when it has not started or has ended. Back from full screen leaves the
+  game playing in the preview.
+- A sideways pan of the timeline never plays a game or opens a panel.
 - **Navigation.** In Matchday, Back from the game grid reveals the groups.
   Back again opens the main destinations. The top-left arrow provides a
   pointer target. A panel consumes Back before the hub does. Menu, Hold OK,
@@ -684,6 +696,8 @@ captures the arrows and OK while it shows, so they never zap or seek behind it.
 
 The remote skips unavailable controls; the advanced strip names the reason where
 one applies (for example "Picture in picture · Play a channel first").
+While a recording starts or stops, Record keeps its place and the focus, and
+waits. On a TV, a paused picture shows **Paused** unless the bar or the card does.
 
 While a game plays (Sports), the browsing group ends with **Live games**, one
 press Left from the initial Play/pause focus on a TV remote. The label is
@@ -753,7 +767,8 @@ still available. Live games enter channel history once the stream is ready.
 The hub is a section with its own page, not a layer over Live TV. Back from
 its content goes to its own left panel with Sports selected and the page still
 shown; Back from the panel does what Back from the guide's rail does (leave the
-app, or ask first). The viewer reaches Live TV by choosing it in the panel, and
+app, or ask first), and nothing where that does nothing, in the layouts whose
+panel is a drawer too. The viewer reaches Live TV by choosing it in the panel, and
 choosing Sports again shows the hub as it was, on the game that was playing.
 Playback started in the hub belongs to it, also after a channel switch in the
 player, until Live TV is chosen there or a channel starts from the Live TV guide.
@@ -928,7 +943,7 @@ text and screen readers.
 | Key | Tap | Hold |
 |---|---|---|
 | Left / Right | The previous or next item, stopping at TV guide and at Clear | Repeats |
-| OK | On a channel, plays it live and closes the strip; on TV guide, the guide over the video; on Clear, empties the list | The play bar |
+| OK | On a channel, plays it live and closes the strip; on TV guide, the guide over the video; on Clear, asks before it empties the list | The play bar |
 | Up / Down | – (the strip stays) | – |
 | Ch+ / Ch− | Channel up / down; the strip stays and follows the new channel | Repeats |
 | Menu | Hides the strip | – |
@@ -948,9 +963,9 @@ details. The strip hides after the play bar's delay without
 input, and with the bar. A replay, a recording, a movie or an episode has no
 strip: there Hold OK opens the play bar.
 
-Clear empties exactly the list on screen, in one press and without a
-confirmation: the recently watched live channels (`watch_history`, live
-rows) of the playlists the strip lists, the playlist shown or, in a
+Clear asks first ("Clear recently watched", No focused, then Yes): it cannot
+be undone, and Right held ends on it. Yes empties exactly the list on screen:
+the recently watched live channels (`watch_history`, live rows) of the playlists the strip lists, the playlist shown or, in a
 combined guide, every playlist it combines (`Runtime::clear_recent_channels`,
 `Store::clear_live_history`). Right held and the guide's Recently watched
 group show that same list, so they empty too. It keeps everything else: the
@@ -1107,6 +1122,16 @@ press (`go_back` in `crates/iptv-app/src/shell/back.rs`). The main steps:
 9. In the guide: the hint card, the programs on air (from a past or upcoming
    program), the groups column, the rail, then [leave](#leaving-the-app).
    `guide.back_returns_to_now` is retired and its stored value ignored (#281).
+   A guide design that fills the page over a video backdrop goes from
+   its TV guide to its own Home instead, and more presses stay there, also
+   while a video plays. That holds after closing any section opened from it.
+   Patina's rail never opens over it.
+   Where that Home is a row of cards beside a menu, Up opens the menu and Right
+   returns to the card.
+   One setting, `SectionMenu`, says who draws the sections: Patina's rail, or
+   the design at its side or top. Where the design does, no key, gesture or
+   button opens the rail over it. Left past the groups goes to the design's own
+   menu, and in one across the top Left and Right move, and Down returns.
 
 Long Back is covered under [Remote keys](#remote-keys); player windows have their
 own Escape rule ([Closing](#closing)).

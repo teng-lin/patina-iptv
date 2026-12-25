@@ -7,7 +7,7 @@ mod dialog;
 pub(crate) mod model;
 
 use iptv_core::sports::leagues::GameNoun;
-use iptv_core::sports::{Event, EventStatus, LeagueKey, WatchStatus, leagues};
+use iptv_core::sports::{Event, EventStatus, WatchStatus, leagues};
 use iptv_presentation::sports::{GroupKey, Scores, shown_status};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
@@ -89,6 +89,7 @@ struct MountedRenderers {
     #[cfg(any(test, not(patina_tsx_hub)))]
     model: model::Model,
     frame: Memo<model::pilot::SportsFrame>,
+    pan: model::Pan,
 }
 
 #[cfg(feature = "mixed-screens")]
@@ -159,6 +160,7 @@ pub(crate) fn mixed_layer(
             #[cfg(any(test, not(patina_tsx_hub)))]
             model,
             frame,
+            pan: model.pan,
         }
     });
     layer_with_chrome(
@@ -191,8 +193,7 @@ fn layer_with_chrome(
 ) -> impl IntoElement {
     let size = Scale::new();
     let playing = preview.playing;
-    let modal =
-        computed(move || matches!(store.pane(), Pane::StartOver(..) | Pane::FixtureConsent(..)));
+    let modal = computed(move || matches!(store.pane(), Pane::FixtureConsent(..)));
     view()
         .test_id("sports-screen")
         .absolute()
@@ -274,39 +275,49 @@ fn spotlight(store: SportsStore, kit: Kit, size: Scale, slots: MountedRenderers)
                 .collect::<std::collections::BTreeSet<_>>()
         })
     });
-    view().flex_1().min_h(px(0.0)).child(dynamic(move || {
-        let dark = computed(move || {
-            let bg = kit.with_theme(|t| t.background.window);
-            crate::theme::contrast(bg, 0xFFFFFF) > crate::theme::contrast(bg, 0)
-        });
-        // Logo subscriptions live only as long as this window's visible teams.
-        let logos = keys
-            .get()
-            .into_iter()
-            .map(|id| {
-                let image = store.team_image(iptv_core::sports::TeamKey(id.clone()), dark);
-                (id, image)
-            })
-            .collect::<std::collections::BTreeMap<_, _>>();
-        view().flex_1().min_h(px(0.0)).child(dynamic(move || {
-            let render = renderer.get()?;
-            let mut frame = slots.frame.get();
-            if frame.mount == 0 || !frame.visible || frame.dialog.is_some() {
-                return None;
-            }
-            for event in &mut frame.events {
-                for side in &mut event.sides {
-                    let key = std::mem::take(&mut side.identity);
-                    side.badge = logos.get(&key).and_then(|read| read());
+    let pan = move |event: &nsh_core::TouchEvent| {
+        // A second finger belongs to the touch that is already down.
+        if let [finger] = event.points.as_slice() {
+            slots.pan.follow(event.phase, finger.page.x.0);
+        }
+    };
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .on_touch(pan)
+        .child(dynamic(move || {
+            let dark = computed(move || {
+                let bg = kit.with_theme(|t| t.background.window);
+                crate::theme::contrast(bg, 0xFFFFFF) > crate::theme::contrast(bg, 0)
+            });
+            // Logo subscriptions live only as long as this window's visible teams.
+            let logos = keys
+                .get()
+                .into_iter()
+                .map(|id| {
+                    let image = store.team_image(iptv_core::sports::TeamKey(id.clone()), dark);
+                    (id, image)
+                })
+                .collect::<std::collections::BTreeMap<_, _>>();
+            view().flex_1().min_h(px(0.0)).child(dynamic(move || {
+                let render = renderer.get()?;
+                let mut frame = slots.frame.get();
+                if frame.mount == 0 || !frame.visible || frame.dialog.is_some() {
+                    return None;
                 }
-            }
-            frame.spotlight = Some(model::pilot::SportsSpotlight::for_window(kit, size));
-            Some(render.render(
-                format!("sports-spotlight:{}:{}", frame.surface, frame.mount),
-                frame,
-            ))
+                for event in &mut frame.events {
+                    for side in &mut event.sides {
+                        let key = std::mem::take(&mut side.identity);
+                        side.badge = logos.get(&key).and_then(|read| read());
+                    }
+                }
+                frame.spotlight = Some(model::pilot::SportsSpotlight::for_window(kit, size));
+                Some(render.render(
+                    format!("sports-spotlight:{}:{}", frame.surface, frame.mount),
+                    frame,
+                ))
+            }))
         }))
-    }))
 }
 
 fn channel_notice_text(notice: ChannelNotice) -> &'static str {
@@ -384,10 +395,9 @@ fn header_watch_state_text(header: &crate::stores::sports::HubHeader) -> String 
 }
 
 fn header_ok_hint_text(header: &crate::stores::sports::HubHeader) -> String {
-    header.hint.map_or_else(String::new, |hint| {
-        let league = header.event.as_ref().map(|event| &event.league);
-        hub_hint_word(hint, league).to_owned()
-    })
+    header
+        .hint
+        .map_or_else(String::new, |hint| hub_hint_word(hint).to_owned())
 }
 
 fn fixture_stale_notice(store: SportsStore) -> String {
@@ -401,16 +411,9 @@ fn fixture_stale_notice(store: SportsStore) -> String {
     }
 }
 
-fn hub_hint_word(hint: HubHint, league: Option<&LeagueKey>) -> &'static str {
-    if hint == HubHint::WatchOrReplay {
-        return league
-            .map_or(StartWording::Generic, StartWording::for_league)
-            .watch_hint();
-    }
+fn hub_hint_word(hint: HubHint) -> &'static str {
     tr(match hint {
-        HubHint::WatchOrReplay => "OK: watch live or from the start",
-        HubHint::Preview => "OK: preview · OK again: full screen",
-        HubHint::FullScreen => "OK: full screen",
+        HubHint::Watch | HubHint::FullScreen => "OK: full screen",
         HubHint::Channels => "OK: see the channels",
         HubHint::Reminder => "OK: see the reminder",
         HubHint::ClubOptions => "OK: see club options",

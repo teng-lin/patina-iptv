@@ -11,7 +11,7 @@ import {
 } from "nsh";
 import { computed, effect, Overlay, untracked, windowSize } from "nsh";
 import type { GuideHeaderFrame, RailCommand, RailFrame } from "./native";
-import { destinationResult, destinations, guideTheme, palette } from "./ScreenSlot";
+import { destinationResult, destinations, guideRail, guideTheme, palette } from "./ScreenSlot";
 import { keepFocus, newsEntry, newsFrame, newsOpen } from "./NewsRoute";
 import { Pressroom } from "./Pressroom";
 import type { Destination, DestinationFrame } from "./DestinationSDK";
@@ -330,6 +330,12 @@ function page(
 // newer page.
 let tickets = 0;
 
+// How a guide that draws the rail itself opens a page of that window's rail.
+const openers = new Map<number, (id: string, rail: RailFrame) => void>();
+export function openPage(id: string, rail: RailFrame) {
+  openers.get(rail.surface)?.(id, rail);
+}
+
 // The open pages of one rail. Create it outside the function that draws rail
 // frames: a new color or size must not close them. A new version must, because
 // a native prompt may now cover the guide.
@@ -346,8 +352,9 @@ export function openDestination(
   let held: RailCommand | undefined;
   const nav = createNavigation<Destination>({
     scope: () => {
-      const { expanded, surface, mount, version } = rail();
-      return expanded ? [surface, mount, version].join("/") : undefined;
+      const { expanded, canNavigate, surface, mount, version } = rail();
+      // A guide that draws the rail itself never opens the native one.
+      return (guideRail() ? canNavigate : expanded) ? [surface, mount, version].join("/") : undefined;
     },
     // Reinstalled modules are new objects, so their old pages close.
     allowed: (d) => {
@@ -369,15 +376,22 @@ export function openDestination(
   const find = (id: string) =>
     untracked(destinations).find((d) => d.id === id);
   const showing = computed(() => nav.pages().length > 0);
+  const open = (id: string, { mount, version }: RailFrame) => {
+    const now = untracked(rail);
+    const d = find(id) ?? untracked(() => {
+      const news = newsEntry(now.surface);
+      return news?.id === id ? news : undefined;
+    });
+    if (d && now.mount === mount && now.version === version) nav.open(d);
+  };
+  effect(() => {
+    const { surface, mount } = rail();
+    if (!mount) return;
+    openers.set(surface, open);
+    cleanup(() => { if (openers.get(surface) === open) openers.delete(surface); });
+  });
   return {
-    open: (id: string, { mount, version }: RailFrame) => {
-      const now = untracked(rail);
-      const d = find(id) ?? untracked(() => {
-        const news = newsEntry(now.surface);
-        return news?.id === id ? news : undefined;
-      });
-      if (d && now.mount === mount && now.version === version) nav.open(d);
-    },
+    open,
     dialog: () =>
       showing() ? (
         // Let the window Back handler reject a release that belongs to a replaced page.
@@ -416,18 +430,34 @@ export function openDestination(
   };
 }
 
+const PAGE_ICON = "data:image/svg+xml," + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M4 4h16v16H4ZM7 8h10M7 12h10M7 16h6" stroke="white" fill="none" stroke-width="1.8"/></svg>');
+
+function entriesFor(surface: number) {
+  return destinations().filter(d => d.source !== "channels" || surface === 0)
+    .concat(newsEntry(surface) ?? []);
+}
+
+/** The page rows of the panel, for a guide that draws the rail itself. */
+export function destinationItems(surface: number) {
+  return entriesFor(surface).map((d) => ({
+    id: d.id,
+    label: d.source === "channels" && d.id === "news" && d.title === "News" ? "Pressroom" : d.title,
+    icon: PAGE_ICON,
+  }));
+}
+
 export function destinationRows(
   rail: RailFrame,
   open: (id: string, rail: RailFrame) => void,
 ) {
   const news = newsEntry(rail.surface);
-  const entries = destinations().filter(d => d.source !== "channels" || rail.surface === 0)
-    .concat(news ?? []);
+  const entries = entriesFor(rail.surface);
   if (!entries.length) return null;
   // Published Pressroom presets use the original News title and route.
   const pressroom = (d: typeof entries[number]) =>
     d.source === "channels" && d.id === "news" && d.title === "News";
-  const newsIcon = (d: typeof entries[number]) => d === news || pressroom(d);
+  const newspaper = (d: typeof entries[number]) => d === news || pressroom(d);
   return (
     <View>
       {entries.map((d) => (
@@ -445,7 +475,7 @@ export function destinationRows(
             paddingHorizontal: rail.padding + (rail.rows[0]?.sideMargin ?? rail.margin),
           }}
         >
-          {newsIcon(d) ? (
+          {newspaper(d) ? (
             <View style={{width:rail.iconSize, height:rail.iconSize, justifyContent:"center"}}>
               <View style={{borderWidth:1.5, borderColor:palette.text, borderRadius:2, padding:3, gap:2}}>
                 <View style={{height:3, backgroundColor:palette.text}} />

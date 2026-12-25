@@ -397,6 +397,30 @@ fn guide_context_gestures_share_channel_actions_without_tuning() {
     persistent(app, &lifetime, player);
 }
 
+/// The remote's Pause shows no bar, so the paused picture says it is paused,
+/// except while the bar does.
+#[test]
+fn a_paused_picture_says_so_until_it_plays_on() {
+    const SIGN: &str = "id:app-ui >> text:Paused";
+    let Some(home) = tv_isolated!() else { return };
+    let (mut fixture, lifetime, _) = tv(home, |_| {});
+    let app = &mut fixture.app;
+    first_channel_fullscreen(app, &lifetime);
+    // The stream plays: until then the status says what it waits for.
+    crate::cov_data_player::send(app, "state", serde_json::json!({ "state": "ready" }));
+    assert!(!shows(app, SIGN));
+    // The channel's banner still shows; it does not say Paused itself.
+    step(app.remote_tap(RemoteKey::Pause));
+    step(app.wait_for(SIGN));
+    step(app.remote_tap(RemoteKey::Ok));
+    step(app.wait_for("id:play-bar-layer"));
+    assert!(!shows(app, SIGN), "the bar shows Play");
+    close_play_bar(app);
+    step(app.wait_for(SIGN));
+    step(app.remote_tap(RemoteKey::PlayPause));
+    step(app.wait_for_gone(SIGN, Duration::from_secs(5)));
+}
+
 #[test]
 fn a_long_pause_override_toggles_while_short_pause_stays_idempotent() {
     let Some(home) = tv_isolated!() else { return };
@@ -1148,13 +1172,23 @@ fn watched_c_then_b(path: &Path, source: iptv_store_sqlite::SourceId) {
     }
 }
 
+const CLEAR_QUESTION: &str = "id:chooser-panel >> text:Clear recently watched";
+
+/// OK on the strip's Clear, and Yes.
+fn clear_recent(app: &mut crate::Headless) {
+    step(app.remote_tap(RemoteKey::Ok));
+    step(app.wait_for(CLEAR_QUESTION));
+    step(app.remote_tap(RemoteKey::Down));
+    step(app.remote_tap(RemoteKey::Ok));
+}
+
 /// Over full-screen live video OK opens the play bar, with no channels in
 /// it, and Long OK the recently watched strip (#770): TV Guide, the live
 /// channels watched before (newest first, the one playing left out), then
 /// Clear. Left and Right move along it and stop at its ends; OK on a
 /// channel tunes it on the same player and closes the strip; on TV Guide,
-/// the guide over the video; on Clear, the list empties and the strip
-/// keeps TV Guide and Clear. Back closes it, and it hides on its own.
+/// the guide over the video; on Clear, a question, and on Yes the list
+/// empties and the strip keeps TV Guide and Clear. Back closes it, and it hides on its own.
 #[test]
 fn long_ok_opens_the_recently_watched_strip_over_live_video() {
     const STRIP: &str = "id:recent-strip";
@@ -1260,13 +1294,20 @@ fn long_ok_opens_the_recently_watched_strip_over_live_video() {
         step(app.remote_tap(RemoteKey::Right));
     }
     assert!(selected(app, CLEAR));
+    // OK asks first, on No: pressed twice, nothing is lost.
     step(app.remote_tap(RemoteKey::Ok));
+    step(app.wait_for(CLEAR_QUESTION));
+    step(app.remote_tap(RemoteKey::Ok));
+    step(app.wait_for_gone(CLEAR_QUESTION, Duration::from_secs(2)));
+    assert_eq!(app.screen().count(CHANNEL).unwrap(), 2, "No keeps them");
+    assert!(selected(app, CLEAR));
+    clear_recent(app);
     step(app.wait_for_gone(CHANNEL, Duration::from_secs(2)));
     assert!(shows(app, STRIP), "Clear leaves the strip open");
     assert!(selected(app, GUIDE));
     step(app.remote_tap(RemoteKey::Right));
     assert!(selected(app, GUIDE), "nothing to clear: Clear is passed by");
-    assert_eq!(logged("recent strip: clear"), 1);
+    assert_eq!(logged("recent strip: clear"), 2);
     step(app.back());
     step(app.wait_for_gone("id:play-bar-layer", Duration::from_secs(2)));
     // Right held finds that history empty too: no list opens.
@@ -1356,7 +1397,7 @@ fn the_strips_clear_asks_for_the_settings_pin() {
             step(app.remote_tap(RemoteKey::Right));
         }
         assert!(selected(app, "recent-strip-clear"));
-        step(app.remote_tap(RemoteKey::Ok));
+        clear_recent(app);
         step(app.wait_for_within(PIN, Duration::from_secs(5)));
     };
     let closed = |app: &mut crate::Headless| {
