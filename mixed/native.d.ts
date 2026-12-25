@@ -1349,6 +1349,7 @@ export interface RailFrame {
   destination: number;
   canNavigate: boolean;
   expanded: boolean;
+  /** On a phone the rows above Settings scroll. */
   scrolls: boolean;
   gap: number;
   margin: number;

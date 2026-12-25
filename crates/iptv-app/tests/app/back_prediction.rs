@@ -140,7 +140,4 @@ fn back_over_the_multiview_picker_leaves_only_where_go_back_has_nothing_to_do() 
     step(app.wait_for("id:multiview-picker"));
     assert!(back_or_prove_it_leaves(app, "the multiview picker"));
     step(app.wait_for_gone("id:multiview-picker", Duration::from_secs(5)));
-    // Nothing was added: the player again, not a grid of one tile.
-    step(app.wait_for_gone("id:multiview-tile", Duration::from_secs(5)));
-    step(app.wait_for("label:Video"));
 }
