@@ -4,7 +4,13 @@ import type { OrganizationCommand, OrganizationControl, OrganizationFrame, Organ
 import { BACK_BUTTON_STYLE, BACK_ICON, BACK_ICON_STYLE } from "./DefaultTheme";
 import { PATINA_THEME } from "./settingsTheme";
 import { presentation } from "./Presentation";
+import { popups } from "./ScreenSlot";
 import { EDITOR_FONT, EditorButton } from "./EditorButton";
+
+/** The installed guide's look, or Patina's. */
+const look = (frame: OrganizationFrame) => popups()?.look ?? {
+  panel: frame.panelBg, text: PATINA_THEME.listText, muted: PATINA_THEME.secondaryText, button: PATINA_THEME.restingBg, radius: 6,
+};
 
 function command(frame: OrganizationFrame, action: number, input = "", edited = false): OrganizationCommand {
   return { surface: frame.surface, mount: frame.mount, version: frame.version, action, input, edited };
@@ -40,6 +46,23 @@ function arrowSlot(frame: OrganizationFrame, item: OrganizationControl, api: Org
 
 function header(frame: OrganizationFrame, api: OrganizationPilotModule) {
   if (!frame.mount || frame.placement === "modal") return null;
+  const own = popups()?.look;
+  if (own) {
+    const line = (text: string, size: number, color: string, weight: "400" | "700" = "400") =>
+      text ? <Text style={{ fontSize: size, color, fontWeight: weight }}>{text}</Text> : null;
+    return <View testID="tsx-organization-header" accessibilityElementsHidden={!!frame.modal} style={{ gap: 4 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        {frame.close ? arrowSlot(frame, frame.close, api)() : null}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          {line(frame.title, 24, own.text, "700")}
+          {line(frame.scope, 15, own.muted)}
+        </View>
+      </View>
+      {line(frame.caption, 14, own.muted)}
+      {line(frame.empty, 16, own.text)}
+      {line(frame.visibility, 13, own.muted)}
+    </View>;
+  }
   return presentation().DefaultOrganizationHeader({
     title: frame.title,
     scope: frame.scope,
@@ -87,8 +110,8 @@ function ChoiceSheet(props: { read: () => OrganizationFrame; api: OrganizationPi
         style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: PATINA_THEME.scrim }} />;
     }}
     <View style={{ width: 620 * read().scale, maxWidth: "95%", maxHeight: "90%", padding: 24 * read().scale,
-      borderRadius: 16 * read().scale, backgroundColor: read().panelBg, gap: 12 * read().scale }}>
-      <Text style={{ fontFamily: EDITOR_FONT, fontSize: read().titleSize, color: PATINA_THEME.listText }}>{read().modalTitle}</Text>
+      borderRadius: 16 * read().scale, backgroundColor: look(read()).panel, gap: 12 * read().scale }}>
+      <Text style={{ fontFamily: EDITOR_FONT, fontSize: read().titleSize, color: look(read()).text }}>{read().modalTitle}</Text>
       {actions ? (
         <List testID="organization-native-actions" each={positions()} keyExtractor={(index) => String(index)}
           ref={(ref) => { list = ref; }} onLayout={reveal} estimatedItemSize={52 * read().scale}
@@ -132,18 +155,18 @@ function NameSheet(props: { read: () => OrganizationFrame; api: OrganizationPilo
   return <View testID="organization-name-sheet" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center" }}>
     <View testID="organization-backdrop" onPress={() => { const p = read(); if (current(p) && p.dismiss) api.send(command(p, p.dismiss)); }}
       style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: PATINA_THEME.scrim }} />
-    <View testID="tsx-organization-name" style={{ width: 620, maxWidth: "95%", padding: 24, gap: 12, borderRadius: 16, backgroundColor: read().panelBg }}>
-      <Text style={{ fontFamily: EDITOR_FONT, fontSize: read().titleSize, color: PATINA_THEME.listText }}>{read().modalTitle}</Text>
+    <View testID="tsx-organization-name" style={{ width: 620, maxWidth: "95%", padding: 24, gap: 12, borderRadius: 16, backgroundColor: look(read()).panel }}>
+      <Text style={{ fontFamily: EDITOR_FONT, fontSize: read().titleSize, color: look(read()).text }}>{read().modalTitle}</Text>
       <Input testID="edit" autoFocus autoCapitalize="none" autoCorrect={false} accessibilityLabel={read().modalTitle}
         value={draft()} placeholder={read().placeholder} onChange={({ value }) => { if (live) { edited = true; draft.set(value); } }}
         onSubmit={() => save(true)} style={{ height: 48, paddingHorizontal: 12, backgroundColor: read().altBg,
-          borderRadius: 6, borderWidth: 1, borderColor: read().accent, color: PATINA_THEME.listText, fontSize: read().buttonSize }} />
+          borderRadius: 6, borderWidth: 1, borderColor: read().accent, color: look(read()).text, fontSize: read().buttonSize }} />
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
         <View testID="cancel" accessible role="button" accessibilityLabel={read().nameCancel?.label ?? ""}
           onPress={() => { const p = read(); if (current(p) && p.nameCancel?.action) api.send(command(p, p.nameCancel.action)); }}
-          style={{ padding: 12, backgroundColor: PATINA_THEME.restingBg, borderRadius: 6 }}><Text style={{ color: PATINA_THEME.listText, fontSize: read().buttonSize }}>{read().nameCancel?.label}</Text></View>
+          style={{ padding: 12, backgroundColor: look(read()).button, borderRadius: look(read()).radius }}><Text style={{ color: look(read()).text, fontSize: read().buttonSize }}>{read().nameCancel?.label}</Text></View>
         <View testID="done" accessible role="button" accessibilityLabel={read().nameSave?.label ?? ""} onPress={() => save(false)}
-          style={{ padding: 12, backgroundColor: PATINA_THEME.restingBg, borderRadius: 6 }}><Text style={{ color: PATINA_THEME.listText, fontSize: read().buttonSize }}>{read().nameSave?.label}</Text></View>
+          style={{ padding: 12, backgroundColor: look(read()).button, borderRadius: look(read()).radius }}><Text style={{ color: look(read()).text, fontSize: read().buttonSize }}>{read().nameSave?.label}</Text></View>
       </View>
     </View>
   </View>;

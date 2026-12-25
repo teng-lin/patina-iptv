@@ -6840,6 +6840,129 @@ fn mixed_poster_grid_scrolls_every_title_and_opens_the_one_pressed() {
     step(app.wait_for(&format!("id:{prefix}-movies-detail >> text:{label}")));
 }
 
+/// A design with its own group list, menu and reorder page keeps every command
+/// that Patina's have: keys, a group's options, dragging, saving and Back.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_popups_choose_a_group_and_change_the_channel_order() {
+    if std::env::var_os("PATINA_TEST_POPUPS").is_none() {
+        return;
+    }
+    let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
+    let Some(home) = isolated!() else { return };
+    let two = |store: &mut iptv_store_sqlite::Store| {
+        let mut m3u = String::from("#EXTM3U\n");
+        for i in 1..=12 {
+            let group = if i <= 6 {
+                "Generated news"
+            } else {
+                "Generated films"
+            };
+            m3u.push_str(&format!(
+                "#EXTINF:-1 group-title=\"{group}\",{}\nhttp://stream.example.test/{i}.m3u8\n",
+                channel(i)
+            ));
+        }
+        let parsed = iptv_providers::m3u::parse_m3u(&m3u);
+        let source = store.active_source().unwrap().unwrap();
+        store
+            .replace_catalog(source, &parsed.groups, &parsed.channels.items, &[], &[])
+            .unwrap();
+    };
+    let mut fixture = start_with_store(home, |_| {}, 3, 0, Os::Linux, two);
+    let app = &mut fixture.app;
+    step(
+        app.wait_outside("stored guide adopted", Duration::from_secs(20), || {
+            iptv_app::startup::marked("guide window shown")
+        }),
+    );
+    let timeline = format!("id:{prefix}-home-guide");
+    step(app.wait_for(&timeline));
+    click(app, &timeline);
+    let open = format!("id:{prefix}-guide-groups");
+    let list = format!("id:{prefix}-groups");
+    let menu = format!("id:{prefix}-menu");
+    let gone = Duration::from_secs(3);
+    let first = |n: usize| format!("id:{prefix}-guide-0 >> text:{}", channel(n));
+    step(app.wait_for(&open));
+    let opens = iptv_app::player_opens(0);
+
+    // Every frame gives the design new commands. A viewer's pointer comes to
+    // rest long after the one that its movement or the last key caused.
+    let point = |app: &mut Headless, target: &str| {
+        step(app.wait_for(target));
+        step(app.hover(target));
+        step(app.run_for(Duration::from_millis(300)));
+    };
+    let films = format!("{list} >> role:button[Generated films]");
+    let order = format!("{menu} >> text:Reorder channel");
+
+    // The design's list opens in place of Patina's column, and Back closes it.
+    click(app, &open);
+    step(app.wait_for(&films));
+    let native = "id:guide-groups >> text:Generated films";
+    assert!(!app.screen().matches(native).unwrap());
+    step(app.back());
+    step(app.wait_for_gone(&list, gone));
+    // A press chooses a group, and the list closes over its channels.
+    click(app, &open);
+    click(app, &films);
+    step(app.wait_for_gone(&list, gone));
+    step(app.wait_for(&first(7)));
+    // So do the keys: Left opens the list, and Up is the group before it.
+    step(app.press_key("left"));
+    step(app.wait_for(&films));
+    step(app.press_key("up"));
+    step(app.press_key("enter"));
+    step(app.wait_for_gone(&list, gone));
+    step(app.wait_for(&first(1)));
+    // A press beside the list only closes it.
+    point(app, &open);
+    step(app.press(&open));
+    step(app.wait_for(&films));
+    let beside = format!("id:{prefix}-groups-away");
+    step(app.press_at(&beside, Point::new(px(1200.0), px(650.0))));
+    step(app.wait_for_gone(&list, gone));
+    assert_eq!(iptv_app::player_opens(0), opens, "choosing a group tuned");
+
+    // A group's own options open in the design's menu.
+    point(app, &open);
+    step(app.press(&open));
+    step(app.wait_for(&films));
+    step(app.right_click(&films));
+    step(app.wait_for(&order));
+    step(app.back());
+    step(app.wait_for_gone(&menu, gone));
+    if app.screen().matches(&list).unwrap() {
+        step(app.back());
+        step(app.wait_for_gone(&list, gone));
+    }
+
+    // From a channel's menu the order changes on a page of its own. Cancel
+    // keeps the old order and Save the new one.
+    for (leave, now) in [("Cancel", 1), ("Save", 2)] {
+        let row = format!("id:{prefix}-guide-0 >> role:button[/^{}(,|$)/]", channel(1));
+        point(app, &row);
+        step(app.right_click(&row));
+        step(app.wait_for(&order));
+        step(app.press(&order));
+        step(app.wait_for(&format!(
+            "id:organization-page >> id:organization-row-0 >> text:{}",
+            channel(1)
+        )));
+        step(app.drag("id:reorder-handle-1", Point::new(px(0.0), px(-55.0))));
+        step(app.wait_for(&format!("id:organization-row-0 >> text:{}", channel(2))));
+        step(app.press(&format!("id:organization-screen >> text:{leave}")));
+        if leave == "Cancel" {
+            step(app.wait_for("text:Save the new order?"));
+            step(app.press("text:Discard changes"));
+        }
+        step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
+        step(app.wait_for(&first(now)));
+    }
+    assert_eq!(iptv_app::player_opens(0), opens, "changing the order tuned");
+}
+
 /// A design that draws the whole library has no category pane or rail to step
 /// through: one Back leaves, as its own Back button does. Search closes first.
 #[cfg(feature = "mixed-pilot")]
@@ -7027,14 +7150,17 @@ fn back_journey(name: &str, shape: Option<(Idiom, f32, f32)>) {
     step(app.press_key("left"));
     step(
         app.wait_until("the groups open", Duration::from_secs(5), |screen| {
-            screen
-                .layout("id:guide-groups")
-                .ok()
-                .flatten()
-                .is_some_and(|groups| groups.bounds.size.width.0 > 1.0)
+            // Patina's column, or the design's own list.
+            screen.matches("id:group-browser").unwrap()
+                || screen
+                    .layout("id:guide-groups")
+                    .ok()
+                    .flatten()
+                    .is_some_and(|groups| groups.bounds.size.width.0 > 1.0)
         }),
     );
     back(app, "Groups");
+    assert!(!shows(app, "id:group-browser"));
     assert!(shows(app, &guide_page));
     back(app, "TV Guide");
     assert!(shows(app, &home_page));

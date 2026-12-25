@@ -844,6 +844,8 @@ export interface MenuFrame {
   version: number;
   open: boolean;
   playlist: boolean;
+  /** The panel behind it is clear: the layout draws the whole menu. Action 0 then goes back, as it does on a game's sheet. */
+  plain: boolean;
   fixedHeading: string;
   rows: (MenuRowFrame)[];
   scale: number;
@@ -2166,6 +2168,8 @@ export interface MixedRootProps extends ComponentHostProps {
   renderGroupBrowser?: (value: GroupBrowserKey) => JSX.Element;
   renderGroupRow?: (value: GroupRowFrame) => JSX.Element;
   surfaceColors?: SurfaceColors | null;
+  /** Colors for the native rows of a page that opens for the layout. */
+  popupColors?: SurfaceColors | null;
   renderDisplayRow?: (value: DisplayRow) => JSX.Element;
   renderSearchInput?: (value: SearchInputKey) => JSX.Element;
   renderSearchRow?: (value: SearchRowFrame) => JSX.Element;

@@ -1,4 +1,4 @@
-import {screenSelection} from "./ScreenSlot";
+import { popupColors, screenSelection } from "./ScreenSlot";
 // Full desktop Screens entry for packaged builds and headless TSX checks.
 import { nativeModule } from "nsh";
 import { renderBackup } from "./Backup";
@@ -35,6 +35,7 @@ import { uiUpdatesAvailable } from "./UiUpdates";
 import { followLayoutChoice, layoutInUse, layoutNotice } from "./GuideGallery";
 import { renderWizard } from "./Wizard";
 import { organizationChrome } from "./Organization";
+import { groupBrowserRenderer } from "./GroupBrowser";
 import { favoritesChrome } from "./Favorites";
 import { Toast, pictureMode } from "./Notifications";
 import { searchChromeRenderers } from "./Search";
@@ -52,6 +53,7 @@ const {
   DeviceSyncPilot,
   DialogPilot,
   FavoritesPilot,
+  GroupBrowserPilot,
   GuideHeaderPilot,
   RailPilot,
   GuideSourcesPilot,
@@ -81,6 +83,7 @@ const [
   guideHeaderPeer,
   guideHeaderPeer2,
   guideHeaderPeer3,
+  groupsMain, groupsPeer, groupsPeer2, groupsPeer3,
   updates,
   peerUpdates,
   peerUpdates2,
@@ -131,6 +134,7 @@ const [
   GuideHeaderPilot.frame(1),
   GuideHeaderPilot.frame(2),
   GuideHeaderPilot.frame(3),
+  GroupBrowserPilot.frame(0), GroupBrowserPilot.frame(1), GroupBrowserPilot.frame(2), GroupBrowserPilot.frame(3),
   UpdatesPilot.frame(0),
   UpdatesPilot.frame(1),
   UpdatesPilot.frame(2),
@@ -185,6 +189,7 @@ mount(() => {
   const trial = pictureMode(pictureModeTrial, NotificationsPilot);
   const sendSearch = (command: SearchCommand) => SearchPilot.send(command);
   const menu = menuChromeRenderers();
+  const groups = groupBrowserRenderer([groupsMain, groupsPeer, groupsPeer2, groupsPeer3]);
   const guidePicker = pickerChromeRenderers(true);
   const channelPicker = pickerChromeRenderers(false);
   const search = searchChromeRenderers(sendSearch);
@@ -262,6 +267,8 @@ mount(() => {
         renderGuideRuler={guideHeader.ruler}
         renderGuideEmpty={guideHeader.empty}
         renderMenu={menu.menu}
+        renderGroupBrowser={groups()}
+        popupColors={popupColors()}
         renderPlaylistMenu={menu.playlistMenu}
         renderDescription={menu.description}
         renderSearchTitle={search.title}

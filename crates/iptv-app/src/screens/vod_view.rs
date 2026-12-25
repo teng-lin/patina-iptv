@@ -984,7 +984,7 @@ pub(crate) fn mixed_layer(
                     .with_shelf(shelf)
                     .with_full_screen(full)
                     .with_posters(computed(move || {
-                        posters && crate::shell::mixed::custom_surface("full-posters")
+                        posters && crate::wiring::navigation::full_posters()
                     })),
             )
         }),

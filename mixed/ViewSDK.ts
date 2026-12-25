@@ -226,6 +226,61 @@ export type SectionRail = Readonly<{
   }>[];
 }>;
 
+/** One entry of the list of channel groups. A playlist has `expanded`, and
+ * `choose` opens or closes it. `more` opens that entry's own options. */
+export type GroupEntry = Readonly<{
+  name: string;
+  expanded?: boolean;
+  selected: boolean;
+  choose: Command;
+  more?: Command;
+}>;
+/** `focused` follows the arrow keys, which Patina reads. Keep it in sight. Mark
+ * it only while `keys` is set. `overPlayer` means full-screen video is behind. */
+export type GroupList = Readonly<{
+  title: string;
+  closeLabel: string;
+  moreLabel: string;
+  overPlayer: boolean;
+  keys: boolean;
+  focused: number;
+  entries: readonly GroupEntry[];
+  close: Command;
+}>;
+export type PopupRow = Readonly<{
+  kind: "heading" | "info" | "item";
+  title: string;
+  detail: string;
+  focused: boolean;
+  checked?: boolean;
+  /** Absent where the row is shown but cannot be used now. */
+  run?: Command;
+  more?: Command;
+}>;
+/** `back` leaves this menu, for a press beside it. */
+export type PopupMenu = Readonly<{ title: string; rows: readonly PopupRow[]; back: Command }>;
+/** Colors as "#RRGGBB". Patina places its own rows of the page for changing the
+ * order on `panel`, a dark color. `focus` and `accent` must be light. */
+export type PopupLook = Readonly<{
+  panel: string;
+  text: string;
+  muted: string;
+  button: string;
+  focus: string;
+  focusText: string;
+  accent: string;
+  radius: number;
+}>;
+/** How a backdrop guide draws the lists that open over it. Patina keeps their
+ * contents, keys and rules. `groups` is mounted once and reads the list. `menu`
+ * is drawn again for each change. `look` opens the page for changing the order
+ * in the whole window. Without a part, or after an error in it, Patina's is used. */
+export type Popups = Readonly<{
+  look: PopupLook;
+  groups?: (list: () => GroupList) => JSX.Element | null;
+  menu?: (menu: PopupMenu) => JSX.Element | null;
+}>;
+
 /** Optional module exports. The host ignores these without a full Guide.
  * "backdrop" gives the guide the entire video plane, with explicit tuning.
  * "corner" keeps the picture of a backdrop guide in the preview rectangle, as
@@ -268,4 +323,5 @@ export type GuideOptions = Readonly<{
    * a scroll view and keep the focused one in sight. */
   guideRows?: "fill";
   guideReturn?: "direct";
+  popups?: Popups;
 }>;

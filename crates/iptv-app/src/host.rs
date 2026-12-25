@@ -180,3 +180,15 @@ pub(crate) fn shares_catalog() -> bool {
     )) && std::env::var("PATINA_SHARE_CATALOG").as_deref() == Ok("1")
         && std::env::var_os("PATINA_DEV_RELOAD_DIR").is_none()
 }
+
+/// The prepared images kept in memory. A computer scrolls whole walls of
+/// posters, and back.
+pub(crate) const IMAGE_CACHE_BYTES: usize = if cfg!(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux"
+)) {
+    48 << 20
+} else {
+    8 << 20
+};

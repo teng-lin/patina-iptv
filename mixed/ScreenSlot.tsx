@@ -1,6 +1,6 @@
 import { liveSender } from "./slotCommands";
 import type { Destination } from "./DestinationSDK";
-import type { GuideOptions, SectionRail, Views } from "./ViewSDK";
+import type { GuideOptions, Popups, SectionRail, Views } from "./ViewSDK";
 import { batch, cleanup, computed, effect, ErrorBoundary, signal, untracked, View, type JSX } from "nsh";
 import type { Screens, Palette } from "./ScreenSDK";
 import { PATINA_THEME } from "./settingsTheme";
@@ -31,6 +31,7 @@ type Installed = {
   rail?: NonNullable<GuideOptions["sectionRail"]>;
   railHidden?: boolean;
   posters?: boolean;
+  popups?: Popups;
   topMenu?: boolean;
   fills?: boolean;
   directReturn?: boolean;
@@ -266,6 +267,31 @@ export function sectionRail(rail: SectionRail): JSX.Element | null {
   return null;
 }
 
+/** The installed guide's own look for the lists that open over it. */
+export function popups(): Popups | undefined {
+  extensionRedraw();
+  return guideBackdrop() ? installed.popups : undefined;
+}
+
+/** The same colors for Patina's own rows of the page for changing the order. */
+export function popupColors() {
+  const look = popups()?.look;
+  const value = (color: string) => parseInt(color.slice(1), 16);
+  return look && { panel: value(look.panel), focus: value(look.focus), accent: value(look.accent),
+    radius: Math.max(0, Math.min(24, look.radius)) };
+}
+
+/** Withdraws one of them after an error, so Patina's opens instead. */
+export function withdrawPopup(name: "groups" | "menu", failed: unknown) {
+  const own = installed.popups;
+  if (!own || own[name] !== failed) return;
+  installed.popups = Object.freeze({ ...own, [name]: undefined });
+  queueMicrotask(() => {
+    publish?.();
+    extensionRedraw.set(++revision);
+  });
+}
+
 function enabled() {
   const { screens, views, extensions } = installed;
   const channelCatalog = (views.guide && installed.catalogs?.includes("channels"))
@@ -278,6 +304,8 @@ function enabled() {
     .concat(guideCorner() ? ["guide-preview"] : [])
     .concat(guideBackdrop() && installed.shelf ? ["guide-shelf"] : [])
     .concat(guideRail() ? ["guide-rail"] : [])
+    .concat(guideBackdrop() && installed.popups ? ["organization-page"] : [])
+    .concat(guideBackdrop() && installed.popups?.menu ? ["guide-popups"] : [])
     .concat(guideBackdrop() && installed.topMenu ? ["guide-menu"] : [])
     .concat(installed.fills && views.guide ? ["guide-rows"] : [])
     .concat(installed.directReturn && views.guide ? ["guide-return-direct"] : [])
@@ -342,6 +370,19 @@ function readExtensions(
     .slice(0, 4);
 }
 
+const color = /^#[0-9a-fA-F]{6}$/;
+function readPopups(source: Popups | undefined): Popups | undefined {
+  const { look, groups, menu } = source ?? {};
+  if (!look || typeof look.radius !== "number") return;
+  const { panel, text, muted, button, focus, focusText, accent, radius } = look;
+  if (![panel, text, muted, button, focus, focusText, accent].every((v) => color.test(v))) return;
+  return Object.freeze({
+    look: Object.freeze({ panel, text, muted, button, focus, focusText, accent, radius }),
+    groups: typeof groups === "function" ? groups : undefined,
+    menu: typeof menu === "function" ? menu : undefined,
+  });
+}
+
 function readPackage(module: unknown): Installed {
   const item = module as {
     api?: number;
@@ -352,6 +393,7 @@ function readPackage(module: unknown): Installed {
     catalogServices?: unknown;
     guideLayout?: string;
     guidePreview?: string;
+    popups?: Popups;
     guideNavigation?: string;
     guideReturn?: string;
     sectionRail?: GuideOptions["sectionRail"];
@@ -392,6 +434,7 @@ function readPackage(module: unknown): Installed {
     next.topMenu = item.sectionMenu === "top";
     next.fills = item.guideRows === "fill";
     next.corner = next.backdrop && item.guidePreview === "corner";
+    if (next.backdrop && next.views.guide) next.popups = readPopups(item.popups);
   }
   if (item?.api === 6) {
     const guide = item.lineup;

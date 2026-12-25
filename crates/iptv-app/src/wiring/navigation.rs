@@ -113,6 +113,18 @@ pub(crate) fn guide_backdrop() -> bool {
     crate::mixed::custom_surface("guide-backdrop")
 }
 
+/// Whether the guide's Movies and Shows pages scroll all their posters.
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn full_posters() -> bool {
+    crate::mixed::custom_surface("full-posters")
+}
+
+/// The guide's colors for the native rows of a page that opens for it.
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn popup_finish() -> crate::kit::presentation::Finish {
+    crate::mixed::popup_finish()
+}
+
 /// Whether that guide keeps the video in the ordinary preview corner and
 /// paints the rest of the page itself.
 #[cfg(feature = "mixed-screens")]

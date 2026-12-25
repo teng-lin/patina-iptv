@@ -1023,6 +1023,8 @@ pub(crate) fn layer(
                 .pointer_events(PointerEvents::BoxNone)
                 .child(when(page, move || {
                     let slots = slots?;
+                    #[cfg(feature = "mixed-screens")]
+                    provide_context(crate::wiring::navigation::popup_finish());
                     let finish = crate::kit::presentation::finish();
                     let panel = move || rgb(finish.panel(kit.with_theme(|t| t.background.panel)));
                     Some(
