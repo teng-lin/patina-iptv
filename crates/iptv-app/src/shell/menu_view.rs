@@ -63,6 +63,9 @@ pub struct MenuFrame {
     pub version: u32,
     pub open: bool,
     pub playlist: bool,
+    /// The panel behind it is clear: the layout draws the whole menu. Action 0
+    /// then goes back, as it does on a game's sheet.
+    pub plain: bool,
     pub fixed_heading: String,
     pub rows: Vec<MenuRowFrame>,
     pub scale: f32,
@@ -112,7 +115,7 @@ pub(crate) struct MenuProjection {
 #[cfg(feature = "mixed-screens")]
 impl MenuProjection {
     pub(crate) fn permits_back(&self) -> bool {
-        self.frame.game
+        self.frame.game || self.frame.plain
     }
     pub(crate) fn resolve(&self, action: u32, context: bool) -> Option<(MenuItem, bool)> {
         let index = action.checked_sub(1)? as usize;
@@ -212,6 +215,7 @@ impl<const PLAYLIST: bool> MenuPanelModel<PLAYLIST> {
         let sports = self.store.sports_panel();
         let game = game_sheet(self.store).is_some();
         let native_heading = sports.is_some() && !game;
+        let plain = sports.is_none() && crate::mixed::own_menu();
         let mut actions = Vec::with_capacity(panel.rows.len());
         let mut rows = Vec::with_capacity(panel.rows.len());
         for (index, row) in panel.rows.iter().enumerate() {
@@ -252,6 +256,7 @@ impl<const PLAYLIST: bool> MenuPanelModel<PLAYLIST> {
                 back_label: tr("Back").to_owned(),
                 open: panel.open,
                 playlist: PLAYLIST,
+                plain,
                 fixed_heading: if native_heading {
                     String::new()
                 } else {
@@ -775,7 +780,13 @@ fn menu_layer<const PLAYLIST: bool>(
                 .pt_safe_area()
                 .px(px(12.0))
                 .py(px(16.0))
-                .bg(move || rgb(style.colors().panel(kit.with_theme(|t| t.background.panel))))
+                .bg(move || {
+                    #[cfg(feature = "mixed-screens")]
+                    if mixed.is_some() && !style.sports.get() && crate::mixed::own_menu() {
+                        return rgba(0);
+                    }
+                    rgb(style.colors().panel(kit.with_theme(|t| t.background.panel)))
+                })
                 .child(panel_body),
         )
         .child(description(

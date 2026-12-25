@@ -132,10 +132,10 @@ def pack(source_file, name, out, *, allowed_apis=SURFACES):
     plugin = read_file(None, source_file, MAX_PLUGIN)
     source = decode(plugin)
     # Only this file is shipped, so any other import would fail inside the app.
-    other = re.search(r"""(?:^|;)\s*(?:import|export)\b[^;"'()]*["'](?!nsh["':])([^"'\n]+)["']""", source, re.M)
+    other = re.search(r"""(?:^|;)\s*(?:import|export)\b[^;"'()]*["'](?!nsh(?:/base)?["':])([^"'\n]+)["']""", source, re.M)
     if other or "__nsh_import(" in source:
         raise Refused(f"Plugin.js needs another file ({other[1] if other else 'a second split point'});"
-                      " build it as one file that imports only nsh")
+                      " build it as one file that imports only nsh and nsh/base")
     surfaces = exports(source).keys() & set(SURFACES.values())
     if len(surfaces) != 1:
         raise Refused("Plugin.js must export api with one of render (api 3), screens (api 4), views (api 5),"

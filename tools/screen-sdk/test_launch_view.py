@@ -574,6 +574,13 @@ class LauncherTest(unittest.TestCase):
               + b"const label = \"Music from './home'\";\n")
         self.assertEqual(self.pack(js).returncode, 0, self.result.stderr)
 
+    def test_pack_accepts_nsh_base_and_no_other_path_of_nsh(self):
+        self.assertEqual(self.pack(b'import { Other } from "nsh/other";\n' + GOOD4).returncode, 125)
+        self.assertIn("another file (nsh/other)", self.result.stderr)
+        self.assertFalse(self.made.exists())
+        js = b'import { DataTable } from "nsh/base";\n' + GOOD4
+        self.assertEqual(self.pack(js).returncode, 0, self.result.stderr)
+
     def test_pack_options_do_not_mix_with_launching(self):
         for own in (("--trust-local",), ("--headless",), ("--expect-sha256", "a" * 64), ("--", "true"), ("--",)):
             with self.subTest(own=own):

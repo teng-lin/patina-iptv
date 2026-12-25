@@ -89,6 +89,8 @@ pub struct MixedRootProps {
     pub render_group_browser: Prop<Option<Renderer<group_browser::GroupBrowserKey>>>,
     pub render_group_row: Prop<Option<Renderer<crate::guide::panels::GroupRowFrame>>>,
     pub surface_colors: Prop<Option<crate::kit::presentation::SurfaceColors>>,
+    /// Colors for the native rows of a page that opens for the layout.
+    pub popup_colors: Prop<Option<crate::kit::presentation::SurfaceColors>>,
     pub render_display_row: Prop<Option<Renderer<crate::kit::presentation::DisplayRow>>>,
     pub render_search_input: Prop<Option<Renderer<search::SearchInputKey>>>,
     pub render_search_row: Prop<Option<Renderer<search::SearchRowFrame>>>,
@@ -584,6 +586,7 @@ fn registry_with_root<C: Component>() -> Registry {
         .register::<guide_header::NativeGuideLogo>()
         .register::<NativeParentalBody>()
         .register::<updates::NativeUpdatesScroll>()
+        .register::<vod::NativeVodPoster>()
         .module::<backup::BackupPilot>()
         .module::<cast_pairing::CastPairingPilot>()
         .module::<catalogs::CatalogPilot>()
@@ -1115,6 +1118,18 @@ pub(crate) fn organization_page(surface: usize) -> bool {
         })
 }
 
+/// The layout's colors for that page's native rows, read as it opens.
+pub(crate) fn popup_finish() -> crate::kit::presentation::Finish {
+    global::<Option<MixedRootProps>>()
+        .with_untracked(|host| host.as_ref().and_then(|p| p.popup_colors.get_untracked()))
+        .into()
+}
+
+/// Whether the layout draws the ordinary option menus, panel and all.
+pub(crate) fn own_menu() -> bool {
+    custom_surface("guide-popups")
+}
+
 pub(crate) fn organization_slots(
     surface: usize,
 ) -> Option<crate::library_ui::organization_view::OrganizationSlots> {
@@ -1175,6 +1190,7 @@ mod tests {
                 "NativeParentalBody",
                 "NativePlayBarVolume",
                 "NativeUpdatesScroll",
+                "NativeVodPoster",
                 "NativeWizardFields",
             ]
         );

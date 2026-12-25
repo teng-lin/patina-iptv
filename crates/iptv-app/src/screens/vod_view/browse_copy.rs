@@ -9,7 +9,7 @@
 use std::cell::Cell;
 
 #[cfg(feature = "mixed-screens")]
-use iptv_core::vod::{Key, Kind, Sort};
+use iptv_core::vod::{Card, Key, Kind, Sort};
 #[cfg(feature = "mixed-screens")]
 use iptv_presentation::browse::RailItem;
 #[cfg(feature = "mixed-screens")]
@@ -121,6 +121,38 @@ pub struct VodBrowseCard {
     pub action: u32,
 }
 
+/// A category of the screen, `Continue watching` and all titles first.
+#[derive(Clone, Debug, PartialEq, Eq, JsObject)]
+pub struct VodBrowseGroup {
+    pub label: String,
+    pub selected: bool,
+    pub action: u32,
+}
+
+/// Every title by its place, for a page that scrolls posters by itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq, JsObject)]
+pub struct VodBrowseGrid {
+    /// Stamps the requests for other titles. They outlive a frame.
+    pub version: u32,
+    /// Titles in a row, as Up and Down count them. 0 without a grid.
+    pub columns: u32,
+    /// The place of the first of `titles`.
+    pub first: u32,
+    pub titles: Vec<VodBrowseTitle>,
+    /// The place of the selected title, if any.
+    pub focus: Option<u32>,
+    pub groups: Vec<VodBrowseGroup>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, JsObject)]
+pub struct VodBrowseTitle {
+    pub card: VodBrowseCard,
+    /// The year and the rating, as far as the provider gave them.
+    pub note: String,
+    /// Names the title for `NativeVodPoster`. 0 without a poster.
+    pub poster: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, JsObject)]
 pub struct VodBrowseFrame {
     pub part: String,
@@ -178,6 +210,7 @@ pub struct VodBrowseFrame {
     pub retry_action: u32,
     pub empty_action: u32,
     pub load_more_action: u32,
+    pub grid: VodBrowseGrid,
 }
 
 impl Default for VodBrowseFrame {
@@ -236,6 +269,7 @@ impl Default for VodBrowseFrame {
             retry_action: 0,
             empty_action: 0,
             load_more_action: 0,
+            grid: VodBrowseGrid::default(),
         }
     }
 }
@@ -258,6 +292,27 @@ const RETRY: u32 = 24;
 const EMPTY: u32 = 25;
 #[cfg(feature = "mixed-screens")]
 const LOAD_MORE: u32 = 26;
+#[cfg(feature = "mixed-screens")]
+const TITLES_FROM: u32 = 1_000;
+#[cfg(feature = "mixed-screens")]
+const GROUPS_FROM: u32 = 1_000_000;
+/// The titles a grid holds at a time: a few screens of posters.
+#[cfg(feature = "mixed-screens")]
+pub(crate) const GRID: usize = 72;
+
+/// A title's name for its poster. It says nothing about the title, and no other
+/// title at that place answers to it.
+#[cfg(feature = "mixed-screens")]
+fn poster_name(card: &Card) -> u32 {
+    use std::hash::{Hash, Hasher};
+    if card.poster.as_ref().is_none_or(|poster| poster.is_empty()) {
+        return 0;
+    }
+    let mut hash = std::hash::DefaultHasher::new();
+    (card.key.source, card.key.kind == Kind::Series, &card.key.id).hash(&mut hash);
+    card.poster.hash(&mut hash);
+    (hash.finish() as u32).max(1)
+}
 
 // Keep the exact category and playlist targets in Rust. A replacement with
 // the same label must retire the command even when the page is empty.
@@ -310,6 +365,25 @@ struct CatalogEntry {
     card: VodBrowseCard,
 }
 
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, PartialEq, Eq)]
+struct GridTitle {
+    entry: CatalogEntry,
+    note: String,
+    /// The address stays here. The page gets the name.
+    poster: Option<String>,
+    poster_name: u32,
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, PartialEq, Eq)]
+struct Grid {
+    columns: usize,
+    first: usize,
+    entries: Vec<GridTitle>,
+    groups: Vec<(CatalogGroup, String)>,
+}
+
 /// Semantic command projection for VOD browse controls. Focus and paint-only
 /// visual highlights are excluded here and applied in `paint()` so pointer
 /// presses survive keyboard-to-pointer focus changes without retiring the stamp.
@@ -319,6 +393,7 @@ pub(crate) struct BrowseProjection {
     catalog: Vec<CatalogEntry>,
     shelf: Option<ShelfPage>,
     screen: Option<ScreenOffers>,
+    grid: Option<Grid>,
     generation: u64,
     authorization_intent: u64,
     kind: Kind,
@@ -348,6 +423,8 @@ pub(crate) struct BrowseModel {
     catalog: Memo<VodCatalogView>,
     shelf: Option<Memo<bool>>,
     full_screen: Option<Memo<bool>>,
+    posters: Option<Memo<bool>>,
+    first: Signal<usize>,
     kit: Kit,
     size: Scale,
     covered: Memo<bool>,
@@ -363,6 +440,8 @@ impl BrowseModel {
             catalog: computed(move || store.catalog()),
             shelf: None,
             full_screen: None,
+            posters: None,
+            first: signal(0),
             kit,
             size,
             covered,
@@ -384,6 +463,93 @@ impl BrowseModel {
         }
     }
 
+    /// Whether the page scrolls every title itself.
+    pub(crate) fn with_posters(self, posters: Memo<bool>) -> Self {
+        Self {
+            posters: Some(posters),
+            ..self
+        }
+    }
+
+    /// Hold the titles from `first` on. Near the last one the list grows, as it
+    /// does for Down on the last row. Selection and playback stay.
+    pub(crate) fn show_titles(self, first: usize) {
+        let (len, columns, more) = self
+            .catalog
+            .with_untracked(|c| (c.cards_len, c.columns, c.has_more));
+        let first = first.min(len.saturating_sub(1));
+        self.first.set(first - first % columns);
+        if more && first + GRID >= len && !untracked(|| self.store.chrome().can_retry) {
+            self.store.load_more_if_idle();
+        }
+    }
+
+    fn entry(self, index: usize, action: u32) -> Option<(CatalogEntry, Card)> {
+        let card = self.store.card_at(index)?;
+        if card.key.kind == Kind::Episode {
+            return None;
+        }
+        let seconds = |ms: u64| u32::try_from(ms / 1000).ok();
+        let entry = CatalogEntry {
+            index,
+            card: VodBrowseCard {
+                title: card.name.clone(),
+                is_series: card.key.kind == Kind::Series,
+                focused: false,
+                position_secs: seconds(card.progress.position_ms),
+                duration_secs: card
+                    .progress
+                    .duration_ms
+                    .and_then(seconds)
+                    .filter(|&s| s > 0)
+                    .or(card.duration_secs.filter(|&s| s > 0)),
+                completed: card.progress.completed,
+                action,
+            },
+            key: card.key.clone(),
+        };
+        Some((entry, card))
+    }
+
+    fn grid(self, catalog: &VodCatalogView, kind: Kind) -> Grid {
+        let columns = catalog.columns;
+        // A shorter list may have ended before the titles held so far.
+        let last = catalog.cards_len.saturating_sub(1);
+        let first = self.first.get().min(last - last % columns);
+        Grid {
+            columns,
+            first,
+            entries: (first..catalog.cards_len)
+                .take(GRID)
+                .filter_map(|index| {
+                    let (entry, card) = self.entry(index, TITLES_FROM + (index - first) as u32)?;
+                    let year = card.year.map(|year| year.to_string());
+                    let rating = card
+                        .rating_x10
+                        .filter(|&rating| rating > 0)
+                        .map(|rating| format!("★ {:.1}", f32::from(rating) / 10.0));
+                    let note: Vec<_> = year.into_iter().chain(rating).collect();
+                    Some(GridTitle {
+                        entry,
+                        note: note.join("  ·  "),
+                        poster_name: poster_name(&card),
+                        poster: card.poster,
+                    })
+                })
+                .collect(),
+            groups: (0..catalog.category_count)
+                .filter_map(|at| {
+                    let label = match at {
+                        0 => tr("Continue watching").to_owned(),
+                        1 => all_label(kind).to_owned(),
+                        _ => self.store.category_at(at)?.name,
+                    };
+                    Some((group(self.store, at)?, label))
+                })
+                .collect(),
+        }
+    }
+
     pub(crate) fn with_touch(self, touch: TouchHook) -> Self {
         Self {
             touch: Some(touch),
@@ -401,31 +567,7 @@ impl BrowseModel {
         let start = catalog.focused_index.unwrap_or_default() / PAGE_SIZE * PAGE_SIZE;
         let page: Vec<_> = (start..catalog.cards_len)
             .take(PAGE_SIZE)
-            .filter_map(|index| {
-                let card = self.store.card_at(index)?;
-                if card.key.kind == Kind::Episode {
-                    return None;
-                }
-                let seconds = |ms: u64| u32::try_from(ms / 1000).ok();
-                Some(CatalogEntry {
-                    index,
-                    card: VodBrowseCard {
-                        title: card.name,
-                        is_series: card.key.kind == Kind::Series,
-                        focused: false,
-                        position_secs: seconds(card.progress.position_ms),
-                        duration_secs: card
-                            .progress
-                            .duration_ms
-                            .and_then(seconds)
-                            .filter(|&s| s > 0)
-                            .or(card.duration_secs.filter(|&s| s > 0)),
-                        completed: card.progress.completed,
-                        action: card_action(index),
-                    },
-                    key: card.key,
-                })
-            })
+            .filter_map(|index| Some(self.entry(index, card_action(index))?.0))
             .collect();
         // Only a complete native page can replace the grid. During layout
         // changes wait for the shelf's column count before offering movement.
@@ -456,8 +598,11 @@ impl BrowseModel {
             previous: ready && start > 0,
             next: ready && start + PAGE_SIZE < catalog.cards_len,
         });
+        let grid = (full && self.posters.is_some_and(|posters| posters.get()))
+            .then(|| self.grid(&catalog, chrome.kind));
         BrowseProjection {
             screen,
+            grid,
             shelf,
             catalog: page,
             generation: catalog.generation,
@@ -572,6 +717,32 @@ impl BrowseModel {
             if screen.more_at.is_some() {
                 frame.load_more_action = LOAD_MORE;
             }
+            if let Some(grid) = &p.grid {
+                frame.grid = VodBrowseGrid {
+                    version: 0,
+                    columns: grid.columns as u32,
+                    first: grid.first as u32,
+                    titles: grid
+                        .entries
+                        .iter()
+                        .map(|title| VodBrowseTitle {
+                            card: title.entry.card.clone(),
+                            note: title.note.clone(),
+                            poster: title.poster_name,
+                        })
+                        .collect(),
+                    focus: None,
+                    groups: (GROUPS_FROM..)
+                        .zip(&grid.groups)
+                        .enumerate()
+                        .map(|(at, (action, (_, label)))| VodBrowseGroup {
+                            label: label.clone(),
+                            selected: at == p.chosen_category_index,
+                            action,
+                        })
+                        .collect(),
+                };
+            }
             if let Some(action) = screen.empty {
                 frame.empty_action = EMPTY;
                 frame.empty_label = super::empty::label(action).to_owned();
@@ -620,8 +791,17 @@ impl BrowseModel {
         let focused = self.catalog.with(|catalog| {
             frame.catalog_total = catalog.cards_len as u32;
             frame.has_more = catalog.has_more;
+            frame.grid.focus = catalog
+                .focused_index
+                .filter(|_| frame.grid.columns != 0)
+                .map(|at| at as u32);
             catalog.focused_index.map(card_action)
         });
+        let first = frame.grid.first;
+        for (place, title) in (first..).zip(&mut frame.grid.titles) {
+            title.card.focused =
+                chrome.control == Control::Catalog && Some(place) == frame.grid.focus;
+        }
         for card in &mut frame.catalog {
             card.focused = chrome.control == Control::Catalog && Some(card.action) == focused;
         }
@@ -761,6 +941,16 @@ enum BrowseAction {
 
 #[cfg(feature = "mixed-screens")]
 impl BrowseProjection {
+    /// The poster `name` at `place`, while that title is still there.
+    pub(crate) fn poster(&self, place: usize, name: u32) -> Option<(Key, String)> {
+        let title = self
+            .grid
+            .iter()
+            .flat_map(|grid| &grid.entries)
+            .find(|title| title.entry.index == place && title.poster_name == name)?;
+        Some((title.entry.key.clone(), title.poster.clone()?))
+    }
+
     pub(crate) fn resolve(&self, action: u32) -> Option<impl FnOnce(BrowseModel) -> bool + use<>> {
         let resolved = match action {
             ACTION_CLOSE if self.shows_navigation && self.back_controls => BrowseAction::Close,
@@ -777,10 +967,16 @@ impl BrowseProjection {
                 BrowseAction::Page(iptv_nav::Action::MoveUp)
             }
             ACTION_NEXT_PAGE if self.shelf?.next => BrowseAction::Page(iptv_nav::Action::MoveDown),
+            code if code >= GROUPS_FROM => {
+                let at = (code - GROUPS_FROM) as usize;
+                BrowseAction::Category(self.grid.as_ref()?.groups.get(at)?.0.clone())
+            }
             code if code >= ACTION_CARD_BASE => {
+                let titles = self.grid.iter().flat_map(|grid| &grid.entries);
                 let entry = self
                     .catalog
                     .iter()
+                    .chain(titles.map(|title| &title.entry))
                     .find(|entry| entry.card.action == code)?;
                 BrowseAction::Select {
                     index: entry.index,
@@ -883,6 +1079,12 @@ impl BrowseCopy {
     pub(super) fn screen_visible(self) -> bool {
         self.controls
             .is_some_and(|controls| controls.with(|frame| frame.part == Part::Screen.tag()))
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    pub(super) fn scrolls_posters(self) -> bool {
+        self.controls
+            .is_some_and(|controls| controls.with_untracked(|frame| frame.grid.columns != 0))
     }
 
     #[cfg(feature = "mixed-screens")]

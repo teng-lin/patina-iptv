@@ -34,6 +34,8 @@ impl super::ScreenHost {
                     (Kind::Series, false) => custom_surface("shows"),
                     (Kind::Episode, false) => false,
                 },
+                // The other windows get a frozen page for every frame.
+                posters: self.surface == 0,
             },
             self.binder(bind),
             self.binder(bind_browse),

@@ -14,12 +14,34 @@ export type Control = Readonly<{
   destructive: boolean;
 }>;
 
+export type BrowseTitle = Shelf["cards"][number] &
+  /** The year and the rating, as far as the provider gave them. `poster` is for
+   * `BrowseGrid.poster`, 0 without one. */
+  Readonly<{ note: string; poster: number }>;
+/** Every title by its place, from 0 to `count`, in rows of `columns`. `show(first)`
+ * asks for the titles from `first`, and `at` gives them once they are here: a few
+ * screens. Near the end of the list it also loads more of them. The selection, at
+ * `focus`, and the picture stay. */
+export type BrowseGrid = Readonly<{
+  count: number;
+  columns: number;
+  focus?: number;
+  at: (place: number) => BrowseTitle | undefined;
+  show: (first: number) => void;
+  /** Fills its parent with the poster of the title at `place`. It follows both,
+   * so a cell that goes on to another title keeps its node. */
+  poster: (place: () => number, poster: () => number) => JSX.Element;
+  /** The categories, `Continue watching` and all titles first. */
+  categories: readonly Control[];
+}>;
+
 /** Native search input and protective modals remain host-owned. */
 export type Browse = Shelf &
   Readonly<{
     page: "browse";
     close: Control;
-    tabs: readonly Control[];
+    /** `id` names a page of titles whatever the language. */
+    tabs: readonly (Control & { readonly id?: "movies" | "shows" })[];
     tools: readonly Control[];
     source: Control;
     category: Control;
@@ -35,6 +57,8 @@ export type Browse = Shelf &
     emptyAction: Control;
     retry: Control;
     loadMore: Control;
+    /** For a package with `mediaGrid`. Mounted views only. */
+    grid?: BrowseGrid;
   }>;
 
 export type Detail = Readonly<{
@@ -100,6 +124,15 @@ type GuideRow = Lineup["rows"][number] & Interval &
    * rows empty. Missing from an older Patina. */
   Readonly<{ airings?: readonly (Lineup["next"] & Interval)[] }> &
   Readonly<{ playing?: boolean; logo?: () => JSX.Element; select?: Command; menu?: Command }>;
+/** Every channel of the list by its place, from 0 to `count`. `show(first)` asks
+ * for the rows from `first`, and `at` gives them once they are here: a screenful
+ * and some more. It only reads. The focus, at `focus`, and the picture stay. */
+export type GuideList = Readonly<{
+  count: number;
+  focus: number;
+  at: (place: number) => GuideRow | undefined;
+  show: (first: number) => void;
+}>;
 export type Guide = Omit<Lineup, "rows"> &
   Readonly<{
     rows: readonly GuideRow[];
@@ -161,6 +194,8 @@ export type Guide = Omit<Lineup, "rows"> &
     rowUp?: Command;
     rowDown?: Command;
     wheelRows?: (steps: number) => void;
+    /** For a timeline that scrolls by itself. Mounted guides only. */
+    list?: GuideList;
     rowsUp?: Command;
     rowsDown?: Command;
     earlier?: Command;
@@ -191,6 +226,61 @@ export type SectionRail = Readonly<{
   }>[];
 }>;
 
+/** One entry of the list of channel groups. A playlist has `expanded`, and
+ * `choose` opens or closes it. `more` opens that entry's own options. */
+export type GroupEntry = Readonly<{
+  name: string;
+  expanded?: boolean;
+  selected: boolean;
+  choose: Command;
+  more?: Command;
+}>;
+/** `focused` follows the arrow keys, which Patina reads. Keep it in sight. Mark
+ * it only while `keys` is set. `overPlayer` means full-screen video is behind. */
+export type GroupList = Readonly<{
+  title: string;
+  closeLabel: string;
+  moreLabel: string;
+  overPlayer: boolean;
+  keys: boolean;
+  focused: number;
+  entries: readonly GroupEntry[];
+  close: Command;
+}>;
+export type PopupRow = Readonly<{
+  kind: "heading" | "info" | "item";
+  title: string;
+  detail: string;
+  focused: boolean;
+  checked?: boolean;
+  /** Absent where the row is shown but cannot be used now. */
+  run?: Command;
+  more?: Command;
+}>;
+/** `back` leaves this menu, for a press beside it. */
+export type PopupMenu = Readonly<{ title: string; rows: readonly PopupRow[]; back: Command }>;
+/** Colors as "#RRGGBB". Patina places its own rows of the page for changing the
+ * order on `panel`, a dark color. `focus` and `accent` must be light. */
+export type PopupLook = Readonly<{
+  panel: string;
+  text: string;
+  muted: string;
+  button: string;
+  focus: string;
+  focusText: string;
+  accent: string;
+  radius: number;
+}>;
+/** How a backdrop guide draws the lists that open over it. Patina keeps their
+ * contents, keys and rules. `groups` is mounted once and reads the list. `menu`
+ * is drawn again for each change. `look` opens the page for changing the order
+ * in the whole window. Without a part, or after an error in it, Patina's is used. */
+export type Popups = Readonly<{
+  look: PopupLook;
+  groups?: (list: () => GroupList) => JSX.Element | null;
+  menu?: (menu: PopupMenu) => JSX.Element | null;
+}>;
+
 /** Optional module exports. The host ignores these without a full Guide.
  * "backdrop" gives the guide the entire video plane, with explicit tuning.
  * "corner" keeps the picture of a backdrop guide in the preview rectangle, as
@@ -217,6 +307,11 @@ export type GuideOptions = Readonly<{
    * `guide.destinationFocus` in every layout. The Sports hub shows this rail in
    * place of the panel. A null return or an error restores Patina's panel. */
   sectionRail?: (rail: SectionRail) => JSX.Element | null;
+  /** With `"hidden"` the Sports hub leaves that rail out, and its room, until a
+   * key goes to the sections. */
+  sectionRailAtRest?: "hidden";
+  /** The mounted Movies and Shows pages scroll all their posters, by `Browse.grid`. */
+  mediaGrid?: "posters";
   /** For a backdrop guide that draws `guide.navigation` across its top. Patina
    * then never opens its own panel over the guide, for any key, gesture or
    * button. The keys go to that menu instead, so mark `guide.destinationFocus`
@@ -228,4 +323,5 @@ export type GuideOptions = Readonly<{
    * a scroll view and keep the focused one in sight. */
   guideRows?: "fill";
   guideReturn?: "direct";
+  popups?: Popups;
 }>;

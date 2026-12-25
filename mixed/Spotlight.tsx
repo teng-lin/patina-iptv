@@ -1,5 +1,5 @@
 import { sportsBoards } from "./SportsBoards";
-import { guideRail } from "./ScreenSlot";
+import { guideRail, guideRailAtRest } from "./ScreenSlot";
 import { Image, Scroll, Text, View, type ScrollRef } from "nsh";
 import type { SportsFrame, SportsItem, SportsSide } from "./native";
 import {
@@ -191,8 +191,10 @@ export function Spotlight(
     </View>
   );
   const cardGap = u(15);
-  // A guide with its own slim rail keeps it beside the games at all times.
-  const railWidth = matchday && w >= 740 && panel.rail.visible && guideRail() ? panel.rail.width : 0;
+  // A guide with its own slim rail keeps it beside the games, unless it asks not to.
+  const railWidth = matchday && w >= 740 && panel.rail.visible && guideRailAtRest() ? panel.rail.width : 0;
+  // The rail was this page's way out for a pointer.
+  const railAway = matchday && panel.rail.visible && guideRail() && !guideRailAtRest();
   const columns = grid ? t.columns : tall ? 3 : 5;
   const cardWidth = Math.max(
     174,
@@ -497,10 +499,17 @@ export function Spotlight(
     const video = panel.preview;
     const stacked = w - video.width - 3 * pad < Math.min(385, w * 0.72);
     const tight = h < 625;
-    const heroH = Math.max(
-      stacked ? 0 : video.height,
-      tight ? 153 : Math.max(184, u(218)),
-    );
+    // A phone keeps the games in view: the match takes no more than the picture
+    // beside it, and its buttons share one line.
+    const phone = w < 600 || h < 450;
+    const sideways = phone && w > h;
+    const wideVideo = video.width >= w * 0.6;
+    const heroH = phone
+      ? wideVideo ? 86 : video.height
+      : Math.max(
+          stacked ? 0 : video.height,
+          tight ? 153 : Math.max(184, u(218)),
+        );
     const badge = tight ? 30 : 38;
     const headlineSize = Math.max(
       18,
@@ -565,16 +574,62 @@ export function Spotlight(
     );
     const gridHeight =
       h -
-      (stacked ? video.height + pad : 0) -
+      ((phone ? wideVideo : stacked) ? video.height + pad : 0) -
       heroH -
+      (phone && !sideways && event ? actionHeight + 6 : 0) -
       3 * pad -
       Math.max(48, u(58)) -
-      Math.max(48, u(62));
+      (sideways ? 10 : Math.max(48, u(62)));
     const visibleRows = Math.max(
       1,
       Math.floor((gridHeight - axisHeight + cardGap) / rowSize),
     );
     const heroColor = base.slice(0, 7);
+    const tools = () => <>
+      {more.map(chip)}
+      {now && w >= 500 ? chip(now) : null}
+      {toggle ? chip(toggle) : null}
+    </>;
+    const line = (value: string, size: number, color: string, flex?: number) => (
+      <Text
+        style={{
+          flex, fontFamily: font, fontSize: size, fontWeight: 700, color,
+          numberOfLines: 1, textOverflow: "ellipsis",
+        }}
+      >
+        {value}
+      </Text>
+    );
+    const score = (
+      <View
+        testID="sports-focused-event"
+        style={{ height: heroH, flex: wideVideo ? undefined : 1, minWidth: 0,
+          flexShrink: 0, justifyContent: "center", gap: 5 }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+          {event?.live ? (
+            <View style={{ backgroundColor: "#BD353B", borderRadius: 4, paddingHorizontal: 5, paddingVertical: 2 }}>
+              {line("LIVE", 11, white)}
+            </View>
+          ) : null}
+          <View testID="sports-event-time" style={{ flex: 1, minWidth: 0 }}>
+            {line([event?.competition, event?.phase.replace(/^Live · /, "")]
+              .filter(Boolean).join("  ·  ") || panel.title, 13, muted)}
+          </View>
+        </View>
+        {sides.length ? sides.map((side, j) => (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+            {crest(side, 26)}
+            {line(side.name, 16, white, 1)}
+            {scores[j] ? line(scores[j], 16, accent) : null}
+          </View>
+        )) : (
+          <Text style={{ fontFamily: font, fontSize: 16, fontWeight: 600, color: white, numberOfLines: 2 }}>
+            {event ? title : panel.emptyMessage || panel.fixtureStatus}
+          </Text>
+        )}
+      </View>
+    );
     const matchup = (
       <View
         style={{
@@ -791,7 +846,8 @@ export function Spotlight(
         />
         <View
           style={{
-            flexDirection: stacked ? "column" : "row",
+            flexDirection: (phone ? wideVideo : stacked) ? "column" : "row",
+            alignItems: sideways ? "center" : undefined,
             padding: pad,
             gap: pad,
             flexShrink: 0,
@@ -802,8 +858,14 @@ export function Spotlight(
           >
             {preview()}
           </View>
-          {matchup}
+          {phone ? score : matchup}
+          {sideways ? controls() : null}
         </View>
+        {phone && !sideways && event ? (
+          <View style={{ paddingHorizontal: pad, paddingBottom: 6, flexShrink: 0, backgroundColor: ink }}>
+            {controls()}
+          </View>
+        ) : null}
         {browsing ? (
           <View
             testID="matchday-navigation"
@@ -952,15 +1014,37 @@ export function Spotlight(
                 borderBottomColor: "#FFFFFF1A",
               }}
             >
+              {railAway ? (
+                <View
+                  testID="sports-back"
+                  accessible
+                  role="button"
+                  accessibilityLabel="Back"
+                  onPress={() => send(panel.back)}
+                  class="hover:bg-[#FFFFFF28]"
+                  style={{
+                    width: 44,
+                    height: 44,
+                    flexShrink: 0,
+                    borderRadius: 22,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: "#FFFFFF12",
+                  }}
+                >
+                  {icon("back")}
+                </View>
+              ) : null}
               {tabs()}
               {refresh && w >= 650 ? chip(refresh) : null}
               {search ? chip(search) : null}
+              {sideways ? tools() : null}
             </View>
             <View
               testID="sports-spotlight-strip"
               style={{ flex: 1, minHeight: 0, paddingBottom: pad }}
             >
-              <View
+              {sideways ? <View style={{ height: 10 }} /> :               <View
                 style={{
                   flexDirection: "row",
                   height: Math.max(48, u(62)),
@@ -988,10 +1072,8 @@ export function Spotlight(
                   </Text>
                 ) : null}
                 <View style={{ flex: 1 }} />
-                {more.map(chip)}
-                {now && w >= 500 ? chip(now) : null}
-                {toggle ? chip(toggle) : null}
-              </View>
+                {tools()}
+              </View>}
               {axisHeight && raw.length ? (
                 <View
                   testID="sports-timeline-axis"

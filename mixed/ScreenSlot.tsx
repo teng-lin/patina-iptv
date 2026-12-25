@@ -1,6 +1,6 @@
 import { liveSender } from "./slotCommands";
 import type { Destination } from "./DestinationSDK";
-import type { GuideOptions, SectionRail, Views } from "./ViewSDK";
+import type { GuideOptions, Popups, SectionRail, Views } from "./ViewSDK";
 import { batch, cleanup, computed, effect, ErrorBoundary, signal, untracked, View, type JSX } from "nsh";
 import type { Screens, Palette } from "./ScreenSDK";
 import { PATINA_THEME } from "./settingsTheme";
@@ -29,6 +29,9 @@ type Installed = {
   corner?: boolean;
   shelf?: boolean;
   rail?: NonNullable<GuideOptions["sectionRail"]>;
+  railHidden?: boolean;
+  posters?: boolean;
+  popups?: Popups;
   topMenu?: boolean;
   fills?: boolean;
   directReturn?: boolean;
@@ -158,10 +161,13 @@ function mountLibrary(owner: Lease, lease: Holder["lease"], offer: Holder["offer
     if (!mounted || registrations.get(name) !== registration) return null;
     mounted = false;
     declined.add(registration);
+    // The snapshot view pages through its titles.
+    if (name !== "recordings") installed.posters = false;
     const failed = threw ? hooks?.failed : undefined;
     queueMicrotask(() => {
       if (registrations.get(name) !== registration) return;
       failed?.();
+      publish?.();
       redraws[name].set(++revision);
     });
     return null;
@@ -235,6 +241,11 @@ export function guideRail() {
   return guideBackdrop() && !!installed.mountedGuide && !!installed.rail;
 }
 
+/** Whether that rail also stands beside a page at rest, without a key in it. */
+export function guideRailAtRest() {
+  return guideRail() && !installed.railHidden;
+}
+
 /** The guide's own rail, or null for Patina's. A rail that cannot draw is
  * withdrawn everywhere, so Live TV gets the panel back too. */
 export function sectionRail(rail: SectionRail): JSX.Element | null {
@@ -256,6 +267,31 @@ export function sectionRail(rail: SectionRail): JSX.Element | null {
   return null;
 }
 
+/** The installed guide's own look for the lists that open over it. */
+export function popups(): Popups | undefined {
+  extensionRedraw();
+  return guideBackdrop() ? installed.popups : undefined;
+}
+
+/** The same colors for Patina's own rows of the page for changing the order. */
+export function popupColors() {
+  const look = popups()?.look;
+  const value = (color: string) => parseInt(color.slice(1), 16);
+  return look && { panel: value(look.panel), focus: value(look.focus), accent: value(look.accent),
+    radius: Math.max(0, Math.min(24, look.radius)) };
+}
+
+/** Withdraws one of them after an error, so Patina's opens instead. */
+export function withdrawPopup(name: "groups" | "menu", failed: unknown) {
+  const own = installed.popups;
+  if (!own || own[name] !== failed) return;
+  installed.popups = Object.freeze({ ...own, [name]: undefined });
+  queueMicrotask(() => {
+    publish?.();
+    extensionRedraw.set(++revision);
+  });
+}
+
 function enabled() {
   const { screens, views, extensions } = installed;
   const channelCatalog = (views.guide && installed.catalogs?.includes("channels"))
@@ -263,10 +299,13 @@ function enabled() {
   return names
     .filter((name) => screens[name] || views[name])
     .map((name) => (views[name] ? "full-" + name : name))
+    .concat(installed.posters ? ["full-posters"] : [])
     .concat(guideBackdrop() ? ["guide-backdrop"] : [])
     .concat(guideCorner() ? ["guide-preview"] : [])
     .concat(guideBackdrop() && installed.shelf ? ["guide-shelf"] : [])
     .concat(guideRail() ? ["guide-rail"] : [])
+    .concat(guideBackdrop() && installed.popups ? ["organization-page"] : [])
+    .concat(guideBackdrop() && installed.popups?.menu ? ["guide-popups"] : [])
     .concat(guideBackdrop() && installed.topMenu ? ["guide-menu"] : [])
     .concat(installed.fills && views.guide ? ["guide-rows"] : [])
     .concat(installed.directReturn && views.guide ? ["guide-return-direct"] : [])
@@ -331,6 +370,19 @@ function readExtensions(
     .slice(0, 4);
 }
 
+const color = /^#[0-9a-fA-F]{6}$/;
+function readPopups(source: Popups | undefined): Popups | undefined {
+  const { look, groups, menu } = source ?? {};
+  if (!look || typeof look.radius !== "number") return;
+  const { panel, text, muted, button, focus, focusText, accent, radius } = look;
+  if (![panel, text, muted, button, focus, focusText, accent].every((v) => color.test(v))) return;
+  return Object.freeze({
+    look: Object.freeze({ panel, text, muted, button, focus, focusText, accent, radius }),
+    groups: typeof groups === "function" ? groups : undefined,
+    menu: typeof menu === "function" ? menu : undefined,
+  });
+}
+
 function readPackage(module: unknown): Installed {
   const item = module as {
     api?: number;
@@ -341,10 +393,13 @@ function readPackage(module: unknown): Installed {
     catalogServices?: unknown;
     guideLayout?: string;
     guidePreview?: string;
+    popups?: Popups;
     guideNavigation?: string;
     guideReturn?: string;
     sectionRail?: GuideOptions["sectionRail"];
+    sectionRailAtRest?: GuideOptions["sectionRailAtRest"];
     sectionMenu?: GuideOptions["sectionMenu"];
+    mediaGrid?: GuideOptions["mediaGrid"];
     guideRows?: GuideOptions["guideRows"];
     extensionTheme?: Destination["theme"];
     destinations?: Record<string, Destination>;
@@ -369,14 +424,17 @@ function readPackage(module: unknown): Installed {
     // Do not pass the destination's permissions to a mounted guide.
     next.extensions = readExtensions(item.channelDestinations, false)
       .filter(d => d.source === "channels");
+    next.posters = item.mediaGrid === "posters" && !!next.mountedViews.movies && !!next.mountedViews.shows;
     next.shelf = item.guideNavigation === "shelf";
     next.directReturn = item.guideReturn === "direct";
     next.theme = item.extensionTheme;
     next.backdrop = item.guideLayout === "backdrop";
     if (next.mountedGuide && typeof item.sectionRail === "function") next.rail = item.sectionRail;
+    next.railHidden = item.sectionRailAtRest === "hidden";
     next.topMenu = item.sectionMenu === "top";
     next.fills = item.guideRows === "fill";
     next.corner = next.backdrop && item.guidePreview === "corner";
+    if (next.backdrop && next.views.guide) next.popups = readPopups(item.popups);
   }
   if (item?.api === 6) {
     const guide = item.lineup;

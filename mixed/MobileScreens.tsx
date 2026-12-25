@@ -25,7 +25,8 @@ import { playerStatusChrome } from "./PlayerStatus";
 import { channelPreviewChrome } from "./ChannelPreview";
 import { renderVodDetail } from "./Vod";
 import { available as galleryAvailable, followLayoutChoice, layoutInUse, layoutNotice } from "./GuideGallery";
-import { screenSelection } from "./ScreenSlot";
+import { popupColors, screenSelection } from "./ScreenSlot";
+import { groupBrowserRenderer } from "./GroupBrowser";
 import { Rail, railFrame } from "./Rail";
 import { guideInspectChrome } from "./GuideInspect";
 import { guideRepairChrome } from "./GuideRepair";
@@ -45,7 +46,7 @@ import { SettingsBridge, Settings, Pages } from "./Settings";
 
 const {
   CastPairingPilot, ChooserPilot, DeviceSyncPilot, DialogPilot, FavoritesPilot,
-  GuideHeaderPilot, GuideSourcesPilot, RailPilot,
+  GroupBrowserPilot, GuideHeaderPilot, GuideSourcesPilot, RailPilot,
   MultiviewPilot, NativeCastPinInput, NativeParentalBody, NotificationsPilot,
   OrganizationPilot, ParentalPilot, PlayBarPilot, PlayerPanelsPilot,
   MixedRoot, SearchPilot,
@@ -61,7 +62,7 @@ export async function mountMobileScreens({
   const [
     guideSources,
     mainSettings,
-    rail, guideHeader, favorites, organization, chooser, deviceSync,
+    rail, guideHeader, favorites, organization, groupBrowser, chooser, deviceSync,
     playBar, playerPanel, multiview, gameCheck, toast, warning, trial, castPairing, parental,
     recoveryDialog,
   ] = await Promise.all([
@@ -71,6 +72,7 @@ export async function mountMobileScreens({
     GuideHeaderPilot.frame(0),
     FavoritesPilot.frame(0),
     OrganizationPilot.frame(0),
+    GroupBrowserPilot.frame(0),
     ChooserPilot.frame(0, false),
     DeviceSyncPilot.frame(0),
     PlayBarPilot.frame(0),
@@ -97,6 +99,7 @@ export async function mountMobileScreens({
     const libraryEditor = organizationChrome(organization, OrganizationPilot);
     const search = searchChromeRenderers(sendSearch);
     const menu = menuChromeRenderers();
+    const groups = groupBrowserRenderer([groupBrowser]);
     const activateToast = (frame: ReturnType<typeof toast>) =>
       NotificationsPilot.activateToast(frame.surface, frame.mount, frame.revision);
     const pictureTrial = pictureMode(trial, NotificationsPilot);
@@ -106,6 +109,8 @@ export async function mountMobileScreens({
       <MixedRoot
         rail={<View style={{ flex: 1 }}>{() => Rail(rail())}</View>}
         renderMenu={menu.menu}
+        renderGroupBrowser={galleryAvailable() ? groups() : undefined}
+        popupColors={galleryAvailable() ? popupColors() : undefined}
         renderPlaylistMenu={menu.playlistMenu}
         renderDescription={menu.description}
         customSurfaces={galleryAvailable() ? selection() : undefined}

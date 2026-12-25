@@ -14,6 +14,8 @@ pub const HEADER_SHARE: f32 = 0.33;
 pub const PREVIEW_SHARE: f32 = 0.32;
 /// The preview's margin inside the header (points).
 pub const PREVIEW_MARGIN: f32 = 12.0;
+/// The picture's share of an upright phone's width in [`GuideHeader::corner`].
+pub const CORNER_SHARE: f32 = 0.42;
 /// The preview's smallest height (points): the corner ‹ (16 points from the
 /// top, a 48-point touch target) stays inside it.
 pub const PREVIEW_MIN_H: f32 = 64.0;
@@ -78,6 +80,23 @@ impl GuideHeader {
             crate::kit::scale::text_factor(),
             false,
         )
+    }
+
+    /// The header where a layout draws its own page around the picture. An
+    /// upright phone keeps a small picture beside the program, so the rows
+    /// start near the top; every other window has the usual header.
+    pub fn corner(width: f32, height: f32, scale: f32, font: f32) -> Self {
+        let usual = Self::of(width, height, scale, font);
+        if !usual.stacked() {
+            return usual;
+        }
+        let w = (width * CORNER_SHARE).round();
+        let h = (w * 9.0 / 16.0).round().max(PREVIEW_MIN_H);
+        Self {
+            height: h + 2.0 * PREVIEW_MARGIN,
+            preview: (w, h),
+            stack_gap: 0.0,
+        }
     }
 
     fn layout(width: f32, height: f32, scale: f32, font: f32, allow_stacking: bool) -> Self {
@@ -199,6 +218,30 @@ fn preview_width(width: f32, tall: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_corner_picture_leaves_an_upright_phone_to_the_guide() {
+        for (w, h) in [(360.0, 780.0), (390.0, 844.0), (430.0, 932.0)] {
+            let usual = GuideHeader::of(w, h, 0.7, 1.0);
+            let corner = GuideHeader::corner(w, h, 0.7, 1.0);
+            assert!(usual.stacked() && !corner.stacked());
+            assert!(corner.height < 0.16 * h, "{corner:?}");
+            assert!(corner.height < 0.5 * usual.height);
+            // The corner ‹ stays inside the picture.
+            assert!(corner.preview.1 >= PREVIEW_MIN_H);
+        }
+        // Sideways, on a tablet and in a desktop window nothing changes.
+        for (w, h, scale) in [
+            (844.0, 390.0, 0.7),
+            (820.0, 1180.0, 0.8),
+            (1280.0, 800.0, 1.0),
+        ] {
+            assert_eq!(
+                GuideHeader::corner(w, h, scale, 1.0),
+                GuideHeader::of(w, h, scale, 1.0)
+            );
+        }
+    }
 
     #[test]
     fn roomy_windows_keep_the_preview_beside_the_details() {

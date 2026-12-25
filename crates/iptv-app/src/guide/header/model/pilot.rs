@@ -99,6 +99,16 @@ pub struct GuideFullFrame {
     pub rows_down: u32,
     pub earlier: u32,
     pub later: u32,
+    /// Stamps the request for the rows a page scrolls to. 0 when not offered.
+    pub window_version: u32,
+    pub row_count: u32,
+    /// The focused row's place in the list.
+    pub row_focus: u32,
+    /// Each lineup row's place in the list.
+    pub row_places: Vec<u32>,
+    /// How many of them, from the first, lie around the focus. The others are
+    /// those of the window the page asked for.
+    pub rows_beside: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
@@ -439,8 +449,7 @@ impl Model {
             };
             use crate::stores::guide::Shelf;
             let shelf = facts.shelf.filter(|_| facts.game_guide.is_none());
-            let timeline = shelf == Some(Shelf::Timeline)
-                || (shelf.is_none() && facts.timeline_page && facts.game_guide.is_none());
+            let timeline = super::on_timeline(store);
             let focused_item = match shelf {
                 _ if own_rail && pane == Pane::Rail => Some(store.focus().rail),
                 Some(Shelf::Destination(item)) => Some(item),
@@ -508,6 +517,11 @@ impl Model {
                 rows_down: offer(row + 1 < len, Action::Rows(page)),
                 earlier: offer(timed, Action::Minutes(-STEP)),
                 later: offer(timed, Action::Minutes(STEP)),
+                window_version: 0,
+                row_count: len as u32,
+                row_focus: row as u32,
+                row_places: lineup.places.iter().map(|&place| place as u32).collect(),
+                rows_beside: lineup.beside as u32,
             };
             frame.wheel_rows = super::wheel::grants(
                 row < len && !covered,

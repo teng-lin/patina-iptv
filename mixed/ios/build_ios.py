@@ -81,6 +81,7 @@ MOBILE_SCREENS_TSX = (
     "Spotlight.tsx",
     "SpotlightAssets.ts",
     "SpotlightArt.tsx", "Recordings.tsx", "VodBrowse.tsx",
+    "GroupBrowser.tsx",
     *LIBRARY_TSX, *EDITOR_TSX, *PLAYBACK_TSX, *NAVIGATION_TSX, *RECOVERY_TSX,
 )
 RENDERERS = ("mixed-screens", "previous-tsx")
