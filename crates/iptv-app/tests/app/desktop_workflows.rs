@@ -6699,7 +6699,20 @@ fn mixed_list_guide_scrolls_every_channel_and_plays_the_one_pressed() {
     click(app, &timeline);
     let rows = format!("id:{prefix}-rows");
     let row = |n: usize| format!("id:{prefix}-guide-{n}");
-    let named = |n: usize| format!("{} >> text:{}", row(n), channel(n + 1));
+    step(app.wait_for(&row(0)));
+    // A table has the channel in a cell of its own, beside its programmes.
+    let cells = app
+        .screen()
+        .matches(&format!("id:{prefix}-station-0"))
+        .unwrap();
+    let station = |n: usize| {
+        if cells {
+            format!("id:{prefix}-station-{n}")
+        } else {
+            row(n)
+        }
+    };
+    let named = |n: usize| format!("{} >> text:{}", station(n), channel(n + 1));
     step(app.wait_for(&named(0)));
     let tunes = iptv_app::tune_requests(0);
     let page = |app: &Headless| app.screen().layout(&rows).unwrap().unwrap().bounds;
@@ -6712,8 +6725,11 @@ fn mixed_list_guide_scrolls_every_channel_and_plays_the_one_pressed() {
                     .ok()
                     .flatten()
                     .is_some_and(|l| {
-                        let y = l.bounds.origin.y.0 + l.bounds.size.height.0 / 2.0;
-                        !l.hidden && y > page.origin.y.0 && y < page.origin.y.0 + page.size.height.0
+                        // Whole rows: a name at the edge of a cut one is out of sight.
+                        let (top, high) = (l.bounds.origin.y.0, l.bounds.size.height.0);
+                        !l.hidden
+                            && top >= page.origin.y.0 - 1.0
+                            && top + high <= page.origin.y.0 + page.size.height.0 + 1.0
                     })
             })
             .collect::<Vec<_>>()

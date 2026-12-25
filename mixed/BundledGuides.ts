@@ -4,6 +4,6 @@
 type BundledGuide = Readonly<{ id: string; title: string; version: string; load: () => Promise<unknown> }>;
 
 export const guides: readonly BundledGuide[] = [
-  { id: "cinema", title: "Cinema", version: "15f5b3f6abeb", load: () => import("./guides/cinema.js") },
-  { id: "uhf", title: "UHF", version: "630963e99c1a", load: () => import("./guides/uhf.js") },
+  { id: "cinema", title: "Cinema", version: "65ce802cf3a8", load: () => import("./guides/cinema.js") },
+  { id: "uhf", title: "UHF", version: "f5ff91ae16b4", load: () => import("./guides/uhf.js") },
 ];

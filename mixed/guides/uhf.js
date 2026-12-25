@@ -875,7 +875,7 @@ const nowColor = "#FF4767";
 const devicePixels = (points) => Math.max(1, Math.round(points * pixelRatio())) / pixelRatio();
 function airRuler(time, wide, theme) {
 	const scale = computed(() => airScale(time(), wide));
-	const dot = 7;
+	const dot = 7, now = airNow(time, wide);
 	return (() => {
 		const __nsh_hv31 = element("view");
 		prop(__nsh_hv31, "testID", "uhf-ruler");
@@ -886,20 +886,7 @@ function airRuler(time, wide, theme) {
 			pointerEvents: "none",
 			overflow: "hidden"
 		}));
-		const __nsh_hv34 = element("view");
-		prop(__nsh_hv34, "testID", "uhf-ruler-cursor");
-		bindProp(__nsh_hv34, "style", () => ({
-			position: "absolute",
-			bottom: 0,
-			height: dot,
-			width: dot,
-			borderRadius: dot / 2,
-			left: scale().at(scale().lead),
-			marginLeft: scale().lead ? (devicePixels(2) - dot) / 2 : 0,
-			backgroundColor: nowColor
-		}));
-		append(__nsh_hv31, __nsh_hv34);
-		insert(__nsh_hv31, () => scale().halves.map((offset, i) => (() => {
+		insert(__nsh_hv31, [() => scale().halves.map((offset, i) => (() => {
 			const __nsh_hv32 = element("view");
 			prop(__nsh_hv32, "testID", "uhf-ruler-tick-" + i);
 			bindProp(__nsh_hv32, "style", () => ({
@@ -919,13 +906,40 @@ function airRuler(time, wide, theme) {
 			insert(__nsh_hv33, () => scale().label(offset));
 			append(__nsh_hv32, __nsh_hv33);
 			return __nsh_hv32;
-		})()), __nsh_hv34);
+		})()), () => now() === void 0 ? null : (() => {
+			const __nsh_hv34 = element("view");
+			prop(__nsh_hv34, "testID", "uhf-ruler-now");
+			bindProp(__nsh_hv34, "style", () => ({
+				position: "absolute",
+				bottom: 0,
+				height: dot,
+				width: dot,
+				borderRadius: dot / 2,
+				left: scale().at(now()),
+				marginLeft: now() ? (devicePixels(2) - dot) / 2 : 0,
+				backgroundColor: nowColor
+			}));
+			return __nsh_hv34;
+		})()]);
 		return __nsh_hv31;
 	})();
 }
+function airNow(time, wide) {
+	const beat = signal(0);
+	const timer = setInterval(() => beat.set(untracked(beat) + 1), 15e3);
+	cleanup(() => clearInterval(timer));
+	return computed(() => {
+		beat();
+		const label = time().trim(), minutes = /^\d/.test(label) ? clockMinutes(label) : void 0;
+		if (minutes === void 0) return;
+		const clock = /* @__PURE__ */ new Date(), now = clock.getHours() * 60 + clock.getMinutes() - minutes + minutes % 30;
+		return now >= 0 && now < (wide ? 90 : 60) ? now : void 0;
+	});
+}
 function airLines(time, wide, drift) {
 	const scale = computed(() => airScale(time(), wide));
-	const halves = computed(() => scale().halves.filter((offset) => Math.abs(offset - scale().lead) > 2));
+	const now = airNow(time, wide);
+	const halves = computed(() => scale().halves.filter((offset) => now() === void 0 || Math.abs(offset - now()) > 2));
 	return (() => {
 		const __nsh_hv35 = element("view");
 		prop(__nsh_hv35, "testID", "uhf-lines");
@@ -944,18 +958,7 @@ function airLines(time, wide, drift) {
 			flex: 1,
 			left: drift()
 		}));
-		const __nsh_hv38 = element("view");
-		prop(__nsh_hv38, "testID", "uhf-now-line");
-		bindProp(__nsh_hv38, "style", () => ({
-			position: "absolute",
-			top: 0,
-			bottom: 0,
-			width: devicePixels(2),
-			left: scale().at(scale().lead),
-			backgroundColor: nowColor
-		}));
-		append(__nsh_hv36, __nsh_hv38);
-		insert(__nsh_hv36, () => halves().map((offset) => (() => {
+		insert(__nsh_hv36, [() => halves().map((offset) => (() => {
 			const __nsh_hv37 = element("view");
 			prop(__nsh_hv37, "testID", "uhf-line-" + offset);
 			bindProp(__nsh_hv37, "style", () => ({
@@ -967,7 +970,19 @@ function airLines(time, wide, drift) {
 				backgroundColor: "#FFFFFF2E"
 			}));
 			return __nsh_hv37;
-		})()), __nsh_hv38);
+		})()), () => now() === void 0 ? null : (() => {
+			const __nsh_hv38 = element("view");
+			prop(__nsh_hv38, "testID", "uhf-now-line");
+			bindProp(__nsh_hv38, "style", () => ({
+				position: "absolute",
+				top: 0,
+				bottom: 0,
+				width: devicePixels(2),
+				left: scale().at(now()),
+				backgroundColor: nowColor
+			}));
+			return __nsh_hv38;
+		})()]);
 		append(__nsh_hv35, __nsh_hv36);
 		return __nsh_hv35;
 	})();

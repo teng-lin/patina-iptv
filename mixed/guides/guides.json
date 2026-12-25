@@ -6,14 +6,14 @@
       "title": "Cinema",
       "api": 5,
       "commit": "386d4cd8cc1839995edfd891e4dec35d68ee2865",
-      "sha256": "15f5b3f6abebed2eda8266c8ad8af6fe514851cb43f8f6f417e81dccec64af04"
+      "sha256": "65ce802cf3a8e6fa69c405cd6a654a8d3207a148ad81a2c4541a3a5837c655a7"
     },
     {
       "id": "uhf",
       "title": "UHF",
       "api": 5,
       "commit": "386d4cd8cc1839995edfd891e4dec35d68ee2865",
-      "sha256": "630963e99c1ac9d43708a6bc43af00f879683ae75ada0b8a82c97f848062d502"
+      "sha256": "f5ff91ae16b4d5eab88c6c9f20bf66e06b5d9b70dfbf23765fa4020ffadc90b3"
     }
   ]
 }
