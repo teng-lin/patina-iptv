@@ -223,6 +223,9 @@ impl Focus {
         self.keep_cursor_visible(s);
     }
 
+    /// The minute a step onto the program from `start` focuses. On the live
+    /// program that is now, so Up and Down go on to what other rows show now.
+    ///
     /// Hourly gaps are artificial boundaries. Carry the minute within a slot
     /// across them so Left can undo Right after a vertical move. A real
     /// listing or a clipped gap still starts at its own boundary.
@@ -236,6 +239,8 @@ impl Focus {
             && hourly_gap(s.program_at(self.channel, start))
         {
             start + (self.cursor - current.start)
+        } else if s.program_at(self.channel, start).airing(self.now) == Airing::Live {
+            self.now
         } else {
             start
         }
@@ -475,6 +480,36 @@ mod tests {
             f.apply(Move::Left, &S);
         }
         assert_eq!(f.window, -PAST);
+    }
+
+    #[test]
+    fn returning_to_the_live_program_returns_to_now() {
+        // Late enough in each live program that its start is another time.
+        for (away, back) in [(Move::Left, Move::Right), (Move::Right, Move::Left)] {
+            let mut tried = 0;
+            for channel in 0..20 {
+                let mut f = Focus {
+                    channel,
+                    ..Focus::at(47)
+                };
+                let live = f.program(&S);
+                if live.start == 47 || S.listing(channel, live) == Some(Listing::Gap) {
+                    continue;
+                }
+                f.apply(away, &S);
+                if f.pane != Pane::Guide || f.program(&S) == live {
+                    continue;
+                }
+                f.apply(back, &S);
+                assert_eq!(f.program(&S), live);
+                assert_eq!(f.cursor, f.now, "channel {channel}: {away:?}, {back:?}");
+                // So Down goes to what is on now, as before the detour.
+                f.apply(Move::Down, &S);
+                assert_eq!(f.program(&S).airing(f.now), Airing::Live);
+                tried += 1;
+            }
+            assert!(tried > 0, "{away:?} left no live program");
+        }
     }
 
     #[test]
