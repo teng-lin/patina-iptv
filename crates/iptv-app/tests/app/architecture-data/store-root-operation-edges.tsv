@@ -929,6 +929,7 @@ root/play_bar.rs	root::cast::store
 root/play_bar.rs	root::cast::supports
 root/play_bar.rs	root::channels_list::open
 root/play_bar.rs	root::chooser::is_any_open
+root/play_bar.rs	root::chooser::open
 root/play_bar.rs	root::chooser::open_kind
 root/play_bar.rs	root::chooser::open_kind_untracked
 root/play_bar.rs	root::chrome::ChromeCommand
@@ -961,6 +962,7 @@ root/play_bar.rs	root::player::playing_untracked
 root/play_bar.rs	root::player::surface
 root/play_bar.rs	root::player::try_player
 root/play_bar.rs	root::recordings::record_button_end
+root/play_bar.rs	root::recordings::record_control_waits
 root/play_bar.rs	root::recordings::recording_active
 root/play_bar.rs	root::recordings::toggle_current
 root/play_bar.rs	root::search::open

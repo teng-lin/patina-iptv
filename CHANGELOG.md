@@ -50,8 +50,7 @@ is below 1.0, a minor release may change behavior.
 - Rolling back the interface now returns to the version before the new default
   screens. <!-- #1457 -->
 - Patina no longer crashes when playback returns from casting. <!-- #1484 -->
-- On TV, a paused picture says it is paused, and leaving Add screen without a
-  choice returns to the player. <!-- #1485 -->
+- On TV, a paused picture says it is paused. <!-- #1485 -->
 - Pressing OK twice on Record no longer pauses live TV, and channel names with
   24/7 are no longer hidden as if they were scores. <!-- #1485 -->
 - The TV Guide stays where you moved it as the minutes pass. <!-- #1478 -->

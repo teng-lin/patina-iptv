@@ -926,7 +926,7 @@ pub(crate) fn picker_key(owner: Owner, action: Action) {
         Action::Select => match coord.state(|p| p.pane) {
             Some(Pane::Search) => picker_command(owner, PickerCommand::Edit),
             Some(Pane::Clear) => coord.type_query(""),
-            Some(Pane::Close) => picker_command(owner, PickerCommand::Dismiss),
+            Some(Pane::Close) => picker_command(owner, PickerCommand::Close),
             Some(Pane::Channels) => {
                 if let Some(row) = coord.state(ChannelPicker::row).flatten() {
                     coord.choose(row);

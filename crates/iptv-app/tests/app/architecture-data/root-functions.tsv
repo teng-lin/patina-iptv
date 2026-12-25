@@ -454,6 +454,7 @@ root/recordings.rs	perform_channel_action	entry-point	Both windows bind menu eff
 root/recordings.rs	record_airing	forwarder	-
 root/recordings.rs	record_button_end	builder-or-workflow	-
 root/recordings.rs	record_control_enabled	builder-or-workflow	-
+root/recordings.rs	record_control_waits	builder-or-workflow	-
 root/recordings.rs	record_details	entry-point	Both windows bind menu effects and hooks with their own Owner. The production entry must handle an absent or closed store.
 root/recordings.rs	record_origin	entry-point	Both windows bind menu effects and hooks with their own Owner. The production entry must handle an absent or closed store.
 root/recordings.rs	recording_active	entry-point	Both windows build and bind the play bar, and closed windows can deliver late events.

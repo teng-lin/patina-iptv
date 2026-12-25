@@ -110,8 +110,6 @@ pub(crate) enum PickerCommand {
         catalog: Rc<dyn Schedule>,
     },
     Close,
-    /// The viewer closes it without a choice.
-    Dismiss,
     CloseOnly,
     Refresh {
         favorites: Vec<usize>,
@@ -774,18 +772,6 @@ impl MultiviewStore {
                 self.picker.set(None);
                 self.command(MultiviewCommand::CancelPick);
             }
-            PickerCommand::Dismiss => {
-                self.picker_command(PickerCommand::Close);
-                // Nothing was added to the channel that played: back to its
-                // player, not to a grid of one small tile.
-                let alone = self
-                    .session
-                    .with_untracked(|m| m.as_ref().is_some_and(|m| m.tiles().len() == 1));
-                if alone {
-                    let exit = self.hooks().exit;
-                    exit();
-                }
-            }
             PickerCommand::CloseOnly => {
                 self.picker.set(None);
             }
@@ -916,7 +902,7 @@ impl MultiviewStore {
             }
         });
         if close_picker {
-            self.picker_command(PickerCommand::Dismiss);
+            self.picker_command(PickerCommand::Close);
         }
         close_picker
     }
