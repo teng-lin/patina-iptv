@@ -1577,7 +1577,6 @@ shell/back.rs	root::play_bar::back_from
 shell/back.rs	root::play_bar::hide
 shell/back.rs	root::play_bar::shows
 shell/back.rs	root::player::PlayerCommand
-shell/back.rs	root::player::can_return
 shell/back.rs	root::player::command
 shell/back.rs	root::player::player
 shell/back.rs	root::player::surface
