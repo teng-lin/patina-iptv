@@ -37,7 +37,7 @@ impl Model {
     pub(crate) fn apply(self, action: u32) {
         match action {
             0 => (self.store.hooks().picker_type_query)(""),
-            1 => self.store.picker_command(PickerCommand::Dismiss),
+            1 => self.store.picker_command(PickerCommand::Close),
             _ => unreachable!("only projected picker actions can dispatch"),
         }
     }
