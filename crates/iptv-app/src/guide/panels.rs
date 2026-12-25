@@ -55,6 +55,10 @@ pub const PREVIEW_RADIUS: f32 = 10.0;
 /// The header geometry for `text_factor` in the current viewport (reactive).
 pub(crate) fn guide_header_for(text_factor: f32) -> GuideHeader {
     let w = crate::kit::viewport::size();
+    #[cfg(feature = "mixed-screens")]
+    if crate::wiring::navigation::guide_corner() {
+        return GuideHeader::corner(w.width.0, w.height.0, crate::kit::scale::now(), text_factor);
+    }
     GuideHeader::of(w.width.0, w.height.0, crate::kit::scale::now(), text_factor)
 }
 
