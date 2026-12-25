@@ -81,8 +81,10 @@ LINUX_PACKAGE = ("tools/ci/*linux*.sh", "tools/ci/*linux*.py", "tools/ci/Dockerf
                  "crates/iptv-app/icon-linux.png", *MIXED_LINUX_PACKAGING)
 MACOS_PACKAGE = ("tools/package-macos.sh", "tools/bundle-macos.py", "tools/ci/*macos*.sh", "tools/ci/*macos*.py",
                  "hosts/macos/**", *MIXED_MACOS_PACKAGING)
-# General Rust build inputs already select native compilation on PRs.
-# Run desktop installers for inputs specific to their packaging or shipped resources.
+# General Rust build inputs already select native compilation on PRs, and the
+# Linux host job checks the release build with the shipped TSX embedded.
+# Run desktop installers for inputs specific to their packaging or shipped
+# resources; a release pull request (release/v*) runs them all.
 PACKAGES = (*NOTICES, *LINUX_PACKAGE, *MACOS_PACKAGE, *MIXED_DESKTOP_PACKAGING, "nsh.rev", "crates/iptv-app/build.rs", "crates/iptv-app/nsh.json",
             "crates/iptv-app/icon.png", "crates/iptv-app/fonts/**",
             "tools/ci/update-manifest-keys.txt",
@@ -192,10 +194,6 @@ def mixed_top_tsx(path):
 
 def mixed_shared_tsx(path):
     return mixed_top_tsx(path) and path not in MIXED_DESKTOP_ONLY and path not in MIXED_MOBILE_ONLY
-
-
-def mixed_desktop_tsx(path):
-    return mixed_shared_tsx(path) or path in MIXED_DESKTOP_ONLY
 
 
 def mixed_mobile_tsx(path):
@@ -346,12 +344,14 @@ DRAFT_MESSAGE = "Validation deferred for draft pull request. Mark it ready for r
 
 
 def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reuse=None, incremental=None,
-           draft_reuse=None, version_only=False, master=None, defer_repeated=True):
+           draft_reuse=None, version_only=False, master=None, defer_repeated=True, release_pr=False):
     if tier not in ("pr", "full", "release"):
         raise ValueError(f"unknown validation tier: {tier}")
     if type(version_only) is not bool or (version_only and (tier != "pr" or incremental is not None or not all(
             path in VERSION_FILES or path == COVERAGE_FLOORS or documentation(path) for path in paths))):
         raise ValueError("a version-only plan selects from version files of a whole pull request")
+    if type(release_pr) is not bool or (release_pr and (tier != "pr" or version_only or master is not None)):
+        raise ValueError("a release pull request plan is a whole pull request tier plan")
     if master is not None:
         master_record(master)
         if tier != "pr" or draft is not False or version_only or any(
@@ -398,9 +398,8 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reus
     host = (full or ci or "host" in requested or matches(inputs, HOST_INPUTS)
             or matches(production, PREVIOUS_TSX)
             or any(not documentation(path) and not matches([path], helper_paths) for path in inputs))
-    desktop_mixed_tsx = any(mixed_desktop_tsx(path) for path in inputs)
     mobile_mixed_tsx = any(mixed_mobile_tsx(path) for path in production)
-    common_package = full or ci or "packages" in requested or desktop_mixed_tsx or any(
+    common_package = full or ci or release_pr or "packages" in requested or any(
         matches([path], PACKAGES) and not matches([path], (*LINUX_PACKAGE, *MACOS_PACKAGE)) for path in inputs)
     platforms = [entry for entry, selected in (
         ({"platform": "linux", "os": "ubuntu-24.04"}, common_package or matches(inputs, LINUX_PACKAGE)),
@@ -423,7 +422,8 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reus
         "android_package": False,
         "packages": bool(platforms),
         "package_matrix": {"include": platforms},
-        "windows-package": full or ci or "windows-package" in requested or desktop_mixed_tsx or matches(inputs, WINDOWS_PACKAGE),
+        "windows-package": (full or ci or release_pr or "windows-package" in requested
+                            or matches(inputs, WINDOWS_PACKAGE)),
         # Nightly and release validation measure coverage with instrumented tests.
         "coverage": full,
         "fuzz": fuzz_targets(production, full or ci or "fuzz" in requested, root),
@@ -444,6 +444,8 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reus
         result["version_only"] = True
     if master is not None:
         result["master"] = master
+    if release_pr:
+        result["release_pr"] = True
     if tier == "release":
         # The release pipeline builds and validates the shipping packages once,
         # in clean jobs. Avoid constructing throwaway installers first.
@@ -1332,6 +1334,11 @@ def version_bump_only(base, head, cwd=None):
         return False  # Unparsable JSON or TOML, or no workspace version: plan it normally.
 
 
+def release_pull_request(environment):
+    """Whether this pull request's head is a release branch (docs/release.md)."""
+    return environment.get("EVENT") == "pull_request" and environment.get("HEAD_REF", "").startswith("release/v")
+
+
 def lookup_version_only(environment, cwd=None):
     """Whether this pull request is a version bump; any doubt plans it normally."""
     if environment.get("EVENT") != "pull_request":
@@ -1536,7 +1543,9 @@ def main():
             paths = [] if master["pr_run"] else master["paths"]
         else:
             reuse = lookup_reuse(os.environ)
-    version_only = tier == "pr" and master is None and lookup_version_only(os.environ)
+    release_pr = tier == "pr" and release_pull_request(os.environ)
+    # A release pull request builds its installers even when only versions moved.
+    version_only = tier == "pr" and master is None and not release_pr and lookup_version_only(os.environ)
     whole = paths
     if tier == "pr" and master is None and not version_only:
         incremental = lookup_incremental(os.environ)
@@ -1549,7 +1558,7 @@ def main():
         draft_reuse = None
     plan = select(paths, tier, candidate_build=candidate_build, draft=draft, reuse=reuse, incremental=incremental,
                   draft_reuse=draft_reuse, version_only=version_only, master=master,
-                  defer_repeated=os.environ.get("DEFER_REPEATED_DRAFT_JOBS") != "false")
+                  defer_repeated=os.environ.get("DEFER_REPEATED_DRAFT_JOBS") != "false", release_pr=release_pr)
     print("plan=" + json.dumps(plan, separators=(",", ":")))
     # Lanes whose results come from another run; ci.yml skips its Linux part for host-linux.
     print("reused_lanes=" + json.dumps(reuse["lanes"] if reuse else plan.get("draft_reused", {}).get("lanes", [])))
