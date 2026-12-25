@@ -1965,6 +1965,28 @@ export interface VodBrowseFrame {
   retryAction: number;
   emptyAction: number;
   loadMoreAction: number;
+  grid: VodBrowseGrid;
+}
+
+/** Every title by its place, for a page that scrolls posters by itself. */
+export interface VodBrowseGrid {
+  /** Stamps the requests for other titles. They outlive a frame. */
+  version: number;
+  /** Titles in a row, as Up and Down count them. 0 without a grid. */
+  columns: number;
+  /** The place of the first of `titles`. */
+  first: number;
+  titles: (VodBrowseTitle)[];
+  /** The place of the selected title, if any. */
+  focus?: number | null;
+  groups: (VodBrowseGroup)[];
+}
+
+/** A category of the screen, `Continue watching` and all titles first. */
+export interface VodBrowseGroup {
+  label: string;
+  selected: boolean;
+  action: number;
 }
 
 /** A page of `VodBrowseFrame::rail` as earlier screens read it. */
@@ -1975,6 +1997,14 @@ export interface VodBrowseTab {
   selected: boolean;
   focused: boolean;
   action: number;
+}
+
+export interface VodBrowseTitle {
+  card: VodBrowseCard;
+  /** The year and the rating, as far as the provider gave them. */
+  note: string;
+  /** Names the title for `NativeVodPoster`. 0 without a poster. */
+  poster: number;
 }
 
 export interface VodBrowseTool {
@@ -2286,6 +2316,17 @@ export interface NativeUpdatesScrollProps extends ComponentHostProps {
 }
 
 export declare const NativeUpdatesScroll: ((props: NativeUpdatesScrollProps) => JSX.Element);
+
+export interface NativeVodPosterProps extends ComponentHostProps {
+  surface: number;
+  mount: number;
+  /** The title's place in the list, and the name its frame gave its poster. */
+  place: number;
+  poster: number;
+}
+
+/** A title's poster. The page never learns its address. */
+export declare const NativeVodPoster: ((props: NativeVodPosterProps) => JSX.Element);
 
 export interface NativeWizardFieldsProps extends ComponentHostProps {
   surface: number;

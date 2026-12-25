@@ -30,6 +30,7 @@ type Installed = {
   shelf?: boolean;
   rail?: NonNullable<GuideOptions["sectionRail"]>;
   railHidden?: boolean;
+  posters?: boolean;
   topMenu?: boolean;
   fills?: boolean;
   directReturn?: boolean;
@@ -159,10 +160,13 @@ function mountLibrary(owner: Lease, lease: Holder["lease"], offer: Holder["offer
     if (!mounted || registrations.get(name) !== registration) return null;
     mounted = false;
     declined.add(registration);
+    // The snapshot view pages through its titles.
+    if (name !== "recordings") installed.posters = false;
     const failed = threw ? hooks?.failed : undefined;
     queueMicrotask(() => {
       if (registrations.get(name) !== registration) return;
       failed?.();
+      publish?.();
       redraws[name].set(++revision);
     });
     return null;
@@ -269,6 +273,7 @@ function enabled() {
   return names
     .filter((name) => screens[name] || views[name])
     .map((name) => (views[name] ? "full-" + name : name))
+    .concat(installed.posters ? ["full-posters"] : [])
     .concat(guideBackdrop() ? ["guide-backdrop"] : [])
     .concat(guideCorner() ? ["guide-preview"] : [])
     .concat(guideBackdrop() && installed.shelf ? ["guide-shelf"] : [])
@@ -352,6 +357,7 @@ function readPackage(module: unknown): Installed {
     sectionRail?: GuideOptions["sectionRail"];
     sectionRailAtRest?: GuideOptions["sectionRailAtRest"];
     sectionMenu?: GuideOptions["sectionMenu"];
+    mediaGrid?: GuideOptions["mediaGrid"];
     guideRows?: GuideOptions["guideRows"];
     extensionTheme?: Destination["theme"];
     destinations?: Record<string, Destination>;
@@ -376,6 +382,7 @@ function readPackage(module: unknown): Installed {
     // Do not pass the destination's permissions to a mounted guide.
     next.extensions = readExtensions(item.channelDestinations, false)
       .filter(d => d.source === "channels");
+    next.posters = item.mediaGrid === "posters" && !!next.mountedViews.movies && !!next.mountedViews.shows;
     next.shelf = item.guideNavigation === "shelf";
     next.directReturn = item.guideReturn === "direct";
     next.theme = item.extensionTheme;

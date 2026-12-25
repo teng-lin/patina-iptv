@@ -1,4 +1,4 @@
-export type { Guide, GuideOptions, Views, Command, Control, Browse, Detail, Recordings } from "./ViewSDK";
+export type { Guide, GuideOptions, Views, Command, Control, Browse, BrowseGrid, BrowseTitle, Detail, Recordings } from "./ViewSDK";
 export { createGuide } from "./guide";
 export { createLibrary } from "./library";
 export { OfferButton } from "./targets";

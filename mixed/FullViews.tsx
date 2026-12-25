@@ -13,7 +13,7 @@ import type {
   VodFrame,
 } from "./native";
 
-const { NativeGuideLogo } = nativeModule<typeof import("./native")>("patina/desktop");
+const { NativeGuideLogo, NativeVodPoster } = nativeModule<typeof import("./native")>("patina/desktop");
 
 type Send = (code: number) => void;
 
@@ -34,7 +34,8 @@ function controls(send: Send) {
     });
 }
 
-function browseSnapshot(f: VodBrowseFrame, send: Send): Browse {
+/** `show` is missing for a page that is not mounted. */
+function browseSnapshot(f: VodBrowseFrame, send: Send, show?: (first: number) => void): Browse {
   const kind = f.isSeries ? "shows" : "movies";
   const control = controls(send);
   return Object.freeze({
@@ -46,7 +47,10 @@ function browseSnapshot(f: VodBrowseFrame, send: Send): Browse {
       f.rail.rows
         .filter((row) => row.section)
         .map((row) =>
-          control(row.label, row.action, row.focused, row.selected),
+          Object.freeze({
+            ...control(row.label, row.action, row.focused, row.selected),
+            id: pageOf(f, row.action),
+          }),
         ),
     ),
     tools: Object.freeze(
@@ -66,6 +70,7 @@ function browseSnapshot(f: VodBrowseFrame, send: Send): Browse {
     emptyAction: control(f.emptyLabel, f.emptyAction, f.emptyFocused),
     retry: control(f.retryLabel, f.retryAction, f.retryFocused),
     loadMore: control(f.loadMoreLabel, f.loadMoreAction),
+    grid: show && f.grid?.columns ? browseGrid(f, send, show) : undefined,
     offset: f.catalogOffset,
     total: f.catalogTotal,
     columns: f.columns,
@@ -97,10 +102,33 @@ function browseSnapshot(f: VodBrowseFrame, send: Send): Browse {
   });
 }
 
-export function browseView(f: VodBrowseFrame, dispatch: Send) {
+function pageOf(f: VodBrowseFrame, code: number) {
+  const id = f.tabs.find((tab) => tab.action === code)?.id;
+  return id === "vod-nav-movies" ? "movies" : id === "vod-nav-shows" ? "shows" : undefined;
+}
+
+function browseGrid(f: VodBrowseFrame, send: Send, show: (first: number) => void): Browse["grid"] {
+  const { first, titles, columns, focus, groups } = f.grid;
+  return Object.freeze({
+    count: f.catalogTotal, columns, focus: focus ?? undefined, show,
+    at: (place: number) => {
+      const title = titles[place - first];
+      if (!title) return undefined;
+      const { action: code, ...card } = title.card;
+      return Object.freeze({ ...card, select: action(send, code), note: title.note, poster: title.poster });
+    },
+    poster: (place: () => number, poster: () => number) => (
+      <NativeVodPoster surface={f.surface} mount={f.mount} place={place()} poster={poster()} />
+    ),
+    categories: Object.freeze(groups.map((group) =>
+      controls(send)(group.label, group.action, false, group.selected))),
+  });
+}
+
+export function browseView(f: VodBrowseFrame, dispatch: Send, show: (first: number) => void) {
   const kind = f.isSeries ? "shows" : "movies";
   return mountedLibrary("browse", kind, f, (current) =>
-    browseSnapshot(f, (code) => { if (current()) dispatch(code); }),
+    browseSnapshot(f, (code) => { if (current()) dispatch(code); }, show),
   ) ?? fullView(kind, (draw) => draw(browseSnapshot(f, slotSender(kind, dispatch))));
 }
 

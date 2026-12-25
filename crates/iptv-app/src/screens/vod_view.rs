@@ -861,6 +861,8 @@ pub(crate) type VodDetailRenderer = Prop<Option<Renderer<model::VodFrame>>>;
 #[cfg(feature = "mixed-screens")]
 pub(crate) struct VodRenderers {
     pub(crate) custom_surface: fn(Kind, bool) -> bool,
+    /// Whether the page that draws the whole library scrolls its posters.
+    pub(crate) posters: bool,
     pub(crate) detail: Option<VodDetailRenderer>,
     pub(crate) browse: Option<Prop<Option<Renderer<browse_copy::VodBrowseFrame>>>>,
 }
@@ -871,6 +873,7 @@ pub(crate) fn mixed_layer(
         detail: render,
         browse: browse_renderer,
         custom_surface,
+        posters,
     }: VodRenderers,
     bind: impl Fn(model::Model) -> Memo<model::VodFrame> + Copy + 'static,
     bind_browse: impl Fn(browse_copy::BrowseModel) -> Memo<browse_copy::VodBrowseFrame> + Copy + 'static,
@@ -979,7 +982,10 @@ pub(crate) fn mixed_layer(
             bind_browse(
                 browse_copy::BrowseModel::mount(store, kit, size, covered_memo)
                     .with_shelf(shelf)
-                    .with_full_screen(full),
+                    .with_full_screen(full)
+                    .with_posters(computed(move || {
+                        posters && crate::shell::mixed::custom_surface("full-posters")
+                    })),
             )
         }),
     )
@@ -1104,6 +1110,7 @@ mod tests {
             mixed_layer(
                 super::VodRenderers {
                     custom_surface: |_, _| false,
+                    posters: false,
                     detail: None,
                     browse: None,
                 },
@@ -1178,6 +1185,7 @@ mod tests {
             .child(mixed_layer(
                 super::VodRenderers {
                     custom_surface: |_, _| false,
+                    posters: false,
                     detail: Some(props.render_vod_detail),
                     browse: None,
                 },
@@ -1319,6 +1327,7 @@ mod tests {
             .child(mixed_layer(
                 super::VodRenderers {
                     custom_surface: full_movies,
+                    posters: false,
                     detail: Some(props.render_vod_detail),
                     browse: None,
                 },
@@ -1434,6 +1443,7 @@ mod tests {
             .child(mixed_layer(
                 super::VodRenderers {
                     custom_surface: |kind, full| full && kind == Kind::Series,
+                    posters: false,
                     detail: Some(props.render_vod_detail),
                     browse: None,
                 },
@@ -1546,6 +1556,7 @@ mod tests {
             .child(mixed_layer(
                 super::VodRenderers {
                     custom_surface: |_, _| false,
+                    posters: false,
                     detail: None,
                     browse: browse_renderer,
                 },

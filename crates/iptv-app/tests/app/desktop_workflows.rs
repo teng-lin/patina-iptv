@@ -6745,7 +6745,11 @@ fn mixed_list_guide_scrolls_every_channel_and_plays_the_one_pressed() {
     step(app.wait_for(&named(pick)));
     click(
         app,
-        &format!("{} >> role:button[/^{}(,|$)/]", row(pick), channel(pick + 1)),
+        &format!(
+            "{} >> role:button[/^{}(,|$)/]",
+            row(pick),
+            channel(pick + 1)
+        ),
     );
     step(app.run_for(SWITCH_DELAY));
     let stream = format!("/{}.m3u8", pick + 1);
@@ -6755,6 +6759,85 @@ fn mixed_list_guide_scrolls_every_channel_and_plays_the_one_pressed() {
         Duration::from_secs(5),
         |seen| iptv_app::player_has_source(0) && main_stream(seen).ends_with(&stream),
     );
+}
+
+/// A design that scrolls its own posters reaches every title, loads the rest on
+/// the way and opens the one pressed.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_poster_grid_scrolls_every_title_and_opens_the_one_pressed() {
+    if std::env::var_os("PATINA_TEST_POSTERS").is_none() {
+        return;
+    }
+    let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
+    let Some(home) = isolated!() else { return };
+    const TITLES: usize = 260;
+    let many = |store: &mut iptv_store_sqlite::Store| {
+        let films: Vec<String> = (1..=TITLES)
+            .map(|i| format!(r#"{{"stream_id": {i}, "name": "Generated film {i:03}", "container_extension": "mp4"}}"#))
+            .collect();
+        let films = iptv_providers::xtream::parse_vod_streams(&HttpResponse::ok(format!(
+            "[{}]",
+            films.join(",")
+        )))
+        .unwrap();
+        let channels = iptv_providers::m3u::parse_m3u(&format!(
+            "#EXTM3U\n#EXTINF:-1 group-title=\"Generated news\",{}\nhttp://stream.example.test/1.m3u8\n",
+            channel(1)
+        ));
+        let source = store.active_source().unwrap().unwrap();
+        store
+            .replace_catalog(
+                source,
+                &channels.groups,
+                &channels.channels.items,
+                &films.items,
+                &[],
+            )
+            .unwrap();
+    };
+    let mut fixture = start_with_store(home, |_| {}, 3, 0, Os::Linux, many);
+    let app = &mut fixture.app;
+    step(
+        app.wait_outside("stored guide adopted", Duration::from_secs(20), || {
+            iptv_app::startup::marked("guide window shown")
+        }),
+    );
+    step(app.wait_for("role:button[Movies]"));
+    click(app, "role:button[Movies]");
+    let wall = format!("id:{prefix}-posters");
+    let title = |n: usize| format!("id:{prefix}-title-{n}");
+    step(app.wait_for(&title(0)));
+    let page = app.screen().layout(&wall).unwrap().unwrap().bounds;
+    let shown = |app: &Headless, from: usize| {
+        (from..(from + 60).min(TITLES))
+            .filter(|&n| {
+                let at = app.screen().layout(&title(n)).ok().flatten();
+                at.is_some_and(|l| {
+                    let y = l.bounds.origin.y.0 + l.bounds.size.height.0 / 2.0;
+                    !l.hidden && y > page.origin.y.0 && y < page.origin.y.0 + page.size.height.0
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut from = 0;
+    for _ in 0..90 {
+        let here = shown(app, from);
+        from = *here.first().expect("a screen without titles");
+        seen.extend(here);
+        if seen.contains(&(TITLES - 1)) {
+            break;
+        }
+        step(app.wheel(&wall, Point::new(px(0.0), px(280.0))));
+        app.settle();
+    }
+    assert_eq!(seen.len(), TITLES, "titles never shown: {seen:?}");
+    let pick = shown(app, from)[1];
+    // Sorted by name, so its place gives the title.
+    let label = format!("Generated film {:03}", pick + 1);
+    click(app, &title(pick));
+    step(app.wait_for(&format!("id:{prefix}-movies-detail >> text:{label}")));
 }
 
 /// A design that draws the whole library has no category pane or rail to step

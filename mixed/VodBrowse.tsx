@@ -13,6 +13,9 @@ const { VodBrowsePilot } =
 // VOD browse non-virtualized controls (navigation rail, category heading,
 // source cycler, search/sort tools) and localized empty copy. Virtualized
 // category/poster lists, search input, VOD detail, and policy remain native.
+// This and more ask for the titles from that place on (`Browse.grid`).
+const TITLES_FROM = 2147483648;
+
 export function vodBrowseText(value: VodBrowseFrame) {
   const { surface, mount, version, scale } = value;
   const send = (action: number) => {
@@ -21,7 +24,10 @@ export function vodBrowseText(value: VodBrowseFrame) {
     }
   };
 
-  if (value.part === "screen") return browseView(value, send);
+  if (value.part === "screen") return browseView(value, send, (first) => {
+    // Reads only. Its own stamp holds for every frame of this page.
+    if (mount && value.grid.version) VodBrowsePilot.send({ surface, mount, version: value.grid.version, action: TITLES_FROM + first });
+  });
 
   if (value.part === "shelf") {
     const kind = value.catalog[0]?.isSeries ? "shows" : "movies";

@@ -584,6 +584,7 @@ fn registry_with_root<C: Component>() -> Registry {
         .register::<guide_header::NativeGuideLogo>()
         .register::<NativeParentalBody>()
         .register::<updates::NativeUpdatesScroll>()
+        .register::<vod::NativeVodPoster>()
         .module::<backup::BackupPilot>()
         .module::<cast_pairing::CastPairingPilot>()
         .module::<catalogs::CatalogPilot>()
@@ -1175,6 +1176,7 @@ mod tests {
                 "NativeParentalBody",
                 "NativePlayBarVolume",
                 "NativeUpdatesScroll",
+                "NativeVodPoster",
                 "NativeWizardFields",
             ]
         );

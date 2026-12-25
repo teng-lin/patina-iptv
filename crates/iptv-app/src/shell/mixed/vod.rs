@@ -25,7 +25,7 @@ pub struct VodBrowseCommand {
     pub action: u32,
 }
 
-use super::session::{Panel, Sessions, Stamp};
+use super::session::{InputSource, Panel, Sessions, Stamp};
 
 impl Panel for Model {
     type Projection = Projection;
@@ -104,12 +104,93 @@ pub(crate) fn bind_browse(
     touch: TouchHook,
 ) -> Memo<VodBrowseFrame> {
     Sessions::bind(surface, model.with_touch(touch), None);
-    Sessions::<BrowseModel>::frame(surface as u32)
+    let browse = Sessions::<BrowseModel>::frame(surface as u32);
+    Sessions::bind(surface, Titles(model, browse), None);
+    let titles = Sessions::<Titles>::frame(surface as u32);
+    computed(move || {
+        let mut f = browse.get();
+        if let Some((stamp, _)) = titles.get().filter(|(_, mount)| *mount == f.mount) {
+            f.grid.version = stamp.version;
+        }
+        f
+    })
+}
+
+// As the guide's rows: a page asks for the titles it shows, `TITLES_FROM` and
+// the place of the first. That selects and plays nothing, so its stamp holds
+// while the page stays. Commands on the titles keep the page's own stamps.
+const TITLES_FROM: u32 = 2_147_483_648;
+
+#[derive(Clone, Copy)]
+struct Titles(BrowseModel, Memo<VodBrowseFrame>);
+
+impl Panel for Titles {
+    type Projection = u32;
+    type Frame = Option<(Stamp, u32)>;
+
+    fn visible(self) -> bool {
+        self.1.with(|f| f.mount != 0 && f.grid.columns != 0)
+    }
+
+    fn project(self) -> Self::Projection {
+        self.1.with(|f| f.mount)
+    }
+
+    fn frame(&mount: &Self::Projection, stamp: Stamp) -> Self::Frame {
+        Some((stamp, mount))
+    }
+}
+
+fn show_titles(command: VodBrowseCommand, first: u32) -> bool {
+    let Some((stamp, mount)) = Sessions::<Titles>::frame(command.surface).get_untracked() else {
+        return false;
+    };
+    if command.mount != mount || command.version != stamp.version {
+        return false;
+    }
+    // Not a press: scrolling must not hide the keys' highlight.
+    Sessions::<Titles>::dispatch(stamp, InputSource::Submit, |_| {
+        Some(move |titles: Titles| {
+            titles.0.show_titles(first as usize);
+            true
+        })
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Props)]
+pub struct NativeVodPosterProps {
+    pub surface: Prop<u32>,
+    pub mount: Prop<u32>,
+    /// The title's place in the list, and the name its frame gave its poster.
+    pub place: Prop<u32>,
+    pub poster: Prop<u32>,
+}
+
+/// A title's poster. The page never learns its address.
+#[component]
+pub fn NativeVodPoster(props: NativeVodPosterProps) -> impl IntoElement {
+    let source = crate::kit::content_image::vod_source(move || {
+        let surface = props.surface.get();
+        let (place, name) = (props.place.get() as usize, props.poster.get());
+        if Sessions::<BrowseModel>::frame(surface).with(|f| f.mount) != props.mount.get() {
+            return None;
+        }
+        Sessions::<BrowseModel>::inspect(surface as usize, |p| p.poster(place, name)).flatten()
+    });
+    image(source)
+        .w_full()
+        .h_full()
+        .object_fit(ResizeMode::Cover)
+        .pointer_events(PointerEvents::None)
+        .accessibility_elements_hidden(true)
 }
 
 fn dispatch_browse(command: VodBrowseCommand) -> bool {
     if command.mount == 0 || command.version == 0 || command.action == 0 {
         return false;
+    }
+    if let Some(first) = command.action.checked_sub(TITLES_FROM) {
+        return show_titles(command, first);
     }
     Sessions::<BrowseModel>::send(
         Stamp {
@@ -1031,6 +1112,7 @@ mod tests {
                         custom_surface: |kind, full| {
                             full && kind == iptv_core::vod::Kind::Movie && full_request().get()
                         },
+                        posters: false,
                         detail: Some(signal(Some(renderer)).into()),
                         browse: None,
                     },
@@ -1189,6 +1271,112 @@ mod tests {
                     assert_eq!(touches.get(), 5);
                     h.dispose();
                 }
+            })
+        });
+    }
+
+    #[test]
+    fn browse_grid_holds_any_titles_and_grows_without_moving_the_selection() {
+        use super::{BrowseModel, TITLES_FROM, VodBrowseCommand, bind_browse, dispatch_browse};
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
+        use crate::kit::scale::Scale;
+        use crate::stores::fakes::playback_controllers_tests::seeded::{
+            SeedOptions, run_seeded_async,
+        };
+        use nsh_core::prelude::*;
+
+        run_seeded_async(SeedOptions::default(), |_env| {
+            Box::pin(async move {
+                let kit = Kit::new(
+                    ThemeFacts::new(signal(crate::theme::Theme::default())),
+                    InputFacts::new(signal(crate::Input::Pointer)),
+                );
+                let h = VodHarness::open(Vec::new(), None);
+                let posters = signal(true);
+                let (touch, touches) = VodHarness::touch_hook();
+                let frame = h.owner.run(|| {
+                    bind_browse(
+                        0,
+                        BrowseModel::mount(
+                            h.store,
+                            kit,
+                            Scale::new(),
+                            computed(move || h.covered.get()),
+                        )
+                        .with_full_screen(computed(|| true))
+                        .with_posters(computed(move || posters.get())),
+                        touch,
+                    )
+                });
+                let send = |f: &super::VodBrowseFrame, version, action| {
+                    dispatch_browse(VodBrowseCommand {
+                        surface: f.surface,
+                        mount: f.mount,
+                        version,
+                        action,
+                    })
+                };
+                {
+                    let mut state = h.state.borrow_mut();
+                    state.catalog_page_size = Some(200);
+                    state.cards = (0..250)
+                        .map(|i| {
+                            sample_movie(&format!("private-{i}"), &format!("Film {i}"), "Plot")
+                        })
+                        .collect();
+                }
+                h.store.reload(false);
+                h.finish_pending();
+                h.store.set_columns(6);
+                let opened = frame.get();
+                assert_eq!((opened.grid.columns, opened.grid.first), (6, 0));
+                assert_eq!(opened.catalog_total, 200);
+                assert_eq!(opened.grid.titles[71].card.title, "Film 71");
+                assert!(opened.grid.titles[0].poster != 0);
+                assert!(!format!("{:?}", opened.grid).contains("private"));
+                assert!(opened.grid.groups[1].selected);
+
+                // The request outlives the frame it came with. It selects nothing.
+                assert!(send(&opened, opened.grid.version, TITLES_FROM + 63));
+                let middle = frame.get();
+                assert_eq!((middle.grid.first, middle.grid.focus), (60, Some(0)));
+                assert_eq!(middle.grid.titles[0].card.title, "Film 60");
+                assert_eq!(middle.catalog_total, 200);
+                assert_eq!(touches.get(), 0);
+                // Titles of a frame that is gone cannot be chosen by their place.
+                assert!(!send(
+                    &opened,
+                    opened.version,
+                    opened.grid.titles[3].card.action
+                ));
+
+                // Near its end the list grows, and still holds a full last row.
+                assert!(send(&opened, opened.grid.version, TITLES_FROM + 150));
+                h.finish_pending();
+                let grown = frame.get();
+                assert_eq!((grown.catalog_total, grown.has_more), (250, false));
+                assert!(send(&opened, opened.grid.version, TITLES_FROM + 9_999));
+                let end = frame.get();
+                assert_eq!(end.grid.titles.last().unwrap().card.title, "Film 249");
+                assert_eq!(end.grid.focus, Some(0));
+                assert!(!send(&end, end.version, TITLES_FROM));
+
+                assert!(send(&end, end.version, end.grid.titles[1].card.action));
+                h.finish_pending();
+                assert!(h.store.chrome().has_details);
+                assert_eq!(
+                    h.store.hero().card.unwrap().name,
+                    format!("Film {}", end.grid.first + 1)
+                );
+                h.store.back();
+
+                h.covered.set(true);
+                assert!(!send(&end, end.grid.version, TITLES_FROM));
+                h.covered.set(false);
+                posters.set(false);
+                assert_eq!(frame.get().grid.columns, 0);
+                assert!(!send(&end, end.grid.version, TITLES_FROM));
+                h.dispose();
             })
         });
     }

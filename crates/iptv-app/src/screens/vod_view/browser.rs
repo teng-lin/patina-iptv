@@ -580,6 +580,14 @@ fn shelf_columns(bounds: &Bounds<Points>, size: Scale) -> usize {
     }
 }
 
+/// Columns for a page that scrolls posters itself. It lays them out by this.
+#[cfg(feature = "mixed-screens")]
+fn poster_columns(bounds: &Bounds<Points>) -> usize {
+    ((bounds.size.width.0 - 44.0) / 196.0)
+        .floor()
+        .clamp(3.0, 10.0) as usize
+}
+
 fn posters(
     store: VodStore,
     kit: Kit,
@@ -778,7 +786,11 @@ pub(super) fn screen(
                     move || {
                         root()
                             .on_layout(move |bounds: &Bounds<Points>| {
-                                store.set_columns(shelf_columns(bounds, size));
+                                store.set_columns(if copy.scrolls_posters() {
+                                    poster_columns(bounds)
+                                } else {
+                                    shelf_columns(bounds, size)
+                                });
                             })
                             .child(search_field(store, size))
                             .child(copy.control(Part::Screen, view))

@@ -14,12 +14,34 @@ export type Control = Readonly<{
   destructive: boolean;
 }>;
 
+export type BrowseTitle = Shelf["cards"][number] &
+  /** The year and the rating, as far as the provider gave them. `poster` is for
+   * `BrowseGrid.poster`, 0 without one. */
+  Readonly<{ note: string; poster: number }>;
+/** Every title by its place, from 0 to `count`, in rows of `columns`. `show(first)`
+ * asks for the titles from `first`, and `at` gives them once they are here: a few
+ * screens. Near the end of the list it also loads more of them. The selection, at
+ * `focus`, and the picture stay. */
+export type BrowseGrid = Readonly<{
+  count: number;
+  columns: number;
+  focus?: number;
+  at: (place: number) => BrowseTitle | undefined;
+  show: (first: number) => void;
+  /** Fills its parent with the poster of the title at `place`. It follows both,
+   * so a cell that goes on to another title keeps its node. */
+  poster: (place: () => number, poster: () => number) => JSX.Element;
+  /** The categories, `Continue watching` and all titles first. */
+  categories: readonly Control[];
+}>;
+
 /** Native search input and protective modals remain host-owned. */
 export type Browse = Shelf &
   Readonly<{
     page: "browse";
     close: Control;
-    tabs: readonly Control[];
+    /** `id` names a page of titles whatever the language. */
+    tabs: readonly (Control & { readonly id?: "movies" | "shows" })[];
     tools: readonly Control[];
     source: Control;
     category: Control;
@@ -35,6 +57,8 @@ export type Browse = Shelf &
     emptyAction: Control;
     retry: Control;
     loadMore: Control;
+    /** For a package with `mediaGrid`. Mounted views only. */
+    grid?: BrowseGrid;
   }>;
 
 export type Detail = Readonly<{
@@ -231,6 +255,8 @@ export type GuideOptions = Readonly<{
   /** With `"hidden"` the Sports hub leaves that rail out, and its room, until a
    * key goes to the sections. */
   sectionRailAtRest?: "hidden";
+  /** The mounted Movies and Shows pages scroll all their posters, by `Browse.grid`. */
+  mediaGrid?: "posters";
   /** For a backdrop guide that draws `guide.navigation` across its top. Patina
    * then never opens its own panel over the guide, for any key, gesture or
    * button. The keys go to that menu instead, so mark `guide.destinationFocus`

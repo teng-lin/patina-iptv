@@ -17,7 +17,16 @@ use iptv_runtime::network::{Client, Network};
 use std::sync::Arc;
 
 const IMAGE_BYTES: u64 = 4 << 20;
-const CACHE_BYTES: usize = 8 << 20;
+/// A computer scrolls whole walls of posters, and back.
+const CACHE_BYTES: usize = if cfg!(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux"
+)) {
+    48 << 20
+} else {
+    8 << 20
+};
 /// Small logos reach this before the byte limit: a few screens of a guide.
 const CACHE_ENTRIES: usize = 256;
 /// How long an address that gave no image is left alone. Its host may only
@@ -467,12 +476,14 @@ mod tests {
     #[test]
     fn cache_has_byte_and_entry_bounds() {
         let mut c = Cache::default();
-        for n in 0..100 {
-            c.insert(n.to_string(), "x".repeat(200_000));
+        // One image more than its bytes hold.
+        let fits = CACHE_BYTES / 400_000;
+        for n in 0..=fits {
+            c.insert(n.to_string(), "x".repeat(400_000));
         }
         assert!(c.bytes <= CACHE_BYTES);
-        assert!(c.entries.len() < 100);
-        assert!(c.get("99").is_some());
+        assert!(c.entries.len() <= fits && c.entries.len() < CACHE_ENTRIES);
+        assert!(c.get(&fits.to_string()).is_some());
         assert!(c.get("0").is_none());
         // Small ones: a list of 200 scrolled through and back stays held.
         let mut c = Cache::default();
