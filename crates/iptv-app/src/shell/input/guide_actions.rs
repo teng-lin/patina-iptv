@@ -190,7 +190,8 @@ fn shelf_action(ui: Owner, action: Action) -> bool {
     {
         choices.insert(1, Shelf::List(entry));
     }
-    if hooks.add_playlist.is_some() {
+    // With channels the page draws no such button. Without any it is the main one.
+    if hooks.add_playlist.is_some() && nsh_core::prelude::untracked(|| store.list_len()) == 0 {
         choices.push(Shelf::AddPlaylist);
     }
     match shortcut_step(page, action, &choices) {

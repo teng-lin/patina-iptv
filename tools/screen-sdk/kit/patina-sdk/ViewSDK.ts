@@ -100,6 +100,15 @@ type GuideRow = Lineup["rows"][number] & Interval &
    * rows empty. Missing from an older Patina. */
   Readonly<{ airings?: readonly (Lineup["next"] & Interval)[] }> &
   Readonly<{ playing?: boolean; logo?: () => JSX.Element; select?: Command; menu?: Command }>;
+/** Every channel of the list by its place, from 0 to `count`. `show(first)` asks
+ * for the rows from `first`, and `at` gives them once they are here: a screenful
+ * and some more. It only reads. The focus, at `focus`, and the picture stay. */
+export type GuideList = Readonly<{
+  count: number;
+  focus: number;
+  at: (place: number) => GuideRow | undefined;
+  show: (first: number) => void;
+}>;
 export type Guide = Omit<Lineup, "rows"> &
   Readonly<{
     rows: readonly GuideRow[];
@@ -161,6 +170,8 @@ export type Guide = Omit<Lineup, "rows"> &
     rowUp?: Command;
     rowDown?: Command;
     wheelRows?: (steps: number) => void;
+    /** For a timeline that scrolls by itself. Mounted guides only. */
+    list?: GuideList;
     rowsUp?: Command;
     rowsDown?: Command;
     earlier?: Command;
@@ -217,6 +228,9 @@ export type GuideOptions = Readonly<{
    * `guide.destinationFocus` in every layout. The Sports hub shows this rail in
    * place of the panel. A null return or an error restores Patina's panel. */
   sectionRail?: (rail: SectionRail) => JSX.Element | null;
+  /** With `"hidden"` the Sports hub leaves that rail out, and its room, until a
+   * key goes to the sections. */
+  sectionRailAtRest?: "hidden";
   /** For a backdrop guide that draws `guide.navigation` across its top. Patina
    * then never opens its own panel over the guide, for any key, gesture or
    * button. The keys go to that menu instead, so mark `guide.destinationFocus`

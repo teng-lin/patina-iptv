@@ -1,5 +1,5 @@
 import { sportsBoards } from "./SportsBoards";
-import { guideRail } from "./ScreenSlot";
+import { guideRail, guideRailAtRest } from "./ScreenSlot";
 import { Image, Scroll, Text, View, type ScrollRef } from "nsh";
 import type { SportsFrame, SportsItem, SportsSide } from "./native";
 import {
@@ -191,8 +191,10 @@ export function Spotlight(
     </View>
   );
   const cardGap = u(15);
-  // A guide with its own slim rail keeps it beside the games at all times.
-  const railWidth = matchday && w >= 740 && panel.rail.visible && guideRail() ? panel.rail.width : 0;
+  // A guide with its own slim rail keeps it beside the games, unless it asks not to.
+  const railWidth = matchday && w >= 740 && panel.rail.visible && guideRailAtRest() ? panel.rail.width : 0;
+  // The rail was this page's way out for a pointer.
+  const railAway = matchday && panel.rail.visible && guideRail() && !guideRailAtRest();
   const columns = grid ? t.columns : tall ? 3 : 5;
   const cardWidth = Math.max(
     174,
@@ -952,6 +954,27 @@ export function Spotlight(
                 borderBottomColor: "#FFFFFF1A",
               }}
             >
+              {railAway ? (
+                <View
+                  testID="sports-back"
+                  accessible
+                  role="button"
+                  accessibilityLabel="Back"
+                  onPress={() => send(panel.back)}
+                  class="hover:bg-[#FFFFFF28]"
+                  style={{
+                    width: 44,
+                    height: 44,
+                    flexShrink: 0,
+                    borderRadius: 22,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: "#FFFFFF12",
+                  }}
+                >
+                  {icon("back")}
+                </View>
+              ) : null}
               {tabs()}
               {refresh && w >= 650 ? chip(refresh) : null}
               {search ? chip(search) : null}

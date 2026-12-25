@@ -534,6 +534,15 @@ export interface GuideFullFrame {
   rowsDown: number;
   earlier: number;
   later: number;
+  /** Stamps the request for the rows a page scrolls to. 0 when not offered. */
+  windowVersion: number;
+  rowCount: number;
+  /** The focused row's place in the list. */
+  rowFocus: number;
+  /** Each lineup row's place in the list. */
+  rowPlaces: (number)[];
+  /** How many of them, from the first, lie around the focus. The others are those of the window the page asked for. */
+  rowsBeside: number;
 }
 
 export interface GuideHeaderCommand {

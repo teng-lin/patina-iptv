@@ -259,6 +259,10 @@ const retired: Guide = Object.freeze({
 // registration, rail grant, direction or pageVersion issues a new command, and
 // the old one stays dead. Rows, menus and every other command keep their stamps.
 const PAGE_ACTION = 2147483647;
+// This and more ask for the rows from that place on (`Guide.list`).
+const ROWS_FROM = PAGE_ACTION + 1;
+// Native knows a row's logo by its index among all rows of the frame.
+const frameRows = new WeakMap<Guide, readonly Guide["rows"][number][]>();
 const unavailable: Command = () => {};
 function pageRoute(
   frame: () => GuideHeaderFrame | undefined,
@@ -316,7 +320,7 @@ export function liveView(
         const index = computed(() => {
           if (!mount.current() || !bound()) return -1;
           const item = row();
-          return item?.logo ? projection().rows.indexOf(item) : -1;
+          return item?.logo ? (frameRows.get(projection())?.indexOf(item) ?? -1) : -1;
         });
         const valid = computed(() => index() >= 0);
         return (
@@ -336,7 +340,12 @@ export function liveView(
         const current = () => mount.current() && !snapshot.covered && untracked(projection) === snapshot;
         const snapshot: Guide = guideSnapshot(f, action => {
           if (current()) dispatch(f, action);
-        }, rail?.(), press && (command => { if (current()) press(command); }), mountedLogo, route(), services(), (id, from) => { if (current()) openPage(id, from); });
+        }, rail?.(), press && (command => { if (current()) press(command); }), mountedLogo, route(), services(), (id, from) => { if (current()) openPage(id, from); }, first => {
+          // Reads only, so a newer frame of this mount may carry it.
+          const now = mount.current() ? untracked(frame) : undefined;
+          if (now?.mount === f.mount && now.full.windowVersion)
+            dispatch({ ...now, version: now.full.windowVersion }, ROWS_FROM + first);
+        });
         return snapshot;
       });
       const read = () => mount.current() ? projection() : retired;
@@ -366,6 +375,7 @@ function guideSnapshot(
   route?: Command,
   services?: Guide["services"],
   page: typeof openPage = openPage,
+  show?: (first: number) => void,
 ): Guide {
   const g = f.full;
   // Never derive identity from display text, actions or array position.
@@ -390,9 +400,18 @@ function guideSnapshot(
       : undefined;
   // The panel's page rows, last so that a focus index still names its section.
   const pages = navigate && rail && guideRail() ? destinationItems(rail.surface) : [];
-  return Object.freeze({
+  const rows = guideRows(f, send, keys);
+  // An older Patina sends only the rows around the focus.
+  const places = g.rowPlaces;
+  const beside = places ? rows.slice(0, g.rowsBeside) : rows;
+  const placed = places && new Map(places.map((place, i) => [place, rows[i]]));
+  const guide: Guide = Object.freeze({
         kind: "guide",
         mountedLogo, services,
+        list: placed && show && g.windowVersion ? Object.freeze({
+          count: g.rowCount, focus: g.rowFocus, show,
+          at: (place: number) => placed.get(place),
+        }) : undefined,
         compact: g.timeline,
         toggleLayout: g.covered ? undefined : action(send, g.switchPage),
         navigation: navigate && rail ? Object.freeze(rail.rows.map(
@@ -458,55 +477,59 @@ function guideSnapshot(
           title: f.lineupNext.title,
           timeSpan: f.lineupNext.timeSpan,
         }),
-        rows: Object.freeze(
-          f.lineup.map(
-            ({
-              rowKey,
-              playing,
-              startOffsetMinutes,
-              endOffsetMinutes,
-              channel,
-              title,
-              timeSpan,
-              state,
-              live,
-              focused,
-              next,
-              airings,
-              select,
-              menu,
-            }, index) =>
-              Object.freeze({
-                rowKey: state !== "unavailable" && rowKey && keys.get(rowKey) === 1 ? rowKey : undefined,
-                playing,
-                logo: state === "unavailable" || !NativeGuideLogo ? undefined : () => (
-                  <NativeGuideLogo surface={f.surface} mount={f.mount} version={f.version} index={index} />
-                ),
-                startOffsetMinutes: startOffsetMinutes ?? undefined,
-                endOffsetMinutes: endOffsetMinutes ?? undefined,
-                channel,
-                title,
-                timeSpan,
-                state,
-                live,
-                focused,
-                favorite: focused && f.favorite,
-                airings: Object.freeze(airings.map(airing => Object.freeze({
-                  startOffsetMinutes: airing.startOffsetMinutes ?? undefined,
-                  endOffsetMinutes: airing.endOffsetMinutes ?? undefined,
-                  title: airing.title,
-                  timeSpan: airing.timeSpan,
-                }))),
-                select: action(send, select),
-                menu: action(send, menu),
-                next: Object.freeze({
-                  startOffsetMinutes: next.startOffsetMinutes ?? undefined,
-                  endOffsetMinutes: next.endOffsetMinutes ?? undefined,
-                  title: next.title,
-                  timeSpan: next.timeSpan,
-                }),
-              }),
-          ),
-        ),
+        rows: Object.freeze(beside),
   });
+  frameRows.set(guide, rows);
+  return guide;
+}
+
+function guideRows(f: GuideHeaderFrame, send: Send, keys: ReadonlyMap<string, number>): Guide["rows"][number][] {
+  return f.lineup.map(
+    ({
+      rowKey,
+      playing,
+      startOffsetMinutes,
+      endOffsetMinutes,
+      channel,
+      title,
+      timeSpan,
+      state,
+      live,
+      focused,
+      next,
+      airings,
+      select,
+      menu,
+    }, index) =>
+      Object.freeze({
+        rowKey: state !== "unavailable" && rowKey && keys.get(rowKey) === 1 ? rowKey : undefined,
+        playing,
+        logo: state === "unavailable" || !NativeGuideLogo ? undefined : () => (
+          <NativeGuideLogo surface={f.surface} mount={f.mount} version={f.version} index={index} />
+        ),
+        startOffsetMinutes: startOffsetMinutes ?? undefined,
+        endOffsetMinutes: endOffsetMinutes ?? undefined,
+        channel,
+        title,
+        timeSpan,
+        state,
+        live,
+        focused,
+        favorite: focused && f.favorite,
+        airings: Object.freeze(airings.map(airing => Object.freeze({
+          startOffsetMinutes: airing.startOffsetMinutes ?? undefined,
+          endOffsetMinutes: airing.endOffsetMinutes ?? undefined,
+          title: airing.title,
+          timeSpan: airing.timeSpan,
+        }))),
+        select: action(send, select),
+        menu: action(send, menu),
+        next: Object.freeze({
+          startOffsetMinutes: next.startOffsetMinutes ?? undefined,
+          endOffsetMinutes: next.endOffsetMinutes ?? undefined,
+          title: next.title,
+          timeSpan: next.timeSpan,
+        }),
+      }),
+          );
 }

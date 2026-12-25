@@ -1,4 +1,4 @@
-import { append, bindProp, each, element, insert, prop, ref, spread, text } from "nsh:rt";
+import { append, bindProp, component, each, element, insert, list, prop, ref, spread, text } from "nsh:rt";
 import { PanResponder, cleanup, computed, effect, pixelRatio, platform, reduceMotion, signal, untracked, windowSize } from "nsh";
 
 //#region patina-sdk/theme.ts
@@ -2369,6 +2369,8 @@ function routeButton(read, offer, draw) {
 	});
 	return each(() => run() ? [run()] : [], (command) => untracked(() => draw(command(), () => read().keys)), (command) => command);
 }
+const patinaMark = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect x='16' y='30' width='68' height='54' rx='11' fill='none' stroke='%23E8EDF0' stroke-width='5'/><g fill='none' stroke='%23E8EDF0' stroke-width='5' stroke-linecap='round'><path d='M28 84L24 92'/><path d='M72 84L76 92'/></g><g fill='none' stroke='%239CCBEB' stroke-width='3.5' stroke-linecap='round'><path d='M50 27L37 10'/><path d='M50 27L65 6'/></g><circle cx='37' cy='10' r='2.8' fill='%239CCBEB'/><circle cx='65' cy='6' r='2.8' fill='%239CCBEB'/><path d='M44.5 27.5A5.5 5.5 0 0 1 55.5 27.5Z' fill='%23E8EDF0'/><g transform='translate(38.15 40.647) scale(0.237)' fill='none' stroke='%23E8EDF0' stroke-width='14'><circle cx='50' cy='50' r='43'/><path d='M7 0V145'/></g><circle cx='75' cy='75' r='3' fill='%239CCBEB'/></svg>";
+const atFoot = (item) => !!item.bottom;
 function homeFacts(f) {
 	const { width, height } = windowSize();
 	const wide = width - f.columnsWidth >= 820;
@@ -2383,19 +2385,18 @@ function homeFacts(f) {
 	const browsingMenu = !!(f.destinationFocus || f.listFocus || f.addPlaylist?.focused);
 	const list = f.favorites?.run ? f.favorites : f.allChannels?.run ? f.allChannels : void 0;
 	const listID = f.favorites?.run ? "uhf-home-favorites" : "uhf-home-all";
-	const addRef = gReveal(!!f.addPlaylist?.focused);
 	const listRef = gReveal(!!f.listFocus);
-	const entries = 1 + nav.length + (list ? 1 : 0) + (f.addPlaylist ? 1 : 0);
+	const entries = 1 + nav.length + (list ? 1 : 0);
 	const head = height < 860 ? 6 : 16;
-	const room = height - 36 - 24 - 30 - 2 * head;
+	const room = height - 36 - 20 - 40 - 2 * head;
 	const gap = room / entries >= 49 ? 5 : 2;
-	const row = Math.max(44, Math.min(width * .034, room / entries - gap));
+	const row = Math.max(44, Math.min(width * .03, room / entries - gap));
 	return {
 		menu: {
 			head,
 			gap,
 			row,
-			text: Math.max(16, Math.min(18, row * .42))
+			text: Math.max(15, Math.min(17, row * .34))
 		},
 		f,
 		width,
@@ -2412,7 +2413,6 @@ function homeFacts(f) {
 		browsingMenu,
 		list,
 		listID,
-		addRef,
 		listRef
 	};
 }
@@ -2464,7 +2464,7 @@ function mountedHome(read) {
 	});
 	const glide = native ? createGlide(read, "x", () => pitch) : void 0;
 	const wheel = shelfWheel(read);
-	const navWidth = () => Math.max(212, Math.min(256, windowSize().width * .18));
+	const navWidth = () => Math.max(208, Math.min(228, windowSize().width * .155));
 	const shelfHeight = cardWidth * .48 + 80;
 	const shelfFrame = (cards) => glide ? (() => {
 		const __nsh_hv132 = element("view");
@@ -2532,52 +2532,52 @@ function mountedHome(read) {
 			minHeight: 0,
 			flexDirection: "row"
 		});
-		const __nsh_hv151 = element("scroll");
-		prop(__nsh_hv151, "ref", (node) => {
+		const __nsh_hv150 = element("scroll");
+		prop(__nsh_hv150, "ref", (node) => {
 			page = node;
 		});
-		prop(__nsh_hv151, "style", {
+		prop(__nsh_hv150, "style", {
 			flex: 1,
 			minWidth: 0,
 			minHeight: 0
 		});
-		prop(__nsh_hv151, "contentStyle", {
+		prop(__nsh_hv150, "contentStyle", {
 			padding: wide ? 18 : 10,
 			paddingLeft: wide ? 32 : 10
 		});
-		const __nsh_hv152 = element("view");
-		prop(__nsh_hv152, "style", {
+		const __nsh_hv151 = element("view");
+		prop(__nsh_hv151, "style", {
 			flex: 1,
 			minWidth: 0,
 			gap: short ? 8 : 12
 		});
-		const __nsh_hv156 = element("view");
-		prop(__nsh_hv156, "style", {
+		const __nsh_hv155 = element("view");
+		prop(__nsh_hv155, "style", {
 			minHeight: heroHeight,
 			justifyContent: "flex-end",
 			gap: short ? 4 : 12,
 			paddingBottom: short ? 0 : 12,
 			paddingLeft: 6
 		});
-		const __nsh_hv160 = element("view");
-		prop(__nsh_hv160, "style", {
+		const __nsh_hv159 = element("view");
+		prop(__nsh_hv159, "style", {
 			flexDirection: "row",
 			flexWrap: "wrap",
 			gap: 7,
 			paddingTop: 8
 		});
-		insert(__nsh_hv160, [
-			() => part(({ f, width, height, wide, current, nav, cardWidth, short, heroHeight, listing, title, openGuide, browsingMenu, list, listID, addRef, listRef }) => [() => current?.select ? (() => {
-				const __nsh_hv161 = element("view");
-				prop(__nsh_hv161, "testID", "uhf-home-primary");
-				prop(__nsh_hv161, "accessible", true);
-				prop(__nsh_hv161, "role", "button");
-				bindProp(__nsh_hv161, "accessibilityLabel", () => current.live ? "Watch live" : "Open program");
-				bindProp(__nsh_hv161, "onPress", () => current.select);
-				bindProp(__nsh_hv161, "onContextMenu", () => current.menu);
-				bindProp(__nsh_hv161, "onLongPress", () => current.menu);
-				prop(__nsh_hv161, "hoverStyle", { opacity: .82 });
-				prop(__nsh_hv161, "style", {
+		insert(__nsh_hv159, [
+			() => part(({ f, width, height, wide, current, nav, cardWidth, short, heroHeight, listing, title, openGuide, browsingMenu, list, listID, listRef }) => [() => current?.select ? (() => {
+				const __nsh_hv160 = element("view");
+				prop(__nsh_hv160, "testID", "uhf-home-primary");
+				prop(__nsh_hv160, "accessible", true);
+				prop(__nsh_hv160, "role", "button");
+				bindProp(__nsh_hv160, "accessibilityLabel", () => current.live ? "Watch live" : "Open program");
+				bindProp(__nsh_hv160, "onPress", () => current.select);
+				bindProp(__nsh_hv160, "onContextMenu", () => current.menu);
+				bindProp(__nsh_hv160, "onLongPress", () => current.menu);
+				prop(__nsh_hv160, "hoverStyle", { opacity: .82 });
+				prop(__nsh_hv160, "style", {
 					backgroundColor: browsingMenu ? "#FFFFFF26" : "#F03255",
 					borderRadius: 32,
 					height: wide ? 56 : 46,
@@ -2585,44 +2585,44 @@ function mountedHome(read) {
 					justifyContent: "center",
 					alignItems: "center"
 				});
-				const __nsh_hv162 = element("text");
-				prop(__nsh_hv162, "style", {
+				const __nsh_hv161 = element("text");
+				prop(__nsh_hv161, "style", {
 					color: gText,
 					fontSize: wide ? 20 : 16,
 					fontWeight: "700"
 				});
-				insert(__nsh_hv162, () => current.live ? "▶   Watch live" : "More info");
-				append(__nsh_hv161, __nsh_hv162);
-				return __nsh_hv161;
+				insert(__nsh_hv161, () => current.live ? "▶   Watch live" : "More info");
+				append(__nsh_hv160, __nsh_hv161);
+				return __nsh_hv160;
 			})() : null, () => gStep("uhf-guide-preview", "Open player", f.preview.open)]),
 			() => routeButton(read, (f) => f.switchPage, (run, keys) => gPill("uhf-home-guide", "TV Guide", run, void 0, "TV Guide", 13, keys)),
-			() => part(({ f, width, height, wide, current, nav, cardWidth, short, heroHeight, listing, title, openGuide, browsingMenu, list, listID, addRef, listRef }) => [() => gStep("uhf-home-menu", "•••", current?.menu, "Channel options")])
+			() => part(({ f, width, height, wide, current, nav, cardWidth, short, heroHeight, listing, title, openGuide, browsingMenu, list, listID, listRef }) => [() => gStep("uhf-home-menu", "•••", current?.menu, "Channel options")])
 		]);
-		append(__nsh_hv156, __nsh_hv160);
-		insert(__nsh_hv156, () => part(({ f, width, height, wide, current, nav, cardWidth, short, heroHeight, listing, title, openGuide, browsingMenu, list, listID, addRef, listRef }) => [
+		append(__nsh_hv155, __nsh_hv159);
+		insert(__nsh_hv155, () => part(({ f, width, height, wide, current, nav, cardWidth, short, heroHeight, listing, title, openGuide, browsingMenu, list, listID, listRef }) => [
 			(() => {
-				const __nsh_hv157 = element("view");
-				prop(__nsh_hv157, "style", {
+				const __nsh_hv156 = element("view");
+				prop(__nsh_hv156, "style", {
 					alignSelf: "flex-start",
 					borderRadius: 9,
 					backgroundColor: "#150F0E99",
 					paddingHorizontal: 10,
 					paddingVertical: 5
 				});
-				insert(__nsh_hv157, () => gLine(f.favorite && f.favorites ? f.favorites.label : listing.live ? "Live" : "TV", 16, gText));
-				return __nsh_hv157;
+				insert(__nsh_hv156, () => gLine(f.favorite && f.favorites ? f.favorites.label : listing.live ? "Live" : "TV", 16, gText));
+				return __nsh_hv156;
 			})(),
 			() => title ? (() => {
-				const __nsh_hv158 = element("text");
-				bindProp(__nsh_hv158, "style", () => ({
+				const __nsh_hv157 = element("text");
+				bindProp(__nsh_hv157, "style", () => ({
 					color: gText,
 					fontSize: short ? 26 : wide ? Math.min(74, width * .046) : 32,
 					fontWeight: "900",
 					numberOfLines: 2,
 					textOverflow: "ellipsis"
 				}));
-				insert(__nsh_hv158, title);
-				return __nsh_hv158;
+				insert(__nsh_hv157, title);
+				return __nsh_hv157;
 			})() : null,
 			() => gLine(gJoin([
 				listing.title ? current?.channel || "" : "",
@@ -2630,64 +2630,64 @@ function mountedHome(read) {
 				f.favorite && listing.live ? "Live" : ""
 			]), 16, gText),
 			() => !short && listing.title && f.description ? (() => {
-				const __nsh_hv159 = element("text");
-				prop(__nsh_hv159, "style", {
+				const __nsh_hv158 = element("text");
+				prop(__nsh_hv158, "style", {
 					maxWidth: 620,
 					color: "#EEE9E9",
 					fontSize: 16,
 					numberOfLines: 3,
 					textOverflow: "ellipsis"
 				});
-				insert(__nsh_hv159, () => f.description);
-				return __nsh_hv159;
+				insert(__nsh_hv158, () => f.description);
+				return __nsh_hv158;
 			})() : null
-		]), __nsh_hv160);
-		const __nsh_hv167 = element("view");
-		prop(__nsh_hv167, "testID", "uhf-shelf-pages");
-		prop(__nsh_hv167, "accessible", true);
-		prop(__nsh_hv167, "role", "adjustable");
-		prop(__nsh_hv167, "accessibilityLabel", "Channels");
-		bindProp(__nsh_hv167, "accessibilityValue", () => ({ text: read().channel }));
-		prop(__nsh_hv167, "accessibilityActions", [{
+		]), __nsh_hv159);
+		const __nsh_hv166 = element("view");
+		prop(__nsh_hv166, "testID", "uhf-shelf-pages");
+		prop(__nsh_hv166, "accessible", true);
+		prop(__nsh_hv166, "role", "adjustable");
+		prop(__nsh_hv166, "accessibilityLabel", "Channels");
+		bindProp(__nsh_hv166, "accessibilityValue", () => ({ text: read().channel }));
+		prop(__nsh_hv166, "accessibilityActions", [{
 			name: "increment",
 			label: "More channels"
 		}, {
 			name: "decrement",
 			label: "Previous channels"
 		}]);
-		prop(__nsh_hv167, "onAccessibilityAction", (e) => (e.actionName === "increment" ? read().rowsDown : read().rowsUp)?.());
-		prop(__nsh_hv167, "style", {
+		prop(__nsh_hv166, "onAccessibilityAction", (e) => (e.actionName === "increment" ? read().rowsDown : read().rowsUp)?.());
+		prop(__nsh_hv166, "style", {
 			height: 1,
 			marginBottom: -1
 		});
-		append(__nsh_hv152, __nsh_hv156);
-		append(__nsh_hv152, __nsh_hv167);
-		insert(__nsh_hv152, () => part(({ f, width, height, wide, current, nav, cardWidth, short, heroHeight, listing, title, openGuide, browsingMenu, list, listID, addRef, listRef }) => [() => !wide ? (() => {
-			const __nsh_hv153 = element("view");
-			prop(__nsh_hv153, "style", {
+		append(__nsh_hv151, __nsh_hv155);
+		append(__nsh_hv151, __nsh_hv166);
+		insert(__nsh_hv151, () => part(({ f, width, height, wide, current, nav, cardWidth, short, heroHeight, listing, title, openGuide, browsingMenu, list, listID, listRef }) => [() => !wide ? (() => {
+			const __nsh_hv152 = element("view");
+			prop(__nsh_hv152, "style", {
 				height: 48,
 				flexDirection: "row",
 				alignItems: "center",
 				justifyContent: "space-between",
 				paddingHorizontal: 8
 			});
-			const __nsh_hv154 = element("text");
-			prop(__nsh_hv154, "accessible", true);
-			prop(__nsh_hv154, "role", "header");
-			prop(__nsh_hv154, "style", {
+			const __nsh_hv153 = element("text");
+			prop(__nsh_hv153, "accessible", true);
+			prop(__nsh_hv153, "role", "header");
+			prop(__nsh_hv153, "style", {
 				fontSize: 26,
 				fontWeight: "800",
 				color: gText
 			});
-			const __nsh_hv155 = text("Home");
-			append(__nsh_hv154, __nsh_hv155);
+			const __nsh_hv154 = text("Home");
 			append(__nsh_hv153, __nsh_hv154);
-			insert(__nsh_hv153, () => gLine(f.time, 15, gText));
-			return __nsh_hv153;
-		})() : null]), __nsh_hv156);
-		insert(__nsh_hv152, () => part(({ f, width, height, wide, current, nav, cardWidth, short, heroHeight, listing, title, openGuide, browsingMenu, list, listID, addRef, listRef }) => [(() => {
-			const __nsh_hv163 = element("view");
-			prop(__nsh_hv163, "style", {
+			append(__nsh_hv152, __nsh_hv153);
+			insert(__nsh_hv152, () => gLine(f.time, 15, gText));
+			return __nsh_hv152;
+		})() : null]), __nsh_hv155);
+		insert(__nsh_hv151, () => part(({ f, width, height, wide, current, nav, cardWidth, short, heroHeight, listing, title, openGuide, browsingMenu, list, listID, listRef }) => [(() => {
+			const __nsh_hv162 = element("view");
+			prop(__nsh_hv162, "style", {
 				alignSelf: "center",
 				flexDirection: "row",
 				backgroundColor: "#00000080",
@@ -2695,45 +2695,45 @@ function mountedHome(read) {
 				gap: 8,
 				padding: 7
 			});
-			insert(__nsh_hv163, () => nearby(f.rows).map((row) => (() => {
-				const __nsh_hv164 = element("view");
-				prop(__nsh_hv164, "testID", "uhf-home-dot");
-				bindProp(__nsh_hv164, "style", () => ({
+			insert(__nsh_hv162, () => nearby(f.rows).map((row) => (() => {
+				const __nsh_hv163 = element("view");
+				prop(__nsh_hv163, "testID", "uhf-home-dot");
+				bindProp(__nsh_hv163, "style", () => ({
 					width: 7,
 					height: 7,
 					borderRadius: 4,
 					backgroundColor: row.focused ? gText : "#FFFFFF60"
 				}));
-				return __nsh_hv164;
+				return __nsh_hv163;
 			})()));
-			return __nsh_hv163;
+			return __nsh_hv162;
 		})(), (() => {
-			const __nsh_hv165 = element("view");
-			prop(__nsh_hv165, "style", {
+			const __nsh_hv164 = element("view");
+			prop(__nsh_hv164, "style", {
 				flexDirection: "row",
 				alignItems: "center",
 				justifyContent: "space-between",
 				paddingRight: wide ? 30 : 0,
 				gap: 6
 			});
-			const __nsh_hv166 = element("view");
-			prop(__nsh_hv166, "accessible", true);
-			prop(__nsh_hv166, "role", "button");
-			bindProp(__nsh_hv166, "accessibilityLabel", () => f.groups.label || "Channels");
-			bindProp(__nsh_hv166, "onPress", () => f.groups.run);
-			prop(__nsh_hv166, "hoverStyle", { opacity: .76 });
-			prop(__nsh_hv166, "style", {
+			const __nsh_hv165 = element("view");
+			prop(__nsh_hv165, "accessible", true);
+			prop(__nsh_hv165, "role", "button");
+			bindProp(__nsh_hv165, "accessibilityLabel", () => f.groups.label || "Channels");
+			bindProp(__nsh_hv165, "onPress", () => f.groups.run);
+			prop(__nsh_hv165, "hoverStyle", { opacity: .76 });
+			prop(__nsh_hv165, "style", {
 				flex: 1,
 				minWidth: 0,
 				minHeight: 44,
 				justifyContent: "center"
 			});
-			insert(__nsh_hv166, () => gLine(f.groups.label || "Channels", wide ? 22 : 17, "#D6D1D1"));
-			append(__nsh_hv165, __nsh_hv166);
-			insert(__nsh_hv165, () => gStep("uhf-guide-groups", "View all", f.groups.run, "Channel groups"));
-			return __nsh_hv165;
-		})()]), __nsh_hv167);
-		insert(__nsh_hv152, [() => shelfFrame([() => part(({ f, browsingMenu }) => f.rows.map((row, n) => {
+			insert(__nsh_hv165, () => gLine(f.groups.label || "Channels", wide ? 22 : 17, "#D6D1D1"));
+			append(__nsh_hv164, __nsh_hv165);
+			insert(__nsh_hv164, () => gStep("uhf-guide-groups", "View all", f.groups.run, "Channel groups"));
+			return __nsh_hv164;
+		})()]), __nsh_hv166);
+		insert(__nsh_hv151, [() => shelfFrame([() => part(({ f, browsingMenu }) => f.rows.map((row, n) => {
 			const item = gListing(row);
 			const focused = row.focused && !browsingMenu;
 			let card = null;
@@ -2746,24 +2746,24 @@ function mountedHome(read) {
 				});
 			};
 			return (() => {
-				const __nsh_hv168 = element("view");
-				prop(__nsh_hv168, "testID", "uhf-guide-" + n);
-				prop(__nsh_hv168, "accessible", true);
-				bindProp(__nsh_hv168, "role", () => row.select ? "button" : void 0);
-				bindProp(__nsh_hv168, "accessibilityLabel", () => gJoin([
+				const __nsh_hv167 = element("view");
+				prop(__nsh_hv167, "testID", "uhf-guide-" + n);
+				prop(__nsh_hv167, "accessible", true);
+				bindProp(__nsh_hv167, "role", () => row.select ? "button" : void 0);
+				bindProp(__nsh_hv167, "accessibilityLabel", () => gJoin([
 					row.channel,
 					item.title,
 					item.timeSpan
 				]) || "Unavailable");
-				bindProp(__nsh_hv168, "onPress", () => unlessPanned(row.select));
-				bindProp(__nsh_hv168, "onContextMenu", () => row.menu);
-				bindProp(__nsh_hv168, "onLongPress", () => unlessPanned(row.menu));
-				prop(__nsh_hv168, "hoverStyle", { borderColor: "#FFFFFFBB" });
-				prop(__nsh_hv168, "ref", (node) => {
+				bindProp(__nsh_hv167, "onPress", () => unlessPanned(row.select));
+				bindProp(__nsh_hv167, "onContextMenu", () => row.menu);
+				bindProp(__nsh_hv167, "onLongPress", () => unlessPanned(row.menu));
+				prop(__nsh_hv167, "hoverStyle", { borderColor: "#FFFFFFBB" });
+				prop(__nsh_hv167, "ref", (node) => {
 					card = node;
 				});
-				prop(__nsh_hv168, "onLayout", settle);
-				bindProp(__nsh_hv168, "style", () => ({
+				prop(__nsh_hv167, "onLayout", settle);
+				bindProp(__nsh_hv167, "style", () => ({
 					width: cardWidth + 6,
 					borderRadius: 15,
 					borderWidth: 3,
@@ -2771,25 +2771,25 @@ function mountedHome(read) {
 					backgroundColor: row.focused && !browsingMenu ? gText : "#242326",
 					overflow: "hidden"
 				}));
-				const __nsh_hv169 = element("view");
-				bindProp(__nsh_hv169, "testID", () => row.focused ? "uhf-home-focus" : void 0);
-				prop(__nsh_hv169, "style", {
+				const __nsh_hv168 = element("view");
+				bindProp(__nsh_hv168, "testID", () => row.focused ? "uhf-home-focus" : void 0);
+				prop(__nsh_hv168, "style", {
 					padding: 9,
 					gap: 2
 				});
-				insert(__nsh_hv169, [() => gLine(row.state === "unavailable" ? "Unavailable" : item.title || row.channel, 15, row.focused && !browsingMenu ? gInk : gText), () => gLine(item.title ? row.channel : "", 13, row.focused && !browsingMenu ? "#464446" : gMuted)]);
-				append(__nsh_hv168, __nsh_hv169);
-				insert(__nsh_hv168, () => gTile(row, cardWidth, cardWidth * .48), __nsh_hv169);
-				return __nsh_hv168;
+				insert(__nsh_hv168, [() => gLine(row.state === "unavailable" ? "Unavailable" : item.title || row.channel, 15, row.focused && !browsingMenu ? gInk : gText), () => gLine(item.title ? row.channel : "", 13, row.focused && !browsingMenu ? "#464446" : gMuted)]);
+				append(__nsh_hv167, __nsh_hv168);
+				insert(__nsh_hv167, () => gTile(row, cardWidth, cardWidth * .48), __nsh_hv168);
+				return __nsh_hv167;
 			})();
 		}))]), () => part(({ current }) => [() => current?.next.title ? gLine(gJoin([
 			"Next",
 			current.next.timeSpan,
 			current.next.title
 		]), 16, gText) : null])]);
-		append(__nsh_hv151, __nsh_hv152);
-		append(__nsh_hv138, __nsh_hv151);
-		insert(__nsh_hv138, () => part(({ f, height, wide, nav, openGuide, list, listID, addRef, listRef, menu }) => [() => wide && nav.length ? (() => {
+		append(__nsh_hv150, __nsh_hv151);
+		append(__nsh_hv138, __nsh_hv150);
+		insert(__nsh_hv138, () => part(({ f, height, wide, nav, openGuide, list, listID, listRef, menu }) => [() => wide && nav.length ? (() => {
 			const __nsh_hv139 = element("scroll");
 			prop(__nsh_hv139, "scrollbar", false);
 			bindProp(__nsh_hv139, "style", () => ({
@@ -2804,8 +2804,8 @@ function mountedHome(read) {
 				backgroundColor: "#1F191ACC",
 				borderColor: "#FFFFFF22",
 				borderWidth: 1,
-				borderRadius: 26,
-				padding: 12,
+				borderRadius: 24,
+				padding: 10,
 				gap: menu.gap
 			}));
 			const __nsh_hv141 = element("view");
@@ -2813,182 +2813,162 @@ function mountedHome(read) {
 				flexDirection: "row",
 				alignItems: "center",
 				justifyContent: "space-between",
-				paddingHorizontal: 18,
+				paddingHorizontal: 12,
 				paddingVertical: menu.head
 			}));
-			const __nsh_hv142 = element("text");
+			const __nsh_hv142 = element("image");
+			prop(__nsh_hv142, "testID", "uhf-home-logo");
+			prop(__nsh_hv142, "src", patinaMark);
+			prop(__nsh_hv142, "accessibilityLabel", "Patina");
 			prop(__nsh_hv142, "style", {
-				fontSize: 24,
-				fontWeight: "900",
-				color: gText
+				width: 40,
+				height: 40
 			});
-			const __nsh_hv143 = text("PATINA");
-			append(__nsh_hv142, __nsh_hv143);
 			append(__nsh_hv141, __nsh_hv142);
 			insert(__nsh_hv141, () => gLine(f.time, 15));
-			const __nsh_hv144 = element("view");
-			prop(__nsh_hv144, "accessible", true);
-			prop(__nsh_hv144, "role", "button");
-			prop(__nsh_hv144, "accessibilityLabel", "Home");
-			prop(__nsh_hv144, "testID", "uhf-home-reset");
-			bindProp(__nsh_hv144, "onPress", () => f.home);
-			prop(__nsh_hv144, "hoverStyle", { opacity: .84 });
-			bindProp(__nsh_hv144, "style", () => ({
+			const __nsh_hv143 = element("view");
+			prop(__nsh_hv143, "accessible", true);
+			prop(__nsh_hv143, "role", "button");
+			prop(__nsh_hv143, "accessibilityLabel", "Home");
+			prop(__nsh_hv143, "testID", "uhf-home-reset");
+			bindProp(__nsh_hv143, "onPress", () => f.home);
+			prop(__nsh_hv143, "hoverStyle", { opacity: .84 });
+			bindProp(__nsh_hv143, "style", () => ({
 				height: menu.row,
 				minHeight: 44,
 				borderRadius: 34,
-				paddingHorizontal: 18,
+				paddingHorizontal: 12,
 				backgroundColor: "#FFFFFF18",
 				flexDirection: "row",
-				gap: 16,
+				gap: 13,
 				alignItems: "center"
 			}));
-			insert(__nsh_hv144, [() => gLine("⌂", 23, gText), () => gLine("Home", menu.text, gText)]);
+			insert(__nsh_hv143, [() => gLine("⌂", 23, gText), () => gLine("Home", menu.text, gText)]);
 			append(__nsh_hv140, __nsh_hv141);
-			append(__nsh_hv140, __nsh_hv144);
-			insert(__nsh_hv140, [() => nav.map((item, n) => {
+			append(__nsh_hv140, __nsh_hv143);
+			insert(__nsh_hv140, () => [...nav.keys()].sort((a, b) => Number(atFoot(nav[a])) - Number(atFoot(nav[b]))).map((n, place, all) => {
+				const item = nav[n];
+				const foot = atFoot(item) && (!place || !atFoot(nav[all[place - 1]]));
 				const active = f.destinationFocus === n + 1;
 				const reveal = gReveal(active);
 				const color = active ? gInk : "#E1DCDB";
 				const button = (() => {
-					const __nsh_hv145 = element("view");
-					prop(__nsh_hv145, "accessible", true);
-					prop(__nsh_hv145, "role", "button");
-					prop(__nsh_hv145, "testID", "uhf-home-nav-" + n);
-					bindProp(__nsh_hv145, "accessibilityLabel", () => item.label);
-					bindProp(__nsh_hv145, "onPress", () => item.selected ? openGuide : item.run);
-					((__nsh_ho, __nsh_hk) => ref(__nsh_ho[__nsh_hk], __nsh_hv145) || (__nsh_ho[__nsh_hk] = __nsh_hv145))(reveal, "ref");
-					bindProp(__nsh_hv145, "onLayout", () => reveal.onLayout);
-					prop(__nsh_hv145, "hoverStyle", { opacity: .76 });
-					bindProp(__nsh_hv145, "style", () => ({
+					const __nsh_hv144 = element("view");
+					prop(__nsh_hv144, "accessible", true);
+					prop(__nsh_hv144, "role", "button");
+					prop(__nsh_hv144, "testID", "uhf-home-nav-" + n);
+					bindProp(__nsh_hv144, "accessibilityLabel", () => item.label);
+					bindProp(__nsh_hv144, "onPress", () => item.selected ? openGuide : item.run);
+					((__nsh_ho, __nsh_hk) => ref(__nsh_ho[__nsh_hk], __nsh_hv144) || (__nsh_ho[__nsh_hk] = __nsh_hv144))(reveal, "ref");
+					bindProp(__nsh_hv144, "onLayout", () => reveal.onLayout);
+					prop(__nsh_hv144, "hoverStyle", { opacity: .76 });
+					bindProp(__nsh_hv144, "style", () => ({
 						backgroundColor: active ? gText : "transparent",
 						flexDirection: "row",
 						alignItems: "center",
-						gap: 12,
+						gap: 10,
 						height: menu.row,
 						minHeight: 44,
 						borderRadius: 34,
-						paddingHorizontal: 18
+						paddingHorizontal: 12
 					}));
-					const __nsh_hv146 = element("image");
-					bindProp(__nsh_hv146, "src", () => item.icon);
-					prop(__nsh_hv146, "style", {
+					const __nsh_hv145 = element("image");
+					bindProp(__nsh_hv145, "src", () => item.icon);
+					prop(__nsh_hv145, "style", {
 						width: 20,
 						height: 20,
 						tintColor: color
 					});
-					const __nsh_hv147 = element("view");
-					prop(__nsh_hv147, "testID", active ? "uhf-nav-focus" : void 0);
-					prop(__nsh_hv147, "style", {
+					const __nsh_hv146 = element("view");
+					prop(__nsh_hv146, "testID", active ? "uhf-nav-focus" : void 0);
+					prop(__nsh_hv146, "style", {
 						flex: 1,
 						minWidth: 0
 					});
-					insert(__nsh_hv147, () => gLine(item.label, menu.text, color));
-					append(__nsh_hv145, __nsh_hv146);
-					append(__nsh_hv145, __nsh_hv147);
-					return __nsh_hv145;
+					insert(__nsh_hv146, () => gLine(item.label, menu.text, color));
+					append(__nsh_hv144, __nsh_hv145);
+					append(__nsh_hv144, __nsh_hv146);
+					return __nsh_hv144;
 				})();
 				return n === 0 ? (() => {
-					const __nsh_hv148 = element("view");
-					bindProp(__nsh_hv148, "style", () => ({ gap: menu.gap }));
-					insert(__nsh_hv148, [button, () => list ? (() => {
-						const __nsh_hv149 = element("view");
-						prop(__nsh_hv149, "testID", listID);
-						prop(__nsh_hv149, "accessible", true);
-						prop(__nsh_hv149, "role", "button");
-						bindProp(__nsh_hv149, "accessibilityLabel", () => list.label);
-						bindProp(__nsh_hv149, "onPress", () => list.run);
-						((__nsh_ho, __nsh_hk) => ref(__nsh_ho[__nsh_hk], __nsh_hv149) || (__nsh_ho[__nsh_hk] = __nsh_hv149))(listRef, "ref");
-						bindProp(__nsh_hv149, "onLayout", () => listRef.onLayout);
-						prop(__nsh_hv149, "hoverStyle", { opacity: .76 });
-						bindProp(__nsh_hv149, "style", () => ({
+					const __nsh_hv147 = element("view");
+					bindProp(__nsh_hv147, "style", () => ({ gap: menu.gap }));
+					insert(__nsh_hv147, [button, () => list ? (() => {
+						const __nsh_hv148 = element("view");
+						prop(__nsh_hv148, "testID", listID);
+						prop(__nsh_hv148, "accessible", true);
+						prop(__nsh_hv148, "role", "button");
+						bindProp(__nsh_hv148, "accessibilityLabel", () => list.label);
+						bindProp(__nsh_hv148, "onPress", () => list.run);
+						((__nsh_ho, __nsh_hk) => ref(__nsh_ho[__nsh_hk], __nsh_hv148) || (__nsh_ho[__nsh_hk] = __nsh_hv148))(listRef, "ref");
+						bindProp(__nsh_hv148, "onLayout", () => listRef.onLayout);
+						prop(__nsh_hv148, "hoverStyle", { opacity: .76 });
+						bindProp(__nsh_hv148, "style", () => ({
 							flexDirection: "row",
 							alignItems: "center",
-							gap: 12,
+							gap: 10,
 							minHeight: 44,
 							height: menu.row,
-							paddingHorizontal: 18,
+							paddingHorizontal: 12,
 							borderRadius: 28,
 							backgroundColor: f.listFocus ? gText : "transparent"
 						}));
-						insert(__nsh_hv149, [() => gLine(f.favorites?.run ? "♥" : "☷", 21, f.listFocus ? gInk : gText), () => gLine(list.label, menu.text, f.listFocus ? gInk : gText)]);
-						return __nsh_hv149;
+						insert(__nsh_hv148, [() => gLine(f.favorites?.run ? "♥" : "☷", 21, f.listFocus ? gInk : gText), () => gLine(list.label, menu.text, f.listFocus ? gInk : gText)]);
+						return __nsh_hv148;
 					})() : null]);
-					return __nsh_hv148;
-				})() : button;
-			}), () => f.addPlaylist ? (() => {
-				const __nsh_hv150 = element("view");
-				prop(__nsh_hv150, "testID", "uhf-add-playlist");
-				prop(__nsh_hv150, "accessible", true);
-				prop(__nsh_hv150, "role", "button");
-				bindProp(__nsh_hv150, "accessibilityLabel", () => f.addPlaylist.label);
-				bindProp(__nsh_hv150, "onPress", () => f.addPlaylist.run);
-				((__nsh_ho, __nsh_hk) => ref(__nsh_ho[__nsh_hk], __nsh_hv150) || (__nsh_ho[__nsh_hk] = __nsh_hv150))(addRef, "ref");
-				bindProp(__nsh_hv150, "onLayout", () => addRef.onLayout);
-				prop(__nsh_hv150, "hoverStyle", { opacity: .76 });
-				bindProp(__nsh_hv150, "style", () => ({
-					flexDirection: "row",
-					alignItems: "center",
-					gap: 12,
-					minHeight: 44,
-					height: menu.row,
-					paddingHorizontal: 18,
-					borderRadius: 28,
-					backgroundColor: f.addPlaylist.focused ? gText : "transparent"
-				}));
-				insert(__nsh_hv150, [() => gLine("＋", 20, f.addPlaylist.focused ? gInk : gText), () => gLine(f.addPlaylist.label, menu.text, f.addPlaylist.focused ? gInk : gText)]);
-				return __nsh_hv150;
-			})() : null]);
+					return __nsh_hv147;
+				})() : foot ? [(() => {
+					const __nsh_hv149 = element("view");
+					prop(__nsh_hv149, "style", { flex: 1 });
+					return __nsh_hv149;
+				})(), button] : button;
+			}));
 			append(__nsh_hv139, __nsh_hv140);
 			return __nsh_hv139;
-		})() : null]), __nsh_hv151);
+		})() : null]), __nsh_hv150);
 		append(__nsh_hv136, __nsh_hv137);
 		append(__nsh_hv136, __nsh_hv138);
 		insert(__nsh_hv136, () => part(({ current }) => mPhoto(current?.channel ? gHash(current.channel) % 7 : 0, ["linear-gradient(to bottom, #15090122 0%, #18080255 38%, #060508ED 77%, #060508 100%)", "linear-gradient(to right, #130909B0 0%, #29140B66 48%, #13050900 100%)"])), __nsh_hv138);
-		insert(__nsh_hv136, () => part(({ f, width, height, wide, current, nav, cardWidth, short, heroHeight, listing, title, openGuide, browsingMenu, list, listID, addRef, listRef }) => [() => !wide && nav.length ? (() => {
-			const __nsh_hv170 = element("scroll");
-			prop(__nsh_hv170, "horizontal", true);
-			prop(__nsh_hv170, "scrollbar", false);
-			prop(__nsh_hv170, "testID", "uhf-home-tabs");
-			prop(__nsh_hv170, "style", {
+		insert(__nsh_hv136, () => part(({ f, width, height, wide, current, nav, cardWidth, short, heroHeight, listing, title, openGuide, browsingMenu, list, listID, listRef }) => [() => !wide && nav.length ? (() => {
+			const __nsh_hv169 = element("scroll");
+			prop(__nsh_hv169, "horizontal", true);
+			prop(__nsh_hv169, "scrollbar", false);
+			prop(__nsh_hv169, "testID", "uhf-home-tabs");
+			prop(__nsh_hv169, "style", {
 				height: 76,
 				flexShrink: 0,
 				backgroundColor: "#141417F5",
 				borderTopWidth: 1,
 				borderColor: "#FFFFFF1F"
 			});
-			prop(__nsh_hv170, "contentStyle", {
+			prop(__nsh_hv169, "contentStyle", {
 				paddingHorizontal: 10,
 				paddingVertical: 8,
 				gap: 4,
 				flexDirection: "row"
 			});
-			insert(__nsh_hv170, [
-				() => compactTab("uhf-home-reset", "Home", "⌂", f.home, false, !browsingMenu),
-				() => nav.map((item, n) => {
-					const tab = compactTab("uhf-home-nav-" + n, item.label, (() => {
-						const __nsh_hv171 = element("image");
-						bindProp(__nsh_hv171, "src", () => item.icon);
-						bindProp(__nsh_hv171, "style", () => ({
-							width: 21,
-							height: 21,
-							tintColor: f.destinationFocus === n + 1 ? gInk : gText
-						}));
-						return __nsh_hv171;
-					})(), item.selected ? openGuide : item.run, f.destinationFocus === n + 1);
-					return n === 0 && list ? (() => {
-						const __nsh_hv172 = element("view");
-						prop(__nsh_hv172, "style", {
-							flexDirection: "row",
-							gap: 4
-						});
-						insert(__nsh_hv172, [tab, () => compactTab(listID, list.label, f.favorites?.run ? "♥" : "☷", list.run, !!f.listFocus)]);
-						return __nsh_hv172;
-					})() : tab;
-				}),
-				() => f.addPlaylist ? compactTab("uhf-add-playlist", f.addPlaylist.label || "Add playlist", "＋", f.addPlaylist.run, !!f.addPlaylist.focused) : null
-			]);
-			return __nsh_hv170;
+			insert(__nsh_hv169, [() => compactTab("uhf-home-reset", "Home", "⌂", f.home, false, !browsingMenu), () => nav.map((item, n) => {
+				const tab = compactTab("uhf-home-nav-" + n, item.label, (() => {
+					const __nsh_hv170 = element("image");
+					bindProp(__nsh_hv170, "src", () => item.icon);
+					bindProp(__nsh_hv170, "style", () => ({
+						width: 21,
+						height: 21,
+						tintColor: f.destinationFocus === n + 1 ? gInk : gText
+					}));
+					return __nsh_hv170;
+				})(), item.selected ? openGuide : item.run, f.destinationFocus === n + 1);
+				return n === 0 && list ? (() => {
+					const __nsh_hv171 = element("view");
+					prop(__nsh_hv171, "style", {
+						flexDirection: "row",
+						gap: 4
+					});
+					insert(__nsh_hv171, [tab, () => compactTab(listID, list.label, f.favorites?.run ? "♥" : "☷", list.run, !!f.listFocus)]);
+					return __nsh_hv171;
+				})() : tab;
+			})]);
+			return __nsh_hv169;
 		})() : null]));
 		return __nsh_hv136;
 	})();
@@ -3008,23 +2988,23 @@ function rowTarget(row, height) {
 		next && "Next " + next
 	], ", ");
 	return (() => {
-		const __nsh_hv173 = element("view");
-		prop(__nsh_hv173, "accessible", true);
-		bindProp(__nsh_hv173, "role", () => row.select ? "button" : void 0);
-		prop(__nsh_hv173, "accessibilityLabel", label || "Unavailable");
-		bindProp(__nsh_hv173, "accessibilityState", () => ({ disabled: !row.select }));
-		bindProp(__nsh_hv173, "onPress", () => unlessPanned(row.select));
-		bindProp(__nsh_hv173, "onContextMenu", () => row.menu);
-		bindProp(__nsh_hv173, "onLongPress", () => unlessPanned(row.menu));
-		bindProp(__nsh_hv173, "hoverStyle", () => row.select ? { backgroundColor: "#FFFFFF16" } : void 0);
-		prop(__nsh_hv173, "style", {
+		const __nsh_hv172 = element("view");
+		prop(__nsh_hv172, "accessible", true);
+		bindProp(__nsh_hv172, "role", () => row.select ? "button" : void 0);
+		prop(__nsh_hv172, "accessibilityLabel", label || "Unavailable");
+		bindProp(__nsh_hv172, "accessibilityState", () => ({ disabled: !row.select }));
+		bindProp(__nsh_hv172, "onPress", () => unlessPanned(row.select));
+		bindProp(__nsh_hv172, "onContextMenu", () => row.menu);
+		bindProp(__nsh_hv172, "onLongPress", () => unlessPanned(row.menu));
+		bindProp(__nsh_hv172, "hoverStyle", () => row.select ? { backgroundColor: "#FFFFFF16" } : void 0);
+		prop(__nsh_hv172, "style", {
 			position: "absolute",
 			left: 0,
 			right: 0,
 			top: 0,
 			height
 		});
-		return __nsh_hv173;
+		return __nsh_hv172;
 	})();
 }
 function tileLogo(read) {
@@ -3033,8 +3013,8 @@ function tileLogo(read) {
 function liveTile(row, width, height, logo) {
 	const playing = computed(() => !!row()?.playing);
 	return (() => {
-		const __nsh_hv174 = element("view");
-		prop(__nsh_hv174, "style", {
+		const __nsh_hv173 = element("view");
+		prop(__nsh_hv173, "style", {
 			width,
 			height,
 			flexShrink: 0,
@@ -3045,20 +3025,20 @@ function liveTile(row, width, height, logo) {
 			backgroundColor: "#272832",
 			paddingHorizontal: 4
 		});
-		const __nsh_hv175 = element("view");
-		bindProp(__nsh_hv175, "style", () => ({
+		const __nsh_hv174 = element("view");
+		bindProp(__nsh_hv174, "style", () => ({
 			width: width - 8,
 			height: Math.max(18, height - 23),
 			overflow: "hidden",
 			borderRadius: 6,
 			pointerEvents: "none"
 		}));
-		insert(__nsh_hv175, () => logo ? logo(() => {
+		insert(__nsh_hv174, () => logo ? logo(() => {
 			const r = row();
 			return r && (hostRow.get(r) ?? r);
 		}) : row()?.logo?.());
-		const __nsh_hv176 = element("text");
-		prop(__nsh_hv176, "style", {
+		const __nsh_hv175 = element("text");
+		prop(__nsh_hv175, "style", {
 			color: gText,
 			textAlign: "center",
 			fontSize: width < 96 ? 11 : 13,
@@ -3066,12 +3046,12 @@ function liveTile(row, width, height, logo) {
 			numberOfLines: 1,
 			textOverflow: "ellipsis"
 		});
-		insert(__nsh_hv176, () => row()?.channel || "");
-		append(__nsh_hv174, __nsh_hv175);
-		append(__nsh_hv174, __nsh_hv176);
-		insert(__nsh_hv174, () => playing() ? (() => {
-			const __nsh_hv177 = element("view");
-			prop(__nsh_hv177, "style", {
+		insert(__nsh_hv175, () => row()?.channel || "");
+		append(__nsh_hv173, __nsh_hv174);
+		append(__nsh_hv173, __nsh_hv175);
+		insert(__nsh_hv173, () => playing() ? (() => {
+			const __nsh_hv176 = element("view");
+			prop(__nsh_hv176, "style", {
 				position: "absolute",
 				top: 4,
 				right: 4,
@@ -3080,10 +3060,10 @@ function liveTile(row, width, height, logo) {
 				paddingHorizontal: 6,
 				paddingVertical: 2
 			});
-			insert(__nsh_hv177, () => gLine("▶", 10, gText));
-			return __nsh_hv177;
+			insert(__nsh_hv176, () => gLine("▶", 10, gText));
+			return __nsh_hv176;
 		})() : null);
-		return __nsh_hv174;
+		return __nsh_hv173;
 	})();
 }
 function liveBands(read, wide, theme, drift) {
@@ -3109,6 +3089,123 @@ function liveBands(read, wide, theme, drift) {
 	const cursor = computed(() => native ? void 0 : read().time);
 	return each(() => places(), (p) => liveRow(p, wide, cursor, time, theme, drift, logo), (p) => p.view);
 }
+const rowList = (f) => platform.idiom === "desktop" ? f.list : void 0;
+function scrolledRows(read, wide, theme, lines) {
+	const pitch = rowHeight(wide) + rowGap;
+	const first = untracked(() => rowList(read()));
+	const count = computed(() => rowList(read())?.count ?? 0);
+	const places = computed(() => Array.from({ length: count() }, (_, place) => place));
+	const height = signal(0);
+	const opening = Math.max(0, first.focus - 3);
+	const top = signal(opening * pitch);
+	const logo = tileLogo(read);
+	const time = computed(() => read().time || "");
+	const input = createGuideInput(read);
+	let serial = 0;
+	const offer = computed(() => {
+		read();
+		return ++serial;
+	});
+	let list$1 = null;
+	let asked = -1;
+	effect(() => {
+		const rows = rowList(read());
+		const from = Math.floor(top() / pitch), to = Math.ceil((top() + height()) / pitch);
+		if (!rows || !height()) return;
+		const held = (place) => place < 0 || place >= rows.count || !!rows.at(place);
+		if (asked >= 0 && held(from) && held(from - 4) && held(to) && held(to + 3)) return;
+		const want = Math.max(0, from - 10);
+		if (want === asked) return;
+		asked = want;
+		untracked(() => rows.show(want));
+	});
+	let wheeled = 0;
+	let seen = {
+		focus: first.focus,
+		time: untracked(time),
+		name: untracked(() => read().groups.label)
+	};
+	effect(() => {
+		const f = read(), rows = rowList(f), room = height();
+		if (!rows || !room) return;
+		const now = {
+			focus: rows.focus,
+			time: f.time,
+			name: f.groups.label
+		};
+		const moved = now.focus !== seen.focus || now.name !== seen.name || now.time !== seen.time && f.keys && Date.now() - wheeled > 300;
+		seen = now;
+		if (!moved) return;
+		const start = now.focus * pitch, at = untracked(top);
+		if (start < at) list$1?.scrollToIndex({
+			index: now.focus,
+			animated: false
+		});
+		else if (start + pitch - rowGap > at + room) list$1?.scrollToIndex({
+			index: now.focus,
+			viewPosition: 1,
+			animated: false
+		});
+	});
+	const wheel = (e) => {
+		if (!e.modifiers.shift && Math.abs(e.delta.x) <= Math.abs(e.delta.y)) return;
+		wheeled = Date.now();
+		input.wheel()?.(e);
+	};
+	return (() => {
+		const __nsh_hv177 = element("view");
+		prop(__nsh_hv177, "onWheel", wheel);
+		prop(__nsh_hv177, "onLayout", (e) => {
+			const room = e.bounds.size.height;
+			top.set(Math.max(0, Math.min(top(), count() * pitch - rowGap - room)));
+			height.set(room);
+		});
+		prop(__nsh_hv177, "style", {
+			flex: 1,
+			minHeight: 0
+		});
+		const __nsh_hv178 = element("view");
+		bindProp(__nsh_hv178, "style", () => ({
+			position: "absolute",
+			left: 0,
+			right: 0,
+			top: 0,
+			pointerEvents: "none",
+			overflow: "hidden",
+			height: Math.max(0, Math.min(height(), count() * pitch - rowGap - top()))
+		}));
+		insert(__nsh_hv178, lines);
+		append(__nsh_hv177, __nsh_hv178);
+		insert(__nsh_hv177, component(list, {
+			testID: "uhf-rows",
+			ref: (node) => {
+				list$1 = node;
+			},
+			get each() {
+				return places();
+			},
+			keyExtractor: (place) => String(place),
+			get estimatedItemSize() {
+				return rowHeight(wide);
+			},
+			initialScrollIndex: opening,
+			contentStyle: { gap: rowGap },
+			onScroll: (e) => top.set(Math.max(0, e.offset.y)),
+			style: { flex: 1 },
+			get children() {
+				return (place) => {
+					return liveRow(computed(() => ({
+						view: 0,
+						offer: offer() + "/" + place(),
+						index: place(),
+						row: rowList(read())?.at(place())
+					})), wide, () => void 0, time, theme, () => 0, logo);
+				};
+			}
+		}), __nsh_hv178);
+		return __nsh_hv177;
+	})();
+}
 function liveRow(place, wide, cursor, time, theme, drift, logo) {
 	const height = rowHeight(wide);
 	const width = stationWidth(wide);
@@ -3126,40 +3223,40 @@ function liveRow(place, wide, cursor, time, theme, drift, logo) {
 	};
 	effect(reveal);
 	return (() => {
-		const __nsh_hv178 = element("view");
-		prop(__nsh_hv178, "ref", (v) => {
+		const __nsh_hv179 = element("view");
+		prop(__nsh_hv179, "ref", (v) => {
 			node = v;
 		});
-		prop(__nsh_hv178, "onLayout", () => {
+		prop(__nsh_hv179, "onLayout", () => {
 			laidOut = true;
 			reveal();
 		});
-		prop(__nsh_hv178, "style", {
+		prop(__nsh_hv179, "style", {
 			height,
 			flexShrink: 0,
 			flexDirection: "row",
 			alignItems: "center",
 			gap: columnGap
 		});
-		const __nsh_hv179 = element("view");
-		bindProp(__nsh_hv179, "testID", () => "uhf-guide-" + place().index);
-		prop(__nsh_hv179, "style", {
+		const __nsh_hv180 = element("view");
+		bindProp(__nsh_hv180, "testID", () => "uhf-guide-" + place().index);
+		prop(__nsh_hv180, "style", {
 			flex: 1,
 			minWidth: 0,
 			height
 		});
-		const __nsh_hv180 = element("view");
-		prop(__nsh_hv180, "accessibilityElementsHidden", true);
-		prop(__nsh_hv180, "style", {
+		const __nsh_hv181 = element("view");
+		prop(__nsh_hv181, "accessibilityElementsHidden", true);
+		prop(__nsh_hv181, "style", {
 			flex: 1,
 			flexDirection: "row",
 			alignItems: "center",
 			gap: columnGap,
 			pointerEvents: "none"
 		});
-		const __nsh_hv181 = element("view");
-		bindProp(__nsh_hv181, "testID", () => focused() ? "uhf-guide-focus" : void 0);
-		prop(__nsh_hv181, "style", {
+		const __nsh_hv182 = element("view");
+		bindProp(__nsh_hv182, "testID", () => focused() ? "uhf-guide-focus" : void 0);
+		prop(__nsh_hv182, "style", {
 			flex: 1,
 			minWidth: 0,
 			height,
@@ -3167,57 +3264,57 @@ function liveRow(place, wide, cursor, time, theme, drift, logo) {
 			borderRadius: 10,
 			backgroundColor: "#17171E"
 		});
-		const __nsh_hv182 = element("view");
-		bindProp(__nsh_hv182, "style", () => ({
+		const __nsh_hv183 = element("view");
+		bindProp(__nsh_hv183, "style", () => ({
 			flex: 1,
 			left: drift()
 		}));
-		insert(__nsh_hv182, () => airCells(row, place().index, time, wide, theme));
-		const __nsh_hv183 = element("view");
-		bindProp(__nsh_hv183, "style", () => ({
+		insert(__nsh_hv183, () => airCells(row, place().index, time, wide, theme));
+		const __nsh_hv184 = element("view");
+		bindProp(__nsh_hv184, "style", () => ({
 			...mFill,
 			borderRadius: 10,
 			borderWidth: 2,
 			borderColor: focused() ? gText : "transparent"
 		}));
+		append(__nsh_hv182, __nsh_hv183);
+		append(__nsh_hv182, __nsh_hv184);
 		append(__nsh_hv181, __nsh_hv182);
-		append(__nsh_hv181, __nsh_hv183);
+		insert(__nsh_hv181, () => liveTile(row, width, height, logo), __nsh_hv182);
 		append(__nsh_hv180, __nsh_hv181);
-		insert(__nsh_hv180, () => liveTile(row, width, height, logo), __nsh_hv181);
-		append(__nsh_hv179, __nsh_hv180);
-		insert(__nsh_hv179, each(() => [place()], (p) => rowTarget(p().row, height), (p) => p.offer));
-		const __nsh_hv184 = element("view");
-		prop(__nsh_hv184, "style", { width: menuWidth });
-		insert(__nsh_hv184, () => hasMenu() ? (() => {
-			const __nsh_hv185 = element("view");
-			prop(__nsh_hv185, "style", {
+		insert(__nsh_hv180, each(() => [place()], (p) => rowTarget(p().row, height), (p) => p.offer));
+		const __nsh_hv185 = element("view");
+		prop(__nsh_hv185, "style", { width: menuWidth });
+		insert(__nsh_hv185, () => hasMenu() ? (() => {
+			const __nsh_hv186 = element("view");
+			prop(__nsh_hv186, "style", {
 				height: 44,
 				borderRadius: 22,
 				alignItems: "center",
 				justifyContent: "center",
 				backgroundColor: gSurface
 			});
-			const __nsh_hv186 = element("text");
-			prop(__nsh_hv186, "accessible", false);
-			prop(__nsh_hv186, "style", {
+			const __nsh_hv187 = element("text");
+			prop(__nsh_hv187, "accessible", false);
+			prop(__nsh_hv187, "style", {
 				color: gText,
 				fontSize: 15,
 				fontWeight: "600"
 			});
-			const __nsh_hv187 = text("•••");
+			const __nsh_hv188 = text("•••");
+			append(__nsh_hv187, __nsh_hv188);
 			append(__nsh_hv186, __nsh_hv187);
-			append(__nsh_hv185, __nsh_hv186);
-			insert(__nsh_hv185, each(() => [place()], (p) => {
+			insert(__nsh_hv186, each(() => [place()], (p) => {
 				const { row: item, index } = p();
-				return item.menu ? (() => {
-					const __nsh_hv188 = element("view");
-					prop(__nsh_hv188, "testID", "uhf-guide-" + index + "-menu");
-					prop(__nsh_hv188, "accessible", true);
-					prop(__nsh_hv188, "role", "button");
-					bindProp(__nsh_hv188, "accessibilityLabel", () => "Options for " + item.channel);
-					bindProp(__nsh_hv188, "onPress", () => item.menu);
-					prop(__nsh_hv188, "hoverStyle", { backgroundColor: "#FFFFFF16" });
-					prop(__nsh_hv188, "style", {
+				return item?.menu ? (() => {
+					const __nsh_hv189 = element("view");
+					prop(__nsh_hv189, "testID", "uhf-guide-" + index + "-menu");
+					prop(__nsh_hv189, "accessible", true);
+					prop(__nsh_hv189, "role", "button");
+					bindProp(__nsh_hv189, "accessibilityLabel", () => "Options for " + item.channel);
+					bindProp(__nsh_hv189, "onPress", () => item.menu);
+					prop(__nsh_hv189, "hoverStyle", { backgroundColor: "#FFFFFF16" });
+					prop(__nsh_hv189, "style", {
 						position: "absolute",
 						top: 0,
 						bottom: 0,
@@ -3225,14 +3322,14 @@ function liveRow(place, wide, cursor, time, theme, drift, logo) {
 						right: 0,
 						borderRadius: 22
 					});
-					return __nsh_hv188;
+					return __nsh_hv189;
 				})() : null;
 			}, (p) => p.offer));
-			return __nsh_hv185;
+			return __nsh_hv186;
 		})() : null);
-		append(__nsh_hv178, __nsh_hv179);
-		append(__nsh_hv178, __nsh_hv184);
-		return __nsh_hv178;
+		append(__nsh_hv179, __nsh_hv180);
+		append(__nsh_hv179, __nsh_hv185);
+		return __nsh_hv179;
 	})();
 }
 const behindDrawer = (f) => f.columnsOpen && !f.columnsWidth;
@@ -3283,19 +3380,33 @@ function quietGuide(f) {
 			...f.preview,
 			open: hush(f.preview.open)
 		},
+		...rowList(f) ? { list: quietList(rowList(f), hush) } : null,
 		rows: f.rows.map((row) => quietRow(row, hush))
+	};
+}
+function quietList(list, hush) {
+	const quiet = /* @__PURE__ */ new Map();
+	return {
+		...list,
+		at: (place) => {
+			if (!quiet.has(place)) {
+				const row = list.at(place);
+				quiet.set(place, row && quietRow(row, hush));
+			}
+			return quiet.get(place);
+		}
 	};
 }
 function guideView(f) {
 	return behindDrawer(f) ? (() => {
-		const __nsh_hv189 = element("view");
-		prop(__nsh_hv189, "accessibilityElementsHidden", true);
-		prop(__nsh_hv189, "style", {
+		const __nsh_hv190 = element("view");
+		prop(__nsh_hv190, "accessibilityElementsHidden", true);
+		prop(__nsh_hv190, "style", {
 			flex: 1,
 			minHeight: 0
 		});
-		insert(__nsh_hv189, () => renderGuide(quietGuide(f)));
-		return __nsh_hv189;
+		insert(__nsh_hv190, () => renderGuide(quietGuide(f)));
+		return __nsh_hv190;
 	})() : renderGuide(f);
 }
 function mountedGuide(live) {
@@ -3305,6 +3416,7 @@ function mountedGuide(live) {
 		const f = read();
 		if (!f.timeline || !f.rows.length || f.emptyMessage || f.columnsWidth) return "";
 		return [
+			!!rowList(f),
 			windowSize().width >= 740,
 			windowSize().height < 590,
 			besidePicture(pictureSlot(f))
@@ -3334,16 +3446,16 @@ function mountedGuide(live) {
 		fromHome = page === "home";
 	});
 	return (() => {
-		const __nsh_hv190 = element("view");
-		ref(guide, __nsh_hv190) || (guide = __nsh_hv190);
-		bindProp(__nsh_hv190, "accessibilityElementsHidden", () => behind());
-		bindProp(__nsh_hv190, "focusable", () => tvPage() === "timeline");
-		prop(__nsh_hv190, "style", {
+		const __nsh_hv191 = element("view");
+		ref(guide, __nsh_hv191) || (guide = __nsh_hv191);
+		bindProp(__nsh_hv191, "accessibilityElementsHidden", () => behind());
+		bindProp(__nsh_hv191, "focusable", () => tvPage() === "timeline");
+		prop(__nsh_hv191, "style", {
 			flex: 1,
 			minHeight: 0
 		});
-		insert(__nsh_hv190, () => shape() ? untracked(() => renderSchedule(read(), read)) : home() ? untracked(() => mountedHome(read)) : renderGuide(read()));
-		return __nsh_hv190;
+		insert(__nsh_hv191, () => shape() ? untracked(() => renderSchedule(read(), read)) : home() ? untracked(() => mountedHome(read)) : renderGuide(read()));
+		return __nsh_hv191;
 	})();
 }
 function offerHit(id, run, name, radius, state, role = "button") {
@@ -3354,16 +3466,16 @@ function offerHit(id, run, name, radius, state, role = "button") {
 			live = false;
 		});
 		return (() => {
-			const __nsh_hv191 = element("view");
-			prop(__nsh_hv191, "testID", id);
-			prop(__nsh_hv191, "accessible", true);
-			prop(__nsh_hv191, "role", role);
-			bindProp(__nsh_hv191, "accessibilityLabel", () => name());
-			bindProp(__nsh_hv191, "accessibilityState", () => state?.());
-			bindProp(__nsh_hv191, "onPress", () => offered ? () => {
+			const __nsh_hv192 = element("view");
+			prop(__nsh_hv192, "testID", id);
+			prop(__nsh_hv192, "accessible", true);
+			prop(__nsh_hv192, "role", role);
+			bindProp(__nsh_hv192, "accessibilityLabel", () => name());
+			bindProp(__nsh_hv192, "accessibilityState", () => state?.());
+			bindProp(__nsh_hv192, "onPress", () => offered ? () => {
 				if (live && run() === offered) offered();
 			} : void 0);
-			prop(__nsh_hv191, "style", {
+			prop(__nsh_hv192, "style", {
 				position: "absolute",
 				left: 0,
 				right: 0,
@@ -3371,7 +3483,7 @@ function offerHit(id, run, name, radius, state, role = "button") {
 				bottom: 0,
 				borderRadius: radius
 			});
-			return __nsh_hv191;
+			return __nsh_hv192;
 		})();
 	}, (command) => command);
 }
@@ -3394,17 +3506,17 @@ function livePill(p) {
 	};
 	effect(reveal);
 	return () => shown() ? (() => {
-		const __nsh_hv192 = element("view");
-		prop(__nsh_hv192, "ref", (v) => {
+		const __nsh_hv193 = element("view");
+		prop(__nsh_hv193, "ref", (v) => {
 			node = v;
 			if (!v) laidOut = false;
 		});
-		prop(__nsh_hv192, "onLayout", () => {
+		prop(__nsh_hv193, "onLayout", () => {
 			laidOut = true;
 			reveal();
 		});
-		bindProp(__nsh_hv192, "hoverStyle", () => enabled() ? { opacity: p.keys() ? 1 : .77 } : void 0);
-		bindProp(__nsh_hv192, "style", () => ({
+		bindProp(__nsh_hv193, "hoverStyle", () => enabled() ? { opacity: p.keys() ? 1 : .77 } : void 0);
+		bindProp(__nsh_hv193, "style", () => ({
 			minHeight: 44,
 			minWidth: 44,
 			maxWidth: 260,
@@ -3415,22 +3527,22 @@ function livePill(p) {
 			justifyContent: "center",
 			backgroundColor: focused() ? gText : selected() ? "#42383E" : gSurface
 		}));
-		const __nsh_hv193 = element("text");
-		prop(__nsh_hv193, "accessibilityElementsHidden", true);
-		bindProp(__nsh_hv193, "style", () => ({
+		const __nsh_hv194 = element("text");
+		prop(__nsh_hv194, "accessibilityElementsHidden", true);
+		bindProp(__nsh_hv194, "style", () => ({
 			color: focused() ? gInk : destructive() ? gLive : enabled() ? gText : gMuted,
 			fontSize: 15,
 			fontWeight: "600",
 			numberOfLines: 1,
 			textOverflow: "ellipsis"
 		}));
-		insert(__nsh_hv193, () => label());
-		append(__nsh_hv192, __nsh_hv193);
-		insert(__nsh_hv192, () => offerHit(p.id, p.run, name, 22, () => ({
+		insert(__nsh_hv194, () => label());
+		append(__nsh_hv193, __nsh_hv194);
+		insert(__nsh_hv193, () => offerHit(p.id, p.run, name, 22, () => ({
 			disabled: !enabled(),
 			selected: selected()
 		})));
-		return __nsh_hv192;
+		return __nsh_hv193;
 	})() : null;
 }
 function liveControl(keys, id, control, fallback, needsRun = false) {
@@ -3460,18 +3572,18 @@ function railButton(item, keys, hit) {
 	effect(reveal);
 	const rest = () => focused() ? gText : selected() ? "#F03255" : "#FFFFFF10";
 	return (() => {
-		const __nsh_hv194 = element("view");
-		prop(__nsh_hv194, "ref", (v) => {
+		const __nsh_hv195 = element("view");
+		prop(__nsh_hv195, "ref", (v) => {
 			node = v;
 			if (!v) laidOut = false;
 		});
-		prop(__nsh_hv194, "onLayout", () => {
+		prop(__nsh_hv195, "onLayout", () => {
 			laidOut = true;
 			reveal();
 		});
-		bindProp(__nsh_hv194, "testID", () => focused() ? "uhf-rail-focus" : void 0);
-		bindProp(__nsh_hv194, "hoverStyle", () => ({ backgroundColor: keys() || focused() ? rest() : "#FFFFFF44" }));
-		bindProp(__nsh_hv194, "style", () => ({
+		bindProp(__nsh_hv195, "testID", () => focused() ? "uhf-rail-focus" : void 0);
+		bindProp(__nsh_hv195, "hoverStyle", () => ({ backgroundColor: keys() || focused() ? rest() : "#FFFFFF44" }));
+		bindProp(__nsh_hv195, "style", () => ({
 			height: 46,
 			flexShrink: 0,
 			alignItems: "center",
@@ -3479,59 +3591,60 @@ function railButton(item, keys, hit) {
 			borderRadius: 25,
 			backgroundColor: rest()
 		}));
-		insert(__nsh_hv194, [() => {
+		insert(__nsh_hv195, [() => {
 			const src = icon();
 			return src ? (() => {
-				const __nsh_hv195 = element("image");
-				prop(__nsh_hv195, "src", src);
-				bindProp(__nsh_hv195, "style", () => ({
+				const __nsh_hv196 = element("image");
+				prop(__nsh_hv196, "src", src);
+				bindProp(__nsh_hv196, "style", () => ({
 					width: 19,
 					height: 19,
 					tintColor: focused() ? gInk : gText
 				}));
-				return __nsh_hv195;
+				return __nsh_hv196;
 			})() : null;
 		}, hit]);
-		return __nsh_hv194;
+		return __nsh_hv195;
 	})();
 }
 function railFrame(count, bottom, draw, gap) {
 	const all = Array.from({ length: count }, (_, n) => n);
 	return (() => {
-		const __nsh_hv196 = element("scroll");
-		prop(__nsh_hv196, "testID", "uhf-rail");
-		prop(__nsh_hv196, "scrollbar", false);
-		prop(__nsh_hv196, "style", {
+		const __nsh_hv197 = element("scroll");
+		prop(__nsh_hv197, "testID", "uhf-rail");
+		prop(__nsh_hv197, "scrollbar", false);
+		prop(__nsh_hv197, "style", {
 			width: 76,
 			flexShrink: 0,
 			backgroundColor: "#09090D"
 		});
-		prop(__nsh_hv196, "contentStyle", {
+		prop(__nsh_hv197, "contentStyle", {
 			paddingHorizontal: 12,
 			paddingVertical: gap,
 			gap,
 			minHeight: "100%"
 		});
-		const __nsh_hv197 = element("view");
-		prop(__nsh_hv197, "style", { flex: 1 });
-		append(__nsh_hv196, __nsh_hv197);
-		insert(__nsh_hv196, () => all.filter((n) => !bottom(n)).map(draw), __nsh_hv197);
-		insert(__nsh_hv196, () => all.filter(bottom).map(draw));
-		return __nsh_hv196;
+		const __nsh_hv198 = element("view");
+		prop(__nsh_hv198, "style", { flex: 1 });
+		append(__nsh_hv197, __nsh_hv198);
+		insert(__nsh_hv197, () => all.filter((n) => !bottom(n)).map(draw), __nsh_hv198);
+		insert(__nsh_hv197, () => all.filter(bottom).map(draw));
+		return __nsh_hv197;
 	})();
 }
+const sectionRailAtRest = "hidden";
 function sectionRail({ items }) {
 	return railFrame(items.length, (n) => items[n].bottom, (n) => {
 		const item = items[n];
 		return railButton(() => item, () => item.focused, (() => {
-			const __nsh_hv198 = element("view");
-			prop(__nsh_hv198, "testID", "uhf-rail-" + n);
-			prop(__nsh_hv198, "accessible", true);
-			prop(__nsh_hv198, "role", "tab");
-			bindProp(__nsh_hv198, "accessibilityLabel", () => item.label);
-			bindProp(__nsh_hv198, "accessibilityState", () => ({ selected: item.selected }));
-			bindProp(__nsh_hv198, "onPress", () => item.run);
-			prop(__nsh_hv198, "style", {
+			const __nsh_hv199 = element("view");
+			prop(__nsh_hv199, "testID", "uhf-rail-" + n);
+			prop(__nsh_hv199, "accessible", true);
+			prop(__nsh_hv199, "role", "tab");
+			bindProp(__nsh_hv199, "accessibilityLabel", () => item.label);
+			bindProp(__nsh_hv199, "accessibilityState", () => ({ selected: item.selected }));
+			bindProp(__nsh_hv199, "onPress", () => item.run);
+			prop(__nsh_hv199, "style", {
 				position: "absolute",
 				left: 0,
 				right: 0,
@@ -3539,7 +3652,7 @@ function sectionRail({ items }) {
 				bottom: 0,
 				borderRadius: 25
 			});
-			return __nsh_hv198;
+			return __nsh_hv199;
 		})());
 	}, 6);
 }
@@ -3558,11 +3671,11 @@ function liveNavItem(read, n, keys) {
 		selected: selected()
 	}), "tab"));
 }
-function scheduleNav(read, wide) {
+function scheduleNav(read) {
 	const count = computed(() => read().navigation?.length || 0);
 	const last = computed(() => (read().navigation ?? []).map((item) => item.bottom ? 1 : 0).join(""));
 	const keys = computed(() => read().keys);
-	const shown = computed(() => count() > 0 && (wide || !!read().destinationFocus));
+	const shown = computed(() => count() > 0 && !!read().destinationFocus);
 	return () => {
 		const bottom = last();
 		return shown() ? railFrame(count(), (n) => bottom[n] === "1", (n) => liveNavItem(read, n, keys), 6) : null;
@@ -3579,18 +3692,18 @@ function scheduleTools(read, wide) {
 		step
 	});
 	return (() => {
-		const __nsh_hv199 = element("scroll");
-		prop(__nsh_hv199, "horizontal", true);
-		prop(__nsh_hv199, "style", {
+		const __nsh_hv200 = element("scroll");
+		prop(__nsh_hv200, "horizontal", true);
+		prop(__nsh_hv200, "style", {
 			height: 50,
 			flexShrink: 0
 		});
-		prop(__nsh_hv199, "contentStyle", {
+		prop(__nsh_hv200, "contentStyle", {
 			flexDirection: "row",
 			alignItems: "center",
 			gap: 7
 		});
-		insert(__nsh_hv199, [
+		insert(__nsh_hv200, [
 			() => livePill({
 				keys,
 				id: "uhf-guide-groups",
@@ -3616,7 +3729,7 @@ function scheduleTools(read, wide) {
 				step: true
 			})
 		]);
-		return __nsh_hv199;
+		return __nsh_hv200;
 	})();
 }
 const byTouch = () => platform.idiom === "phone" || platform.idiom === "pad";
@@ -3787,12 +3900,12 @@ function createGlide(read, axis, pitch, halfHour) {
 }
 function glideStopper(glide) {
 	return () => glide.gliding() ? (() => {
-		const __nsh_hv200 = element("view");
-		prop(__nsh_hv200, "accessible", false);
-		bindProp(__nsh_hv200, "onTouchStart", () => glide.stop);
-		prop(__nsh_hv200, "onPress", () => {});
-		prop(__nsh_hv200, "style", mFill);
-		return __nsh_hv200;
+		const __nsh_hv201 = element("view");
+		prop(__nsh_hv201, "accessible", false);
+		bindProp(__nsh_hv201, "onTouchStart", () => glide.stop);
+		prop(__nsh_hv201, "onPress", () => {});
+		prop(__nsh_hv201, "style", mFill);
+		return __nsh_hv201;
 	})() : null;
 }
 function shelfWheel(read) {
@@ -3820,55 +3933,55 @@ function renderSchedule(f, live) {
 	const read = live ?? (() => f);
 	const wide = windowSize().width - f.columnsWidth >= 740;
 	if (!f.columnsOpen && f.emptyMessage && f.allChannels?.run && !f.rows.length) return (() => {
-		const __nsh_hv201 = element("view");
-		prop(__nsh_hv201, "testID", "uhf-guide");
-		prop(__nsh_hv201, "style", {
+		const __nsh_hv202 = element("view");
+		prop(__nsh_hv202, "testID", "uhf-guide");
+		prop(__nsh_hv202, "style", {
 			flex: 1,
 			flexDirection: "row",
 			backgroundColor: "#121115"
 		});
-		const __nsh_hv202 = element("view");
-		prop(__nsh_hv202, "style", {
+		const __nsh_hv203 = element("view");
+		prop(__nsh_hv203, "style", {
 			flex: 1,
 			minWidth: 0,
 			justifyContent: "center",
 			alignItems: "center",
 			padding: 20
 		});
-		const __nsh_hv203 = element("view");
-		prop(__nsh_hv203, "style", {
+		const __nsh_hv204 = element("view");
+		prop(__nsh_hv204, "style", {
 			maxWidth: 590,
 			width: "100%",
 			gap: 18
 		});
-		const __nsh_hv204 = element("text");
-		prop(__nsh_hv204, "accessible", true);
-		prop(__nsh_hv204, "role", "header");
-		prop(__nsh_hv204, "style", {
+		const __nsh_hv205 = element("text");
+		prop(__nsh_hv205, "accessible", true);
+		prop(__nsh_hv205, "role", "header");
+		prop(__nsh_hv205, "style", {
 			color: gText,
 			fontSize: wide ? 46 : 30,
 			fontWeight: "800"
 		});
-		insert(__nsh_hv204, () => f.groups.label);
-		const __nsh_hv205 = element("text");
-		prop(__nsh_hv205, "style", {
+		insert(__nsh_hv205, () => f.groups.label);
+		const __nsh_hv206 = element("text");
+		prop(__nsh_hv206, "style", {
 			color: "#DFDCE1",
 			fontSize: wide ? 19 : 16,
 			lineHeight: wide ? 28 : 23
 		});
-		insert(__nsh_hv205, () => f.emptyMessage);
-		const __nsh_hv206 = element("view");
-		prop(__nsh_hv206, "style", mRow);
-		insert(__nsh_hv206, [() => gPill("uhf-schedule-all", f.allChannels.label, f.allChannels.run, { selected: true }), () => gStep("uhf-guide-groups", "Channel groups", f.groups.run)]);
+		insert(__nsh_hv206, () => f.emptyMessage);
+		const __nsh_hv207 = element("view");
+		prop(__nsh_hv207, "style", mRow);
+		insert(__nsh_hv207, [() => gPill("uhf-schedule-all", f.allChannels.label, f.allChannels.run, { selected: true }), () => gStep("uhf-guide-groups", "Channel groups", f.groups.run)]);
+		append(__nsh_hv204, __nsh_hv205);
+		append(__nsh_hv204, __nsh_hv206);
+		append(__nsh_hv204, __nsh_hv207);
+		insert(__nsh_hv204, () => gControl("uhf-guide-empty-action", f.emptyAction, "Open"), __nsh_hv207);
 		append(__nsh_hv203, __nsh_hv204);
-		append(__nsh_hv203, __nsh_hv205);
-		append(__nsh_hv203, __nsh_hv206);
-		insert(__nsh_hv203, () => gControl("uhf-guide-empty-action", f.emptyAction, "Open"), __nsh_hv206);
+		insert(__nsh_hv203, () => mPhoto(0, ["linear-gradient(to right,#08060AF5 0%,#161218EB 50%,#140C13B8 100%)"]), __nsh_hv204);
 		append(__nsh_hv202, __nsh_hv203);
-		insert(__nsh_hv202, () => mPhoto(0, ["linear-gradient(to right,#08060AF5 0%,#161218EB 50%,#140C13B8 100%)"]), __nsh_hv203);
-		append(__nsh_hv201, __nsh_hv202);
-		insert(__nsh_hv201, () => scheduleNav(read, wide), __nsh_hv202);
-		return __nsh_hv201;
+		insert(__nsh_hv202, () => scheduleNav(read), __nsh_hv203);
+		return __nsh_hv202;
 	})();
 	const slot = readSlot(read);
 	const beside = untracked(() => besidePicture(slot()));
@@ -3880,7 +3993,8 @@ function renderSchedule(f, live) {
 	const glide = touch ? createGlide(read, "y", () => pitch, () => track() / (wide ? 3 : 2)) : void 0;
 	const drift = () => glide?.drift() ?? 0;
 	const input = createGuideInput(read);
-	const bands = liveBands(read, wide, theme, drift);
+	const scrolls = !!live && f.rows.length > 0 && !!rowList(f);
+	const bands = scrolls ? null : liveBands(read, wide, theme, drift);
 	const lines = f.rows.length ? airLines(() => read().time || "", wide, drift) : null;
 	const back = () => {
 		const f = read();
@@ -3889,131 +4003,131 @@ function renderSchedule(f, live) {
 	const canGoBack = computed(() => !!back());
 	const notes = [
 		() => f.emptyMessage ? (() => {
-			const __nsh_hv207 = element("text");
-			prop(__nsh_hv207, "style", {
+			const __nsh_hv208 = element("text");
+			prop(__nsh_hv208, "style", {
 				fontSize: 17,
 				color: gText,
 				lineHeight: 24
 			});
-			insert(__nsh_hv207, () => f.emptyMessage);
-			return __nsh_hv207;
+			insert(__nsh_hv208, () => f.emptyMessage);
+			return __nsh_hv208;
 		})() : null,
 		() => !f.rows.length && f.addPlaylist ? gControl("uhf-add-playlist", f.addPlaylist, "Add playlist") : null,
 		() => gControl("uhf-guide-empty-action", f.emptyAction, "Open")
 	];
 	const about = [() => gSummary(read, wide, beside), () => scheduleTools(read, wide)];
 	return (() => {
-		const __nsh_hv208 = element("view");
-		prop(__nsh_hv208, "testID", "uhf-guide");
-		prop(__nsh_hv208, "style", {
+		const __nsh_hv209 = element("view");
+		prop(__nsh_hv209, "testID", "uhf-guide");
+		prop(__nsh_hv209, "style", {
 			flex: 1,
 			minHeight: 0
 		});
-		const __nsh_hv209 = element("view");
-		bindProp(__nsh_hv209, "style", () => ({
+		const __nsh_hv210 = element("view");
+		bindProp(__nsh_hv210, "style", () => ({
 			minHeight: slotBottom(slot()),
 			flexShrink: 0,
 			flexDirection: "row"
 		}));
-		const __nsh_hv210 = element("view");
-		bindProp(__nsh_hv210, "style", () => ({ width: slot().x + slot().width }));
-		append(__nsh_hv209, __nsh_hv210);
-		insert(__nsh_hv209, () => beside ? (() => {
-			const __nsh_hv211 = element("view");
-			prop(__nsh_hv211, "style", {
+		const __nsh_hv211 = element("view");
+		bindProp(__nsh_hv211, "style", () => ({ width: slot().x + slot().width }));
+		append(__nsh_hv210, __nsh_hv211);
+		insert(__nsh_hv210, () => beside ? (() => {
+			const __nsh_hv212 = element("view");
+			prop(__nsh_hv212, "style", {
 				flex: 1,
 				minWidth: 0,
 				paddingTop: 12,
 				paddingHorizontal: wide ? 22 : 10,
 				gap: 8
 			});
-			insert(__nsh_hv211, about);
-			return __nsh_hv211;
+			insert(__nsh_hv212, about);
+			return __nsh_hv212;
 		})() : null);
-		const __nsh_hv213 = element("view");
-		prop(__nsh_hv213, "style", {
+		const __nsh_hv214 = element("view");
+		prop(__nsh_hv214, "style", {
 			flex: 1,
 			minHeight: 0,
 			flexDirection: "row"
 		});
-		const __nsh_hv215 = element("view");
-		prop(__nsh_hv215, "style", {
+		const __nsh_hv216 = element("view");
+		prop(__nsh_hv216, "style", {
 			flex: 1,
 			minWidth: 0,
 			paddingHorizontal: wide ? 22 : 10,
 			gap: 8
 		});
-		insert(__nsh_hv215, [() => f.rows.length ? gHeading(read, wide, theme, drift, (size) => track.set(size)) : null, () => glide && f.rows.length ? (() => {
-			const __nsh_hv216 = element("view");
-			prop(__nsh_hv216, "testID", "uhf-rows");
-			spread(__nsh_hv216, glide.pan);
-			spread(__nsh_hv216, panWatch);
-			prop(__nsh_hv216, "panActivation", {});
-			prop(__nsh_hv216, "onLayout", (e) => glide.measure(e.bounds.size.height));
-			prop(__nsh_hv216, "style", {
+		insert(__nsh_hv216, [() => f.rows.length ? gHeading(read, wide, theme, drift, (size) => track.set(size)) : null, () => scrolls ? scrolledRows(read, wide, theme, lines) : glide && f.rows.length ? (() => {
+			const __nsh_hv217 = element("view");
+			prop(__nsh_hv217, "testID", "uhf-rows");
+			spread(__nsh_hv217, glide.pan);
+			spread(__nsh_hv217, panWatch);
+			prop(__nsh_hv217, "panActivation", {});
+			prop(__nsh_hv217, "onLayout", (e) => glide.measure(e.bounds.size.height));
+			prop(__nsh_hv217, "style", {
 				flex: 1,
 				minHeight: 0,
 				overflow: "hidden"
 			});
-			const __nsh_hv217 = element("view");
-			bindProp(__nsh_hv217, "style", () => ({
+			const __nsh_hv218 = element("view");
+			bindProp(__nsh_hv218, "style", () => ({
 				gap: rowGap,
 				flexShrink: 0,
 				top: -glide.along()
 			}));
-			insert(__nsh_hv217, [bands, lines]);
-			append(__nsh_hv216, __nsh_hv217);
-			insert(__nsh_hv216, () => glideStopper(glide));
-			return __nsh_hv216;
+			insert(__nsh_hv218, [bands, lines]);
+			append(__nsh_hv217, __nsh_hv218);
+			insert(__nsh_hv217, () => glideStopper(glide));
+			return __nsh_hv217;
 		})() : (() => {
-			const __nsh_hv218 = element("scroll");
-			prop(__nsh_hv218, "testID", "uhf-rows");
-			bindProp(__nsh_hv218, "scrollable", () => input.scrollable());
-			prop(__nsh_hv218, "style", {
+			const __nsh_hv219 = element("scroll");
+			prop(__nsh_hv219, "testID", "uhf-rows");
+			bindProp(__nsh_hv219, "scrollable", () => input.scrollable());
+			prop(__nsh_hv219, "style", {
 				flex: 1,
 				minHeight: 0
 			});
-			prop(__nsh_hv218, "contentStyle", {
+			prop(__nsh_hv219, "contentStyle", {
 				gap: rowGap,
 				paddingBottom: 14
 			});
-			const __nsh_hv219 = element("view");
-			bindProp(__nsh_hv219, "onWheel", () => input.wheel());
-			prop(__nsh_hv219, "style", {
+			const __nsh_hv220 = element("view");
+			bindProp(__nsh_hv220, "onWheel", () => input.wheel());
+			prop(__nsh_hv220, "style", {
 				gap: rowGap,
 				flexShrink: 0
 			});
-			insert(__nsh_hv219, [bands, lines]);
-			append(__nsh_hv218, __nsh_hv219);
-			insert(__nsh_hv218, notes);
-			return __nsh_hv218;
+			insert(__nsh_hv220, [bands, lines]);
+			append(__nsh_hv219, __nsh_hv220);
+			insert(__nsh_hv219, notes);
+			return __nsh_hv219;
 		})()]);
-		append(__nsh_hv213, __nsh_hv215);
-		insert(__nsh_hv213, [() => f.columnsWidth > 0 ? (() => {
-			const __nsh_hv214 = element("view");
-			bindProp(__nsh_hv214, "style", () => ({
+		append(__nsh_hv214, __nsh_hv216);
+		insert(__nsh_hv214, [() => f.columnsWidth > 0 ? (() => {
+			const __nsh_hv215 = element("view");
+			bindProp(__nsh_hv215, "style", () => ({
 				width: f.columnsWidth,
 				flexShrink: 0,
 				pointerEvents: "none"
 			}));
-			return __nsh_hv214;
-		})() : null, () => scheduleNav(read, wide)], __nsh_hv215);
-		append(__nsh_hv208, __nsh_hv209);
-		append(__nsh_hv208, __nsh_hv213);
-		insert(__nsh_hv208, () => aroundPicture(slot, playing, "#101015", "#090910DF"), __nsh_hv209);
-		insert(__nsh_hv208, () => beside ? null : (() => {
-			const __nsh_hv212 = element("view");
-			prop(__nsh_hv212, "style", {
+			return __nsh_hv215;
+		})() : null, () => scheduleNav(read)], __nsh_hv216);
+		append(__nsh_hv209, __nsh_hv210);
+		append(__nsh_hv209, __nsh_hv214);
+		insert(__nsh_hv209, () => aroundPicture(slot, playing, "#101015", "#090910DF"), __nsh_hv210);
+		insert(__nsh_hv209, () => beside ? null : (() => {
+			const __nsh_hv213 = element("view");
+			prop(__nsh_hv213, "style", {
 				paddingHorizontal: 10,
 				gap: 8,
 				flexShrink: 0
 			});
-			insert(__nsh_hv212, about);
-			return __nsh_hv212;
-		})(), __nsh_hv213);
-		insert(__nsh_hv208, [() => pictureButton(read, slot), () => canGoBack() ? (() => {
-			const __nsh_hv220 = element("view");
-			prop(__nsh_hv220, "style", {
+			insert(__nsh_hv213, about);
+			return __nsh_hv213;
+		})(), __nsh_hv214);
+		insert(__nsh_hv209, [() => pictureButton(read, slot), () => canGoBack() ? (() => {
+			const __nsh_hv221 = element("view");
+			prop(__nsh_hv221, "style", {
 				position: "absolute",
 				left: backLeft,
 				top: backTop,
@@ -4024,21 +4138,21 @@ function renderSchedule(f, live) {
 				alignItems: "center",
 				justifyContent: "center"
 			});
-			const __nsh_hv221 = element("text");
-			prop(__nsh_hv221, "accessibilityElementsHidden", true);
-			prop(__nsh_hv221, "style", {
+			const __nsh_hv222 = element("text");
+			prop(__nsh_hv222, "accessibilityElementsHidden", true);
+			prop(__nsh_hv222, "style", {
 				color: gText,
 				fontSize: 30,
 				lineHeight: 34,
 				fontWeight: "600"
 			});
-			const __nsh_hv222 = text("‹");
+			const __nsh_hv223 = text("‹");
+			append(__nsh_hv222, __nsh_hv223);
 			append(__nsh_hv221, __nsh_hv222);
-			append(__nsh_hv220, __nsh_hv221);
-			insert(__nsh_hv220, () => offerHit("uhf-home-open", back, () => "Back", backSize / 2));
-			return __nsh_hv220;
+			insert(__nsh_hv221, () => offerHit("uhf-home-open", back, () => "Back", backSize / 2));
+			return __nsh_hv221;
 		})() : null]);
-		return __nsh_hv208;
+		return __nsh_hv209;
 	})();
 }
 const views = {
@@ -4049,4 +4163,4 @@ const views = {
 };
 
 //#endregion
-export { api, extensionTheme, guideLayout, guideNavigation, guidePreview, guideReturn, guideRows, mountedGuide, sectionRail, views };
+export { api, extensionTheme, guideLayout, guideNavigation, guidePreview, guideReturn, guideRows, mountedGuide, sectionRail, sectionRailAtRest, views };

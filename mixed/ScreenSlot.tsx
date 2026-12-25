@@ -29,6 +29,7 @@ type Installed = {
   corner?: boolean;
   shelf?: boolean;
   rail?: NonNullable<GuideOptions["sectionRail"]>;
+  railHidden?: boolean;
   topMenu?: boolean;
   fills?: boolean;
   directReturn?: boolean;
@@ -235,6 +236,11 @@ export function guideRail() {
   return guideBackdrop() && !!installed.mountedGuide && !!installed.rail;
 }
 
+/** Whether that rail also stands beside a page at rest, without a key in it. */
+export function guideRailAtRest() {
+  return guideRail() && !installed.railHidden;
+}
+
 /** The guide's own rail, or null for Patina's. A rail that cannot draw is
  * withdrawn everywhere, so Live TV gets the panel back too. */
 export function sectionRail(rail: SectionRail): JSX.Element | null {
@@ -344,6 +350,7 @@ function readPackage(module: unknown): Installed {
     guideNavigation?: string;
     guideReturn?: string;
     sectionRail?: GuideOptions["sectionRail"];
+    sectionRailAtRest?: GuideOptions["sectionRailAtRest"];
     sectionMenu?: GuideOptions["sectionMenu"];
     guideRows?: GuideOptions["guideRows"];
     extensionTheme?: Destination["theme"];
@@ -374,6 +381,7 @@ function readPackage(module: unknown): Installed {
     next.theme = item.extensionTheme;
     next.backdrop = item.guideLayout === "backdrop";
     if (next.mountedGuide && typeof item.sectionRail === "function") next.rail = item.sectionRail;
+    next.railHidden = item.sectionRailAtRest === "hidden";
     next.topMenu = item.sectionMenu === "top";
     next.fills = item.guideRows === "fill";
     next.corner = next.backdrop && item.guidePreview === "corner";

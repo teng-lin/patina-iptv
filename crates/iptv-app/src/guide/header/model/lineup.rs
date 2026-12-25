@@ -35,6 +35,10 @@ pub(super) fn page_rows(fill: Option<f32>) -> usize {
     })
 }
 
+/// How many rows a guide that scrolls by itself gets: the most a window shows,
+/// and some above and below for the next moment of the scroll.
+pub(super) const WINDOW: usize = FILLED_MOST + 16;
+
 /// How far a row's programmes reach before and after the cursor, in minutes. A
 /// timeline starts at the half hour before the cursor.
 const BEFORE: i32 = 30;
@@ -51,6 +55,15 @@ pub(super) enum Extent {
     /// This many rows around the focus ([`page_rows`]). The focused row always
     /// has a place, so a refused channel stands there without its name.
     Page(usize),
+    /// `rows` rows from `first`, wherever the focus is, or as near as the list's
+    /// end lets them be. Each has its place: a refused channel's says only that.
+    Window { first: usize, rows: usize },
+}
+
+impl Extent {
+    fn whole_screen(self) -> bool {
+        matches!(self, Self::Page(_) | Self::Window { .. })
+    }
 }
 
 /// One channel at the cursor's minute.
@@ -103,6 +116,10 @@ pub(super) struct Lineup {
     pub(super) generation: u64,
     pub(super) access: Option<(u64, u64, u64)>,
     pub(super) positions: Vec<Option<usize>>,
+    /// Each row's place in the list.
+    pub(super) places: Vec<usize>,
+    /// How many rows lie around the focus. The others are a scrolled window's.
+    pub(super) beside: usize,
     pub(super) targets: Vec<Option<ProgramTarget>>,
 }
 
@@ -125,6 +142,24 @@ impl From<Focus> for Place {
             window: focus.window,
             visible: focus.visible,
             now: focus.now,
+        }
+    }
+}
+
+impl Lineup {
+    /// Adds the rows of a scrolled window that are not here yet.
+    pub(super) fn extend(&mut self, window: Self) {
+        let known = self.places.clone();
+        let fields = window.rows.into_iter().zip(window.logos);
+        let fields = fields.zip(window.positions.into_iter().zip(window.targets));
+        for (place, ((row, logo), (position, target))) in window.places.into_iter().zip(fields) {
+            if !known.contains(&place) {
+                self.rows.push(row);
+                self.logos.push(logo);
+                self.positions.push(position);
+                self.targets.push(target);
+                self.places.push(place);
+            }
         }
     }
 }
@@ -232,18 +267,28 @@ pub(super) fn read(
     let range = match extent {
         Extent::Beside(visible) => shown(place.row, visible),
         Extent::Page(rows) => page(place.row, view.channel_count(), rows),
+        Extent::Window { first, rows } => {
+            let len = view.channel_count();
+            let first = first.min(len.saturating_sub(rows));
+            first..=(first + rows).min(len).saturating_sub(1)
+        }
     };
     let (rows, metadata): (Vec<_>, Vec<_>) = range
         .filter_map(|row| {
             let channel = view.channel(row)?;
             let refused = || {
-                (matches!(extent, Extent::Page(_)) && row == place.row).then(|| {
-                    let row = GuideLineupRow {
+                let kept = match extent {
+                    Extent::Beside(_) => false,
+                    Extent::Page(_) => row == place.row,
+                    Extent::Window { .. } => true,
+                };
+                kept.then(|| {
+                    let refused = GuideLineupRow {
                         state: "unavailable".to_owned(),
-                        focused: true,
+                        focused: row == place.row,
                         ..GuideLineupRow::default()
                     };
-                    (row, (None, (None, None)))
+                    (refused, ((row, None), (None, None)))
                 })
             };
             if !catalog.channel_usable(channel)
@@ -274,7 +319,7 @@ pub(super) fn read(
                 .filter(|after| after.start >= program.end)
                 .and_then(named)
                 .unwrap_or_default();
-            let airings = if matches!(extent, Extent::Page(_)) {
+            let airings = if extent.whole_screen() {
                 around(catalog, place, channel, program)
                     .into_iter()
                     .filter_map(named)
@@ -289,7 +334,7 @@ pub(super) fn read(
                 end: unix_of(catalog, program.end),
             });
             let timed = state == "title" && !title.is_empty();
-            let row = GuideLineupRow {
+            let shown = GuideLineupRow {
                 start_offset_minutes: timed.then(|| program.start.saturating_sub(place.cursor)),
                 end_offset_minutes: timed.then(|| program.end.saturating_sub(place.cursor)),
                 row_key: String::new(),
@@ -309,9 +354,9 @@ pub(super) fn read(
                 menu: 0,
             };
             Some((
-                row,
+                shown,
                 (
-                    Some(channel),
+                    (row, Some(channel)),
                     (
                         target,
                         crate::kit::content_image::channel_logo(catalog, channel),
@@ -325,6 +370,7 @@ pub(super) fn read(
     }
     let (positions, metadata): (Vec<_>, Vec<_>) = metadata.into_iter().unzip();
     let (targets, logos) = metadata.into_iter().unzip();
+    let (places, positions): (Vec<_>, Vec<_>) = positions.into_iter().unzip();
     Lineup {
         logos,
         time: clock(place.cursor),
@@ -333,9 +379,11 @@ pub(super) fn read(
             .find(|row| row.focused)
             .map(|row| row.next.clone())
             .unwrap_or_default(),
+        beside: rows.len(),
         rows,
         targets,
         positions,
+        places,
         ..Lineup::default()
     }
 }
@@ -584,6 +632,42 @@ mod tests {
         assert_eq!(page(2, 60, 20), 0..=19);
         assert_eq!(page(59, 60, 20), 40..=59);
         assert_eq!(page(3, 5, 20), 0..=19, "a short list ends the rows itself");
+    }
+
+    #[test]
+    fn a_scrolled_window_adds_its_rows_in_their_places_and_never_names_a_refused_one() {
+        in_runtime(|| {
+            let view = view(schedule(200, &[]));
+            let read = |extent| {
+                read(
+                    &view,
+                    place(4, 0),
+                    extent,
+                    |channel| channel != 101,
+                    |_, _| true,
+                    |name| name,
+                )
+            };
+            let window = |first| read(Extent::Window { first, rows: 5 });
+            let mut page = read(Extent::Page(PAGE));
+            page.extend(window(100));
+            assert_eq!(page.beside, PAGE);
+            assert_eq!(page.places[..PAGE], [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+            assert_eq!(page.places[PAGE..], [100, 101, 102, 103, 104]);
+            assert_eq!(page.rows[PAGE].channel, "Channel 100");
+            assert_eq!(page.rows.iter().filter(|row| row.focused).count(), 1);
+            let refused = &page.rows[PAGE + 1];
+            assert_eq!(refused.state, "unavailable");
+            assert!(refused.channel.is_empty() && page.targets[PAGE + 1].is_none());
+            for len in [page.logos.len(), page.targets.len(), page.positions.len()] {
+                assert_eq!(len, page.rows.len());
+            }
+            // A row both have is there once, and the end of the list keeps the window full.
+            let mut page = read(Extent::Page(PAGE));
+            page.extend(window(6));
+            assert_eq!(page.places, (0..=10).collect::<Vec<_>>());
+            assert_eq!(window(999).places, [195, 196, 197, 198, 199]);
+        });
     }
 
     #[test]

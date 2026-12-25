@@ -200,6 +200,14 @@ impl RulerBinding {
     }
 }
 
+/// Whether TV Guide shows, and not a design's Home or a game's guide.
+fn on_timeline(store: GuideStore) -> bool {
+    use crate::stores::guide::Shelf;
+    let facts = store.facts();
+    facts.game_guide.is_none()
+        && (facts.shelf == Some(Shelf::Timeline) || (facts.shelf.is_none() && facts.timeline_page))
+}
+
 /// The rows around the cursor, read once per place rather than per frame.
 /// Blank while keys repeat, like the description, unless they stand in for
 /// the native rows: then they follow each key as those do.
@@ -211,6 +219,7 @@ fn lineup_of(
     covered: Memo<bool>,
     placed: Memo<bool>,
     full: Memo<bool>,
+    window: Signal<Option<usize>>,
 ) -> Memo<lineup::Lineup> {
     let place = computed(move || lineup::Place::from(store.focus()));
     computed(move || {
@@ -232,21 +241,35 @@ fn lineup_of(
         (hooks.guide_pages)();
         (hooks.data_version)();
         let game = store.facts().game_guide.is_some();
-        let mut page = lineup::read(
-            &(hooks.list_view)(),
-            place.get(),
-            if full.get() {
-                lineup::Extent::Page(lineup::page_rows(
-                    crate::wiring::navigation::guide_fills()
-                        .then(|| crate::kit::viewport::size().height.0),
-                ))
-            } else {
-                lineup::Extent::Beside(store.visible_rows())
-            },
-            |channel| (hooks.parental_allows)(channel),
-            |channel, program| !game || (hooks.game_guide_includes)(channel, program),
-            |name| (hooks.channel_label)(name),
-        );
+        let view = (hooks.list_view)();
+        let read = |extent| {
+            lineup::read(
+                &view,
+                place.get(),
+                extent,
+                |channel| (hooks.parental_allows)(channel),
+                |channel, program| !game || (hooks.game_guide_includes)(channel, program),
+                |name| (hooks.channel_label)(name),
+            )
+        };
+        // A page that scrolls its own rows needs only the nearest around the focus.
+        let window = window.get().filter(|_| full.get() && on_timeline(store));
+        let mut page = read(if !full.get() {
+            lineup::Extent::Beside(store.visible_rows())
+        } else if window.is_some() {
+            lineup::Extent::Page(lineup::PAGE)
+        } else {
+            lineup::Extent::Page(lineup::page_rows(
+                crate::wiring::navigation::guide_fills()
+                    .then(|| crate::kit::viewport::size().height.0),
+            ))
+        });
+        if let Some(first) = window {
+            page.extend(read(lineup::Extent::Window {
+                first,
+                rows: lineup::WINDOW,
+            }));
+        }
         page.generation = generation;
         page.access = access;
         page
@@ -267,6 +290,9 @@ pub(crate) struct Model {
     pub(super) program_target: Stored<(Option<ProgramTarget>, u32)>,
     row_keys: Option<Stored<row_keys::RowKeys>>,
     lineup: Memo<lineup::Lineup>,
+    /// The first row a page that scrolls by itself looks at. It only reads: the
+    /// focus, playback and every permission stay as they are.
+    window: Signal<Option<usize>>,
     full: Memo<bool>,
     /// `full`, or a page over the guide that acts on the same rows.
     listed: Memo<bool>,
@@ -299,6 +325,7 @@ impl Model {
                     && !(hooks.guide_order_open)()
                     && !(hooks.inline_order_open)())
         });
+        let window = signal(None);
         Self {
             store,
             program,
@@ -319,9 +346,18 @@ impl Model {
                 covered,
                 computed(move || keys_shown.get() && ruler.lineup_wanted()),
                 listed,
+                window,
             ),
+            window,
             full,
             listed,
+        }
+    }
+
+    /// Reads the rows from `first`, for a page scrolled there.
+    pub(crate) fn show_rows(self, first: usize) {
+        if self.window.get_untracked() != Some(first) {
+            self.window.set(Some(first));
         }
     }
 

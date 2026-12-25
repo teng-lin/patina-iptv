@@ -6527,8 +6527,10 @@ fn mixed_guide_shortcuts_return_to_the_focused_channel() {
     step(app.press(&home_button));
     step(app.wait_for_gone(&home_button, Duration::from_secs(5)));
     step(app.wait_for(&focused));
-    if shelf {
-        step(app.press(&format!("id:{prefix}-add-playlist")));
+    // A Home with channels may leave this button to Settings.
+    let add = format!("id:{prefix}-add-playlist");
+    if shelf && app.screen().matches(&add) == Ok(true) {
+        step(app.press(&add));
         step(app.wait_for("id:wizard-form >> id:wizard-source-type"));
         step(app.back_until("cancel add playlist", 2, |screen| {
             screen.matches("id:wizard-form") == Ok(false)
@@ -6626,12 +6628,17 @@ fn mixed_corner_preview_fits_the_picture_and_scrolls_without_tuning() {
     step(app.wait_for(&format!("id:{prefix}-ruler")));
     framed(app);
 
-    // Wheel and keys move the same focus. Neither may start another channel.
+    // Keys move the focus, and so does the wheel, unless the rows are a list
+    // that scrolls by itself. Neither may start another channel.
     let rows = format!("id:{prefix}-guide-0");
+    let own_scroll = std::env::var_os("PATINA_TEST_LIST").is_some();
     step(app.wheel(&rows, Point::new(px(0.0), px(28.0))));
-    step(app.wait_for(&format!("id:{prefix}-guide-1 >> id:{prefix}-guide-focus")));
+    let first = usize::from(!own_scroll);
+    let focus = |row: usize| format!("id:{prefix}-guide-{row} >> id:{prefix}-guide-focus");
+    app.settle();
+    step(app.wait_for(&focus(first)));
     step(app.press_key("down"));
-    step(app.wait_for(&format!("id:{prefix}-guide-2 >> id:{prefix}-guide-focus")));
+    step(app.wait_for(&focus(first + 1)));
     step(app.run_for(SWITCH_DELAY));
     framed(app);
     assert_eq!(iptv_app::tune_requests(0), tunes);
@@ -6652,6 +6659,102 @@ fn mixed_corner_preview_fits_the_picture_and_scrolls_without_tuning() {
     assert_eq!(bounds(app, "id:video-player"), window);
     assert_eq!(iptv_app::player_opens(0), opens);
     assert_eq!(iptv_app::tune_requests(0), tunes);
+}
+
+/// A guide whose rows are a list scrolls through every channel. The focus and
+/// the player stay, a press plays the channel under it, and a key brings the
+/// focus back in sight.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_list_guide_scrolls_every_channel_and_plays_the_one_pressed() {
+    if std::env::var_os("PATINA_TEST_LIST").is_none() {
+        return;
+    }
+    let prefix = std::env::var("PATINA_TEST_HOME").expect("home fixture prefix");
+    let Some(home) = isolated!() else { return };
+    // More than Patina sends at once, so the rows must arrive with the scroll.
+    let long = |store: &mut iptv_store_sqlite::Store| {
+        let mut m3u = String::from("#EXTM3U\n");
+        for i in 1..=120 {
+            m3u.push_str(&format!(
+                "#EXTINF:-1 group-title=\"Generated news\",{}\nhttp://stream.example.test/{i}.m3u8\n",
+                channel(i)
+            ));
+        }
+        let parsed = iptv_providers::m3u::parse_m3u(&m3u);
+        let source = store.active_source().unwrap().unwrap();
+        store
+            .replace_catalog(source, &parsed.groups, &parsed.channels.items, &[], &[])
+            .unwrap();
+    };
+    let mut fixture = start_with_store(home, |_| {}, 3, 0, Os::Linux, long);
+    let app = &mut fixture.app;
+    step(
+        app.wait_outside("stored guide adopted", Duration::from_secs(20), || {
+            iptv_app::startup::marked("guide window shown")
+        }),
+    );
+    let timeline = format!("id:{prefix}-home-guide");
+    step(app.wait_for(&timeline));
+    click(app, &timeline);
+    let rows = format!("id:{prefix}-rows");
+    let row = |n: usize| format!("id:{prefix}-guide-{n}");
+    let named = |n: usize| format!("{} >> text:{}", row(n), channel(n + 1));
+    step(app.wait_for(&named(0)));
+    let tunes = iptv_app::tune_requests(0);
+    let page = |app: &Headless| app.screen().layout(&rows).unwrap().unwrap().bounds;
+    let shown = |app: &Headless| {
+        let page = page(app);
+        (0..120)
+            .filter(|&n| {
+                app.screen()
+                    .layout(&row(n))
+                    .ok()
+                    .flatten()
+                    .is_some_and(|l| {
+                        let y = l.bounds.origin.y.0 + l.bounds.size.height.0 / 2.0;
+                        !l.hidden && y > page.origin.y.0 && y < page.origin.y.0 + page.size.height.0
+                    })
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..60 {
+        let here = shown(app);
+        for &n in &here {
+            step(app.wait_for(&named(n)));
+        }
+        seen.extend(here);
+        if seen.contains(&119) {
+            break;
+        }
+        step(app.wheel(&rows, Point::new(px(0.0), px(300.0))));
+        app.settle();
+    }
+    assert_eq!(seen.len(), 120, "channels never shown: {seen:?}");
+    assert_eq!(iptv_app::tune_requests(0), tunes, "scrolling tuned");
+    step(app.press_key("down"));
+    step(app.wait_for(&format!("{} >> id:{prefix}-guide-focus", row(1))));
+    assert!(shown(app).contains(&1), "a key left the focus out of sight");
+    for _ in 0..8 {
+        step(app.wheel(&rows, Point::new(px(0.0), px(300.0))));
+        app.settle();
+    }
+    let here = shown(app);
+    let pick = here[here.len() / 2];
+    step(app.wait_for(&named(pick)));
+    click(
+        app,
+        &format!("{} >> role:button[/^{}(,|$)/]", row(pick), channel(pick + 1)),
+    );
+    step(app.run_for(SWITCH_DELAY));
+    let stream = format!("/{}.m3u8", pick + 1);
+    fixture.seen.wait(
+        app,
+        "the pressed channel plays",
+        Duration::from_secs(5),
+        |seen| iptv_app::player_has_source(0) && main_stream(seen).ends_with(&stream),
+    );
 }
 
 /// A design that draws the whole library has no category pane or rail to step
@@ -7011,13 +7114,18 @@ fn mixed_section_rail_takes_the_place_of_the_native_panel() {
     }));
     step(app.wait_for(&home_button));
 
-    // Sports keeps the same rail beside its page, at rest and with the focus.
+    // Sports has the same rail: beside its page at rest, unless the design hides
+    // it there, and always with the focus.
     let sports = "id:sports-section-rail";
+    let back = "id:sports-back";
+    to_rail(app);
     step(app.press(&format!("id:{prefix}-guide >> role:tab[Sports hub]")));
-    step(app.wait_for(sports));
+    step(app.wait_for("id:sports-spotlight-strip"));
+    app.settle();
+    let rests = app.screen().count(sports).unwrap() == 1;
+    assert_eq!(app.screen().count(back).unwrap(), usize::from(!rests));
     let native = "id:sports-navigation-rail";
     assert_eq!(app.screen().count(native).unwrap(), 0);
-    let width = bounds_width(app, sports);
     assert_eq!(app.screen().count(&focus).unwrap(), 0);
     step(app.press_key("left"));
     step(app.wait_for("id:matchday-groups"));
@@ -7025,12 +7133,17 @@ fn mixed_section_rail_takes_the_place_of_the_native_panel() {
     step(app.wait_for(&focus));
     app.settle();
     assert_eq!(app.screen().count(native).unwrap(), 0);
-    assert_eq!(bounds_width(app, sports), width, "the rail stays slim");
+    assert_eq!(bounds_width(app, sports), 76.0, "the rail stays slim");
     step(app.press_key("escape"));
     step(app.wait_for_gone(&focus, Duration::from_secs(3)));
-    step(app.wait_for(sports));
-    step(app.press(&format!("{sports} >> role:tab[Live TV]")));
-    step(app.wait_for(&format!("id:{prefix}-home-guide")));
+    if rests {
+        step(app.wait_for(sports));
+        step(app.press(&format!("{sports} >> role:tab[Live TV]")));
+    } else {
+        step(app.wait_for_gone(sports, Duration::from_secs(3)));
+        step(app.press(back));
+    }
+    step(app.wait_for(&format!("id:{prefix}-guide")));
     assert_eq!(iptv_app::tune_requests(0), tunes);
 }
 

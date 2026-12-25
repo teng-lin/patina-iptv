@@ -21,7 +21,7 @@ pub struct GuideHeaderCommand {
     pub action: u32,
 }
 
-use super::session::{Panel, Sessions, Stamp};
+use super::session::{InputSource, Panel, Sessions, Stamp};
 
 // Only the host sees the reference. A stale page cannot select a new row's logo.
 #[derive(Debug, Clone, PartialEq, Props)]
@@ -172,6 +172,7 @@ pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) -> Memo<Frame
     Sessions::bind(surface, model.for_lease(), Some(touch));
     let guide = Sessions::<Model>::frame(surface as u32);
     Sessions::bind(surface, Page(model, guide), Some(touch));
+    Sessions::bind(surface, Rows(model, guide), None);
     guide
 }
 
@@ -205,13 +206,56 @@ impl Panel for Page {
     }
 }
 
+// A page that scrolls its own rows asks for those it shows, `ROWS_FROM` and the
+// first of them. The request reads rows and does nothing else, so its stamp
+// holds while the page stays. Commands on the rows keep the guide's own stamps.
+const ROWS_FROM: u32 = PAGE_SWITCH + 1;
+
+#[derive(Clone, Copy)]
+struct Rows(Model, Memo<Frame>);
+
+impl Panel for Rows {
+    type Projection = u32;
+    type Frame = Option<(Stamp, u32)>;
+
+    fn visible(self) -> bool {
+        self.1
+            .with(|f| f.visible && f.full.active && f.full.timeline && f.full.row_count > 0)
+    }
+
+    fn project(self) -> Self::Projection {
+        self.1.with(|f| f.mount)
+    }
+
+    fn frame(&mount: &Self::Projection, stamp: Stamp) -> Self::Frame {
+        Some((stamp, mount))
+    }
+}
+
+fn show_rows(surface: u32, mount: u32, version: u32, first: u32) {
+    let Some((stamp, guide_mount)) = Sessions::<Rows>::frame(surface).get_untracked() else {
+        return;
+    };
+    if mount != guide_mount || version != stamp.version {
+        return;
+    }
+    // Not a press: scrolling must not hide the keys' highlight.
+    Sessions::<Rows>::dispatch(stamp, InputSource::Submit, |_| {
+        Some(move |rows: Rows| rows.0.show_rows(first as usize))
+    });
+}
+
 fn page_frame(surface: u32) -> Memo<Frame> {
     let guide = Sessions::<Model>::frame(surface);
     let page = Sessions::<Page>::frame(surface);
+    let rows = Sessions::<Rows>::frame(surface);
     computed(move || {
         let mut f = guide.get();
         if let Some((stamp, _)) = page.get().filter(|(_, mount)| *mount == f.mount) {
             f.full.page_version = stamp.version;
+        }
+        if let Some((stamp, _)) = rows.get().filter(|(_, mount)| *mount == f.mount) {
+            f.full.window_version = stamp.version;
         }
         f
     })
@@ -238,6 +282,9 @@ fn dispatch(command: GuideHeaderCommand) {
     } = command;
     if action == PAGE_SWITCH {
         return switch_page(surface, mount, version);
+    }
+    if let Some(first) = action.checked_sub(ROWS_FROM) {
+        return show_rows(surface, mount, version, first);
     }
     Sessions::<Model>::send(
         Stamp {
@@ -1263,6 +1310,67 @@ mod tests {
         page(&last);
         wheel(&last);
         assert!(!current_frame(0).visible);
+    }
+
+    #[test]
+    fn a_page_that_scrolls_reads_the_rows_it_asks_for_and_moves_nothing() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let (owner, guide) = scroll_guide(true);
+        let ScrollGuide { store, frame, .. } = guide;
+        let ask = |f: &super::Frame, first: u32| {
+            dispatch(GuideHeaderCommand {
+                surface: f.surface,
+                mount: f.mount,
+                version: f.full.window_version,
+                action: super::ROWS_FROM + first,
+            });
+        };
+        assert_eq!(
+            frame.get().full.window_version,
+            0,
+            "Home does not scroll them"
+        );
+        ask(&frame.get(), 9);
+        store.command(crate::stores::guide::GuideCommand::TimelinePage(true));
+        let before = frame.get();
+        assert_eq!(before.full.row_places, (0..9).collect::<Vec<_>>());
+        ask(&before, 9);
+        let after = frame.get();
+        assert_eq!(after.full.window_version, before.full.window_version);
+        assert_eq!((after.full.row_count, after.full.row_focus), (30, 0));
+        assert_eq!(store.focus_channel(), 0);
+        assert_eq!(after.lineup.len(), after.full.row_places.len());
+        assert_eq!(after.full.rows_beside, 9);
+        let at = |f: &super::Frame, place: u32| {
+            let i = f.full.row_places.iter().position(|&p| p == place).unwrap();
+            f.lineup[i].clone()
+        };
+        // The refused channel keeps its place, without its name or a command.
+        let refused = at(&after, 10);
+        assert_eq!((refused.state.as_str(), refused.select), ("unavailable", 0));
+        assert!(refused.channel.is_empty());
+        assert_eq!(at(&after, 11).channel, "Channel 12");
+        assert_ne!(at(&after, 11).select, 0);
+
+        // The same page may ask again after the focus moved.
+        move_rows(&after, after.full.row_down);
+        ask(&after, 12);
+        assert_eq!(store.focus_channel(), 1);
+        assert_eq!(frame.get().full.row_focus, 1);
+        let mut other = frame.get();
+        other.mount += 1;
+        ask(&other, 0);
+        guide.hidden.set(true);
+        ask(&after, 0);
+        assert!(frame.get().lineup.is_empty());
+        guide.hidden.set(false);
+        store.command(crate::stores::guide::GuideCommand::TimelinePage(false));
+        assert_eq!(
+            frame.get().lineup.len(),
+            frame.get().full.rows_beside as usize
+        );
+        owner.dispose();
     }
 
     #[test]
