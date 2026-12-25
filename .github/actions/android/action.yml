@@ -19,9 +19,10 @@ runs:
     - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         distribution: temurin
-        # NSH runtime keys include the exact JDK that builds the Java classes.
-        # Use the same Temurin build across hosted runner images.
-        java-version: '21.0.13+9'
+        # The JDK the runner image carries: naming an exact build needs a
+        # download, which failed while api.adoptium.net was offline. NSH runtime
+        # keys still record the exact JDK that was used.
+        java-version: '21'
         # Only the JDK: Gradle's caches follow. Like them, only master saves it.
         cache-jdk: ${{ inputs.cache != '' && github.workflow != 'Release' }}
         cache-read-only: ${{ github.ref != 'refs/heads/master' }}
