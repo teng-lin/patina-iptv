@@ -46,7 +46,7 @@ pub(crate) fn return_from_player(ui: nsh_core::prelude::Owner) -> bool {
     vod.return_from_player(details, &played, saved);
     crate::root::chrome::apply(
         ui,
-        crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse),
+        crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::Back),
     );
     true
 }

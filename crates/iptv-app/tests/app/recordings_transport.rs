@@ -91,6 +91,13 @@ fn saved_fixture_with_protection(
     home: &crate::isolated::Home,
     protected: bool,
 ) -> (Headless, std::path::PathBuf, JobId, Observed) {
+    saved_fixture_with_settings(home, protected, |_| {})
+}
+fn saved_fixture_with_settings(
+    home: &crate::isolated::Home,
+    protected: bool,
+    adjust: impl FnOnce(&mut Settings),
+) -> (Headless, std::path::PathBuf, JobId, Observed) {
     let root = home.data_dir();
     std::fs::create_dir_all(&root).unwrap();
     let mut settings = Settings::new();
@@ -103,6 +110,7 @@ fn saved_fixture_with_protection(
     settings
         .set("parental.live_enabled", Setting::Bool(protected))
         .unwrap();
+    adjust(&mut settings);
     std::fs::write(root.join("settings.json"), settings.to_json_string()).unwrap();
     let database = root.join("iptv.sqlite");
     let mut store = crate::isolated::open_database(&database).unwrap();
@@ -581,6 +589,33 @@ fn tv_saved_playback_returns_through_guide_preview_without_reopening_the_player(
             .into_iter()
             .any(|n| n.id == player && !n.hidden)
     );
+}
+
+/// Back from a recording goes to Recordings, the guide and out: never back
+/// into the recording it left.
+fn recording_walks_out(home: &crate::isolated::Home, layout: &str) {
+    let (mut app, _, _, props) = saved_fixture_with_settings(home, false, |settings| {
+        settings
+            .set("guide.browse_mode", Setting::choice(layout))
+            .unwrap();
+    });
+    step(app.set_environment("TV remote", |env| env.idiom = Idiom::Tv));
+    step(app.press("id:recording-job"));
+    step(app.wait_for_gone("id:recordings-screen", Duration::from_secs(10)));
+    wait_for_source(&mut app, &props);
+    crate::back_prediction::walks_out(&mut app, layout);
+}
+
+#[test]
+fn back_from_a_recording_walks_out_in_the_preview_layout() {
+    let Some(home) = isolated!() else { return };
+    recording_walks_out(&home, "preview");
+}
+
+#[test]
+fn back_from_a_recording_walks_out_in_the_overlay_layout() {
+    let Some(home) = isolated!() else { return };
+    recording_walks_out(&home, "overlay");
 }
 
 #[test]

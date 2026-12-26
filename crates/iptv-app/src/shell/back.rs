@@ -119,9 +119,7 @@ pub(crate) fn bind_back(ui: nsh_core::prelude::Owner) {
             && !input::destination_open(ui)
             && !desktop::fullscreen()
             && match back_target.get() {
-                (mode @ (ViewMode::Guide | ViewMode::Overlay), pane, false) => {
-                    guide_at_root(ui, mode, pane)
-                }
+                (ViewMode::Guide | ViewMode::Overlay, pane, false) => guide_at_root(ui, pane),
                 _ => false,
             };
         // The Sports hub's left panel is the hub's rail: Back from it is the
@@ -375,7 +373,12 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
                 true
             }
             (ViewMode::Fullscreen, _, false) if to == BackDestination::Recordings => {
+                // Out of the video too, or closing the screen leads back into it.
                 crate::root::recordings::open(ui);
+                crate::root::chrome::apply(
+                    ui,
+                    crate::root::chrome::ChromeCommand::ApplyMode(mode::Action::Back),
+                );
                 true
             }
             // A movie or an episode: back to its details (#147).
@@ -404,7 +407,7 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
                 true
             }
             (ViewMode::Overlay, _, _) if lists::back_from_game_guide(ui) => true,
-            (ViewMode::Guide | ViewMode::Overlay, _, _) => guide_back(ui, mode),
+            (ViewMode::Guide | ViewMode::Overlay, _, _) => guide_back(ui),
             _ => {
                 crate::root::chrome::apply(
                     ui,
@@ -416,7 +419,7 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
     }) || ask_before_leaving(ui)
 }
 
-fn guide_at_root(ui: Owner, mode: ViewMode, pane: Pane) -> bool {
+fn guide_at_root(ui: Owner, pane: Pane) -> bool {
     #[cfg(feature = "mixed-screens")]
     if let Some(step) = shelf_step(ui) {
         return step == ShelfStep::Leave
@@ -424,15 +427,15 @@ fn guide_at_root(ui: Owner, mode: ViewMode, pane: Pane) -> bool {
             && !multiview::detour(ui)
             && !crate::playback::pip::in_window(ui);
     }
-    pane == Pane::Rail && (mode == ViewMode::Guide || crate::root::player::playing(ui).is_none())
+    pane == Pane::Rail && !crate::root::chrome::back_returns_to_video(ui)
 }
 
-fn guide_back(ui: Owner, mode: ViewMode) -> bool {
+fn guide_back(ui: Owner) -> bool {
     #[cfg(feature = "mixed-screens")]
     if let Some(step) = shelf_step(ui) {
         return shelf_back(ui, step);
     }
-    if mode == ViewMode::Overlay && crate::root::player::can_return(ui) {
+    if crate::root::chrome::back_returns_to_video(ui) {
         crate::root::chrome::apply(
             ui,
             crate::root::chrome::ChromeCommand::ApplyMode(mode::Action::Back),
@@ -573,7 +576,7 @@ mod tests {
                 default_row: false,
                 opening: Opening::Settled,
             });
-            let back = || guide_back(ui, ViewMode::Guide);
+            let back = || guide_back(ui);
             // An open drawer is one level, over the same page.
             store.command(GuideCommand::Shelf(Some(Shelf::Timeline)));
             assert_eq!(store.focus_pane(), Pane::Rail);

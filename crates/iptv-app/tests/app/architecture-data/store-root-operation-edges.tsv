@@ -168,6 +168,8 @@ playback/archive_playback.rs	root::player::try_player
 playback/browse_playback.rs	root::channels_list::close_if_open
 playback/browse_playback.rs	root::channels_list::follow
 playback/browse_playback.rs	root::channels_list::state
+playback/browse_playback.rs	root::chrome::ChromeCommand
+playback/browse_playback.rs	root::chrome::apply
 playback/browse_playback.rs	root::chrome::mode
 playback/browse_playback.rs	root::chrome::mode_untracked
 playback/browse_playback.rs	root::guide::GuideCommand
@@ -628,6 +630,7 @@ root/chooser.rs	stores::chooser::ChooserHooks
 root/chooser.rs	stores::chooser::ChooserStore
 root/chooser.rs	stores::window::WindowSet
 root/chooser.rs	stores::window::WindowSet.chooser
+root/chrome.rs	root::player::can_return
 root/chrome.rs	root::shared::theme_facts
 root/chrome.rs	stores::chrome::ChromeCommand
 root/chrome.rs	stores::chrome::ChromeHooks
@@ -1555,6 +1558,7 @@ shell/back.rs	root::chooser::open
 shell/back.rs	root::chrome::ChromeCommand
 shell/back.rs	root::chrome::apply
 shell/back.rs	root::chrome::back_guard_armed_reactive
+shell/back.rs	root::chrome::back_returns_to_video
 shell/back.rs	root::chrome::mode
 shell/back.rs	root::guide::focus
 shell/back.rs	root::guide::focus_pane
@@ -1573,10 +1577,8 @@ shell/back.rs	root::play_bar::back_from
 shell/back.rs	root::play_bar::hide
 shell/back.rs	root::play_bar::shows
 shell/back.rs	root::player::PlayerCommand
-shell/back.rs	root::player::can_return
 shell/back.rs	root::player::command
 shell/back.rs	root::player::player
-shell/back.rs	root::player::playing
 shell/back.rs	root::player::surface
 shell/back.rs	root::rate_match::back
 shell/back.rs	root::rate_match::back_from_prompt

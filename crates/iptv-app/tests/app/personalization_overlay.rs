@@ -366,3 +366,20 @@ fn a_host_that_asks_before_leaving_confirms_back_on_the_welcome_screen() {
     gone(&mut app);
     assert_eq!(LEFT.load(Ordering::SeqCst), 1);
 }
+
+/// Back must not bounce between the video and the guide over it: once Back
+/// has left the video, it goes on through the groups and the rail to the
+/// platform, with the stream still playing.
+#[test]
+fn overlay_back_from_the_video_walks_out_to_the_platform() {
+    let Some(home) = isolated!() else { return };
+    let mut f = start(home, overlay(None));
+    let app = &mut f.app;
+    step(app.set_environment("TV remote", |env| {
+        env.idiom = nsh_core::platform::Idiom::Tv;
+    }));
+    step(app.press_key("enter"));
+    step(app.run_for(Duration::from_millis(500)));
+    step(app.wait_for("id:player-banner"));
+    crate::back_prediction::walks_out(app, "a live channel");
+}

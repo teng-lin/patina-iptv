@@ -1117,8 +1117,10 @@ press (`go_back` in `crates/iptv-app/src/shell/back.rs`). The main steps:
 7. Full-screen video: back to where it was chosen (the guide on the playing
    channel, Recordings for a recording, a title's details, the multiview grid for
    a tile). The stream keeps playing in the mini-player or behind the guide.
-8. In the guide over the video (the overlay layout while a channel plays), back
-   to the video.
+8. In the guide over the video (the overlay layout while something plays), back
+   to the video, unless Back is what left it: then Back goes on outward, so
+   repeated Back always reaches the way out. Opening the guide again (Guide, the
+   play bar's **TV guide**) or a new channel playing behind it restores this step.
 9. In the guide: the hint card, the programs on air (from a past or upcoming
    program), the groups column, the rail, then [leave](#leaving-the-app).
    `guide.back_returns_to_now` is retired and its stored value ignored (#281).
@@ -1139,8 +1141,9 @@ own Escape rule ([Closing](#closing)).
 ### Returning to playback
 
 - **Now:** from the guide, OK on the mini-player, OK on the playing channel, Back
-  in the guide over the video and a hold of Back all return the playing stream
-  to full screen without opening it again.
+  in a guide opened over the video ([Back order](#back-order), step 8) and a
+  hold of Back all return the playing stream to full screen without opening it
+  again.
 - **Now:** Back from a movie or an episode played full screen, by any
   input, returns to its details over the video on the same player, nothing
   opened again: a movie on Play or Resume, a series with the played episode
@@ -1165,7 +1168,7 @@ own Escape rule ([Closing](#closing)).
 ### Leaving the app
 
 - **Now:** where Back ends navigation (the guide's rail with nothing open, and
-  nothing playing behind the overlay layout; the first-run welcome; library
+  no video for Back to return to in the overlay layout; the first-run welcome; library
   recovery with details closed), the app registers no Back handler, unless a
   channel number or a pending Long Back release is active.
 - **Now (Android handhelds):** top-level Back goes to the system, returning home

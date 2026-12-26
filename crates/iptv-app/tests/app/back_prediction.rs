@@ -51,6 +51,22 @@ pub(crate) fn back_or_prove_it_leaves(app: &mut Headless, state: &str) -> bool {
     false
 }
 
+/// Repeated Back reaches the platform in a bounded number of steps, with the
+/// stream still playing. Every route out of the video is far shorter.
+#[track_caller]
+pub(crate) fn walks_out(app: &mut Headless, from: &str) {
+    let mut steps = 0;
+    while back_or_prove_it_leaves(app, &format!("{from}, step {steps}")) {
+        steps += 1;
+        assert!(steps < 16, "{from}: Back never reached the platform");
+    }
+    assert!(steps > 0, "{from}: Back left the app from the video");
+    assert!(
+        iptv_app::player_has_source(0),
+        "{from}: Back stopped the stream"
+    );
+}
+
 #[test]
 fn back_in_the_guide_leaves_only_at_the_rail() {
     let Some(home) = isolated!() else { return };
@@ -82,9 +98,9 @@ fn back_over_playing_video_leaves_only_where_go_back_has_nothing_to_do() {
     // The menu over the video.
     step(app.press_key("m"));
     assert!(back_or_prove_it_leaves(app, "menu over the video"));
-    // While video plays, Back never leaves from the guide or the video: it
-    // moves between them (`mode::Action::Back`). Probe a bounded walk: any
-    // step where the platform would leave must leave `go_back` nothing to do.
+    // From the video, Back walks out through the guide to the rail
+    // (`walks_out`). Probe past that end too: any step where the platform
+    // would leave must leave `go_back` nothing to do.
     for step_index in 0..6 {
         back_or_prove_it_leaves(app, &format!("over the video, step {step_index}"));
     }
