@@ -366,7 +366,7 @@ pub fn parse_series_page(response: &HttpResponse) -> Result<Page<Series>, Provid
                 .map(|g| GroupId::from_provider(SourceKind::Stalker, ContentKind::Series, &g))
                 .into_iter()
                 .collect(),
-            poster: o.first_text(&["screenshot_uri", "cover_big", "logo"]),
+            poster: image(o, &["screenshot_uri", "cover_big", "logo"]),
             plot: o.text("description"),
             year: year_from(o.text("year").as_deref()),
             rating_x10: rating_x10(o.f64("rating_imdb").or_else(|| o.f64("rating_kinopoisk"))),
@@ -422,6 +422,12 @@ fn row_cmd(o: impl Fields) -> Option<String> {
     o.text("cmd").or_else(|| o.commands())
 }
 
+/// The first of `keys` that names an image. PHP sends `false` for none.
+fn image(o: impl Fields, keys: &[&str]) -> Option<String> {
+    keys.iter()
+        .find_map(|k| o.text(k).filter(|image| image != "false"))
+}
+
 fn channel_row(o: impl Fields) -> Result<Channel, &'static str> {
     let id = o.str("id").ok_or("channel without id")?;
     let cmd = row_cmd(o).ok_or("channel without cmd")?;
@@ -437,7 +443,7 @@ fn channel_row(o: impl Fields) -> Result<Channel, &'static str> {
         id: ContentId::from_provider(SourceKind::Stalker, ContentKind::Live, &id),
         name: o.text("name").unwrap_or_else(|| format!("Channel {id}")),
         number: o.u32("number"),
-        logo: o.text("logo"),
+        logo: image(o, &["logo"]),
         groups: o
             .str("tv_genre_id")
             .map(|g| GroupId::from_provider(SourceKind::Stalker, ContentKind::Live, &g))
@@ -525,7 +531,7 @@ fn vod_row(o: impl Fields) -> Result<VodItem, &'static str> {
             .map(|g| GroupId::from_provider(SourceKind::Stalker, ContentKind::Movie, &g))
             .into_iter()
             .collect(),
-        poster: o.first_text(&["screenshot_uri", "cover_big", "logo"]),
+        poster: image(o, &["screenshot_uri", "cover_big", "logo"]),
         plot: o.text("description"),
         year: year_from(o.text("year").as_deref()),
         rating_x10: rating_x10(rating),

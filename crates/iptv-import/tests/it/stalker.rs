@@ -658,3 +658,39 @@ fn native_series_cap_is_fatal_and_never_publishes_a_partial_stage() {
             .any(|r| matches!(r, iptv_import::CatalogRow::Series(_)))
     );
 }
+
+#[test]
+fn portal_images_get_full_addresses() {
+    let sim = StalkerSim::default();
+    let fetch = FakeFetch::new(move |_, req| {
+        let row = |image: &str| {
+            SimResponse::ok(format!(
+                r#"{{"js":{{"total_items":1,"data":[{{"id":"1","name":"Generated","cmd":"/media/1",{image}}}]}}}}"#
+            ))
+            .into()
+        };
+        match (req.param("type"), req.param("action")) {
+            (Some("itv"), Some("get_ordered_list")) => row(r#""logo":"42.png""#),
+            (Some("vod"), Some("get_ordered_list")) => {
+                row(r#""screenshot_uri":"/stalker_portal/screenshots/3/1.png""#)
+            }
+            (Some("series"), Some("get_ordered_list")) => {
+                row(r#""screenshot_uri":false,"cover_big":"http://images.example.net/a.jpg""#)
+            }
+            _ => sim.handle(req).into(),
+        }
+    });
+    let catalog = run_with(&fetch, ImportOptions::new(synth::NOW).with_vod(true, true)).unwrap();
+    assert_eq!(
+        catalog.channels[0].logo.as_deref(),
+        Some("http://127.0.0.1:8091/stalker_portal/misc/logos/320/42.png")
+    );
+    assert_eq!(
+        catalog.vod[0].poster.as_deref(),
+        Some("http://127.0.0.1:8091/stalker_portal/screenshots/3/1.png")
+    );
+    assert_eq!(
+        catalog.series[0].poster.as_deref(),
+        Some("http://images.example.net/a.jpg")
+    );
+}

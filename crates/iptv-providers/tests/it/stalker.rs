@@ -998,3 +998,49 @@ fn portal_debug_redacts_endpoint_userinfo_without_changing_wire_url() {
     }
     assert!(portal.endpoint().contains("synthetic-password"));
 }
+
+#[test]
+fn short_image_addresses_are_completed() {
+    let subfolder = portal(PortalMode::Full);
+    let root = StalkerPortal::new(
+        "https://portal.example.com:8443/portal.php",
+        MacAddress::parse("00:1A:79:00:00:42").unwrap(),
+        PortalMode::Simple,
+    )
+    .unwrap();
+    for (portal, image, poster, logo) in [
+        (
+            &subfolder,
+            "/stalker_portal/screenshots/3/1.png",
+            Some("http://portal.example.com/stalker_portal/screenshots/3/1.png"),
+            Some("http://portal.example.com/stalker_portal/screenshots/3/1.png"),
+        ),
+        (
+            &subfolder,
+            "42.png",
+            Some("http://portal.example.com/stalker_portal/42.png"),
+            Some("http://portal.example.com/stalker_portal/misc/logos/320/42.png"),
+        ),
+        (
+            &root,
+            "42.png",
+            Some("https://portal.example.com:8443/42.png"),
+            Some("https://portal.example.com:8443/misc/logos/320/42.png"),
+        ),
+        (
+            &root,
+            "//images.example.net/a.jpg",
+            Some("https://images.example.net/a.jpg"),
+            Some("https://images.example.net/a.jpg"),
+        ),
+        (
+            &subfolder,
+            "http://images.example.net/a b.jpg?w=1",
+            Some("http://images.example.net/a b.jpg?w=1"),
+            Some("http://images.example.net/a b.jpg?w=1"),
+        ),
+    ] {
+        assert_eq!(portal.poster_url(image).as_deref(), poster, "{image}");
+        assert_eq!(portal.logo_url(image).as_deref(), logo, "{image}");
+    }
+}

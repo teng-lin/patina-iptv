@@ -303,10 +303,12 @@ trait Crawl: Sized {
     fn into_items(c: PagedCrawl<Self>) -> Vec<Self>;
     fn take_items(c: &mut PagedCrawl<Self>) -> Vec<Self>;
     fn row(self) -> crate::CatalogRow;
+    /// Portals send short image addresses; the catalog needs full ones.
+    fn complete_image(&mut self, portal: &StalkerPortal);
 }
 
 macro_rules! crawlable {
-    ($t:ty, $variant:ident) => {
+    ($t:ty, $variant:ident, $image:ident, $complete:ident) => {
         impl Crawl for $t {
             fn crawl(cap: usize) -> PagedCrawl<Self> {
                 PagedCrawl::new(cap)
@@ -326,15 +328,18 @@ macro_rules! crawlable {
             fn row(self) -> crate::CatalogRow {
                 crate::CatalogRow::$variant(self)
             }
+            fn complete_image(&mut self, portal: &StalkerPortal) {
+                self.$image = self.$image.take().and_then(|i| portal.$complete(&i));
+            }
             fn into_items(c: PagedCrawl<Self>) -> Vec<Self> {
                 c.into_items()
             }
         }
     };
 }
-crawlable!(Channel, Channel);
-crawlable!(VodItem, Vod);
-crawlable!(Series, Series);
+crawlable!(Channel, Channel, logo, logo_url);
+crawlable!(VodItem, Vod, poster, poster_url);
+crawlable!(Series, Series, poster, poster_url);
 
 /// Items from a crawl plus what to report about them.
 struct Crawled<T> {
@@ -399,6 +404,9 @@ async fn crawl<F: Fetch, P: ProgressSink, T: Crawl>(
                 failures = 0;
                 ctx.stats.pages += 1;
                 rows += got.items.items.len() as u64;
+                for item in &mut got.items.items {
+                    item.complete_image(session.portal());
+                }
                 out.skipped += std::mem::take(&mut got.items.skipped);
                 out.dropped += std::mem::take(&mut got.items.warnings_dropped);
                 for w in std::mem::take(&mut got.items.warnings) {

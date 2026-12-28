@@ -58,6 +58,9 @@ pub use crate::model::INFOMIR_OUI;
 /// as absent.
 const LEGACY_DEFAULT_SERIAL: &str = "BEDACD4569BAF";
 
+/// Logos of 320 pixels, the largest size that portals keep.
+const LOGO_FOLDER: &str = "misc/logos/320/";
+
 /// The constant MAG250 description sent on `get_profile`. Describes the
 /// emulated box (consistent with [`MAG_USER_AGENT`]), never the account.
 const STB_PROFILE: &[(&str, &str)] = &[
@@ -342,6 +345,28 @@ impl StalkerPortal {
             path.trim_end_matches('/')
         };
         format!("{}{}", self.endpoint.origin().ascii_serialization(), base)
+    }
+
+    /// The full address of a poster. Portals send the path on their own host
+    /// (`/stalker_portal/screenshots/1/1.png`).
+    pub fn poster_url(&self, poster: &str) -> Option<String> {
+        self.image_url(poster, "")
+    }
+
+    /// The full address of a channel logo. Portals send only the name of a
+    /// file that they keep in several sizes.
+    pub fn logo_url(&self, logo: &str) -> Option<String> {
+        self.image_url(logo, if logo.contains('/') { "" } else { LOGO_FOLDER })
+    }
+
+    /// An address with a scheme stays as it is.
+    fn image_url(&self, image: &str, folder: &str) -> Option<String> {
+        let image = image.trim();
+        if image.contains("://") || image.starts_with("data:") {
+            return Some(image.to_owned());
+        }
+        let base = url::Url::parse(&format!("{}/{folder}", self.base_url())).ok()?;
+        Some(base.join(image).ok()?.into())
     }
 
     /// The identity cookie: `mac`, `stb_lang`, `timezone`.
