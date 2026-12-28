@@ -245,7 +245,7 @@ pub struct Page<T> {
 
 /// Collects `get_ordered_list` pages until done. Stops on an empty page, a
 /// page that adds no new ids (portals that ignore `p` repeat page 1), the
-/// declared total, `cap` items, or 1000 pages.
+/// declared total, `cap` items, or 36 000 pages.
 pub struct PagedCrawl<T> {
     items: Vec<T>,
     emitted: usize,
@@ -257,7 +257,8 @@ pub struct PagedCrawl<T> {
     pub skipped: usize,
 }
 
-const MAX_PAGES: u32 = 1000;
+/// Portals send 14 rows a page, so 500 000 titles take 35 715 pages.
+const MAX_PAGES: u32 = 36_000;
 
 impl<T: HasProviderId> PagedCrawl<T> {
     /// `cap` bounds the crawl (IPTVnator uses 30 000 for ITV).

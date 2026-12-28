@@ -4,7 +4,7 @@ use crate::common;
 
 use common::{fixture, for_each_type_mutation};
 use iptv_providers::model::{
-    CatchUpKind, ContentKind, StalkerCredentials, StalkerLinkFlags, StreamLocator,
+    CatchUpKind, ContentKind, Import, Series, StalkerCredentials, StalkerLinkFlags, StreamLocator,
 };
 use iptv_providers::stalker::*;
 use iptv_providers::{HttpRequest, HttpResponse, ProviderError, Secret, StalkerErrorKind};
@@ -997,4 +997,37 @@ fn portal_debug_redacts_endpoint_userinfo_without_changing_wire_url() {
         assert!(!shown.contains(marker), "{shown}");
     }
     assert!(portal.endpoint().contains("synthetic-password"));
+}
+
+#[test]
+fn a_crawl_reaches_500_000_titles_at_14_a_page() {
+    let row = parse_series_page(&HttpResponse::ok(
+        r#"{"js":{"data":[{"id":"0","name":"Generated"}]}}"#,
+    ))
+    .unwrap()
+    .items
+    .items
+    .remove(0);
+    let mut crawl = PagedCrawl::new(500_000);
+    let mut titles = 0;
+    while let Some(page) = crawl.next_page() {
+        let first = (page - 1) * 14;
+        let items = (first..first + 14)
+            .map(|id| Series {
+                provider_id: Some(id.to_string()),
+                ..row.clone()
+            })
+            .collect();
+        crawl.push(Page {
+            items: Import {
+                items,
+                ..Import::default()
+            },
+            total_items: Some(600_000),
+            max_page_items: Some(14),
+            selected_item: None,
+        });
+        titles += crawl.take_items().len();
+    }
+    assert_eq!(titles, 500_000);
 }

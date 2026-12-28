@@ -28,6 +28,8 @@ pub struct ImportOptions {
     pub include_series: bool,
     /// Upper bound for a Stalker channel crawl.
     pub stalker_channel_cap: usize,
+    /// Upper bound for each of the Stalker movie and series crawls. A larger
+    /// list fails the import.
     pub stalker_vod_cap: usize,
     /// Extra attempts for a failed Stalker page before the crawl stops.
     pub page_retries: u8,
@@ -44,7 +46,7 @@ impl ImportOptions {
             include_vod: false,
             include_series: false,
             stalker_channel_cap: 30_000,
-            stalker_vod_cap: 100_000,
+            stalker_vod_cap: 500_000,
             page_retries: 1,
         }
     }

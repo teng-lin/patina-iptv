@@ -658,3 +658,15 @@ fn native_series_cap_is_fatal_and_never_publishes_a_partial_stage() {
             .any(|r| matches!(r, iptv_import::CatalogRow::Series(_)))
     );
 }
+
+#[test]
+fn a_movie_list_of_more_than_1000_pages_is_complete() {
+    let (fetch, _) = fake(StalkerSim {
+        vod: 2_401,
+        page_size: 2,
+        ..Default::default()
+    });
+    let catalog = run_with(&fetch, ImportOptions::new(synth::NOW).with_vod(true, false)).unwrap();
+    assert_eq!(catalog.vod.len(), 2_401);
+    assert_eq!(catalog.warning_count(), 0);
+}
