@@ -225,6 +225,7 @@ pub fn configs(sources: &[GuideSource]) -> Vec<EpgSourceConfig> {
 
 /// The XMLTV endpoint derived from a configured Xtream account may use that
 /// account's explicit origin, including when the M3U header repeats the URL.
+/// A Stalker portal's own guide gets the account it is downloaded with.
 pub fn configs_for(sources: &[GuideSource], source: &SourceConfig) -> Vec<EpgSourceConfig> {
     let mut configs = configs(sources);
     let explicit = match source {
@@ -238,6 +239,14 @@ pub fn configs_for(sources: &[GuideSource], source: &SourceConfig) -> Vec<EpgSou
         for cfg in &mut configs {
             if cfg.url == explicit {
                 cfg.content_supplied = false;
+            }
+        }
+    }
+    if let SourceConfig::Stalker(account) = source {
+        for cfg in &mut configs {
+            if sources.iter().any(|s| s.feed == cfg.id && s.is_provider()) {
+                cfg.content_supplied = false;
+                cfg.portal = Some(Box::new(account.clone()));
             }
         }
     }
@@ -1257,6 +1266,49 @@ mod tests {
         let configs = configs_for(&sources, &source);
         assert!(!configs[0].content_supplied);
         assert!(configs[1].content_supplied);
+    }
+
+    #[test]
+    fn only_the_portals_own_guide_gets_the_account() {
+        let account = iptv_providers::model::StalkerCredentials {
+            portal_url: "http://portal.example.test/c/".into(),
+            mac: iptv_providers::model::MacAddress::parse("00:1A:79:00:00:42").unwrap(),
+            serial: None,
+            device_id: None,
+            device_id2: None,
+            signature: None,
+            signature2: None,
+            login: None,
+            password: None,
+        };
+        let sources = sources(true);
+        let configs = configs_for(&sources, &SourceConfig::Stalker(account.clone()));
+        let [typed, own] = configs.as_slice() else {
+            panic!("expected both guides")
+        };
+        assert!(typed.portal.is_none());
+        assert_eq!(own.portal.as_deref(), Some(&account));
+        assert!(!own.content_supplied && own.priority < typed.priority);
+        // What the store gives back lacks the account and is still current.
+        let state = stored(
+            &super::configs(&sources)
+                .into_iter()
+                .map(|c| EpgSourceConfig {
+                    content_supplied: false,
+                    ..c
+                })
+                .collect::<Vec<_>>(),
+        );
+        assert!(matches!(
+            plan(
+                Trigger::Startup,
+                &configs,
+                nothing(&none()),
+                Some(&state),
+                NOW
+            ),
+            Decision::Keep { .. }
+        ));
     }
 
     fn none() -> Overrides {

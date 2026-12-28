@@ -132,7 +132,8 @@ pub struct EpgFeedMeta {
 }
 
 impl EpgFeedMeta {
-    /// The feeds of an import that loaded, with their configs.
+    /// The feeds of an import that loaded, with their configs (without a
+    /// portal's account).
     pub fn from_import(
         import: &EpgImport,
         configs: &[EpgSourceConfig],
@@ -143,7 +144,10 @@ impl EpgFeedMeta {
             .iter()
             .filter_map(|o| {
                 let stats = o.result.as_ref().ok()?;
-                let config = configs.iter().find(|c| c.id == o.id)?.clone();
+                let config = EpgSourceConfig {
+                    portal: None,
+                    ..configs.iter().find(|c| c.id == o.id)?.clone()
+                };
                 Some(Self {
                     config,
                     fetched_at,
@@ -449,6 +453,7 @@ impl Store {
                     store_descriptions: r.get(6)?,
                     past_days_to_keep: r.get(7)?,
                 },
+                portal: None,
             };
             Ok(StoredEpgFeed {
                 meta: EpgFeedMeta {

@@ -186,7 +186,8 @@ impl Catalog {
 
     /// EPG sources the source itself declares: the M3U header's
     /// `url-tvg`/`x-tvg-url`, or the Xtream panel's `xmltv.php`. Ids start
-    /// at `first_id`; earlier URLs get higher priority.
+    /// at `first_id`; earlier URLs get higher priority. A Stalker portal's
+    /// guide needs the account as well and is not listed here.
     pub fn epg_sources(
         &self,
         first_id: u32,
@@ -202,7 +203,8 @@ impl Catalog {
     }
 
     /// The provider's own guide addresses, in its order (the playlist
-    /// header's, or the Xtream panel's `xmltv.php`; none for Stalker).
+    /// header's, the Xtream panel's `xmltv.php`, or the Stalker portal's
+    /// `get_epg_info`).
     pub fn guide_urls(&self) -> Vec<SecretUrl> {
         match &self.source {
             SourceMeta::M3u { header } => header
@@ -211,7 +213,10 @@ impl Catalog {
                 .map(|url| SecretUrl::new(url.clone()))
                 .collect(),
             SourceMeta::Xtream { xmltv_url, .. } => vec![xmltv_url.clone()],
-            SourceMeta::Stalker { .. } | SourceMeta::Emby { .. } => Vec::new(),
+            SourceMeta::Stalker { session } => {
+                vec![SecretUrl::new(session.portal().guide_url())]
+            }
+            SourceMeta::Emby { .. } => Vec::new(),
         }
     }
 

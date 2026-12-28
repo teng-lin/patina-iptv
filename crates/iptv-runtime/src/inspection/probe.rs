@@ -679,6 +679,15 @@ fn configuration(
                     else {
                         return Ok(Err(InspectionError::StaleEvidence));
                     };
+                    // A probe reads XMLTV without an account.
+                    if config.is_provider()
+                        && matches!(
+                            source.source.config,
+                            iptv_providers::model::SourceConfig::Stalker(_)
+                        )
+                    {
+                        return Ok(Err(InspectionError::InvalidFeed));
+                    }
                     let Some(incarnation) = store.feed_incarnation(request.source, feed)? else {
                         return Ok(Err(InspectionError::StaleEvidence));
                     };

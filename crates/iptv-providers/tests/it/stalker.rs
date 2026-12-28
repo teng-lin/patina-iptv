@@ -998,3 +998,140 @@ fn portal_debug_redacts_endpoint_userinfo_without_changing_wire_url() {
     }
     assert!(portal.endpoint().contains("synthetic-password"));
 }
+
+fn guide(body: &str) -> (Vec<(String, Vec<GuideProgram>)>, GuideStats) {
+    let mut channels = Vec::new();
+    let stats = read_guide(&HttpResponse::ok(body), &mut |id, programs| {
+        channels.push((id.to_owned(), programs));
+        true
+    })
+    .unwrap();
+    (channels, stats)
+}
+
+#[test]
+fn guide_programs_by_portal_channel_id() {
+    let (channels, stats) = guide(
+        r#"{"js":{"data":{
+            "101":[
+                {"id":"1","name":" Morning Amber ","descr":"Generated","category":"","start_timestamp":"1800000000","stop_timestamp":"1800003600"},
+                {"name":"Open end","descr":"","category":"News","start_timestamp":1800003600,"stop_timestamp":"0"},
+                {"name":"No start","start_timestamp":"","stop_timestamp":"1800003600"},
+                {"name":"","start_timestamp":"1800003600"},
+                null
+            ],
+            "102":[],
+            "103":{"4":{"name":"PHP map","start_timestamp":"1800000000","stop_timestamp":"1799999999"}}
+        },"unknown":[1]},"text":"generated output"}"#,
+    );
+    let program = |start, stop, title: &str| GuideProgram {
+        start,
+        stop,
+        title: title.into(),
+        description: None,
+        category: None,
+    };
+    assert_eq!(
+        channels,
+        [
+            (
+                "101".to_owned(),
+                vec![
+                    GuideProgram {
+                        description: Some("Generated".into()),
+                        ..program(1_800_000_000, Some(1_800_003_600), "Morning Amber")
+                    },
+                    GuideProgram {
+                        category: Some("News".into()),
+                        ..program(1_800_003_600, None, "Open end")
+                    },
+                ]
+            ),
+            (
+                "103".to_owned(),
+                vec![program(1_800_000_000, None, "PHP map")]
+            ),
+        ]
+    );
+    assert_eq!(
+        stats,
+        GuideStats {
+            channels: 2,
+            programs: 3,
+            without_start: 1,
+            without_title: 1,
+        }
+    );
+}
+
+#[test]
+fn a_portal_without_a_guide_is_empty_and_a_refusal_is_an_error() {
+    for body in [
+        "",
+        r#"{"js":[]}"#,
+        r#"{"js":false}"#,
+        r#"{"js":null}"#,
+        r#"{"js":{"data":[]}}"#,
+        r#"{"js":{"data":{}}}"#,
+        r#"{"js":{"data":{"101":[]}}}"#,
+    ] {
+        assert_eq!(guide(body), (Vec::new(), GuideStats::default()), "{body}");
+    }
+    let error = |response: HttpResponse| read_guide(&response, &mut |_, _| true).unwrap_err();
+    for body in [
+        "Authorization failed.",
+        r#"{"js":{"error":"Access denied."}}"#,
+    ] {
+        assert!(
+            matches!(
+                error(HttpResponse::ok(body)),
+                ProviderError::Stalker(e)
+                    if matches!(e.kind, StalkerErrorKind::AuthFailed | StalkerErrorKind::Blocked)
+            ),
+            "{body}"
+        );
+    }
+    assert!(matches!(
+        error(HttpResponse::ok(r#"{"js":{"error":"Generated trouble"}}"#)),
+        ProviderError::Stalker(e) if e.kind == StalkerErrorKind::Portal
+    ));
+    assert_eq!(
+        error(HttpResponse::new(503, Vec::new())),
+        ProviderError::HttpStatus(503)
+    );
+    for body in ["<html></html>", r#"{"js":{"data":{"101":[{"name":"cut"#] {
+        assert!(matches!(
+            error(HttpResponse::ok(body)),
+            ProviderError::InvalidBody(_)
+        ));
+    }
+}
+
+#[test]
+fn the_caller_ends_a_guide_early() {
+    let body = r#"{"js":{"data":{
+        "1":[{"name":"A","start_timestamp":"1800000000"}],
+        "2":[{"name":"B","start_timestamp":"1800000000"}]}}}"#;
+    let mut seen = Vec::new();
+    let stats = read_guide(&HttpResponse::ok(body), &mut |id, _| {
+        seen.push(id.to_owned());
+        false
+    })
+    .unwrap();
+    assert_eq!(seen, ["1"]);
+    assert_eq!(stats.programs, 1);
+}
+
+#[test]
+fn the_guide_address_carries_no_identity() {
+    let session = authorized(portal(PortalMode::Full));
+    let request = session.guide().unwrap();
+    assert_eq!(request.url, session.portal().guide_url());
+    assert_eq!(param(&request, "action").as_deref(), Some("get_epg_info"));
+    assert_eq!(param(&request, "period").as_deref(), Some("24"));
+    assert!(!request.url.contains(session.portal().mac().expose()));
+    assert!(!request.url.contains(session.token().unwrap().expose()));
+    assert!(request.header("Authorization").is_some());
+    let waiting = StalkerSession::new(portal(PortalMode::Full));
+    assert!(waiting.guide().is_err());
+}

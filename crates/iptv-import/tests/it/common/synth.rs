@@ -358,6 +358,10 @@ pub struct StalkerSim {
     /// Pages that answer HTTP 500.
     pub failing_pages: Vec<u32>,
     pub vod: usize,
+    /// The `js` of `get_epg_info`; `None` answers as for an unknown action.
+    pub guide: Option<String>,
+    /// Reject the token once on the first `get_epg_info`.
+    pub expire_on_guide: bool,
     /// Reject the token once on the first `create_link`.
     pub expire_on_link: bool,
     /// Simulation state (leave at the default).
@@ -377,6 +381,8 @@ impl Default for StalkerSim {
             expire_on_page: None,
             failing_pages: Vec::new(),
             vod: 0,
+            guide: None,
+            expire_on_guide: false,
             expire_on_link: false,
             expired: Cell::new(false),
             handshakes: Cell::new(0),
@@ -462,6 +468,16 @@ impl StalkerSim {
                     self.channels,
                     self.page_size,
                     rows.join(",")
+                ))
+            }
+            ("itv", "get_epg_info") if self.guide.is_some() => {
+                if self.expire_on_guide && !self.expired.get() && self.handshakes.get() < 2 {
+                    self.expired.set(true);
+                    return SimResponse::ok("Authorization failed.");
+                }
+                SimResponse::ok(format!(
+                    r#"{{"js":{}}}"#,
+                    self.guide.as_deref().unwrap_or("[]")
                 ))
             }
             ("itv", "create_link") => {

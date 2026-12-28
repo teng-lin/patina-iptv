@@ -248,6 +248,7 @@ pub struct RepairChannel {
     pub provider_name: String,
     pub epg_id: Option<String>,
     pub epg_name: Option<String>,
+    pub provider_id: Option<String>,
     pub blocked: bool,
     pub epg_override: Option<EpgOverride>,
 }
@@ -311,8 +312,8 @@ impl Store {
         }
         let mut statement = self.conn.prepare_cached(
             "SELECT c.id,COALESCE(o.custom_name,c.name),
-            c.name,c.epg_id,c.epg_name,COALESCE(o.blocked,0),o.epg_mode,o.epg_source,o.epg_channel
-            FROM channels c LEFT JOIN channel_overlays o
+            c.name,c.epg_id,c.epg_name,COALESCE(o.blocked,0),o.epg_mode,o.epg_source,o.epg_channel,
+            c.provider_id FROM channels c LEFT JOIN channel_overlays o
             ON o.source_id=c.source_id AND o.channel_id=c.id
             WHERE c.source_id=?1 ORDER BY c.id LIMIT 100001",
         )?;
@@ -324,6 +325,7 @@ impl Store {
                     provider_name: r.get(2)?,
                     epg_id: r.get(3)?,
                     epg_name: r.get(4)?,
+                    provider_id: r.get(9)?,
                     blocked: r.get(5)?,
                     epg_override: EpgOverride::from_columns(r.get(6)?, r.get(7)?, r.get(8)?),
                 })

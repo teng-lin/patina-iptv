@@ -258,7 +258,7 @@ pub(crate) async fn call<F: Fetch, P: ProgressSink, T>(
     session: &mut StalkerSession,
     step: Step,
     build: impl Fn(&StalkerSession) -> Result<HttpRequest, StalkerError>,
-    parse: impl Fn(&HttpResponse) -> Result<T, ProviderError>,
+    mut parse: impl FnMut(&HttpResponse) -> Result<T, ProviderError>,
 ) -> Result<T, ImportError> {
     let mut retried = false;
     loop {

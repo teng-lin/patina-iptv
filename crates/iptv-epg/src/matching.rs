@@ -137,6 +137,9 @@ struct SourceIndex {
     exact: HashMap<Box<str>, u32>,
     caseless: HashMap<String, u32>,
     names: HashMap<String, NameEntry>,
+    /// The only channels this source matches, when it says itself which
+    /// playlist channel each of its channels belongs to.
+    assigned: Option<HashMap<ChannelKey, u32>>,
 }
 
 impl SourceIndex {
@@ -201,6 +204,7 @@ impl MatchIndex {
             exact: HashMap::new(),
             caseless: HashMap::new(),
             names: HashMap::new(),
+            assigned: None,
         };
         let mut stripped: Vec<(String, u32)> = Vec::new();
         for ch in channels {
@@ -231,6 +235,28 @@ impl MatchIndex {
             .position(|s| s.priority < priority)
             .unwrap_or(self.sources.len());
         self.sources.insert(at, idx);
+    }
+
+    /// [`Self::add_source`] for a source that identifies its channels by the
+    /// playlist's own channel ids. `assigned` gives each playlist channel's
+    /// EPG channel id. Neither tvg-ids nor names match this source, and a
+    /// match counts as [`MatchKind::TvgId`].
+    pub fn add_assigned_source<'a>(
+        &mut self,
+        source: FeedId,
+        priority: i32,
+        channels: impl IntoIterator<Item = &'a XmltvChannel>,
+        assigned: &HashMap<ChannelKey, String>,
+    ) {
+        self.add_source(source, priority, channels);
+        if let Some(idx) = self.sources.iter_mut().find(|s| s.source == source) {
+            idx.assigned = Some(
+                assigned
+                    .iter()
+                    .filter_map(|(key, id)| Some((key.clone(), *idx.exact.get(id.trim())?)))
+                    .collect(),
+            );
+        }
     }
 
     pub fn remove_source(&mut self, source: FeedId) {
@@ -296,6 +322,10 @@ impl MatchIndex {
     }
 
     fn auto(src: &SourceIndex, keys: &Keys) -> Option<(u32, MatchKind, bool)> {
+        if let Some(assigned) = &src.assigned {
+            let id = *assigned.get(keys.ch.key)?;
+            return Some((id, MatchKind::TvgId, false));
+        }
         if let Some(id) = keys.ch.tvg_id.and_then(|t| src.by_id(t)) {
             return Some((id, MatchKind::TvgId, false));
         }

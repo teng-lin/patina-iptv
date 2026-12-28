@@ -11,6 +11,10 @@
 //! case it is declared later. Matching and binding give the same result as
 //! matching the complete in-memory guide.
 //!
+//! A Stalker portal's own guide ([`EpgSourceConfig::portal`]) is one JSON
+//! reply instead of an XMLTV file. It names channels by the portal's channel
+//! ids, so it matches by [`Channel::provider_id`] alone.
+//!
 //! A failing source does not discard the others: its error is kept in
 //! [`EpgSourceOutcome`] and its programs are dropped from the sink. The
 //! import fails only when every source failed, on cancellation, or when
@@ -39,7 +43,8 @@ use iptv_epg::{
     UnixTime, XmltvChannel, XmltvItem, XmltvParser,
 };
 use iptv_providers::m3u::M3uHeader;
-use iptv_providers::model::Channel;
+use iptv_providers::model::{Channel, StalkerCredentials};
+use iptv_providers::stalker::{GuideStats, read_guide};
 use iptv_providers::{HttpRequest, SecretUrl};
 
 use crate::cancel::{CancelToken, check, or_cancel};
@@ -72,7 +77,7 @@ fn retry_delay(retry: u32) -> Duration {
         .min(GUIDE_RETRY_MAX_DELAY)
 }
 
-/// One XMLTV source.
+/// One guide source: an XMLTV file, or a Stalker portal's own guide.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EpgSourceConfig {
     /// False only for a guide/source endpoint explicitly configured by the user.
@@ -86,6 +91,9 @@ pub struct EpgSourceConfig {
     /// Offset for times without a zone, and a per-source shift.
     pub time: TimePolicy,
     pub store: StoreOptions,
+    /// The account of the portal whose guide this is; `None` for XMLTV.
+    /// Set for each download and never stored: see [`Self::same_feed`].
+    pub portal: Option<Box<StalkerCredentials>>,
 }
 
 impl EpgSourceConfig {
@@ -98,7 +106,17 @@ impl EpgSourceConfig {
             user_agent: None,
             time: TimePolicy::UTC,
             store: StoreOptions::default(),
+            portal: None,
         }
+    }
+
+    /// Equal apart from [`Self::portal`], which a stored config lacks.
+    pub fn same_feed(&self, other: &Self) -> bool {
+        let bare = |c: &Self| Self {
+            portal: None,
+            ..c.clone()
+        };
+        bare(self) == bare(other)
     }
 
     pub fn with_priority(mut self, priority: i32) -> Self {
@@ -223,6 +241,13 @@ pub async fn import_epg<F: Fetch, S: GuideSink, P: ProgressSink>(
         })
     };
     let filter = MatchFilter::new(playlist(), overrides);
+    let assigned = if sources.iter().any(|s| s.portal.is_some()) {
+        portal_channels(channels)
+    } else {
+        HashMap::new()
+    };
+    // Portals that answered without a guide.
+    let mut without_guide: Vec<FeedId> = Vec::new();
     let mut index = MatchIndex::new();
     let mut outcomes = Vec::with_capacity(sources.len());
     // Loaded feeds in load order (a later one replaces the same id).
@@ -244,10 +269,21 @@ pub async fn import_epg<F: Fetch, S: GuideSink, P: ProgressSink>(
         let result = loop {
             sink.begin_feed(cfg.id, cfg.priority, cfg.store, now)
                 .map_err(storage)?;
-            let error = match load_source(&mut ctx, cfg, &filter, sink).await {
+            let loading = match &cfg.portal {
+                Some(portal) => load_portal(&mut ctx, cfg, portal, channels, sink).await,
+                None => load_source(&mut ctx, cfg, &filter, sink).await,
+            };
+            let error = match loading {
                 Ok((feed_channels, mut stats)) => {
                     stats.ingest = sink.finish_feed().map_err(storage)?;
-                    index.add_source(cfg.id, cfg.priority, &feed_channels);
+                    if cfg.portal.is_some() {
+                        index.add_assigned_source(cfg.id, cfg.priority, &feed_channels, &assigned);
+                        if feed_channels.is_empty() {
+                            without_guide.push(cfg.id);
+                        }
+                    } else {
+                        index.add_source(cfg.id, cfg.priority, &feed_channels);
+                    }
                     loaded.retain(|(id, _)| *id != cfg.id);
                     loaded.push((cfg.id, cfg.priority));
                     listed.retain(|(id, _)| *id != cfg.id);
@@ -275,6 +311,18 @@ pub async fn import_epg<F: Fetch, S: GuideSink, P: ProgressSink>(
         && outcomes.iter().all(|o| o.result.is_err())
     {
         return Err(first.clone());
+    }
+    // A portal without a guide is no failure next to a guide that loaded.
+    // Alone it is one: its empty reply must not replace a stored guide.
+    if !without_guide.is_empty()
+        && outcomes
+            .iter()
+            .all(|o| o.result.is_err() || without_guide.contains(&o.id))
+    {
+        let failed = outcomes.iter().find_map(|o| o.result.as_ref().err());
+        return Err(failed.cloned().unwrap_or(ImportError::Empty {
+            step: Step::Guide(without_guide[0]),
+        }));
     }
 
     progress.report(&Progress::phase(Phase::Matching));
@@ -370,6 +418,116 @@ impl<S: GuideSink> FeedState<'_, S> {
             None => Ok(()),
         }
     }
+}
+
+/// Each playlist channel's id at its portal.
+fn portal_channels(channels: &[Channel]) -> HashMap<ChannelKey, String> {
+    channels
+        .iter()
+        .filter_map(|c| Some((ChannelKey::new(c.id.as_str()), c.provider_id.clone()?)))
+        .collect()
+}
+
+/// A Stalker portal's own guide ([`EpgSourceConfig::portal`]), over a session
+/// of its own. Its EPG channels are the portal's channels: their ids are the
+/// portal's, and their names come from the playlist.
+async fn load_portal<F: Fetch, S: GuideSink, P: ProgressSink>(
+    ctx: &mut Ctx<'_, F, P>,
+    cfg: &EpgSourceConfig,
+    portal: &StalkerCredentials,
+    channels: &[Channel],
+    sink: &mut S,
+) -> Result<(Vec<XmltvChannel>, EpgSourceStats), ImportError> {
+    struct Reading<'a, S> {
+        sink: &'a mut S,
+        listed: Vec<XmltvChannel>,
+        skipped: u64,
+        failed: Option<ImportError>,
+    }
+
+    let step = Step::Guide(cfg.id);
+    let names: HashMap<&str, &str> = channels
+        .iter()
+        .filter_map(|c| Some((c.provider_id.as_deref()?, c.name.as_str())))
+        .collect();
+    let mut session = crate::stalker::discover(ctx, portal).await?;
+    ctx.phase(Phase::Guide(cfg.id));
+    let shift = i64::from(cfg.time.shift_minutes) * 60;
+    let cancel = ctx.cancel;
+    let received = ctx.stats.bytes;
+    let mut reading = Reading {
+        sink,
+        listed: Vec::new(),
+        skipped: 0,
+        failed: None,
+    };
+    let read: GuideStats = crate::stalker::call(
+        ctx,
+        &mut session,
+        step,
+        |s| s.guide(),
+        |response| {
+            read_guide(response, &mut |id, programs| {
+                let Some(name) = names.get(id) else {
+                    reading.skipped += programs.len() as u64;
+                    return true;
+                };
+                reading.listed.push(XmltvChannel {
+                    id: id.to_owned(),
+                    display_names: vec![(*name).to_owned()],
+                    icon: None,
+                });
+                let stored = check(cancel).and_then(|()| {
+                    programs.iter().try_for_each(|p| {
+                        let data = ProgramData {
+                            start: p.start.saturating_add(shift),
+                            stop: p.stop.map(|t| t.saturating_add(shift)),
+                            title: &p.title,
+                            desc: p
+                                .description
+                                .as_deref()
+                                .filter(|_| cfg.store.store_descriptions),
+                            category: p.category.as_deref(),
+                            ..ProgramData::default()
+                        };
+                        reading.sink.program(id, &data).map_err(storage)
+                    })
+                });
+                reading.failed = stored.err();
+                reading.failed.is_none()
+            })
+        },
+    )
+    .await?;
+    let Reading {
+        listed,
+        skipped,
+        failed,
+        ..
+    } = reading;
+    if let Some(error) = failed {
+        return Err(error);
+    }
+    let bytes = ctx.stats.bytes.saturating_sub(received);
+    let mut parse = ParseStats {
+        channels: read.channels,
+        programs: read.programs,
+        bytes_in: bytes,
+        ..ParseStats::default()
+    };
+    parse.warnings.bad_start = read.without_start;
+    parse.warnings.program_without_title = read.without_title;
+    let mut p = Progress::phase(Phase::Guide(cfg.id));
+    p.items = read.programs;
+    p.bytes = bytes;
+    ctx.report(p);
+    let stats = EpgSourceStats {
+        parse,
+        ingest: IngestReport::default(),
+        skipped,
+        bytes,
+    };
+    Ok((listed, stats))
 }
 
 async fn load_source<F: Fetch, S: GuideSink, P: ProgressSink>(

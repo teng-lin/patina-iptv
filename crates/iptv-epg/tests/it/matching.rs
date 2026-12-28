@@ -100,6 +100,45 @@ fn tvg_id_then_name_with_folding() {
 }
 
 #[test]
+fn an_assigned_source_matches_by_its_assignments_alone() {
+    let mut idx = one_source();
+    // Ids that a playlist also uses as tvg-ids, and names it also has.
+    let portal = [ch("7", &["Alpha One"]), ch("8", &["Gamma"])];
+    let assigned = [("p1", "8"), ("p3", "7"), ("p4", "99")]
+        .map(|(key, id)| (ChannelKey::from(key), id.to_owned()))
+        .into_iter()
+        .collect();
+    idx.add_assigned_source(FeedId(2), 1, &portal, &assigned);
+    let playlist = [
+        pl("p1", Some("7"), "Alpha One"),
+        pl("p2", Some("7"), "Alpha One"),
+        pl("p3", Some("shared"), "Unknown Channel"),
+        pl("p4", Some("shared"), "Unknown Channel"),
+    ];
+    let r = run(&idx, &playlist, &Overrides::new());
+    let found = |key: &str| {
+        r.matches.get(&ChannelKey::from(key)).map(|candidates| {
+            candidates
+                .iter()
+                .map(|c| (c.source.0, c.epg_id.as_str()))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(found("p1"), Some(vec![(2, "8"), (1, "alpha.example")]));
+    assert_eq!(found("p2"), Some(vec![(1, "alpha.example")]));
+    assert_eq!(found("p3"), Some(vec![(2, "7")]));
+    assert_eq!(found("p4"), None);
+    // A guide chosen by hand still names one of its channels.
+    let chosen = Override::Epg {
+        source: Some(FeedId(2)),
+        epg_id: "7".into(),
+    };
+    let r = run(&idx, &playlist, &[("p1".into(), chosen)].into());
+    assert_eq!(first(&r, "p1").unwrap().epg_id, "7");
+    assert_eq!(r.report.override_unresolved, 0);
+}
+
+#[test]
 fn tvg_name_is_a_second_name() {
     let idx = one_source();
     let mut p = pl("p", None, "Totally Different");

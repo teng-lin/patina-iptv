@@ -3,17 +3,18 @@
 
 use crate::common;
 use iptv_core::add_playlist::{FailureKind, ImportCounts, ImportFailure};
+use iptv_epg::ChannelKey;
 use iptv_providers::model::{Source, SourceConfig};
 use iptv_runtime::{Ports, Runtime, data};
 use iptv_settings::{Settings, Value};
-use iptv_store_sqlite::{ChannelQuery, DatabaseKey, ImportErrorKind, SourceId, Store};
+use iptv_store_sqlite::{ChannelQuery, DatabaseKey, EpgWindow, ImportErrorKind, SourceId, Store};
 use std::{
     cell::RefCell,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
     rc::Rc,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
@@ -27,6 +28,9 @@ struct Portal {
     revision: Arc<AtomicUsize>,
     fail_second: Arc<AtomicBool>,
     failed_requests: Arc<AtomicUsize>,
+    /// The `js` of the guide reply.
+    guide: Arc<Mutex<String>>,
+    guide_requests: Arc<AtomicUsize>,
     stopped: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
 }
@@ -41,6 +45,10 @@ impl Portal {
         let failing = fail_second.clone();
         let failed_requests = Arc::new(AtomicUsize::new(0));
         let failures = failed_requests.clone();
+        let guide = Arc::new(Mutex::new("[]".to_owned()));
+        let programs = guide.clone();
+        let guide_requests = Arc::new(AtomicUsize::new(0));
+        let guide_requested = guide_requests.clone();
         let stopped = Arc::new(AtomicBool::new(false));
         let stop = stopped.clone();
         let worker = thread::spawn(move || {
@@ -94,6 +102,9 @@ impl Portal {
                             ),
                         )
                     }
+                } else if param("action") == Some("get_epg_info") {
+                    guide_requested.fetch_add(1, Ordering::SeqCst);
+                    (200, format!(r#"{{"js":{}}}"#, programs.lock().unwrap()))
                 } else {
                     assert_eq!(param("action"), Some("get_genres"));
                     (
@@ -113,6 +124,8 @@ impl Portal {
             revision,
             fail_second,
             failed_requests,
+            guide,
+            guide_requests,
             stopped,
             worker: Some(worker),
         }
@@ -137,6 +150,32 @@ impl Drop for Portal {
             assert!(result.is_ok());
         }
     }
+}
+
+/// A runtime, not started, whose store already lists `source`.
+fn stored_playlist(source: &Source) -> (tempfile::TempDir, SourceId, Rc<Runtime>) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("iptv.sqlite");
+    let key = DatabaseKey::from_bytes(KEY);
+    let mut store = Store::open_encrypted(&path, &key).unwrap();
+    let id = store.add_source(source).unwrap();
+    drop(store);
+    let mut settings = Settings::new();
+    settings
+        .set("playlists.include_vod", Value::Bool(false))
+        .unwrap();
+    settings
+        .set("epg.update", Value::choice("on_request"))
+        .unwrap();
+    std::fs::write(
+        directory.path().join("settings.json"),
+        settings.to_json_string(),
+    )
+    .unwrap();
+    let owner = Rc::new(Runtime::new(Ports::new(directory.path().into(), |_| {
+        Ok(DatabaseKey::from_bytes(KEY))
+    })));
+    (directory, id, owner)
 }
 
 async fn refresh(
@@ -182,27 +221,7 @@ async fn a_failed_later_live_page_preserves_the_complete_catalog_on_disk_until_a
         .run_until(async {
             let portal = Portal::new();
             let source = portal.source();
-            let directory = tempfile::tempdir().unwrap();
-            let path = directory.path().join("iptv.sqlite");
-            let key = DatabaseKey::from_bytes(KEY);
-            let mut store = Store::open_encrypted(&path, &key).unwrap();
-            let id = store.add_source(&source).unwrap();
-            drop(store);
-            let mut settings = Settings::new();
-            settings
-                .set("playlists.include_vod", Value::Bool(false))
-                .unwrap();
-            settings
-                .set("epg.update", Value::choice("on_request"))
-                .unwrap();
-            std::fs::write(
-                directory.path().join("settings.json"),
-                settings.to_json_string(),
-            )
-            .unwrap();
-            let owner = Rc::new(Runtime::new(Ports::new(directory.path().into(), |_| {
-                Ok(DatabaseKey::from_bytes(KEY))
-            })));
+            let (directory, id, owner) = stored_playlist(&source);
             owner.bind_tasks(
                 |task| drop(tokio::task::spawn_local(task)),
                 |delay| Box::pin(tokio::time::sleep(delay)),
@@ -210,6 +229,8 @@ async fn a_failed_later_live_page_preserves_the_complete_catalog_on_disk_until_a
             owner.bind(|_| {});
             owner.load_settings();
             owner.start_services();
+            let path = directory.path().join("iptv.sqlite");
+            let key = DatabaseKey::from_bytes(KEY);
             assert_eq!(refresh(&owner, &source, id).await.unwrap().channels, 3);
             let store = Store::open_encrypted(&path, &key).unwrap();
             let original = store.load_channels(id, &ChannelQuery::default()).unwrap();
@@ -250,6 +271,75 @@ async fn a_failed_later_live_page_preserves_the_complete_catalog_on_disk_until_a
                     .all(|channel| channel.name.contains("revision 2"))
             );
             assert_eq!(store.import_status(id).unwrap().last_error, None);
+            drop(store);
+            assert!(owner.drain_services());
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_portals_guide_is_stored_and_an_empty_reply_keeps_it() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let portal = Portal::new();
+            // Retention reads the wall clock, so the program is on now.
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs() as i64;
+            let (start, stop) = (now - 3600, now + 6 * 3600);
+            *portal.guide.lock().unwrap() = format!(
+                r#"{{"data":{{"2":[{{"name":"Generated program","descr":"Synthetic","start_timestamp":"{start}","stop_timestamp":"{stop}"}}],"3":[]}}}}"#
+            );
+            let source = portal.source();
+            let SourceConfig::Stalker(account) = &source.config else {
+                unreachable!()
+            };
+            let (directory, id, owner) = stored_playlist(&source);
+            owner.bind_tasks(
+                |task| drop(tokio::task::spawn_local(task)),
+                |_| Box::pin(std::future::pending()),
+            );
+            owner.bind(|_| {});
+            owner.load_settings();
+            owner.start_services();
+            let open = || {
+                Store::open_encrypted(
+                    directory.path().join("iptv.sqlite"),
+                    &DatabaseKey::from_bytes(KEY),
+                )
+                .unwrap()
+            };
+            let titles = |store: &Store| {
+                let guide = store.load_epg(id, &EpgWindow::from(now, 1)).unwrap();
+                ["st:live:1", "st:live:2", "st:live:3"].map(|key| {
+                    guide
+                        .program_at(&ChannelKey::from(key), now)
+                        .map(|program| program.title().to_owned())
+                })
+            };
+            let expected = [None, Some("Generated program".to_owned()), None];
+
+            assert_eq!(refresh(&owner, &source, id).await.unwrap().channels, 3);
+            assert_eq!(portal.guide_requests.load(Ordering::SeqCst), 1);
+            let store = open();
+            assert_eq!(titles(&store), expected);
+            let guides = store.guide_sources(id).unwrap();
+            assert_eq!(guides.len(), 1);
+            assert!(guides[0].is_provider());
+            assert!(!guides[0].url.expose().contains(account.mac.expose()));
+            let first = store.epg_guide(id).unwrap().unwrap();
+            assert_eq!((first.bound_channels, first.last_error), (1, None));
+            drop(store);
+
+            *portal.guide.lock().unwrap() = r#"{"data":[]}"#.into();
+            assert_eq!(refresh(&owner, &source, id).await.unwrap().channels, 3);
+            assert_eq!(portal.guide_requests.load(Ordering::SeqCst), 2);
+            let store = open();
+            assert_eq!(titles(&store), expected);
+            let second = store.epg_guide(id).unwrap().unwrap();
+            assert!(second.last_error.is_some());
+            assert_eq!(second.replaced_at, first.replaced_at);
             drop(store);
             assert!(owner.drain_services());
         })

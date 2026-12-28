@@ -321,3 +321,23 @@ fn finished_programs_follow_the_longest_archive_within_bounds() {
     assert_eq!(keep_past_days(14), 14);
     assert_eq!(keep_past_days(30), 14, "capped");
 }
+
+#[test]
+fn a_portals_account_does_not_count_as_changed_feeds() {
+    let stored = feeds();
+    let mut now = feeds();
+    now[1].portal = Some(Box::new(iptv_providers::model::StalkerCredentials {
+        portal_url: "http://portal.example.com/c/".into(),
+        mac: iptv_providers::model::MacAddress::parse("00:1A:79:00:00:42").unwrap(),
+        serial: None,
+        device_id: None,
+        device_id2: None,
+        signature: None,
+        signature2: None,
+        login: None,
+        password: None,
+    }));
+    assert!(same_feeds(&stored, &now));
+    now[1].time.shift_minutes = 60;
+    assert!(!same_feeds(&stored, &now));
+}

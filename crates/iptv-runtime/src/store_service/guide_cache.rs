@@ -75,8 +75,10 @@ fn hash_bytes(hasher: &mut Sha256, bytes: &[u8]) {
     hasher.update(bytes);
 }
 
+/// XMLTV downloads ask for the transfer as compressed (`preserve_gzip`).
+/// Every other request is a portal's: a login, or a reply to one account.
 fn is_cacheable_http(request: &HttpRequest) -> bool {
-    if request.method != Method::Get || request.body.is_some() {
+    if request.method != Method::Get || request.body.is_some() || !request.preserve_gzip {
         return false;
     }
     let lower = request.url.trim_start();
@@ -658,6 +660,12 @@ mod tests {
     use iptv_providers::SecretUrl;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    fn xmltv(url: impl Into<String>) -> HttpRequest {
+        let mut request = HttpRequest::get(url);
+        request.preserve_gzip = true;
+        request
+    }
+
     struct CountingFetch {
         calls: AtomicUsize,
         body: Mutex<Vec<u8>>,
@@ -709,7 +717,7 @@ mod tests {
     async fn second_playlist_reuses_first_playlists_download_while_same_playlist_refreshes_fresh() {
         let cache = Arc::new(GuideCache::default());
         let net = CountingFetch::new(b"<tv>v1</tv>");
-        let req = || HttpRequest::get("http://guide.example.test/shared.xml");
+        let req = || xmltv("http://guide.example.test/shared.xml");
 
         // Playlist 1 downloads from network.
         let r1 = cache
@@ -750,12 +758,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn portal_requests_are_never_shared_between_playlists() {
+        let cache = Arc::new(GuideCache::default());
+        let net = CountingFetch::new(b"{}");
+        let login = || HttpRequest::get("http://portal.example.test/portal.php?action=handshake");
+        for playlist in [1, 2] {
+            let reply = cache
+                .wrap(&net, Some(SourceId(playlist)))
+                .fetch_stream(login())
+                .await
+                .unwrap();
+            assert_eq!(read_all(reply.body).await, b"{}");
+        }
+        assert_eq!(net.calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
     async fn provider_guide_download_is_reused_by_user_reused_source_despite_picked_file_flag() {
         let cache = Arc::new(GuideCache::default());
         let net = CountingFetch::new(b"<tv>provider</tv>");
 
         // Provider guide: public_only = true, picked_file = false.
-        let mut provider_req = HttpRequest::get("https://guide.example.test/provider.xml");
+        let mut provider_req = xmltv("https://guide.example.test/provider.xml");
         provider_req.public_only = true;
         provider_req.picked_file = false;
         let r1 = cache
@@ -767,7 +791,7 @@ mod tests {
         assert_eq!(net.calls.load(Ordering::SeqCst), 1);
 
         // Reused guide on Playlist 2: public_only = false, picked_file = true.
-        let mut reused_req = HttpRequest::get("https://guide.example.test/provider.xml");
+        let mut reused_req = xmltv("https://guide.example.test/provider.xml");
         reused_req.public_only = false;
         reused_req.picked_file = true;
         let r2 = cache
@@ -788,7 +812,7 @@ mod tests {
         let cache = Arc::new(GuideCache::default());
         let net = CountingFetch::new(b"<tv>private</tv>");
 
-        let mut user_req = HttpRequest::get("http://guide.example.test/shared.xml");
+        let mut user_req = xmltv("http://guide.example.test/shared.xml");
         user_req.public_only = false;
         let r1 = cache
             .wrap(&net, Some(SourceId(1)))
@@ -798,7 +822,7 @@ mod tests {
         assert_eq!(read_all(r1.body).await, b"<tv>private</tv>");
         assert_eq!(net.calls.load(Ordering::SeqCst), 1);
 
-        let mut provider_req = HttpRequest::get("http://guide.example.test/shared.xml");
+        let mut provider_req = xmltv("http://guide.example.test/shared.xml");
         provider_req.public_only = true;
         let r2 = cache
             .wrap(&net, Some(SourceId(2)))
@@ -814,7 +838,7 @@ mod tests {
         let cache = Arc::new(GuideCache::default());
         let net = CountingFetch::new(b"error");
         *net.status.lock().unwrap() = 500;
-        let req = || HttpRequest::get("http://guide.example.test/fail.xml");
+        let req = || xmltv("http://guide.example.test/fail.xml");
 
         let r1 = cache
             .wrap(&net, Some(SourceId(1)))
@@ -836,7 +860,7 @@ mod tests {
         assert_eq!(net.calls.load(Ordering::SeqCst), 2);
 
         // Local file URLs always pass through uncached.
-        let file_req = || HttpRequest::get("file:///synthetic/guide.xml");
+        let file_req = || xmltv("file:///synthetic/guide.xml");
         let f1 = cache
             .wrap(&net, Some(SourceId(1)))
             .fetch_stream(file_req())
@@ -884,7 +908,7 @@ mod tests {
         // TTL = 0 expires immediately.
         let zero_ttl = Arc::new(GuideCache::with_ttl(Duration::ZERO));
         let net = CountingFetch::new(b"<tv>ttl</tv>");
-        let req = || HttpRequest::get("http://guide.example.test/ttl.xml");
+        let req = || xmltv("http://guide.example.test/ttl.xml");
         let r1 = zero_ttl
             .wrap(&net, Some(SourceId(1)))
             .fetch_stream(req())
@@ -902,9 +926,9 @@ mod tests {
         // Header isolation + clear + LRU eviction beyond MAX_ENTRIES.
         let cache = Arc::new(GuideCache::default());
         let net = CountingFetch::new(b"<tv>h</tv>");
-        let mut h1 = HttpRequest::get("http://guide.example.test/h.xml");
+        let mut h1 = xmltv("http://guide.example.test/h.xml");
         h1.headers.push(("User-Agent".into(), "AgentA".into()));
-        let mut h2 = HttpRequest::get("http://guide.example.test/h.xml");
+        let mut h2 = xmltv("http://guide.example.test/h.xml");
         h2.headers.push(("User-Agent".into(), "AgentB".into()));
         let a = cache
             .wrap(&net, Some(SourceId(1)))
@@ -925,7 +949,7 @@ mod tests {
         );
 
         cache.clear();
-        let mut h1_again = HttpRequest::get("http://guide.example.test/h.xml");
+        let mut h1_again = xmltv("http://guide.example.test/h.xml");
         h1_again
             .headers
             .push(("User-Agent".into(), "AgentA".into()));
@@ -943,9 +967,7 @@ mod tests {
         for i in 0..=MAX_ENTRIES {
             let r = lru
                 .wrap(&lru_net, Some(SourceId(1)))
-                .fetch_stream(HttpRequest::get(format!(
-                    "http://guide.example.test/lru-{i}.xml"
-                )))
+                .fetch_stream(xmltv(format!("http://guide.example.test/lru-{i}.xml")))
                 .await
                 .unwrap();
             assert_eq!(read_all(r.body).await, b"<tv>lru</tv>");
@@ -954,7 +976,7 @@ mod tests {
         // Entry 0 was evicted, so Playlist 2 must re-fetch it; latest entry hits cache.
         let latest = lru
             .wrap(&lru_net, Some(SourceId(2)))
-            .fetch_stream(HttpRequest::get(format!(
+            .fetch_stream(xmltv(format!(
                 "http://guide.example.test/lru-{MAX_ENTRIES}.xml"
             )))
             .await
@@ -963,7 +985,7 @@ mod tests {
         assert_eq!(lru_net.calls.load(Ordering::SeqCst), MAX_ENTRIES + 1);
         let evicted = lru
             .wrap(&lru_net, Some(SourceId(2)))
-            .fetch_stream(HttpRequest::get("http://guide.example.test/lru-0.xml"))
+            .fetch_stream(xmltv("http://guide.example.test/lru-0.xml"))
             .await
             .unwrap();
         assert_eq!(read_all(evicted.body).await, b"<tv>lru</tv>");
@@ -1044,7 +1066,7 @@ mod tests {
         let leader = tokio::spawn(async move {
             let r = c1
                 .wrap(&*n1, Some(SourceId(1)))
-                .fetch_stream(HttpRequest::get("http://guide.example.test/live.xml"))
+                .fetch_stream(xmltv("http://guide.example.test/live.xml"))
                 .await
                 .unwrap();
             read_all(r.body).await
@@ -1058,7 +1080,7 @@ mod tests {
         let follower = tokio::spawn(async move {
             let r = c2
                 .wrap(&*n2, Some(SourceId(2)))
-                .fetch_stream(HttpRequest::get("http://guide.example.test/live.xml"))
+                .fetch_stream(xmltv("http://guide.example.test/live.xml"))
                 .await
                 .unwrap();
             read_all(r.body).await
@@ -1082,7 +1104,7 @@ mod tests {
         let leader = tokio::spawn(async move {
             let mut r = c1
                 .wrap(&*n1, Some(SourceId(1)))
-                .fetch_stream(HttpRequest::get("http://guide.example.test/failover.xml"))
+                .fetch_stream(xmltv("http://guide.example.test/failover.xml"))
                 .await
                 .unwrap();
             r.body.next_chunk().await
@@ -1095,7 +1117,7 @@ mod tests {
         let follower = tokio::spawn(async move {
             let r = c2
                 .wrap(&*n2, Some(SourceId(2)))
-                .fetch_stream(HttpRequest::get("http://guide.example.test/failover.xml"))
+                .fetch_stream(xmltv("http://guide.example.test/failover.xml"))
                 .await
                 .unwrap();
             read_all(r.body).await
@@ -1121,7 +1143,7 @@ mod tests {
         let leader = tokio::spawn(async move {
             let r = c1
                 .wrap(&*n1, Some(SourceId(1)))
-                .fetch_stream(HttpRequest::get("http://guide.example.test/stalled.xml"))
+                .fetch_stream(xmltv("http://guide.example.test/stalled.xml"))
                 .await
                 .unwrap();
             read_all(r.body).await
@@ -1129,7 +1151,7 @@ mod tests {
         while net.calls.load(Ordering::SeqCst) == 0 {
             tokio::task::yield_now().await;
         }
-        let mut req = HttpRequest::get("http://guide.example.test/stalled.xml");
+        let mut req = xmltv("http://guide.example.test/stalled.xml");
         req.timeout = Some(Duration::from_millis(20));
         let err = cache
             .wrap(&*net, Some(SourceId(2)))

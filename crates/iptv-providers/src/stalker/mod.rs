@@ -31,9 +31,11 @@
 //! - The MAC is the account key: [`MacAddress::parse`] normalizes typed input,
 //!   [`MacAddress::from_stored`] keeps a stored value byte-for-byte.
 
+mod guide;
 mod parse;
 mod series;
 mod session;
+pub use guide::{GuideProgram, GuideStats, read_guide};
 pub use series::{SeriesRow, parse_series_rows};
 
 pub use parse::{
@@ -57,6 +59,9 @@ pub use crate::model::INFOMIR_OUI;
 /// A serial older clients sent when the user left the field blank; treated
 /// as absent.
 const LEGACY_DEFAULT_SERIAL: &str = "BEDACD4569BAF";
+
+/// Hours of guide asked for at once.
+const GUIDE_HOURS: &str = "24";
 
 /// The constant MAG250 description sent on `get_profile`. Describes the
 /// emulated box (consistent with [`MAG_USER_AGENT`]), never the account.
@@ -419,6 +424,23 @@ impl StalkerPortal {
     /// A token-less `itv/get_genres` for endpoint discovery.
     pub fn probe_request(&self) -> HttpRequest {
         self.request(&[("type", "itv"), ("action", "get_genres")], None)
+    }
+
+    pub(crate) fn guide_request(&self, token: Option<&Secret>) -> HttpRequest {
+        self.request(
+            &[
+                ("type", "itv"),
+                ("action", "get_epg_info"),
+                ("period", GUIDE_HOURS),
+            ],
+            token,
+        )
+    }
+
+    /// The address of the portal's guide. It names the endpoint only: the
+    /// identity and token travel in headers ([`StalkerSession::guide`]).
+    pub fn guide_url(&self) -> String {
+        self.guide_request(None).url
     }
 
     pub(crate) fn handshake_request(&self, present_token: Option<&Secret>) -> HttpRequest {

@@ -4,13 +4,15 @@ use std::rc::Rc;
 
 use common::synth::{self, SimResponse, StalkerSim};
 use common::{FakeFetch, Reply, block_on, connect_error};
+use iptv_epg::{ChannelKey, FeedId, GuideStore, Overrides};
 use iptv_import::{
-    AuthProblem, CancelToken, Catalog, FailureKind, FetchError, FetchErrorKind, ImportError,
-    ImportOptions, NoProgress, ParseProblem, SourceMeta, Step,
+    AuthProblem, CancelToken, Catalog, EpgImport, EpgSourceConfig, FailureKind, FetchError,
+    FetchErrorKind, ImportError, ImportOptions, MemoryGuide, NoProgress, ParseProblem, SourceMeta,
+    Step,
 };
-use iptv_providers::StalkerErrorKind;
-use iptv_providers::model::{ContentKind, MacAddress, SourceConfig, StalkerCredentials};
+use iptv_providers::model::{Channel, ContentKind, MacAddress, SourceConfig, StalkerCredentials};
 use iptv_providers::stalker::PortalMode;
+use iptv_providers::{SecretUrl, StalkerErrorKind};
 
 const MAC: &str = "00:1A:79:00:00:42";
 
@@ -657,4 +659,181 @@ fn native_series_cap_is_fatal_and_never_publishes_a_partial_stage() {
             .iter()
             .any(|r| matches!(r, iptv_import::CatalogRow::Series(_)))
     );
+}
+
+const GUIDE: &str = "http://127.0.0.1:8091/stalker_portal/server/load.php\
+    ?type=itv&action=get_epg_info&period=24&JsHttpRequest=1-xml";
+
+/// The playlist's own guide as its download is configured, and what it
+/// brings to the channels of [`StalkerSim`].
+fn portal_feed(id: u32) -> EpgSourceConfig {
+    let SourceConfig::Stalker(account) = config() else {
+        unreachable!()
+    };
+    EpgSourceConfig {
+        portal: Some(Box::new(account)),
+        ..EpgSourceConfig::new(FeedId(id), SecretUrl::new(GUIDE))
+    }
+}
+
+/// `js` of a guide with one program at [`synth::NOW`] for each id.
+fn guide_js(ids: &[u32]) -> String {
+    let rows: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            format!(
+                r#""{id}":[{{"name":"Program {id}","descr":"Generated","start_timestamp":"{}","stop_timestamp":"{}"}}]"#,
+                synth::NOW,
+                synth::NOW + 3600
+            )
+        })
+        .collect();
+    format!(r#"{{"data":{{{}}}}}"#, rows.join(","))
+}
+
+fn guide_of(
+    fetch: &FakeFetch,
+    feeds: &[EpgSourceConfig],
+    channels: &[Channel],
+) -> Result<(EpgImport, GuideStore), ImportError> {
+    let mut sink = MemoryGuide::new();
+    let import = block_on(iptv_import::import_epg(
+        fetch,
+        feeds,
+        channels,
+        &Overrides::new(),
+        synth::NOW,
+        &mut sink,
+        &mut NoProgress,
+        &CancelToken::new(),
+    ))?;
+    let guide = sink.into_guide(&import);
+    Ok((import, guide))
+}
+
+fn title(guide: &GuideStore, channel: &Channel, at: i64) -> Option<String> {
+    let key = ChannelKey::new(channel.id.as_str());
+    guide.program_at(&key, at).map(|p| p.title().to_owned())
+}
+
+#[test]
+fn a_portal_guide_binds_by_the_portals_channel_id() {
+    let (fetch, sim) = fake(StalkerSim {
+        guide: Some(guide_js(&[100, 101, 9000])),
+        expire_on_guide: true,
+        ..Default::default()
+    });
+    let mut catalog = run(&fetch).unwrap();
+    assert_eq!(catalog.guide_urls(), [SecretUrl::new(GUIDE)]);
+    // Portals give many channels the same guide id, even another channel's.
+    for channel in &mut catalog.channels {
+        channel.epg_id = Some("101".into());
+        channel.name = "Same name".into();
+    }
+    sim.handshakes.set(0);
+    let mut feed = portal_feed(2);
+    feed.time.shift_minutes = 60;
+    let (import, guide) = guide_of(&fetch, &[feed], &catalog.channels).unwrap();
+    assert_eq!(sim.handshakes(), 2, "a refused token is replaced once");
+    let [first, second, third, ..] = catalog.channels.as_slice() else {
+        panic!("too few channels")
+    };
+    let at = synth::NOW + 3600;
+    assert_eq!(title(&guide, first, at).as_deref(), Some("Program 100"));
+    assert_eq!(title(&guide, second, at).as_deref(), Some("Program 101"));
+    assert_eq!(title(&guide, third, at), None);
+    assert_eq!(title(&guide, first, synth::NOW), None, "shifted by an hour");
+    assert_eq!(import.bound_count(), 2);
+    let stats = import.sources[0].result.as_ref().unwrap();
+    assert_eq!((stats.parse.programs, stats.skipped), (3, 1));
+    assert!(stats.bytes > 0);
+    let listed: Vec<_> = import
+        .listed(FeedId(2))
+        .iter()
+        .map(|c| (c.id.as_str(), c.name.as_deref()))
+        .collect();
+    assert_eq!(
+        listed,
+        [("100", Some("Same name")), ("101", Some("Same name"))]
+    );
+}
+
+#[test]
+fn a_typed_guide_wins_and_the_portal_fills_the_rest() {
+    let sim = StalkerSim {
+        guide: Some(guide_js(&[100, 101])),
+        ..Default::default()
+    };
+    let typed = synth::xmltv(
+        &[("ch0.example".to_owned(), "Typed".to_owned())],
+        synth::NOW,
+        synth::NOW + 3600,
+        3600,
+    );
+    let fetch = FakeFetch::new(move |_, req| {
+        if req.path == "/typed.xml" {
+            SimResponse::ok(typed.clone()).into()
+        } else {
+            sim.handle(req).into()
+        }
+    });
+    let catalog = run(&fetch).unwrap();
+    let feeds = [
+        EpgSourceConfig::new(FeedId(1), SecretUrl::new("http://127.0.0.1:8091/typed.xml"))
+            .with_priority(1000),
+        portal_feed(2),
+    ];
+    let (import, _) = guide_of(&fetch, &feeds, &catalog.channels).unwrap();
+    let feed = |i: usize| {
+        import
+            .binding(&ChannelKey::new(catalog.channels[i].id.as_str()))
+            .map(|b| b.source.0)
+    };
+    assert_eq!((feed(0), feed(1), feed(2)), (Some(1), Some(2), None));
+}
+
+#[test]
+fn an_empty_portal_guide_fails_alone_and_not_next_to_another() {
+    let typed = synth::xmltv(
+        &[("ch0.example".to_owned(), "Typed".to_owned())],
+        synth::NOW,
+        synth::NOW + 3600,
+        3600,
+    );
+    for guide in [None, Some(r#"{"data":[]}"#.to_owned())] {
+        let sim = StalkerSim {
+            guide,
+            ..Default::default()
+        };
+        let typed = typed.clone();
+        let fetch = FakeFetch::new(move |_, req| match req.path.as_str() {
+            "/typed.xml" => SimResponse::ok(typed.clone()).into(),
+            "/missing.xml" => SimResponse::status(404).into(),
+            _ => sim.handle(req).into(),
+        });
+        let channels = run(&fetch).unwrap().channels;
+        let xmltv = |path: &str| {
+            EpgSourceConfig::new(
+                FeedId(1),
+                SecretUrl::new(format!("http://127.0.0.1:8091{path}")),
+            )
+        };
+        assert_eq!(
+            guide_of(&fetch, &[portal_feed(2)], &channels).err(),
+            Some(ImportError::Empty {
+                step: Step::Guide(FeedId(2))
+            })
+        );
+        assert_eq!(
+            guide_of(&fetch, &[xmltv("/missing.xml"), portal_feed(2)], &channels).err(),
+            Some(ImportError::HttpStatus {
+                step: Step::Guide(FeedId(1)),
+                status: 404
+            })
+        );
+        let (import, _) =
+            guide_of(&fetch, &[xmltv("/typed.xml"), portal_feed(2)], &channels).unwrap();
+        assert_eq!(import.bound_count(), 1);
+        assert!(import.sources.iter().all(|s| s.result.is_ok()));
+    }
 }

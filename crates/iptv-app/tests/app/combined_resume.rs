@@ -154,6 +154,7 @@ fn answer(mut stream: TcpStream, gates: Arc<(Mutex<Gates>, Condvar)>, links: Arc
         match action {
             "get_profile" => r#"{"js":{"status":0,"watchdog_timeout":60}}"#.to_owned(),
             "get_genres" => GENRES.to_owned(),
+            "get_epg_info" => r#"{"js":{"data":[]}}"#.to_owned(),
             // Optional movie/series discovery has no generated titles here.
             "get_categories" => r#"{"js":[]}"#.to_owned(),
             "get_ordered_list" if gates.0.lock().unwrap().fresh_catalog => {

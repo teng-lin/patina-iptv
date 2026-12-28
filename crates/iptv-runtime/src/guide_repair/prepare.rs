@@ -3,6 +3,7 @@ use super::*;
 use iptv_epg::{ChannelKey, FeedId, MatchIndex, Overrides, PlaylistChannel, XmltvChannel};
 use iptv_library::inspection::{ProbeEvidence, ProbeId};
 use iptv_providers::ContentId;
+use iptv_providers::model::SourceConfig;
 use iptv_store_sqlite::{
     EpgOverride, GuideSource, RepairBatch, RepairBinding, RepairCandidate, RepairChannel,
     RepairChoice, RepairFeed, RepairMapping, Store,
@@ -72,11 +73,35 @@ fn matched(
         overrides,
     )
 }
-fn index(config: &[GuideSource], channels: &HashMap<FeedId, Vec<XmltvChannel>>) -> MatchIndex {
+/// Each channel's id at its Stalker portal; `None` for other sources.
+fn portal_channels(
+    store: &Store,
+    source: iptv_store_sqlite::SourceId,
+    rows: &[RepairChannel],
+) -> Result<Option<HashMap<ChannelKey, String>>> {
+    let stored = storage(store.source(source))?;
+    if !stored.is_some_and(|s| matches!(s.source.config, SourceConfig::Stalker(_))) {
+        return Ok(None);
+    }
+    Ok(Some(
+        rows.iter()
+            .filter_map(|r| Some((ChannelKey::new(r.key.as_str()), r.provider_id.clone()?)))
+            .collect(),
+    ))
+}
+fn index(
+    config: &[GuideSource],
+    channels: &HashMap<FeedId, Vec<XmltvChannel>>,
+    portal: Option<&HashMap<ChannelKey, String>>,
+) -> MatchIndex {
     let mut index = MatchIndex::new();
     for (position, feed) in config.iter().enumerate().filter(|(_, f)| f.enabled) {
         if let Some(channels) = channels.get(&feed.feed) {
-            index.add_source(feed.feed, -(position as i32), channels);
+            let priority = -(position as i32);
+            match portal.filter(|_| feed.is_provider()) {
+                Some(ids) => index.add_assigned_source(feed.feed, priority, channels, ids),
+                None => index.add_source(feed.feed, priority, channels),
+            }
         }
     }
     index
@@ -640,13 +665,14 @@ impl PreparationSession<'_> {
     ) -> Result<Impact> {
         let store = self.store;
         let source = self.request.source;
+        let portal = portal_channels(store, source, &channels.rows)?;
         let before = matched(
-            &index(&indexed.configs, &indexed.before),
+            &index(&indexed.configs, &indexed.before, portal.as_ref()),
             &channels.rows,
             &channels.overrides,
         );
         let after = matched(
-            &index(&feeds.after_configs, &indexed.after),
+            &index(&feeds.after_configs, &indexed.after, portal.as_ref()),
             &channels.rows,
             &mappings.overrides,
         );

@@ -902,6 +902,17 @@ impl<'de> Deserialize<'de> for AuthProbe {
         d.deserialize_any(V)
     }
 }
+/// The portal's own error text (`js.error`).
+pub(super) fn portal_error(response: &HttpResponse) -> Option<StalkerError> {
+    let error = auth_probe(response)
+        .error
+        .filter(|s| !s.trim().is_empty())?;
+    Some(StalkerError::with_text(
+        StalkerErrorKind::Portal,
+        Some(strip_markup(&error)),
+    ))
+}
+
 fn auth_probe(response: &HttpResponse) -> AuthProbe {
     #[derive(Deserialize)]
     struct Envelope {

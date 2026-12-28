@@ -457,6 +457,14 @@ impl StalkerSession {
         self.api_request(&params)
     }
 
+    /// The guide of every channel; read the reply with [`super::read_guide`].
+    pub fn guide(&self) -> Result<HttpRequest, StalkerError> {
+        if !self.is_authorized() {
+            return Err(StalkerError::new(StalkerErrorKind::NotAuthorized));
+        }
+        Ok(self.portal.guide_request(self.token.as_ref()))
+    }
+
     /// Short EPG for a channel id.
     pub fn short_epg(&self, channel_id: &str, size: u32) -> Result<HttpRequest, StalkerError> {
         let size = size.to_string();

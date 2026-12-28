@@ -1356,6 +1356,105 @@ fn indirect_preview_uses_actual_low_feed_binding_when_high_feed_only_lists_chann
 }
 
 #[test]
+fn a_portals_guide_previews_by_the_portals_channel_ids() {
+    use iptv_epg::{ChannelKey, MatchKind, ProgramData, StoreOptions};
+    use iptv_import::{EpgImport, EpgSourceConfig, GuideSink, ListedChannel};
+    use iptv_providers::model::{MacAddress, StalkerCredentials};
+    use iptv_store_sqlite::{EpgFeedMeta, EpgStage};
+    let fixture = Fixture::new();
+    let mut store = fixture.store();
+    let mut portal = store.source(fixture.source).unwrap().unwrap().source;
+    portal.config = SourceConfig::Stalker(StalkerCredentials {
+        portal_url: "https://synthetic.invalid/c/".into(),
+        mac: MacAddress::parse("00:1A:79:00:00:42").unwrap(),
+        serial: None,
+        device_id: None,
+        device_id2: None,
+        signature: None,
+        signature2: None,
+        login: None,
+        password: None,
+    });
+    let source = store.add_source(&portal).unwrap();
+    // Every channel claims the guide id that is amber's id at the portal.
+    let mut rows = channels();
+    for (row, id) in rows.iter_mut().zip(["1", "2", "3"]) {
+        row.provider_id = Some(id.into());
+        row.epg_id = Some("1".into());
+    }
+    store.replace_catalog(source, &[], &rows, &[], &[]).unwrap();
+    let configs = iptv_library::guides::sync_provider(
+        &[],
+        &[SecretUrl::new("https://synthetic.invalid/portal.php")],
+    )
+    .unwrap();
+    let feed = configs[0].feed;
+    store.set_guide_sources(source, &configs).unwrap();
+    let mut stage = EpgStage::create_in_store(&store, fixture.dir.path()).unwrap();
+    stage
+        .begin_feed(feed, 0, StoreOptions::default(), 0)
+        .unwrap();
+    for id in ["1", "2"] {
+        let program = ProgramData {
+            start: fixture.start,
+            stop: Some(fixture.start + FIXTURE_SPAN),
+            title: "Synthetic portal program",
+            ..Default::default()
+        };
+        stage.program(id, &program).unwrap();
+    }
+    stage.finish_feed().unwrap();
+    let bound = |key: &str, id: &str| {
+        let epg = iptv_epg::EpgRef {
+            source: feed,
+            epg_id: id.into(),
+            kind: MatchKind::TvgId,
+        };
+        (ChannelKey::new(key), epg)
+    };
+    let import = EpgImport {
+        bindings: vec![bound("amber", "1"), bound("birch", "2")],
+        listed: vec![(
+            feed,
+            ["1", "2"]
+                .map(|id| ListedChannel {
+                    id: id.into(),
+                    name: None,
+                })
+                .into(),
+        )],
+        ..Default::default()
+    };
+    let meta = EpgFeedMeta {
+        config: EpgSourceConfig::new(feed, configs[0].url.clone()),
+        fetched_at: fixture.start,
+        etag: None,
+        last_modified: None,
+        bytes: 10,
+    };
+    store
+        .replace_epg(source, &mut stage, &import, &[meta], 0)
+        .unwrap();
+    let mut request = fixture.request("amber", Target::Automatic);
+    request.source = source;
+    request.mappings.clear();
+    request.feeds.push(FeedEdit {
+        feed,
+        enabled: None,
+        shift_minutes: Some(60),
+        remove: false,
+    });
+    let preview = fixture.preview(request);
+    // By guide id the shift would reach all three.
+    let affected: Vec<_> = preview
+        .indirect
+        .iter()
+        .map(|effect| effect.channel.content.as_str())
+        .collect();
+    assert_eq!(affected, ["amber", "birch"]);
+}
+
+#[test]
 #[cfg(feature = "test-support")]
 #[ignore = "large synthetic catalog; tools/check.sh runs this in isolation"]
 fn repair_analysis_on_100k_channels_and_1k_groups_keeps_display_lane_responsive() {

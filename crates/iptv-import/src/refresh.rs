@@ -283,9 +283,12 @@ pub fn plan_startup(
 /// The same feeds with the same settings, in any order.
 fn same_feeds(stored: &[EpgSourceConfig], now: &[EpgSourceConfig]) -> bool {
     stored.len() == now.len()
-        && now
-            .iter()
-            .all(|c| stored.iter().filter(|s| s.id == c.id).any(|s| s == c))
+        && now.iter().all(|c| {
+            stored
+                .iter()
+                .filter(|s| s.id == c.id)
+                .any(|s| s.same_feed(c))
+        })
 }
 
 /// A hash of what EPG matching reads from the playlist: each channel's key,
